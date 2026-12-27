@@ -1,0 +1,13 @@
+# Rust
+target/
+Cargo.lock.orig
+
+# Godot
+.godot/
+*.import
+
+# Local / secrets
+.env
+*.key
+saves/
+logs/
