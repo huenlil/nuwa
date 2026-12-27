@@ -1,0 +1,21 @@
+{
+ "action.core.chop.desc": "砍樹",
+ "action.core.gather.desc": "採集",
+ "action.core.eat.desc": "進食",
+ "action.core.sleep.desc": "睡眠",
+ "action.core.build_wall.desc": "建造牆",
+ "event.action_completed": "第 {tick} tick {pawn} 完成 {action}",
+ "event.pawn_starved": "第 {tick} tick {pawn} 餓死了",
+ "event.commitment_proposed": "第 {tick} tick {pawn} 向 {promisee} 承諾 {action}（期限 {deadline}）",
+ "event.commitment_fulfilled": "第 {tick} tick 承諾 {commitment} 兌現",
+ "event.commitment_breached": "第 {tick} tick 承諾 {commitment} 違約",
+ "action.core.drink_water.desc": "喝淨水回復心情與安全感。",
+ "event.direction_set": "第 {tick} tick {pawn} 方向改為 {goal}（來源 {source}）",
+ "direction.purify": "優先淨水",
+ "direction.chop": "優先砍樹",
+ "direction.stockpile_food": "囤積食物",
+ "decision.player": "玩家命令",
+ "decision.l3": "AI 決策",
+ "decision.l2_direction": "依方向自主選擇",
+ "decision.l2_need": "依需求自主選擇"
+}

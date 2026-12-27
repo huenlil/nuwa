@@ -1,0 +1,4 @@
+{
+ "action.example.brewery.brew.name": "Brew",
+ "action.example.brewery.brew.desc": "Brew beer from food at a brewery station. Consumes 2 food, produces 1 beer. Beer can be drunk to restore mood."
+}

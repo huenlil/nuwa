@@ -1,0 +1,21 @@
+{
+ "action.core.chop.desc": "Chop a tree for wood.",
+ "action.core.gather.desc": "Gather berries and wild food.",
+ "action.core.eat.desc": "Eat one food from the stockpile.",
+ "action.core.sleep.desc": "Sleep in a bed to restore rest.",
+ "action.core.build_wall.desc": "Build a wall segment from wood.",
+ "event.action_completed": "tick {tick} {pawn} completed {action}",
+ "event.pawn_starved": "tick {tick} {pawn} starved",
+ "event.commitment_proposed": "tick {tick} pawn{pawn} promised {promisee}: {action} by {deadline}",
+ "event.commitment_fulfilled": "tick {tick} commitment {commitment} fulfilled",
+ "event.commitment_breached": "tick {tick} commitment {commitment} BREACHED",
+ "action.core.drink_water.desc": "Drink clean water to restore mood and safety.",
+ "event.direction_set": "tick {tick} {pawn} direction set to {goal} (by {source})",
+ "direction.purify": "Prioritize clean water",
+ "direction.chop": "Prioritize chopping",
+ "direction.stockpile_food": "Stockpile food",
+ "decision.player": "player order",
+ "decision.l3": "AI decision",
+ "decision.l2_direction": "chosen under direction",
+ "decision.l2_need": "chosen from needs"
+}

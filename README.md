@@ -6,7 +6,8 @@ can be driven by an LLM issuing intents, validated and executed by a
 deterministic simulation core.
 
 - **Codename**: Nuwa （女媧） — formal title TBD after art/style direction is set; English-first naming.
-- **Status**: specification phase. Architecture spec v1.6 complete (ADR-01..25).
+- **Status**: MVP increment 1 done — deterministic Rust core (grid, needs, Action Registry, Utility AI, command log + replay), brewery example mod auto-exposed to AI. Spec v1.6 in `docs/spec.md` (ADR-01..25).
+- Run: `cd core && cargo test && cargo run`
 - **Core ideas**:
   - Three-layer brain: LLM intents -> Utility AI/GOAP -> deterministic sim. LLM never controls tick-by-tick or writes world state.
   - Action Registry: any mod-registered action is automatically exposed to AI as a tool.

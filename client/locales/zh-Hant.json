@@ -1,0 +1,3 @@
+{"ui.hud.tick":"Nuwa MVP 第 {tick} tick","ui.hud.events":"事件：","ui.hud.job":"工作：{job}",
+ "ui.hud.needs":"{name} 飢餓 {hunger} 睡眠 {sleep} 心情 {mood}",
+ "ui.missing_snapshot":"找不到 snapshot.json：請在 core/ 執行 cargo run -- --snapshot ../client/snapshot.json 600"}

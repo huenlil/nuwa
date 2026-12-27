@@ -1,0 +1,334 @@
+[
+ {
+  "id": "rody_santos",
+  "name_key": "char.rody_santos.name",
+  "species": "Human",
+  "age": 68,
+  "background_key": "char.rody_santos.background",
+  "origin_key": "char.rody_santos.origin",
+  "card_key": "char.rody_santos.card",
+  "quote_key": "char.rody_santos.quote",
+  "personality": {
+   "extraversion": 75,
+   "bravery": 80,
+   "diligence": 55,
+   "compassion": -65,
+   "caution": -60,
+   "curiosity": 10
+  },
+  "skills": {
+   "social": [
+    16,
+    2
+   ],
+   "shooting": [
+    11,
+    1
+   ],
+   "melee": [
+    9,
+    0
+   ],
+   "construction": [
+    8,
+    0
+   ]
+  },
+  "traits": [
+   "bloodlust",
+   "optimist",
+   "iron_stomach"
+  ]
+ },
+ {
+  "id": "barry_okafor",
+  "name_key": "char.barry_okafor.name",
+  "species": "Human",
+  "age": 52,
+  "background_key": "char.barry_okafor.background",
+  "origin_key": "char.barry_okafor.origin",
+  "card_key": "char.barry_okafor.card",
+  "quote_key": "char.barry_okafor.quote",
+  "personality": {
+   "extraversion": 55,
+   "bravery": 45,
+   "diligence": 80,
+   "compassion": 65,
+   "caution": 75,
+   "curiosity": 70
+  },
+  "skills": {
+   "social": [
+    17,
+    2
+   ],
+   "research": [
+    14,
+    1
+   ],
+   "art": [
+    10,
+    1
+   ],
+   "medical": [
+    6,
+    0
+   ]
+  },
+  "traits": [
+   "optimist",
+   "iron_stomach"
+  ]
+ },
+ {
+  "id": "old_mao",
+  "name_key": "char.old_mao.name",
+  "species": "Human",
+  "age": 58,
+  "background_key": "char.old_mao.background",
+  "origin_key": "char.old_mao.origin",
+  "card_key": "char.old_mao.card",
+  "quote_key": "char.old_mao.quote",
+  "personality": {
+   "extraversion": 35,
+   "bravery": 70,
+   "diligence": 80,
+   "compassion": -35,
+   "caution": 40,
+   "curiosity": 55
+  },
+  "skills": {
+   "social": [
+    16,
+    2
+   ],
+   "art": [
+    13,
+    1
+   ],
+   "farming": [
+    11,
+    0
+   ],
+   "research": [
+    9,
+    0
+   ],
+   "construction": [
+    7,
+    0
+   ]
+  },
+  "traits": [
+   "workaholic",
+   "optimist",
+   "iron_stomach"
+  ]
+ },
+ {
+  "id": "vince_marlowe",
+  "name_key": "char.vince_marlowe.name",
+  "species": "Human",
+  "age": 48,
+  "background_key": "char.vince_marlowe.background",
+  "origin_key": "char.vince_marlowe.origin",
+  "card_key": "char.vince_marlowe.card",
+  "quote_key": "char.vince_marlowe.quote",
+  "personality": {
+   "extraversion": 70,
+   "bravery": 95,
+   "diligence": -30,
+   "compassion": -90,
+   "caution": -100,
+   "curiosity": 50
+  },
+  "skills": {
+   "shooting": [
+    17,
+    2
+   ],
+   "melee": [
+    15,
+    1
+   ],
+   "engineering": [
+    9,
+    0
+   ],
+   "social": [
+    7,
+    0
+   ],
+   "cooking": [
+    3,
+    0
+   ]
+  },
+  "traits": [
+   "bloodlust",
+   "nervous",
+   "iron_stomach"
+  ]
+ },
+ {
+  "id": "awa",
+  "name_key": "char.awa.name",
+  "species": "Robot",
+  "age": 87,
+  "background_key": "char.awa.background",
+  "origin_key": "char.awa.origin",
+  "card_key": "char.awa.card",
+  "quote_key": "char.awa.quote",
+  "personality": {
+   "extraversion": 20,
+   "bravery": 30,
+   "diligence": 95,
+   "compassion": 80,
+   "caution": 60,
+   "curiosity": 85
+  },
+  "skills": {
+   "engineering": [
+    12,
+    0
+   ],
+   "medical": [
+    12,
+    0
+   ],
+   "research": [
+    11,
+    0
+   ],
+   "social": [
+    10,
+    0
+   ]
+  },
+  "traits": [
+   "robot_friendly",
+   "night_owl",
+   "afraid_of_dark"
+  ]
+ },
+ {
+  "id": "major_sable",
+  "name_key": "char.major_sable.name",
+  "species": "Uploaded",
+  "age": 42,
+  "background_key": "char.major_sable.background",
+  "origin_key": "char.major_sable.origin",
+  "card_key": "char.major_sable.card",
+  "quote_key": "char.major_sable.quote",
+  "personality": {
+   "extraversion": -10,
+   "bravery": 85,
+   "diligence": 75,
+   "compassion": 35,
+   "caution": 55,
+   "curiosity": 90
+  },
+  "skills": {
+   "shooting": [
+    16,
+    1
+   ],
+   "melee": [
+    15,
+    1
+   ],
+   "engineering": [
+    14,
+    1
+   ],
+   "research": [
+    10,
+    0
+   ],
+   "social": [
+    9,
+    0
+   ]
+  },
+  "traits": [
+   "night_owl",
+   "iron_stomach"
+  ]
+ },
+ {
+  "id": "elena_voss",
+  "name_key": "char.elena_voss.name",
+  "species": "Human",
+  "age": 54,
+  "background_key": "char.elena_voss.background",
+  "origin_key": "char.elena_voss.origin",
+  "card_key": "char.elena_voss.card",
+  "quote_key": "char.elena_voss.quote",
+  "personality": {
+   "extraversion": -70,
+   "bravery": 60,
+   "diligence": 95,
+   "compassion": 55,
+   "caution": 20,
+   "curiosity": 100
+  },
+  "skills": {
+   "research": [
+    20,
+    2
+   ],
+   "medical": [
+    12,
+    1
+   ],
+   "engineering": [
+    8,
+    0
+   ]
+  },
+  "traits": [
+   "workaholic",
+   "pacifist"
+  ]
+ },
+ {
+  "id": "bea_unit_b_2",
+  "name_key": "char.bea_unit_b_2.name",
+  "species": "Robot",
+  "age": 3,
+  "background_key": "char.bea_unit_b_2.background",
+  "origin_key": "char.bea_unit_b_2.origin",
+  "card_key": "char.bea_unit_b_2.card",
+  "quote_key": "char.bea_unit_b_2.quote",
+  "personality": {
+   "extraversion": -40,
+   "bravery": 80,
+   "diligence": 90,
+   "compassion": 70,
+   "caution": 65,
+   "curiosity": 45
+  },
+  "skills": {
+   "melee": [
+    18,
+    0
+   ],
+   "shooting": [
+    12,
+    0
+   ],
+   "engineering": [
+    8,
+    0
+   ],
+   "art": [
+    6,
+    0
+   ]
+  },
+  "traits": [
+   "robot_wary",
+   "optimist"
+  ]
+ }
+]

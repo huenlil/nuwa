@@ -1,0 +1,21 @@
+[
+ {
+  "id": "example.brewery:brew",
+  "description": "",
+  "params_schema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "risk": "low",
+  "work_ticks": 30,
+  "consumes": {
+   "food": 2
+  },
+  "produces": {
+   "beer": 1
+  },
+  "station": "brewery",
+  "description_key": "action.example.brewery.brew.desc"
+ }
+]

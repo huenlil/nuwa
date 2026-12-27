@@ -1,0 +1,5 @@
+schema_version = 1
+mod_id = "example.survival_workshop"
+name = "Survival Workshop"
+version = "0.1.0"
+game_version = ">=0.1, <2.0"

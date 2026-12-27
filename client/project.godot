@@ -1,0 +1,10 @@
+; Nuwa client (MVP): renders core snapshot.json. UI holds no authoritative state.
+config_version=5
+
+[application]
+config/name="Nuwa"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=768

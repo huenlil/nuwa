@@ -1,0 +1,11 @@
+[
+  {"id":"example.survival_workshop:purify_water","description":"","description_key":"action.example.survival_workshop.purify_water.desc",
+   "params_schema":{"type":"object","properties":{},"additionalProperties":false},"risk":"low","work_ticks":25,
+   "consumes":{"dirty_water":2},"produces":{"clean_water":2},"station":"workbench"},
+  {"id":"example.survival_workshop:preserve_food","description":"","description_key":"action.example.survival_workshop.preserve_food.desc",
+   "params_schema":{"type":"object","properties":{},"additionalProperties":false},"risk":"low","work_ticks":35,
+   "consumes":{"food":3},"produces":{"preserved_food":3},"station":"workbench"},
+  {"id":"example.survival_workshop:repair_machine","description":"","description_key":"action.example.survival_workshop.repair_machine.desc",
+   "params_schema":{"type":"object","properties":{},"additionalProperties":false},"risk":"low","work_ticks":40,
+   "consumes":{"parts":1},"produces":{},"station":"workbench"}
+]

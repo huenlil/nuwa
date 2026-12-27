@@ -1,0 +1,3 @@
+{"ui.hud.tick":"Nuwa MVP tick {tick}","ui.hud.events":"events:","ui.hud.job":"job: {job}",
+ "ui.hud.needs":"{name} hunger {hunger} sleep {sleep} mood {mood}",
+ "ui.missing_snapshot":"snapshot.json missing: run cargo run -- --snapshot ../client/snapshot.json 600 in core/"}
