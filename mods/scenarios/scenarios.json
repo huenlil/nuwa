@@ -1,0 +1,14 @@
+[
+  {"id":"standard","name_key":"scenario.standard","desc_key":"scenario.standard.desc",
+   "params":{},"starting_structures":[],"starting_stock":{}},
+  {"id":"engineering_team","name_key":"scenario.engineering_team","desc_key":"scenario.engineering_team.desc",
+   "params":{"knowledge":{"stock_query_requires_terminal":true}},
+   "starting_structures":["terminal"],"starting_stock":{"parts":6}},
+  {"id":"survivors","name_key":"scenario.survivors","desc_key":"scenario.survivors.desc",
+   "params":{"needs":{"hunger_decay":0.055}},
+   "starting_structures":[],"starting_stock":{"food":-6}},
+  {"id":"relaxed","name_key":"scenario.relaxed","desc_key":"scenario.relaxed.desc",
+   "params":{"knowledge":{"stock_query_requires_terminal":false},
+             "needs":{"hunger_decay":0.035,"sleep_decay":0.04}},
+   "starting_structures":["terminal"],"starting_stock":{"food":12,"wood":12}}
+]

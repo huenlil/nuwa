@@ -25,5 +25,11 @@
  "event.mood_critical": "{pawn} mood critical ({mood})",
  "action.core.socialize": "Socialize",
  "action.core.wash": "Wash",
- "action.core.relax": "Relax"
+ "action.core.relax": "Relax",
+ "event.social_topic": "{pawn} talked about: {topic}",
+ "topic.food_shortage": "food running low",
+ "topic.construction": "the wall under construction",
+ "topic.commitment": "an unkept commitment",
+ "topic.hard_times": "hard times lately",
+ "topic.old_world": "the old world"
 }

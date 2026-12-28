@@ -13,7 +13,8 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <div>
  <button onclick="speed(0)">⏸</button><button onclick="speed(1)">▶</button>
  <button onclick="speed(3)">⏩</button><button onclick="speed(6)">⏭</button>
- <button id="bp" onclick="bpMode=!bpMode;this.classList.toggle('sel')">放藍圖（牆）</button>
+ <button id="bp" onclick="bpMode=bpMode==='wall'?null:'wall';this.classList.toggle('sel')">放藍圖（牆）</button>
+ <button onclick="bpMode=bpMode==='terminal'?null:'terminal';this.classList.toggle('sel')">放終端（查庫存）</button>
  <span id="tick"></span>
 </div>
 <div id="wrap">
@@ -23,7 +24,7 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
  <h4>最近決策（可反查）</h4><pre id="dec"></pre></div>
 </div>
 <script>
-const T=20, cv=document.getElementById('c'), ctx=cv.getContext('2d');
+const T=6.4, cv=document.getElementById('c'), ctx=cv.getContext('2d');
 let snap=null, sel=null, bpMode=false, snapW=32, snapH=32;
 const colors=['#2e4630','#1e5c2e','#888','#c9a86a','#7a5c3e','#5c7a8a'];
 const acts=['core:chop','core:gather','core:eat','core:sleep','core:socialize','core:relax','core:wash','example.survival_workshop:purify_water','example.survival_workshop:preserve_food','example.survival_workshop:repair_machine'];
@@ -42,7 +43,7 @@ async function post(p,b){
 function speed(v){speedV=v}
 cv.onclick=e=>{
   const r=cv.getBoundingClientRect(), x=Math.floor((e.clientX-r.left)/T), y=Math.floor((e.clientY-r.top)/T);
-  if(bpMode){post('/blueprint',{x,y});return}
+  if(bpMode){post('/blueprint',{x,y,structure:bpMode});return}
   const p=snap.pawns.find(p=>Math.abs(p.x-x)<=1&&Math.abs(p.y-y)<=1);
   if(p){sel=p.id;renderActs()}
 };
@@ -58,18 +59,29 @@ async function loop(){
   for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
     ctx.fillStyle=colors[snap.tiles[y*snap.w+x]]||'#333';ctx.fillRect(x*T,y*T,T-1,T-1)}
   ctx.fillStyle='#ffd75e';
-  for(const it of snap.items){ctx.beginPath();ctx.arc(it.x*T+10,it.y*T+10,3,0,7);ctx.fill()}
+  for(const it of snap.items){ctx.beginPath();ctx.arc(it.x*T+3,it.y*T+3,2,0,7);ctx.fill()}
   ctx.strokeStyle='#7fd4ff';
   for(const b of snap.blueprints)if(!b.done)ctx.strokeRect(b.x*T+2,b.y*T+2,T-5,T-5);
   for(const p of snap.pawns){
     ctx.fillStyle=p.alive?(p.id===sel?'#ffd75e':'#f2f2f2'):'#555';
-    ctx.beginPath();ctx.arc(p.x*T+10,p.y*T+10,7,0,7);ctx.fill();
-    ctx.fillStyle='#111';ctx.font='9px sans-serif';ctx.fillText(p.name[0]||'?',p.x*T+7,p.y*T+13);
+    ctx.beginPath();ctx.arc(p.x*T+3,p.y*T+3,4,0,7);ctx.fill();
+    ctx.fillStyle='#111';ctx.font='9px sans-serif';
   }
   const p=snap.pawns.find(p=>p.id===sel);
-  if(p)document.getElementById('info').innerHTML=
-   `<b>${p.name}</b> ${p.species||''}<br>心情 ${p.mood.toFixed(0)} 飢餓 ${p.hunger.toFixed(0)} 睡眠 ${p.sleep.toFixed(0)} 歸屬 ${p.belonging.toFixed(0)}<br>`+
-   `方向：${p.direction?p.direction.goal+'（'+p.direction.source+'）':'無'}<br>工作：${p.job||'閒置'}<br>${p.personality||''}`;
+  if(p){
+    const bar=(label,v)=>`<div>${label} <span style="display:inline-block;width:120px;background:#333;vertical-align:middle"><span style="display:block;height:8px;width:${Math.max(0,Math.min(100,v))}%;background:${v<30?'#e05555':v<55?'#e0b355':'#6fc46f'}"></span></span> ${v.toFixed(0)}</div>`;
+    const skills=p.skills?Object.entries(p.skills).filter(([k,v])=>v.level>0)
+      .sort((a,b)=>b[1].level-a[1].level).slice(0,6)
+      .map(([k,v])=>`${k} ${v.level}${'★'.repeat(v.passion)}`).join('　'):'';
+    document.getElementById('info').innerHTML=
+     `<b>${p.name}</b> ${p.species||''} ${p.background||''}<br>`+
+     bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+bar('歸屬',p.belonging)+
+     bar('娛樂',p.entertainment)+bar('衛生',p.hygiene)+bar('安全',p.safety)+
+     `<div>方向：${p.direction?p.direction.goal+'（'+p.direction.source+'）':'無'}</div>`+
+     `<div>正在做：${p.job||'閒置'}　預期下一步：${p.next_action||'（依方向/需求）'}</div>`+
+     `<div>${p.personality||''}</div><div>${skills}</div>`+
+     `<div>特質：${(p.traits||[]).join(', ')}</div>`;
+  }
   if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
     window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
     window._dec=(snap.new_decisions||[]).concat(window._dec||[]).slice(0,12);

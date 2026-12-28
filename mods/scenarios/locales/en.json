@@ -1,0 +1,10 @@
+{
+ "scenario.standard": "Standard Settlement",
+ "scenario.standard.desc": "No comms; knowledge by witness and gossip.",
+ "scenario.engineering_team": "Engineering Team",
+ "scenario.engineering_team.desc": "Arrive with an old-world terminal and parts; stock queryable.",
+ "scenario.survivors": "Survivors",
+ "scenario.survivors.desc": "Food short, hunger faster.",
+ "scenario.relaxed": "Relaxed",
+ "scenario.relaxed.desc": "Looser knowledge boundary, slower needs."
+}

@@ -57,6 +57,12 @@ fn main() {
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
                 }
+                ("POST", "/tech") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().choose_tech(v["id"].as_str().unwrap_or(""));
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
                 ("POST", "/speed") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     *speed.lock().unwrap() = v["value"].as_u64().unwrap_or(1) as u32;
@@ -64,7 +70,7 @@ fn main() {
                 }
                 ("POST", "/blueprint") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-                    let r = sim.lock().unwrap().place_blueprint("wall",
+                    let r = sim.lock().unwrap().place_blueprint(v["structure"].as_str().unwrap_or("wall"),
                         v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32);
                     ("application/json", serde_json::json!({"ok": r.is_ok()}).to_string())
                 }

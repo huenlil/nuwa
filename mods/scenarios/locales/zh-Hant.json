@@ -1,0 +1,10 @@
+{
+ "scenario.standard": "標準聚落",
+ "scenario.standard.desc": "無通訊起步，靠傳聞與目擊。",
+ "scenario.engineering_team": "科工小隊",
+ "scenario.engineering_team.desc": "帶著舊世界終端與零件抵達，庫存即時可查。",
+ "scenario.survivors": "倖存者",
+ "scenario.survivors.desc": "糧食短缺，飢餓更快。",
+ "scenario.relaxed": "輕鬆模式",
+ "scenario.relaxed.desc": "知識邊界放寬，需求衰減較慢。"
+}

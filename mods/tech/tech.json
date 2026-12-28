@@ -1,0 +1,6 @@
+[
+ {"id":"comms_terminal","name_key":"tech.comms_terminal","tier":1,"cost":60,"unlocks":["terminal"]},
+ {"id":"solar_power","name_key":"tech.solar_power","tier":1,"cost":80,"unlocks":["solar_panel"]},
+ {"id":"relay_network","name_key":"tech.relay_network","tier":2,"cost":200,"unlocks":["relay"]},
+ {"id":"advanced_medicine","name_key":"tech.advanced_medicine","tier":3,"cost":350,"unlocks":["medicine"]}
+]

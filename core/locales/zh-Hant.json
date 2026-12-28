@@ -25,5 +25,11 @@
  "event.mood_critical": "{pawn} 心情瀕臨崩潰（{mood}）",
  "action.core.socialize": "社交",
  "action.core.wash": "盥洗",
- "action.core.relax": "放鬆"
+ "action.core.relax": "放鬆",
+ "event.social_topic": "{pawn} 聊起：{topic}",
+ "topic.food_shortage": "糧食不夠了",
+ "topic.construction": "正在蓋的牆",
+ "topic.commitment": "還沒兌現的承諾",
+ "topic.hard_times": "最近的日子不好過",
+ "topic.old_world": "舊世界的事"
 }

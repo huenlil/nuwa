@@ -1,0 +1,62 @@
+{
+  "needs": {
+    "hunger_decay": 0.045,
+    "sleep_decay": 0.05,
+    "belonging_decay": 0.04,
+    "entertainment_decay": 0.045,
+    "hygiene_decay": 0.035,
+    "safety_decay_isolated": 0.02,
+    "safety_recover_near": 0.03,
+    "belonging_recover_near": 0.02,
+    "social_radius": 4
+  },
+  "thresholds": {
+    "hunger_eat": 35,
+    "sleep_rest": 25,
+    "belonging_socialize": 35,
+    "hygiene_wash": 30,
+    "entertainment_relax": 30,
+    "mood_drink": 35,
+    "mood_critical": 25,
+    "hunger_eat_late": 60
+  },
+  "mood_weights": {
+    "hunger": 0.25,
+    "sleep": 0.2,
+    "belonging": 0.2,
+    "safety": 0.15,
+    "entertainment": 0.1,
+    "hygiene": 0.1
+  },
+  "recovery": {
+    "eat_hunger": 55,
+    "sleep_per_tick": 2.0,
+    "socialize_belonging": 35,
+    "socialize_other_belonging": 15,
+    "wash_hygiene": 45,
+    "relax_entertainment": 40,
+    "drink_safety": 10
+  },
+  "personality": {
+    "extraversion_belonging": 0.3,
+    "curiosity_entertainment": 0.2,
+    "bravery_safety": 0.45,
+    "diligence_entertainment_threshold": 12.0
+  },
+  "production": {
+    "clean_water_target": 6,
+    "preserved_food_target": 6,
+    "food_target": 9,
+    "wood_target": 12
+  },
+  "social": {
+    "commitment_fulfill_trust": 10,
+    "commitment_breach_trust": -25,
+    "commitment_breach_affection": -10
+  },
+  "knowledge": {
+    "stock_query_requires_terminal": true,
+    "witness_radius_multiplier": 3,
+    "terminal_radius": 25
+  }
+}
