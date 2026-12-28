@@ -1,0 +1,31 @@
+name: Deploy browser client to GitHub Pages
+on:
+  workflow_dispatch:  # manual only, no push trigger
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo build --lib --target wasm32-unknown-unknown --release
+        working-directory: core
+      - run: |
+          mkdir -p _site
+          cp web/pages-index.html _site/index.html
+          cp core/target/wasm32-unknown-unknown/release/nuwa_core.wasm _site/
+      - uses: actions/upload-pages-artifact@v3
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -176,6 +176,9 @@ pub struct Sim {
     pub research_points: f64,
     pub current_tech: Option<String>,
     pub unlocked_tech: std::collections::BTreeSet<String>,
+    pub power_stored: f64,
+    pub power_gen: f64,
+    pub power_use: f64,
 }
 
 impl Sim {
@@ -190,17 +193,13 @@ impl Sim {
         }
         let mut sim = Sim {
             w, h, tiles, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 0, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(),
+            registry: ActionRegistry::new(), tick: 0, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile, beds, workbench
         sim.set(50, 50, Tile::Stockpile);
         sim.set(48, 48, Tile::Bed); sim.set(49, 48, Tile::Bed); sim.set(50, 48, Tile::Bed);
         sim.set(52, 50, Tile::Workbench);
-        sim.spawn_item("food", 12, 50, 50);
-        sim.spawn_item("wood", 6, 50, 50);
-        sim.spawn_item("dirty_water", 10, 50, 50);
-        sim.spawn_item("parts", 5, 50, 50);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
@@ -366,8 +365,8 @@ impl Sim {
             && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.params.production.preserved_food_target {
             return Some("example.survival_workshop:preserve_food".into());
         }
-        if p.known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target { return Some("core:gather".into()); }
-        if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target { return Some("core:chop".into()); }
+        if p.known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target && self.stock_of("food") < self.params.production.food_target * 3 { return Some("core:gather".into()); }
+        if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 { return Some("core:chop".into()); }
         if p.hunger < self.params.thresholds.hunger_eat_late && self.stock_of("food") > 0 { return Some("core:eat".into()); }
         if self.current_tech.is_some() { return Some("core:research".into()); }
         // idle default: socialize/relax, never infinite production
@@ -375,7 +374,7 @@ impl Sim {
         match (p.id as u64 + self.tick / 200) % 3 {
             0 => Some("core:socialize".into()),
             1 => Some("core:relax".into()),
-            _ => Some("core:gather".into()),
+            _ => Some("core:research".into()),
         }
     }
 
@@ -499,6 +498,36 @@ impl Sim {
             }
         }
         self.sweep_commitments();
+        // soft collision: pawns sharing a tile nudge apart (deterministic)
+        for i in 0..self.pawns.len() {
+            for j in (i + 1)..self.pawns.len() {
+                if !self.pawns[i].alive || !self.pawns[j].alive { continue; }
+                if self.pawns[i].x == self.pawns[j].x && self.pawns[i].y == self.pawns[j].y
+                    && self.pawns[j].job.is_none() {
+                    let (x, y) = (self.pawns[j].x, self.pawns[j].y);
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx >= 0 && ny >= 0 && nx < self.w as i32 && ny < self.h as i32
+                            && self.tiles[(ny as usize) * (self.w as usize) + nx as usize].walkable()
+                            && !self.pawns.iter().any(|q| q.alive && q.x == nx && q.y == ny) {
+                            self.pawns[j].x = nx; self.pawns[j].y = ny; break;
+                        }
+                    }
+                }
+            }
+        }
+        // power: solar (day curve) + wind (variable) + fuel generator; battery buffer
+        {
+            let day_frac = (self.tick % 3600) as f64 / 3600.0;
+            let daylight = (day_frac * std::f64::consts::TAU).sin().max(0.0);
+            let solar = if self.unlocked_tech.contains("solar_power") { 30.0 * daylight } else { 8.0 * daylight };
+            let wind = 6.0 + 4.0 * ((self.tick as f64) * 0.01).sin().abs();
+            let fuel = if self.stock_map().get("wood").copied().unwrap_or(0) > 0 { 10.0 } else { 0.0 };
+            self.power_gen = solar + wind + fuel;
+            let robots = self.pawns.iter().filter(|p| p.alive && p.attr.as_ref().map(|a| a.species == Species::Robot).unwrap_or(false)).count() as f64;
+            self.power_use = self.terminals.len() as f64 * 5.0 + robots * 3.0 + 4.0;
+            self.power_stored = (self.power_stored + (self.power_gen - self.power_use) * 0.01).clamp(0.0, 200.0);
+        }
         self.tick += 1;
     }
 
@@ -633,16 +662,44 @@ impl Sim {
         h
     }
 
+    /// Expected next leg after the current job target, for the target line:
+    /// haul phase 0 -> stockpile, deliver phase 0 -> blueprint,
+    /// producing actions (chop/gather/purify...) drop loose items that get
+    /// hauled to the stockpile. Phase 1 already targets the destination.
+    fn job_then(&self, j: &Job) -> serde_json::Value {
+        let stockpile = serde_json::json!({"x": 50, "y": 50, "kind": "stockpile"});
+        match j.action_id.as_str() {
+            "core:haul" if j.phase == 0 => stockpile,
+            "core:deliver" if j.phase == 0 => j.blueprint_id
+                .and_then(|id| self.blueprints.get(id as usize))
+                .map(|bp| serde_json::json!({"x": bp.x, "y": bp.y, "kind": "blueprint"}))
+                .unwrap_or(serde_json::Value::Null),
+            _ if j.phase == 0 && self.registry.get(&j.action_id)
+                .map_or(false, |d| !d.produces.is_empty()) => stockpile,
+            _ => serde_json::Value::Null,
+        }
+    }
+
     /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "tick": self.tick, "w": self.w, "h": self.h,
             "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            // terrain vs objects separated: terrain is ground only, objects are entities on it
+            "terrain": self.tiles.iter().map(|_| 0u8).collect::<Vec<_>>(),
+            "objects": self.tiles.iter().enumerate().filter(|(_, t)| **t != Tile::Grass)
+                .map(|(i, t)| serde_json::json!({"x": (i as i32) % self.w, "y": (i as i32) / self.w, "kind": t.code()})).collect::<Vec<_>>(),
             "stock": self.stock_map(),
             "pawns": self.pawns.iter().map(|p| serde_json::json!({
                 "id": p.id, "name": p.name, "x": p.x, "y": p.y,
                 "hunger": p.hunger, "sleep": p.sleep, "belonging": p.belonging, "entertainment": p.entertainment, "hygiene": p.hygiene, "safety": p.safety, "mood": p.mood, "alive": p.alive,
                 "job": p.job.as_ref().map(|j| j.action_id.clone()),
+                // expected-action target line (RimWorld-style): current leg + expected next leg
+                "job_target": p.job.as_ref().map(|j| serde_json::json!({
+                    "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
+                    "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
+                    "then": self.job_then(j),
+                })),
                 "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
                 "background": p.attr.as_ref().map(|a| a.background.clone()),
                 "traits": p.attr.as_ref().map(|a| a.traits.clone()),
@@ -655,6 +712,7 @@ impl Sim {
                     .collect::<std::collections::BTreeMap<_, _>>()),
             })).collect::<Vec<_>>(),
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
+            "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
             "items": self.items, "blueprints": self.blueprints,
@@ -696,9 +754,10 @@ mod tests {
     use super::*;
     const WORKSHOP: &str = include_str!("../../mods/survival-workshop/actions.json");
 
+    fn seed_stock(sim: &mut Sim) { sim.spawn_item("food", 12, 50, 50); sim.spawn_item("wood", 6, 50, 50); sim.spawn_item("dirty_water", 10, 50, 50); sim.spawn_item("parts", 5, 50, 50); }
     #[test]
     fn colony_survives_and_uses_mod_action() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.run(3000);
         assert!(sim.pawns.iter().all(|p| p.alive), "events: {:?}", sim.events);
@@ -725,7 +784,7 @@ mod tests {
 
     #[test]
     fn commitment_fulfilled_moves_trust_asymmetrically() {
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new(3); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // Mei (0) promises Jun (1) to brew within 500 ticks
         sim.propose_commitment(0, 1, "example.survival_workshop:purify_water", 500).unwrap();
@@ -777,7 +836,7 @@ mod tests {
 
     #[test]
     fn direction_biases_daily_choices() {
-        let mut sim = Sim::new(5);
+        let mut sim = Sim::new(5); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_direction(0, "direction.purify", Some("example.survival_workshop:purify_water".into()), "l3").unwrap();
         sim.run(200);
@@ -790,7 +849,7 @@ mod tests {
 
     #[test]
     fn decisions_are_auditable() {
-        let mut sim = Sim::new(5);
+        let mut sim = Sim::new(5); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_direction(0, "direction.purify", Some("example.survival_workshop:purify_water".into()), "l3").unwrap();
         sim.run(300);
@@ -890,7 +949,7 @@ mod tests {
         let mut sim = Sim::new(1);
         sim.apply_scenario(sc);
         assert!(sim.has_terminal);
-        assert!(sim.stock_of("parts") >= 11);
+        assert!(sim.stock_of("parts") >= 6);
     }
 
     #[test]
@@ -1341,6 +1400,7 @@ impl Sim {
             "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
             "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
+            "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
             "commitments": self.commitments,
             "relationships": self.relationships.iter().map(|(k, v)| (k.0, k.1, v)).collect::<Vec<_>>(),
             "log": self.log, "next_item_id": self.next_item_id,
@@ -1432,8 +1492,7 @@ mod wasm {
         let mut out = OUT.lock().unwrap();
         let mut guard = SIM.lock().unwrap();
         *out = match guard.as_mut() {
-            Some(s) if !*SENT_FULL.lock().unwrap() => { *SENT_FULL.lock().unwrap() = true; s.snapshot().to_string() }
-            Some(s) => s.snapshot_diff().to_string(),
+            Some(s) => s.snapshot().to_string(),
             None => String::new(),
         };
         out.as_ptr()
@@ -1457,6 +1516,7 @@ mod wasm {
                 pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
                 action_id: v["action_id"].as_str().unwrap_or("").into(),
                 params: serde_json::json!({}), source: "player".into() }); }
+            Some("tech") => { sim.choose_tech(v["id"].as_str().unwrap_or("")); }
             Some("blueprint") => { let _ = sim.place_blueprint(v["structure"].as_str().unwrap_or("wall"),
                 v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32); }
             _ => {}

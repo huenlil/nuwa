@@ -41,12 +41,7 @@ fn main() {
                 ("GET", "/") => ("text/html; charset=utf-8",
                     include_str!("../../../web/index.html").to_string()),
                 ("GET", "/snapshot") => ("application/json", {
-                    static SENT: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    let mut g = sim.lock().unwrap();
-                    if SENT.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                        g.snapshot_diff().to_string()
-                    } else { g.snapshot().to_string() }
+                    sim.lock().unwrap().snapshot().to_string()
                 }),
                 ("POST", "/intent") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();

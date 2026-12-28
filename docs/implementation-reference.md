@@ -1,5 +1,8 @@
 # 實作參考：rim-rs（可讀 code，MIT/Apache）與 rimworld-go（只看設計）
 
+> ⚠️ rim-rs 已棄用（Hu 2026-12-28：「ignore rim-rs, it's an abandoned project」），不再作為參考。
+
+
 ## rim-rs 架構要點（77k 行 Rust，4 crate）
 - **crate 分層**：assets（找安裝）→ defs（XML→繼承→DefDatabase→typed views）
   → sim（無引擎、60 tick/s、headless 可測）→ app（Bevy，只管渲染/輸入）。

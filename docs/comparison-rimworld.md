@@ -1,5 +1,8 @@
 # 對比：Nuwa vs RimWorld（以 rim-rs 為代表）vs rimworld-go
 
+> ⚠️ rim-rs 已棄用（Hu 2026-12-28：「ignore rim-rs, it's an abandoned project」），不再作為參考。
+
+
 - **rim-rs**（BulletTrain222，Rust+Bevy，MIT/Apache 雙授權）：行為相容復刻，
   載入玩家自己的 RimWorld 資料/貼圖。拿它當「RimWorld 本體」的公開代表。
 - **rimworld-go**（arxdsilva，Go+Ebitengine，自有授權+商業授權條款）：
