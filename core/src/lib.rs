@@ -738,7 +738,7 @@ impl Sim {
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
-        let mut push_cand = |prio: u8, order: usize, action: &str,
+        let push_cand = |prio: u8, order: usize, action: &str,
                              cands: &mut Vec<(u8, usize, String)>| {
             if prio > 0 { cands.push((prio, order, action.into())); }
         };
@@ -795,10 +795,6 @@ impl Sim {
         None
     }
 
-    /// Idle pawn available for logistics/production: survival needs
-    /// (eat/sleep) outrank construction, otherwise a big prefab would
-    /// claim every pawn until they starve.
-    fn idle_worker(&self) -> Option<usize> { self.idle_worker_for(None) }
     /// Idle pawn for a work group: survival needs outrank work, the
     /// group must not be disabled, lowest priority number first, then
     /// highest relevant skill (construction for building), then id.
