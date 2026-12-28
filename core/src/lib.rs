@@ -45,26 +45,61 @@ impl Terrain {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank }
+pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
+    ResearchBench, Stove, CraftingBench }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
     pub fn code(self) -> u8 { match self { ObjKind::Tree=>1, ObjKind::Wall=>2,
         ObjKind::Bed=>3, ObjKind::Workbench=>4, ObjKind::Terminal=>6,
         ObjKind::Door=>8, ObjKind::Table=>9, ObjKind::Chair=>10,
-        ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13 } }
+        ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13,
+        ObjKind::ResearchBench=>14, ObjKind::Stove=>15, ObjKind::CraftingBench=>16 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
         10=>Some(ObjKind::Chair), 11=>Some(ObjKind::Lamp), 12=>Some(ObjKind::Heater),
-        13=>Some(ObjKind::WaterTank), _=>None } }
+        13=>Some(ObjKind::WaterTank), 14=>Some(ObjKind::ResearchBench),
+        15=>Some(ObjKind::Stove), 16=>Some(ObjKind::CraftingBench), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
         ObjKind::Tree => Some(1.5), ObjKind::Bed => Some(1.2),
         ObjKind::Door => Some(1.1), ObjKind::Chair | ObjKind::Lamp => Some(1.0),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
-        | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank => None } }
+        | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
+        | ObjKind::ResearchBench | ObjKind::Stove
+        | ObjKind::CraftingBench => None } }
+}
+
+/// Work-station split (Hu 2026-12-29): research only at a research
+/// bench, cooking/water at a stove, planks/tools/repair at a crafting
+/// bench. The old workbench stays as the generic fallback station for
+/// production (old saves with only a workbench keep producing), but it
+/// no longer does research. Dedicated stations are preferred over the
+/// generic workbench, and each station is exclusive (one pawn), so
+/// building dedicated stations parallelises production.
+pub fn station_kind(station: &str) -> Option<ObjKind> {
+    match station {
+        "tree" => Some(ObjKind::Tree), "bed" => Some(ObjKind::Bed),
+        "workbench" => Some(ObjKind::Workbench),
+        "research_bench" => Some(ObjKind::ResearchBench),
+        "stove" => Some(ObjKind::Stove),
+        "crafting_bench" => Some(ObjKind::CraftingBench),
+        "wall" => Some(ObjKind::Wall),
+        _ => None,
+    }
+}
+/// Can this object serve a job whose station is `station`?
+pub fn station_matches(station: &str, kind: ObjKind) -> bool {
+    station_kind(station) == Some(kind)
+        // generic workbench fallback for production stations only
+        || (kind == ObjKind::Workbench
+            && matches!(station, "stove" | "crafting_bench"))
+}
+pub fn is_station_kind(kind: ObjKind) -> bool {
+    matches!(kind, ObjKind::Workbench | ObjKind::ResearchBench
+        | ObjKind::Stove | ObjKind::CraftingBench)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -187,6 +222,9 @@ impl ObjectState {
             ObjKind::Lamp => (40, 1, None, 0),
             ObjKind::Heater => (100, 1, None, 0),
             ObjKind::WaterTank => (100, 1, None, 0),
+            ObjKind::ResearchBench => (100, 1, None, 0),
+            ObjKind::Stove => (100, 1, None, 0),
+            ObjKind::CraftingBench => (120, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None }
@@ -255,7 +293,7 @@ pub fn core_actions() -> Vec<ActionDef> {
     vec![
         mk("core:chop", "Chop a tree for wood.", 20, "tree", &[], &[("wood", 3)]),
         mk("core:eat", "Eat one food from the stockpile.", 10, "stockpile", &[("food", 1)], &[]),
-        mk("core:research", "Research at a workbench to accumulate research points.", 40, "workbench", &[], &[]),
+        mk("core:research", "Research at a research bench to accumulate research points.", 40, "research_bench", &[], &[]),
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
@@ -357,16 +395,21 @@ impl Sim {
             registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
-        // starting camp: stockpile zone, beds, workbench, floor underneath
-        // (floor is terrain: it survives the furniture above it).
-        for (x, y) in [(50, 50), (48, 48), (49, 48), (50, 48), (52, 50)] {
+        // starting camp: stockpile zone, beds, split work stations
+        // (crafting bench + stove + research bench; the generic
+        // workbench is buildable but no longer the starting bottleneck),
+        // floor underneath (terrain: survives the furniture above it).
+        for (x, y) in [(50, 50), (48, 48), (49, 48), (50, 48),
+                       (51, 50), (52, 50), (52, 48)] {
             sim.set_terrain(x, y, Terrain::Floor);
         }
         sim.set_zone(50, 50, Some(ZoneKind::Stockpile));
         sim.set_object(48, 48, Some(ObjKind::Bed));
         sim.set_object(49, 48, Some(ObjKind::Bed));
         sim.set_object(50, 48, Some(ObjKind::Bed));
-        sim.set_object(52, 50, Some(ObjKind::Workbench));
+        sim.set_object(51, 50, Some(ObjKind::Stove));
+        sim.set_object(52, 50, Some(ObjKind::CraftingBench));
+        sim.set_object(52, 48, Some(ObjKind::ResearchBench));
         // starting tool kit (equipment, not consumable resources):
         // production bills check for these; missing tool = cannot start.
         sim.spawn_item("saw", 1, 50, 50);
@@ -442,6 +485,28 @@ impl Sim {
         }
     }
     pub fn walkable_at(&self, x: i32, y: i32) -> bool { self.move_cost_at(x, y).is_some() }
+    /// Nearest walkable cell to (x, y) excluding the cell itself
+    /// (BFS rings, deterministic). Used to push pawns out of a cell a
+    /// blocking object is about to occupy.
+    fn nearest_walkable(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let mut seen = std::collections::BTreeSet::from([(x, y)]);
+        let mut frontier = vec![(x, y)];
+        while !frontier.is_empty() {
+            let mut next = vec![];
+            for (cx, cy) in frontier {
+                for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                    let (nx, ny) = (cx + dx, cy + dy);
+                    if !self.in_bounds(nx, ny) || !seen.insert((nx, ny)) {
+                        continue;
+                    }
+                    if self.walkable_at(nx, ny) { return Some((nx, ny)); }
+                    next.push((nx, ny));
+                }
+            }
+            frontier = next;
+        }
+        None
+    }
     /// Legacy single-code view of a cell (object > zone > grass), kept
     /// for the diff protocol / older clients. New code uses the layers.
     fn legacy_code(&self, x: i32, y: i32) -> u8 {
@@ -462,6 +527,21 @@ impl Sim {
         if !self.in_bounds(x, y) { return; }
         let i = self.idx(x, y);
         if self.objects[i] != k {
+            // Collision: a blocking object (wall/furniture) must never
+            // materialise on a pawn -- that trapped the pawn inside the
+            // wall, and it then walked out *through* it (Hu: walls can
+            // be crossed). Push occupants to the nearest walkable cell
+            // first (BFS, deterministic order).
+            if k.map_or(false, |kind| kind.move_factor().is_none()) {
+                let occupants: Vec<usize> = self.pawns.iter().enumerate()
+                    .filter(|(_, p)| p.alive && p.x == x && p.y == y)
+                    .map(|(i, _)| i).collect();
+                for pi in occupants {
+                    if let Some((nx, ny)) = self.nearest_walkable(x, y) {
+                        self.pawns[pi].x = nx; self.pawns[pi].y = ny;
+                    }
+                }
+            }
             self.objects[i] = k;
             match k {
                 Some(kind) => { let st = ObjectState::for_kind(kind,
@@ -591,7 +671,8 @@ impl Sim {
             | "core:move_object")
         || self.registry.get(&j.action_id)
             .map_or(false, |d| matches!(d.station.as_str(),
-                "tree" | "bed" | "workbench" | "wall"))
+                "tree" | "bed" | "workbench" | "research_bench"
+                | "stove" | "crafting_bench" | "wall"))
     }
     fn target_claimed(&self, x: i32, y: i32, pawn_id: u32) -> bool {
         self.pawns.iter().any(|q| q.alive && q.id != pawn_id
@@ -622,27 +703,31 @@ impl Sim {
     /// choppable. Stockpile is a zone: shared, ring offsets spread pawns.
     fn find_station(&self, station: &str, from: (i32, i32),
                     pawn_id: u32, action_id: &str) -> Option<(i32, i32)> {
-        let mut best: Option<(i32, i32, i32)> = None;
+        // (rank, dist, x, y): dedicated station (rank 0) beats the
+        // generic workbench fallback (rank 1) regardless of distance.
+        let mut best: Option<(u8, i32, i32, i32)> = None;
         for y in 0..self.h { for x in 0..self.w {
-            let hit = match station {
-                "tree" => self.object_at(x, y) == Some(ObjKind::Tree),
-                "bed" => self.object_at(x, y) == Some(ObjKind::Bed),
-                "workbench" => self.object_at(x, y) == Some(ObjKind::Workbench),
-                "wall" => self.object_at(x, y) == Some(ObjKind::Wall),
-                "stockpile" => self.zone_at(x, y) == Some(ZoneKind::Stockpile),
-                // "any": empty ground (no object); terrain may be floor/road
-                _ => self.object_at(x, y).is_none() && self.walkable_at(x, y),
+            let rank = match station {
+                "stockpile" => if self.zone_at(x, y) == Some(ZoneKind::Stockpile) { 0 } else { continue },
+                "any" => if self.object_at(x, y).is_none()
+                    && self.walkable_at(x, y) { 0 } else { continue },
+                _ => match self.object_at(x, y) {
+                    Some(k) if station_kind(station) == Some(k) => 0,
+                    Some(k) if station_matches(station, k) => 1,
+                    _ => continue,
+                },
             };
-            if !hit { continue; }
             if station != "stockpile" && self.target_claimed(x, y, pawn_id) { continue; }
             if action_id == "core:gather"
                 && self.object_state_at(x, y).map_or(false, |st| st.quantity <= 0) {
                 continue;
             }
             let d = (x - from.0).abs() + (y - from.1).abs();
-            if best.map_or(true, |(_, _, bd)| d < bd) { best = Some((x, y, d)); }
+            if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
+                best = Some((rank, d, x, y));
+            }
         }}
-        best.map(|(x, y, _)| (x, y))
+        best.map(|(_, _, x, y)| (x, y))
     }
 
     /// Validate an intent against the registry and world state, then queue it
@@ -688,8 +773,9 @@ impl Sim {
                 "core:chop" | "core:gather" =>
                     self.object_at(x, y) == Some(ObjKind::Tree),
                 "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed),
-                _ if def.station == "workbench" =>
-                    self.object_at(x, y) == Some(ObjKind::Workbench),
+                _ if station_kind(&def.station).is_some() =>
+                    self.object_at(x, y)
+                        .map_or(false, |k| station_matches(&def.station, k)),
                 _ if def.station == "stockpile" =>
                     self.zone_at(x, y) == Some(ZoneKind::Stockpile),
                 _ => true,
@@ -875,7 +961,9 @@ impl Sim {
         }
         let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
             && q.job.as_ref().map_or(false, |j| self.registry.get(&j.action_id)
-                .map_or(false, |d| d.station == "workbench")));
+                .map_or(false, |d| d.station == "research_bench")))
+            || !(0..self.h).any(|y| (0..self.w).any(|x|
+                self.object_at(x, y) == Some(ObjKind::ResearchBench)));
         if self.current_tech.is_some() && !bench_claimed {
             push_cand(p.work_priority("research"), 5, "core:research", &mut cands);
         }
@@ -1119,13 +1207,24 @@ impl Sim {
                 self.pawns[i].job = None;
                 continue;
             }
+            // Collision safety net: a pawn must never stand inside a
+            // blocking object (old save / spawn overlap). Push it out
+            // to the nearest walkable cell instead of letting it walk
+            // out through the wall.
+            if !self.walkable_at(self.pawns[i].x, self.pawns[i].y) {
+                if let Some((nx, ny)) = self.nearest_walkable(
+                    self.pawns[i].x, self.pawns[i].y) {
+                    self.pawns[i].x = nx; self.pawns[i].y = ny;
+                }
+            }
             let (px, py) = (self.pawns[i].x, self.pawns[i].y);
             let dist = (job.tx - px).abs() + (job.ty - py).abs();
             // goto orders end ON the cell (RimWorld right-click move);
             // work jobs stop adjacent to their station
             if dist > 1 || (job.action_id == "core:goto" && dist == 1
                 && self.walkable_at(job.tx, job.ty)) {
-                if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty) {
+                if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty)
+                    .filter(|&(nx, ny)| self.walkable_at(nx, ny)) {
                     self.pawns[i].x = nx; self.pawns[i].y = ny;
                 } else {
                     // unreachable: drop job, L2 will re-decide next tick
@@ -1343,15 +1442,8 @@ impl Sim {
                 // a tree on a prefab cell is cleared by construction
                 "terminal" => { self.set_object(bx, by, Some(ObjKind::Terminal));
                     self.has_terminal = true; self.terminals.push((bx, by)); }
-                "bed" => self.set_object(bx, by, Some(ObjKind::Bed)),
-                "workbench" => self.set_object(bx, by, Some(ObjKind::Workbench)),
-                "door" => self.set_object(bx, by, Some(ObjKind::Door)),
-                "table" => self.set_object(bx, by, Some(ObjKind::Table)),
-                "chair" => self.set_object(bx, by, Some(ObjKind::Chair)),
-                "lamp" => self.set_object(bx, by, Some(ObjKind::Lamp)),
-                "heater" => self.set_object(bx, by, Some(ObjKind::Heater)),
-                "water_tank" => self.set_object(bx, by, Some(ObjKind::WaterTank)),
-                _ => self.set_object(bx, by, Some(ObjKind::Wall)),
+                st => self.set_object(bx, by,
+                    Some(structure_kind(st).unwrap_or(ObjKind::Wall))),
             }
             self.emit("structure_completed", Some(self.pawns[pi].id),
                       &[("structure", self.blueprints[bid].structure.clone())]);
@@ -1613,6 +1705,7 @@ impl Sim {
                 "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
                 "amount": b.amount, "remaining": b.remaining,
                 "done_count": b.done_count, "suspended": b.suspended, "auto": b.auto,
+                "station": recipe_def(&b.recipe_id).map(|r| r.station),
                 "blocked": self.bill_blocked(b),
                 "active": self.pawns.iter().any(|p| p.job.as_ref()
                     .map_or(false, |j| j.bill_id == Some(b.id))),
@@ -2024,15 +2117,15 @@ mod tests {
     }
 
     #[test]
-    fn workbench_and_bed_are_exclusive() {
+    fn research_bench_and_bed_are_exclusive() {
         let mut sim = Sim::new(3);
         sim.auto_l2 = false;
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
-        // the single workbench is claimed: a second researcher is rejected
+        // the single research bench is claimed: second researcher rejected
         let r = sim.submit_intent(Intent { pawn_id: 1, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() });
-        assert!(r.is_err(), "second pawn must not share the workbench");
+        assert!(r.is_err(), "second pawn must not share the research bench");
         // beds: three pawns, three beds, all distinct targets
         for pid in 0..3 {
             sim.submit_intent(Intent { pawn_id: pid, action_id: "core:sleep".into(),
@@ -2317,11 +2410,138 @@ mod tests {
         sim3.load_json(&v1.to_string()).unwrap();
         assert_eq!(sim3.zone_at(50, 50), Some(ZoneKind::Stockpile));
         assert_eq!(sim3.object_at(48, 48), Some(ObjKind::Bed));
-        assert_eq!(sim3.object_at(52, 50), Some(ObjKind::Workbench));
+        assert_eq!(sim3.object_at(52, 50), Some(ObjKind::CraftingBench));
         // documented v1 loss: ground under objects was never stored
         assert_eq!(sim3.terrain_at(48, 48), Terrain::Grass);
         assert!(sim3.object_state_at(50, 50).is_none(),
             "stockpile is a zone now, not an object with durability");
+    }
+
+
+    #[test]
+    fn stations_split_research_stove_crafting() {
+        // Starting camp: dedicated stations, no generic workbench.
+        let mut sim = Sim::new(3);
+        sim.auto_l2 = false;
+        assert_eq!(sim.object_at(52, 48), Some(ObjKind::ResearchBench));
+        assert_eq!(sim.object_at(51, 50), Some(ObjKind::Stove));
+        assert_eq!(sim.object_at(52, 50), Some(ObjKind::CraftingBench));
+        // research targets the research bench, not a workbench
+        sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() }).unwrap();
+        let j = sim.pawns[0].job.as_ref().unwrap();
+        assert_eq!((j.tx, j.ty), (52, 48), "research only at research bench");
+        sim.pawns[0].job = None;
+        // no research bench -> research has no station (workbench is
+        // NOT a research fallback)
+        sim.set_object(52, 48, None);
+        sim.set_object(52, 48, Some(ObjKind::Workbench));
+        assert!(sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() }).is_err(),
+            "generic workbench must not do research");
+        // bills go to their home station: planks -> crafting bench,
+        // purify -> stove, in parallel (different stations)
+        let mut sim = Sim::new(3);
+        sim.auto_l2 = false;
+        sim.spawn_item("wood", 4, 50, 50);
+        sim.spawn_item("dirty_water", 4, 50, 50);
+        sim.add_bill("make_plank", "count", 1).unwrap();
+        sim.add_bill("purify_water", "count", 1).unwrap();
+        sim.step();
+        let targets: Vec<(i32, i32)> = sim.pawns.iter()
+            .filter_map(|p| p.job.as_ref())
+            .filter(|j| j.action_id == "core:bill")
+            .map(|j| (j.tx, j.ty)).collect();
+        assert!(targets.contains(&(52, 50)), "planks at crafting bench: {targets:?}");
+        assert!(targets.contains(&(51, 50)), "purify at stove: {targets:?}");
+        // old save compat: only a generic workbench -> production
+        // still runs there (fallback), blocked reason names the station
+        let mut sim = Sim::new(3);
+        sim.auto_l2 = false;
+        sim.set_object(51, 50, None);
+        sim.set_object(52, 50, None);
+        sim.spawn_item("wood", 2, 50, 50);
+        let bid = sim.add_bill("make_plank", "count", 1).unwrap();
+        let bill = sim.bills.iter().find(|b| b.id == bid).unwrap().clone();
+        assert_eq!(sim.bill_blocked(&bill).as_deref(),
+            Some("no_crafting_bench"));
+        sim.set_object(52, 50, Some(ObjKind::Workbench));
+        assert!(sim.bill_blocked(&bill).is_none(),
+            "workbench fallback unblocks old saves");
+        sim.step();
+        assert!(sim.pawns.iter().any(|p| p.job.as_ref().map_or(false,
+            |j| j.action_id == "core:bill" && (j.tx, j.ty) == (52, 50))),
+            "bill runs at generic workbench fallback");
+        // new stations are buildable blueprints
+        for st in ["research_bench", "stove", "crafting_bench"] {
+            assert!(BUILDABLE.contains(&st), "{st} buildable");
+            assert!(structure_kind(st).is_some());
+        }
+        assert_eq!(ObjKind::from_code(4), Some(ObjKind::Workbench),
+            "old save code 4 still loads as workbench");
+    }
+
+    #[test]
+    fn walls_block_pawns_doors_pass() {
+        // Enclosed 3x3 room, pawn inside, goto outside: no door ->
+        // pawn stays inside; with a door -> pawn walks out through it.
+        let build_room = |door: bool| {
+            let mut sim = Sim::new(5);
+            sim.auto_l2 = false;
+            for y in 20..=24 { for x in 20..=24 {
+                sim.set_object(x, y, None);
+            }}
+            for x in 20..=24 {
+                sim.set_object(x, 20, Some(ObjKind::Wall));
+                sim.set_object(x, 24, Some(ObjKind::Wall));
+            }
+            for y in 21..=23 {
+                sim.set_object(20, y, Some(ObjKind::Wall));
+                sim.set_object(24, y, Some(ObjKind::Wall));
+            }
+            if door { sim.set_object(22, 24, Some(ObjKind::Door)); }
+            sim.pawns[0].x = 22; sim.pawns[0].y = 22;
+            sim.pawns[0].hunger = 100.0; sim.pawns[0].sleep = 100.0;
+            sim
+        };
+        let mut sim = build_room(false);
+        assert!(!sim.walkable_at(22, 24), "wall impassable");
+        sim.order_goto(0, 22, 28).unwrap();
+        for _ in 0..60 {
+            sim.step();
+            let p = &sim.pawns[0];
+            assert!((21..=23).contains(&p.x) && (21..=23).contains(&p.y),
+                "pawn escaped walled room to {},{}", p.x, p.y);
+            assert!(sim.walkable_at(p.x, p.y),
+                "pawn inside blocking object at {},{}", p.x, p.y);
+        }
+        let mut sim = build_room(true);
+        assert!(sim.walkable_at(22, 24), "door passable");
+        sim.order_goto(0, 22, 28).unwrap();
+        let mut through_door = false;
+        for _ in 0..60 {
+            sim.step();
+            let p = &sim.pawns[0];
+            if (p.x, p.y) == (22, 24) { through_door = true; }
+            assert!(sim.walkable_at(p.x, p.y));
+            if (p.x, p.y) == (22, 28) { break; }
+        }
+        assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (22, 28),
+            "pawn exits through the door");
+        assert!(through_door, "path went through door cell");
+        // furniture blocks too: goto into a crafting bench rejected,
+        // and a wall built on a pawn pushes the pawn out (no trapping,
+        // no walking out through the wall afterwards)
+        let mut sim = Sim::new(5);
+        sim.auto_l2 = false;
+        assert!(sim.order_goto(0, 52, 50).is_err(),
+            "goto into crafting bench rejected");
+        sim.pawns[0].x = 30; sim.pawns[0].y = 30;
+        sim.set_object(30, 30, Some(ObjKind::Wall));
+        let p = &sim.pawns[0];
+        assert_ne!((p.x, p.y), (30, 30), "pawn pushed out of new wall");
+        assert!(sim.walkable_at(p.x, p.y));
     }
 
     #[test]
@@ -3053,6 +3273,9 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "floor" | "road" => m(&[("wood", 1)]),
         "door" => m(&[("plank", 3)]),
         "workbench" => m(&[("plank", 6)]),
+        "research_bench" => m(&[("plank", 6)]),
+        "stove" => m(&[("plank", 4)]),
+        "crafting_bench" => m(&[("plank", 6)]),
         "bed" => m(&[("plank", 4)]),
         "table" => m(&[("plank", 3)]),
         "chair" => m(&[("plank", 1)]),
@@ -3067,7 +3290,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
     match structure {
         "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
         "lamp" => 40, "table" => 60, "door" => 60, "wall" => 60,
-        "bed" => 80, "heater" => 80, "water_tank" => 80,
+        "bed" => 80, "heater" => 80, "water_tank" => 80, "stove" => 80,
         _ => 120,
     }
 }
@@ -3080,12 +3303,16 @@ fn blueprint_layer(structure: &str) -> &'static str {
 }
 /// Structures the player can place as single blueprints (Architect).
 pub const BUILDABLE: &[&str] = &["wall", "floor", "road", "door", "terminal",
-    "workbench", "bed", "table", "chair", "lamp", "heater", "water_tank",
+    "workbench", "research_bench", "stove", "crafting_bench",
+    "bed", "table", "chair", "lamp", "heater", "water_tank",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
         "wall" => Some(ObjKind::Wall), "bed" => Some(ObjKind::Bed),
         "workbench" => Some(ObjKind::Workbench),
+        "research_bench" => Some(ObjKind::ResearchBench),
+        "stove" => Some(ObjKind::Stove),
+        "crafting_bench" => Some(ObjKind::CraftingBench),
         "terminal" => Some(ObjKind::Terminal),
         "door" => Some(ObjKind::Door), "table" => Some(ObjKind::Table),
         "chair" => Some(ObjKind::Chair), "lamp" => Some(ObjKind::Lamp),
@@ -3098,6 +3325,9 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
     match kind {
         ObjKind::Tree => "tree", ObjKind::Wall => "wall",
         ObjKind::Bed => "bed", ObjKind::Workbench => "workbench",
+        ObjKind::ResearchBench => "research_bench",
+        ObjKind::Stove => "stove",
+        ObjKind::CraftingBench => "crafting_bench",
         ObjKind::Terminal => "terminal", ObjKind::Door => "door",
         ObjKind::Table => "table", ObjKind::Chair => "chair",
         ObjKind::Lamp => "lamp", ObjKind::Heater => "heater",
@@ -3106,7 +3336,9 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
 pub fn is_movable(kind: ObjKind) -> bool {
-    matches!(kind, ObjKind::Bed | ObjKind::Workbench | ObjKind::Table
+    matches!(kind, ObjKind::Bed | ObjKind::Workbench
+        | ObjKind::ResearchBench | ObjKind::Stove
+        | ObjKind::CraftingBench | ObjKind::Table
         | ObjKind::Chair | ObjKind::Lamp | ObjKind::Heater
         | ObjKind::WaterTank | ObjKind::Terminal)
 }
@@ -3683,7 +3915,9 @@ impl Sim {
             let beds = count(ObjKind::Bed);
             let label = if beds >= 2 && count(ObjKind::Table) >= 1 { "room.cabin" }
                 else if beds >= 1 { "room.bedroom" }
-                else if count(ObjKind::Workbench) >= 1 { "room.workshop" }
+                else if count(ObjKind::Workbench) + count(ObjKind::CraftingBench)
+                    + count(ObjKind::Stove) + count(ObjKind::ResearchBench) >= 1 {
+                    "room.workshop" }
                 else { "room.room" };
             let cx = cells.iter().map(|c| c.0).sum::<i32>() as f32 / cells.len() as f32;
             let cy = cells.iter().map(|c| c.1).sum::<i32>() as f32 / cells.len() as f32;
@@ -3708,8 +3942,10 @@ impl Sim {
 }
 
 // ---------- production queue (bills) ----------
-// Workbench bills: player orders (make N / until stock X / forever),
-// executed in queue order by one pawn per workbench. Recipes need a
+// Station bills: player orders (make N / until stock X / forever),
+// executed in queue order by one pawn per station. Each recipe has a
+// home station (stove / crafting bench); the generic workbench is a
+// fallback. Recipes need a
 // tool (saw/pot/wrench) present in stock; the tool is equipment and is
 // not consumed. Missing tool or input = bill blocked, pawn does other
 // work instead of queueing on the bench.
@@ -3728,29 +3964,32 @@ pub struct Bill {
 #[derive(Clone, Debug)]
 pub struct Recipe {
     pub id: &'static str,
+    /// home station: "stove" | "crafting_bench" (workbench = fallback)
+    pub station: &'static str,
     pub work_ticks: u32,
     pub tool: Option<&'static str>,
     pub consumes: Vec<(&'static str, i64)>,
     pub produces: Vec<(&'static str, i64)>,
 }
 pub fn recipe_def(id: &str) -> Option<Recipe> {
-    let r = |id, work_ticks, tool, consumes, produces| Recipe {
-        id, work_ticks, tool, consumes, produces };
+    let r = |id, station, work_ticks, tool, consumes, produces| Recipe {
+        id, station, work_ticks, tool, consumes, produces };
     Some(match id {
-        // cabin material chain: wood --saw--> planks
-        "make_plank" => r("make_plank", 60, Some("saw"), vec![("wood", 1)], vec![("plank", 3)]),
-        "purify_water" => r("purify_water", 50, Some("pot"), vec![("dirty_water", 2)], vec![("clean_water", 2)]),
-        "preserve_food" => r("preserve_food", 70, Some("pot"), vec![("food", 2)], vec![("preserved_food", 1)]),
-        "repair_machine" => r("repair_machine", 80, Some("wrench"), vec![("parts", 1)], vec![]),
-        "make_saw" => r("make_saw", 90, None, vec![("wood", 1), ("parts", 2)], vec![("saw", 1)]),
-        "make_pot" => r("make_pot", 90, None, vec![("parts", 2)], vec![("pot", 1)]),
+        // cabin material chain: wood --saw--> planks (crafting bench)
+        "make_plank" => r("make_plank", "crafting_bench", 60, Some("saw"), vec![("wood", 1)], vec![("plank", 3)]),
+        "purify_water" => r("purify_water", "stove", 50, Some("pot"), vec![("dirty_water", 2)], vec![("clean_water", 2)]),
+        "preserve_food" => r("preserve_food", "stove", 70, Some("pot"), vec![("food", 2)], vec![("preserved_food", 1)]),
+        "repair_machine" => r("repair_machine", "crafting_bench", 80, Some("wrench"), vec![("parts", 1)], vec![]),
+        "make_saw" => r("make_saw", "crafting_bench", 90, None, vec![("wood", 1), ("parts", 2)], vec![("saw", 1)]),
+        "make_pot" => r("make_pot", "crafting_bench", 90, None, vec![("parts", 2)], vec![("pot", 1)]),
         _ => return None,
     })
 }
 pub fn recipe_defs() -> serde_json::Value {
     ["make_plank", "purify_water", "preserve_food", "repair_machine",
      "make_saw", "make_pot"].iter().filter_map(|id| recipe_def(id)).map(|r| {
-        serde_json::json!({"id": r.id, "work_ticks": r.work_ticks, "tool": r.tool,
+        serde_json::json!({"id": r.id, "station": r.station,
+            "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
             "produces": r.produces.iter().cloned().collect::<BTreeMap<_, _>>()})
     }).collect::<Vec<_>>().into()
@@ -3815,10 +4054,11 @@ impl Sim {
         for (k, v) in &recipe.consumes {
             if self.stock_of(k) < *v { return Some(format!("missing_input:{k}")); }
         }
-        if self.object_at(52, 50) != Some(ObjKind::Workbench)
-            && !(0..self.h).any(|y| (0..self.w).any(|x|
-                self.object_at(x, y) == Some(ObjKind::Workbench))) {
-            return Some("no_workbench".into());
+        // home station, or generic workbench fallback (old saves)
+        if !(0..self.h).any(|y| (0..self.w).any(|x|
+            self.object_at(x, y)
+                .map_or(false, |k| station_matches(recipe.station, k)))) {
+            return Some(format!("no_{}", recipe.station));
         }
         None
     }
@@ -3874,7 +4114,7 @@ impl Sim {
         }
     }
     fn assign_bills(&mut self) {
-        // queue order; one pawn per workbench (generic reservation)
+        // queue order; one pawn per station (generic reservation)
         for bi in 0..self.bills.len() {
             let bill = self.bills[bi].clone();
             if self.bill_blocked(&bill).is_some() { continue; }
@@ -3884,9 +4124,9 @@ impl Sim {
                 else { break };
             let pid = self.pawns[pi].id;
             let from = (self.pawns[pi].x, self.pawns[pi].y);
-            let Some((tx, ty)) = self.find_station("workbench", from, pid, "core:bill")
-                else { continue };
             let recipe = recipe_def(&bill.recipe_id).unwrap();
+            let Some((tx, ty)) = self.find_station(recipe.station, from, pid, "core:bill")
+                else { continue };
             for (k, v) in &recipe.consumes { self.deduct(k, *v); }
             self.pawns[pi].job = Some(Job { action_id: "core:bill".into(),
                 tx, ty, work_left: recipe.work_ticks, stack_id: None,
