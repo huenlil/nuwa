@@ -1,3 +1,3 @@
-{"action.example.survival_workshop.purify_water.desc":"Purify dirty water at a workbench. Consumes 2 dirty water, produces 2 clean water.",
- "action.example.survival_workshop.preserve_food.desc":"Preserve food at a workbench. Consumes 3 food, produces 3 preserved food that keeps.",
- "action.example.survival_workshop.repair_machine.desc":"Repair a machine companion at a workbench. Consumes 1 part, restores a robot/uploaded pawn's body condition."}
+{"action.example.survival_workshop.purify_water.desc":"Purify dirty water at a stove. Consumes 2 dirty water, produces 2 clean water.",
+ "action.example.survival_workshop.preserve_food.desc":"Preserve food at a stove. Consumes 3 food, produces 3 preserved food that keeps.",
+ "action.example.survival_workshop.repair_machine.desc":"Repair a machine companion at a crafting bench. Consumes 1 part, restores a robot/uploaded pawn's body condition."}
