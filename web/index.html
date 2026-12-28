@@ -59,7 +59,7 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <pre id="debuglog"></pre></div>
 </div>
 <script>
-const VERSION='2134949';document.getElementById('ver').textContent=VERSION;
+const VERSION='0f0f657';document.getElementById('ver').textContent=VERSION;
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
 function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
 const TILES={};
@@ -533,7 +533,10 @@ addEventListener('keydown',e=>{
   camKeys.add(k);follow=null;e.preventDefault();}
  if(e.key==='Shift')camKeys.add('shift');
  if(k==='q'||k==='-')T=Math.max(8,T*0.87);
- if(k==='e'||k==='+'||k==='=')T=Math.min(48,T*1.15);});
+ if(k==='e'||k==='+'||k==='=')T=Math.min(48,T*1.15);
+ if(k==='home'){follow=null; // Home: back to camp (stockpile)
+  const zs=snap&&(snap.zones||[]).find(z=>z.kind===5);
+  camX=zs?zs.x+0.5:50;camY=zs?zs.y+0.5:50;e.preventDefault();}});
 addEventListener('keyup',e=>{camKeys.delete(e.key.toLowerCase());if(e.key==='Shift')camKeys.delete('shift');});
 setInterval(()=>{if(!camKeys.size)return;
  const sp=(camKeys.has('shift')?0.5:0.22);
@@ -571,6 +574,32 @@ function renderActs(){
 // ---- top-down furniture / zone drawing (docs/ui-spec.md: 比例與視角) ----
 function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
  ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
+ // codes: 1 dirt, 2 floor, 3 road, 4 sand, 5 shallow water (core Terrain)
+ // NOTE: this function was called but never defined until 2026-12-29;
+ // the first non-grass cell threw and froze the whole render loop.
+ const px=x*T,py=y*T;
+ const hsh=((x*31+y*17)%97)/97; // deterministic per-cell variation
+ if(tc===1){ctx.fillStyle='rgba(106,86,56,0.55)';ctx.fillRect(px,py,T,T);
+  ctx.fillStyle='rgba(84,66,42,0.5)';
+  ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7);ctx.fill();}
+ else if(tc===2){ctx.fillStyle='#9a7a52';ctx.fillRect(px,py,T,T);
+  ctx.strokeStyle='rgba(70,50,30,0.55)';ctx.lineWidth=1;
+  for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(px,py+T*i/4);ctx.lineTo(px+T,py+T*i/4);ctx.stroke();}
+  ctx.strokeStyle='rgba(60,42,24,0.8)';ctx.strokeRect(px+0.5,py+0.5,T-1,T-1);}
+ else if(tc===3){ctx.fillStyle='#7d7668';ctx.fillRect(px,py,T,T);
+  ctx.fillStyle='rgba(90,84,74,0.6)';
+  ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.22,T*0.16);
+  ctx.fillRect(px+T*0.15,py+T*(0.55+hsh*0.3),T*0.2,T*0.15);}
+ else if(tc===4){ctx.fillStyle='rgba(205,182,128,0.8)';ctx.fillRect(px,py,T,T);
+  ctx.fillStyle='rgba(180,155,100,0.6)';
+  ctx.beginPath();ctx.ellipse(px+T*(0.35+hsh*0.3),py+T*0.6,T*0.3,T*0.16,0,0,7);ctx.fill();}
+ else if(tc===5){ctx.fillStyle='rgba(70,120,160,0.75)';ctx.fillRect(px,py,T,T);
+  ctx.strokeStyle='rgba(180,220,245,0.55)';ctx.lineWidth=1.2;
+  const wy=py+T*(0.3+hsh*0.4);
+  ctx.beginPath();ctx.moveTo(px+T*0.15,wy);
+  ctx.quadraticCurveTo(px+T*0.5,wy-T*0.12,px+T*0.85,wy);ctx.stroke();}
+}
 function drawStockpile(x,y,set){ // ground zone, not an object sprite (RimWorld stockpile zone)
  const px=x*T,py=y*T;
  ctx.fillStyle='rgba(214,178,94,0.20)';ctx.fillRect(px,py,T,T);
@@ -895,8 +924,14 @@ function drawRestAnim(p,px,py,face,img,ph,ar,now){
   ctx.restore();return true;}
  return false;}
 
-async function loop(){
+async function loopOnce(){
   snap=await (await fetch('/snapshot')).json();
+  if(!window._camInit){window._camInit=true; // open centred on camp
+    const zs=(snap.zones||[]).find(z=>z.kind===5);
+    if(zs){camX=zs.x+0.5;camY=zs.y+0.5;}
+    else if(snap.pawns&&snap.pawns.length){
+      camX=snap.pawns.reduce((a,p)=>a+p.x,0)/snap.pawns.length;
+      camY=snap.pawns.reduce((a,p)=>a+p.y,0)/snap.pawns.length;}}
   const dayTick=((snap.tick%3600)+3600)%3600,hh=Math.floor(dayTick/150),mm=Math.floor((dayTick%150)/2.5);
   const clock=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
   const di=dayInfo();
@@ -1196,7 +1231,6 @@ async function loop(){
   if(document.getElementById('prodwin').style.display==='block')renderBills();
   if(document.getElementById('workwin').style.display==='block')renderWork();
   feedDebug(snap);
-  setTimeout(loop,250);
 }
 
 // ---- Architect menu from core catalogue + right-click context menu ----
@@ -1434,5 +1468,12 @@ function feedDebug(snap){
  const dw=document.getElementById('debugwin');if(added&&dw.style&&dw.style.display==='block')renderDebug();
 }
 
+// Render-loop resilience: a throw in one frame must not freeze the
+// demo forever (2026-12-29 empty-grass bug). Log and keep scheduling.
+async function loop(){
+  try{await loopOnce();}
+  catch(e){console.error('loop frame failed:',e);window._loopErr=String(e&&e.stack||e);}
+  setTimeout(loop,250);
+}
 loop();
 </script></body></html>

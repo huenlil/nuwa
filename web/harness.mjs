@@ -1,0 +1,149 @@
+// Client harness: feeds a REAL core snapshot into the web client script
+// under DOM/canvas stubs and asserts one full loop() frame renders
+// without throwing and actually draws pawns/objects/pawnbar/minimap.
+//
+// Why: 2026-12-29 the demo showed empty grass. loop() called
+// drawTerrainTile(), which was never defined; the first non-grass
+// terrain cell threw ReferenceError, setTimeout(loop) was never
+// reached, and objects/pawns/pawnbar/minimap/decisions never rendered.
+// The old synthetic-snapshot harness missed it because its terrain was
+// all grass (code 0), so the undefined function was never called.
+// This harness therefore requires a real snapshot (non-grass terrain,
+// objects, pawns, decisions) and fails if those are absent.
+//
+// Usage:
+//   cargo run --bin web -- 18099 &   (in core/)
+//   curl -s http://127.0.0.1:18099/snapshot > /tmp/snap.json
+//   node web/harness.mjs /tmp/snap.json [web/index.html]
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const snapPath = process.argv[2] || '/tmp/snap.json';
+const htmlPath = process.argv[3] || new URL('./index.html', import.meta.url).pathname;
+const snap = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+
+// Guard against a synthetic all-grass snapshot silently passing again.
+const nonGrass = (snap.terrain || []).filter(c => c !== 0).length;
+if (!nonGrass) throw new Error('snapshot terrain is all grass; use a real snapshot');
+if (!(snap.pawns || []).length) throw new Error('snapshot has no pawns');
+if (!(snap.objects || []).length) throw new Error('snapshot has no objects');
+if (!(snap.decisions || []).length) throw new Error('snapshot has no decisions');
+
+const html = fs.readFileSync(htmlPath, 'utf8');
+const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+if (!scripts.length) throw new Error('no <script> in ' + htmlPath);
+const src = scripts.join('\n');
+
+// ---- DOM / canvas stubs -------------------------------------------------
+const drawCalls = { drawImage: 0, fillRect: 0, fillText: 0, arc: 0 };
+function ctxStub() {
+  const grad = { addColorStop() {} };
+  return new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'canvas') return { width: 1600, height: 900 };
+      if (k === 'measureText') return () => ({ width: 40 });
+      if (k === 'createRadialGradient' || k === 'createLinearGradient') return () => grad;
+      return (...a) => { if (k in drawCalls) drawCalls[k]++; };
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+}
+function elStub(id) {
+  return {
+    id, style: {}, children: [], options: [], value: '', checked: false,
+    textContent: '', innerHTML: '', width: 1600, height: 900,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener() {}, removeEventListener() {},
+    appendChild(c) { this.children.push(c); return c; },
+    querySelectorAll: () => [], querySelector: () => null,
+    getContext: () => ctxStub(),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }),
+    setAttribute() {}, focus() {}, click() {},
+  };
+}
+const els = new Map();
+const documentStub = {
+  getElementById(id) { if (!els.has(id)) els.set(id, elStub(id)); return els.get(id); },
+  createElement(tag) { return elStub(tag); },
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  addEventListener() {},
+  body: elStub('body'),
+};
+class ImageStub {
+  constructor() { this.complete = true; this.naturalWidth = 64; this.naturalHeight = 128; this.width = 64; this.height = 128; }
+  set src(v) { this._src = v; if (this.onload) this.onload(); }
+  get src() { return this._src; }
+}
+
+let loopError = null;
+const listeners = {};
+const sandbox = {
+  console, performance, Math, JSON, Set, Map, Promise, Date, Error,
+  document: documentStub,
+  Image: ImageStub,
+  WebAssembly, TextEncoder, TextDecoder, Response,
+  fetch: async (url) => {
+    if (String(url).includes('.wasm')) { // pages client: real core WASM
+      const p = new URL('../core/target/wasm32-unknown-unknown/release/nuwa_core.wasm',
+        import.meta.url).pathname;
+      return new Response(fs.readFileSync(p),
+        { headers: { 'content-type': 'application/wasm' } });
+    }
+    if (String(url).includes('/snapshot'))
+      return { json: async () => JSON.parse(JSON.stringify(snap)) };
+    return { json: async () => ({}) };
+  },
+  setTimeout: (fn) => 0,          // do not recurse; we drive loop() manually
+  setInterval: () => 0,
+  clearTimeout() {}, clearInterval() {},
+  requestAnimationFrame: () => 0,
+  addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+  innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1,
+  localStorage: { getItem: () => null, setItem() {} },
+  location: { href: 'http://127.0.0.1/' },
+  navigator: {},
+  alert() {},
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+
+// The script calls loop() at load; capture its rejection.
+process.on('unhandledRejection', e => { loopError = e; });
+vm.runInContext(src, sandbox, { filename: htmlPath });
+await new Promise(r => setTimeout(r, 300));
+await sandbox.loop(); // second frame: interpolation/BFS paths too
+// Home key returns camera to camp after panning away
+vm.runInContext('camX=10;camY=10;follow=1;', sandbox);
+for (const fn of listeners.keydown || [])
+  fn({ key: 'Home', target: { tagName: 'BODY' }, preventDefault() {} });
+
+if (loopError) {
+  console.error('FAIL loop() threw:', loopError.stack || loopError);
+  process.exit(1);
+}
+const state = vm.runInContext(
+  '({camX,camY,dbgLogLen:(typeof dbgLog!=="undefined"?dbgLog.length:-1),loopErr:window._loopErr||null})',
+  sandbox);
+if (state.loopErr) { console.error('FAIL loop frame error:', state.loopErr); process.exit(1); }
+const pawnbar = els.get('pawnbar')?.innerHTML || '';
+const tick = els.get('tick')?.textContent || '';
+const checks = [
+  ['tick rendered', /tick \d+/.test(tick)],
+  ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
+  ['canvas drew images (trees/pawns)', drawCalls.drawImage > snap.pawns.length],
+  ['canvas fillRect (terrain/minimap)', drawCalls.fillRect > 1000],
+  ['decisions fed to debug log', htmlPath.includes('pages')
+    ? state.dbgLogLen > 0 : state.dbgLogLen >= snap.decisions.length],
+  ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
+];
+let fail = 0;
+for (const [name, ok] of checks) {
+  console.log((ok ? 'ok   ' : 'FAIL ') + name);
+  if (!ok) fail++;
+}
+console.log('drawCalls', drawCalls, 'cam', state.camX, state.camY);
+if (fail) process.exit(1);
+console.log('ALL OK');

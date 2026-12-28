@@ -404,3 +404,15 @@
 - 通道：web `POST /designate`、`/cancel_designation`、`/prioritize`、
   `/queue`；Pages WASM 同名 `type`；core 統一入口
   `apply_designation_cmd`。
+
+## 空畫面修復（2026-12-29）
+
+- 根因：`drawTerrainTile()` 被呼叫但從未定義，第一個非草地地形格丟
+  ReferenceError，`loop()` 中斷且不再排程——物件／小人／小人列／
+  小地圖／決策全不渲染，只剩草地底圖與先更新的資源／時鐘。
+- `drawTerrainTile` 已實作（泥土／地板／道路／沙／淺水，顏色與
+  小地圖一致）；渲染迴圈改 try/catch 包覆，單幀例外只記錄
+  `window._loopErr` 並繼續排程，不再整體凍結。
+- 開局鏡頭對準營地（儲物區）；**Home** 鍵回營地（取消跟隨）。
+- 驗證：`web/harness.mjs` 用真 core snapshot（拒絕全草地合成
+  snapshot）跑兩幀，斷言不例外、小人列／繪圖／決策／鏡頭／Home。
