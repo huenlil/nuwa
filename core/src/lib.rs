@@ -41,7 +41,11 @@ pub struct Pawn {
     pub hunger: f32,
     /// 0 = exhausted, 100 = rested
     pub sleep: f32,
-    pub mood: f32,
+    pub belonging: f32,
+    pub entertainment: f32,
+    pub hygiene: f32,
+    pub safety: f32,
+    pub mood: f32, // computed from needs each tick (ADR-26)
     pub job: Option<Job>,
     pub alive: bool,
     pub attr: Option<Attributes>,
@@ -53,6 +57,10 @@ pub struct Job {
     pub action_id: String,
     pub tx: i32, pub ty: i32,
     pub work_left: u32,
+    #[serde(default)] pub stack_id: Option<u32>,
+    #[serde(default)] pub blueprint_id: Option<u32>,
+    #[serde(default)] pub carrying: Option<(String, i64)>,
+    #[serde(default)] pub phase: u8,
 }
 
 // ---------- action registry ----------
@@ -107,6 +115,9 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:gather", "Gather berries and wild food from vegetation.", 25, "tree", &[], &[("food", 2)]),
+        mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
+        mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
+        mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
         mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[("clean_water", 1)], &[]),
     ]
 }
@@ -139,6 +150,12 @@ pub struct Sim {
     pub commitments: Vec<Commitment>,
     pub locale: Locale,
     pub decisions: Vec<DecisionRecord>,
+    pub items: Vec<ItemStack>,
+    pub blueprints: Vec<Blueprint>,
+    pub next_item_id: u32,
+    pub dirty_tiles: Vec<(i32, i32, u8)>,
+    pub diff_event_cursor: usize,
+    pub diff_decision_cursor: usize,
 }
 
 impl Sim {
@@ -153,21 +170,21 @@ impl Sim {
         }
         let mut sim = Sim {
             w, h, tiles, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 0, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![],
+            registry: ActionRegistry::new(), tick: 0, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile, beds, workbench
         sim.set(16, 16, Tile::Stockpile);
         sim.set(14, 14, Tile::Bed); sim.set(15, 14, Tile::Bed); sim.set(16, 14, Tile::Bed);
         sim.set(18, 16, Tile::Workbench);
-        sim.stock.insert("food".into(), 12);
-        sim.stock.insert("wood".into(), 6);
-        sim.stock.insert("dirty_water".into(), 10);
-        sim.stock.insert("parts".into(), 5);
+        sim.spawn_item("food", 12, 16, 16);
+        sim.spawn_item("wood", 6, 16, 16);
+        sim.spawn_item("dirty_water", 10, 16, 16);
+        sim.spawn_item("parts", 5, 16, 16);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
-                x: 15 + i as i32, y: 15, hunger: 80.0, sleep: 90.0, mood: 60.0,
+                x: 15 + i as i32, y: 15, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None,
             });
         }
@@ -187,11 +204,26 @@ impl Sim {
     }
 
     fn idx(&self, x: i32, y: i32) -> usize { (y * self.w + x) as usize }
-    fn set(&mut self, x: i32, y: i32, t: Tile) { let i = self.idx(x, y); self.tiles[i] = t; }
+    fn set(&mut self, x: i32, y: i32, t: Tile) { let i = self.idx(x, y); if self.tiles[i] != t { self.tiles[i] = t; self.dirty_tiles.push((x, y, t.code())); } }
     pub fn tile(&self, x: i32, y: i32) -> Tile {
         if x < 0 || y < 0 || x >= self.w || y >= self.h { Tile::Wall } else { self.tiles[self.idx(x, y)] }
     }
-    fn stock_of(&self, k: &str) -> i64 { *self.stock.get(k).unwrap_or(&0) }
+    fn stock_of(&self, k: &str) -> i64 {
+        self.items.iter().filter(|s| s.item == k).map(|s| s.count).sum()
+    }
+    pub fn stock_map(&self) -> BTreeMap<String, i64> {
+        let mut m = BTreeMap::new();
+        for s in &self.items { *m.entry(s.item.clone()).or_insert(0) += s.count; }
+        m
+    }
+    fn deduct(&mut self, item: &str, mut n: i64) {
+        for s in &mut self.items {
+            if s.item == item && n > 0 {
+                let take = s.count.min(n); s.count -= take; n -= take;
+            }
+        }
+        self.items.retain(|s| s.count > 0);
+    }
 
     fn find_station(&self, station: &str, from: (i32, i32)) -> Option<(i32, i32)> {
         let want = match station {
@@ -223,8 +255,8 @@ impl Sim {
         let from = (self.pawns[pi].x, self.pawns[pi].y);
         let (tx, ty) = self.find_station(&def.station, from)
             .ok_or_else(|| format!("no station for {}", def.station))?;
-        for (k, v) in &def.consumes { *self.stock.entry(k.clone()).or_insert(0) -= v; }
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks });
+        for (k, v) in &def.consumes { self.deduct(k, *v); }
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, carrying: None, phase: 0 });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             _ => if self.pawns[pi].direction.as_ref()
@@ -271,6 +303,9 @@ impl Sim {
     fn utility_choice(&self, p: &Pawn) -> Option<String> {
         if p.sleep < 25.0 { return Some("core:sleep".into()); }
         if p.hunger < 35.0 && self.stock_of("food") > 0 { return Some("core:eat".into()); }
+        if p.belonging < 35.0 { return Some("core:socialize".into()); }
+        if p.hygiene < 30.0 && self.stock_of("clean_water") > 0 { return Some("core:wash".into()); }
+        if p.entertainment < 30.0 { return Some("core:relax".into()); }
         if p.mood < 35.0 && self.stock_of("clean_water") > 0 { return Some("core:drink_water".into()); }
         // direction layer: AI/player-set focus biases daily choices (survival still first)
         if let Some(d) = &p.direction {
@@ -297,7 +332,47 @@ impl Sim {
         Some("core:chop".into())
     }
 
+    fn assign_logistics(&mut self) {
+        // blueprint: deliver materials, then build
+        for bi in 0..self.blueprints.len() {
+            if self.blueprints[bi].done { continue; }
+            let bp = self.blueprints[bi].clone();
+            let ready = bp.needs.iter().all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
+            let Some(pi) = self.pawns.iter().position(|p| p.alive && p.job.is_none()) else { return };
+            if ready {
+                self.pawns[pi].job = Some(Job { action_id: "core:build_blueprint".into(),
+                    tx: bp.x, ty: bp.y, work_left: bp.work_left,
+                    stack_id: None, blueprint_id: Some(bp.id), carrying: None, phase: 0 });
+            } else if let Some((item, need)) = bp.needs.iter()
+                .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
+                .map(|(k, v)| (k.clone(), *v - bp.delivered.get(k).copied().unwrap_or(0))) {
+                if let Some(stack) = self.items.iter()
+                    .find(|s| s.item == item && s.reserved_by.is_none() && s.count > 0).cloned() {
+                    let pid = self.pawns[pi].id;
+                    if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
+                    self.pawns[pi].job = Some(Job { action_id: "core:deliver".into(),
+                        tx: stack.x, ty: stack.y, work_left: 0,
+                        stack_id: Some(stack.id), blueprint_id: Some(bp.id),
+                        carrying: None, phase: 0 });
+                    let _ = need;
+                }
+            }
+            return;
+        }
+        // haul loose items to stockpile
+        if let Some(stack) = self.loose_stack().cloned() {
+            if let Some(pi) = self.pawns.iter().position(|p| p.alive && p.job.is_none()) {
+                let pid = self.pawns[pi].id;
+                if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
+                self.pawns[pi].job = Some(Job { action_id: "core:haul".into(),
+                    tx: stack.x, ty: stack.y, work_left: 0,
+                    stack_id: Some(stack.id), blueprint_id: None, carrying: None, phase: 0 });
+            }
+        }
+    }
+
     pub fn step(&mut self) {
+        self.assign_logistics(); // deterministic logistics: runs in replay too
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
@@ -313,6 +388,26 @@ impl Sim {
             if !self.pawns[i].alive { continue; }
             self.pawns[i].hunger = (self.pawns[i].hunger - 0.08).max(0.0);
             self.pawns[i].sleep = (self.pawns[i].sleep - 0.05).max(0.0);
+            self.pawns[i].belonging = (self.pawns[i].belonging - 0.04).max(0.0);
+            self.pawns[i].entertainment = (self.pawns[i].entertainment - 0.045).max(0.0);
+            self.pawns[i].hygiene = (self.pawns[i].hygiene - 0.035).max(0.0);
+            // safety recovers near others / walls, decays when isolated
+            let (px0, py0) = (self.pawns[i].x, self.pawns[i].y);
+            let near = self.pawns.iter().enumerate()
+                .any(|(j, q)| j != i && q.alive && (q.x - px0).abs() + (q.y - py0).abs() <= 4);
+            self.pawns[i].safety = if near { (self.pawns[i].safety + 0.03).min(100.0) }
+                                   else { (self.pawns[i].safety - 0.02).max(0.0) };
+            // belonging also recovers passively near others
+            if near { self.pawns[i].belonging = (self.pawns[i].belonging + 0.02).min(100.0); }
+            let p = &self.pawns[i];
+            let mood = (p.hunger * 0.25 + p.sleep * 0.2 + p.belonging * 0.2
+                + p.entertainment * 0.1 + p.hygiene * 0.1 + p.safety * 0.15).clamp(0.0, 100.0);
+            let was_ok = self.pawns[i].mood >= 25.0;
+            self.pawns[i].mood = mood;
+            if was_ok && mood < 25.0 {
+                let pid = self.pawns[i].id;
+                self.emit("mood_critical", Some(pid), &[("mood", format!("{mood:.0}"))]);
+            }
             if self.pawns[i].hunger <= 0.0 {
                 self.pawns[i].alive = false;
                 let pid = self.pawns[i].id; self.emit("pawn_starved", Some(pid), &[]);
@@ -335,7 +430,7 @@ impl Sim {
                 }
             } else {
                 self.complete_job(i, &job);
-                self.pawns[i].job = None;
+                if self.pawns[i].job.as_ref().map_or(false, |j| j.phase == 0) { self.pawns[i].job = None; }
             }
         }
         self.sweep_commitments();
@@ -343,12 +438,73 @@ impl Sim {
     }
 
     fn complete_job(&mut self, pi: usize, job: &Job) {
+        // logistics jobs: two-phase (pick up -> carry -> drop/deliver)
+        if job.action_id == "core:haul" || job.action_id == "core:deliver" {
+            if job.phase == 0 {
+                if let Some(sid) = job.stack_id {
+                    if let Some(pos) = self.items.iter().position(|s| s.id == sid) {
+                        let stack = self.items.remove(pos);
+                        let (tx, ty) = if job.action_id == "core:deliver" {
+                            let bp = &self.blueprints[job.blueprint_id.unwrap() as usize];
+                            (bp.x, bp.y)
+                        } else { (16, 16) };
+                        let j = self.pawns[pi].job.as_mut().unwrap();
+                        j.carrying = Some((stack.item, stack.count));
+                        j.tx = tx; j.ty = ty; j.phase = 1;
+                        // keep job alive: re-set after complete_job returns would clear it;
+                        // handled by caller check below
+                        self.pawns[pi].job = Some(j.clone());
+                        return;
+                    }
+                }
+                return;
+            } else {
+                if let Some((item, count)) = &job.carrying {
+                    if job.action_id == "core:deliver" {
+                        let bid = job.blueprint_id.unwrap() as usize;
+                        let need = self.blueprints[bid].needs.get(item).copied().unwrap_or(0)
+                            - self.blueprints[bid].delivered.get(item).copied().unwrap_or(0);
+                        let give = (*count).min(need.max(0));
+                        *self.blueprints[bid].delivered.entry(item.clone()).or_insert(0) += give;
+                        if count - give > 0 { self.spawn_item(item, count - give, job.tx, job.ty); }
+                        self.emit("blueprint_delivered", Some(self.pawns[pi].id),
+                                  &[("item", item.clone()), ("count", give.to_string())]);
+                    } else {
+                        self.spawn_item(item, *count, 16, 16);
+                        self.emit("item_hauled", Some(self.pawns[pi].id),
+                                  &[("item", item.clone()), ("count", count.to_string())]);
+                    }
+                }
+                self.pawns[pi].job = None;
+                return;
+            }
+        }
+        if job.action_id == "core:build_blueprint" {
+            let bid = job.blueprint_id.unwrap() as usize;
+            self.blueprints[bid].done = true;
+            let (bx, by) = (self.blueprints[bid].x, self.blueprints[bid].y);
+            self.set(bx, by, Tile::Wall);
+            self.emit("structure_completed", Some(self.pawns[pi].id),
+                      &[("structure", self.blueprints[bid].structure.clone())]);
+            self.pawns[pi].job = None;
+            return;
+        }
         let Some(def) = self.registry.get(&job.action_id).cloned() else { return };
-        for (k, v) in &def.produces { *self.stock.entry(k.clone()).or_insert(0) += v; }
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
         match job.action_id.as_str() {
             "core:chop" => self.set(job.tx, job.ty, Tile::Grass),
             "core:eat" => self.pawns[pi].hunger = (self.pawns[pi].hunger + 55.0).min(100.0),
-            "core:drink_water" => { self.pawns[pi].mood = (self.pawns[pi].mood + 20.0).min(100.0);
+            "core:socialize" => { self.pawns[pi].belonging = (self.pawns[pi].belonging + 35.0).min(100.0);
+                // nearest other pawn also gains belonging (social is mutual)
+                let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                if let Some(j) = (0..self.pawns.len()).filter(|&j| j != pi && self.pawns[j].alive)
+                    .min_by_key(|&j| (self.pawns[j].x - px).abs() + (self.pawns[j].y - py).abs()) {
+                    self.pawns[j].belonging = (self.pawns[j].belonging + 15.0).min(100.0);
+                } }
+            "core:wash" => { self.pawns[pi].hygiene = (self.pawns[pi].hygiene + 45.0).min(100.0); }
+            "core:relax" => { self.pawns[pi].entertainment = (self.pawns[pi].entertainment + 40.0).min(100.0); }
+            "core:drink_water" => { self.pawns[pi].safety = (self.pawns[pi].safety + 10.0).min(100.0);
                 if let Some(a) = &mut self.pawns[pi].attr { a.safety = (a.safety + 15.0).min(100.0); } }
             "example.survival_workshop:repair_machine" => {
                 for q in &mut self.pawns {
@@ -372,7 +528,7 @@ impl Sim {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |b: u8| { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01b3); };
         for t in &self.tiles { mix(t.code()); }
-        for (k, v) in &self.stock { for b in k.bytes() { mix(b); } for b in v.to_le_bytes() { mix(b); } }
+        for it in &self.items { for b in it.item.bytes() { mix(b); } for b in it.count.to_le_bytes() { mix(b); } for b in it.x.to_le_bytes() { mix(b); } for b in it.y.to_le_bytes() { mix(b); } }
         for p in &self.pawns {
             for b in p.x.to_le_bytes() { mix(b); }
             for b in p.y.to_le_bytes() { mix(b); }
@@ -389,10 +545,10 @@ impl Sim {
         serde_json::json!({
             "tick": self.tick, "w": self.w, "h": self.h,
             "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
-            "stock": self.stock,
+            "stock": self.stock_map(),
             "pawns": self.pawns.iter().map(|p| serde_json::json!({
                 "id": p.id, "name": p.name, "x": p.x, "y": p.y,
-                "hunger": p.hunger, "sleep": p.sleep, "mood": p.mood, "alive": p.alive,
+                "hunger": p.hunger, "sleep": p.sleep, "belonging": p.belonging, "entertainment": p.entertainment, "hygiene": p.hygiene, "safety": p.safety, "mood": p.mood, "alive": p.alive,
                 "job": p.job.as_ref().map(|j| j.action_id.clone()),
                 "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
                 "background": p.attr.as_ref().map(|a| a.background.clone()),
@@ -402,6 +558,7 @@ impl Sim {
             })).collect::<Vec<_>>(),
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
+            "items": self.items, "blueprints": self.blueprints,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
     }
@@ -411,7 +568,7 @@ impl Sim {
         serde_json::json!({
             "tick": self.tick,
             "pawn": {"id": p.id, "name": p.name, "hunger": p.hunger, "sleep": p.sleep, "mood": p.mood},
-            "stock": self.stock,
+            "stock": self.stock_map(),
             "tools": self.registry.tools_for_ai(),
         })
     }
@@ -544,6 +701,72 @@ mod tests {
             "direction-driven decisions must be traceable: {:?}", ds.iter().map(|d| &d.decided_by).collect::<Vec<_>>());
         let why = sim.explain_last(0).unwrap();
         assert!(why.contains("via"), "{why}");
+    }
+
+    #[test]
+    fn blueprint_delivered_and_built() {
+        let mut sim = Sim::new(9);
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.run(2000);
+        assert!(sim.blueprints[0].done, "blueprint not built; events: {:?}",
+            sim.events.iter().map(|e| &e.kind).collect::<Vec<_>>());
+        assert_eq!(sim.tile(20, 20), Tile::Wall);
+        assert!(sim.has_event("structure_completed", Some(("structure", "wall"))));
+    }
+
+    #[test]
+    fn needs_decay_and_mood_is_computed() {
+        let mut sim = Sim::new(3);
+        sim.run(600);
+        let p = &sim.pawns[0];
+        let expect = (p.hunger * 0.25 + p.sleep * 0.2 + p.belonging * 0.2
+            + p.entertainment * 0.1 + p.hygiene * 0.1 + p.safety * 0.15).clamp(0.0, 100.0);
+        assert!((p.mood - expect).abs() < 0.5, "mood {} vs computed {}", p.mood, expect);
+        assert!(sim.events.iter().any(|e| e.kind == "action_completed"
+            && e.params.get("action").map_or(false, |a| a == "core:socialize" || a == "core:relax" || a == "core:wash"))
+            || p.belonging > 20.0, "L2 should address social/entertainment/hygiene needs");
+    }
+
+    #[test]
+    fn l3_mock_sets_direction_and_save_load_roundtrips() {
+        let mut sim = Sim::new(11);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.apply_l3_direction(0, &MockL3).unwrap();
+        assert_eq!(sim.pawns[0].direction.as_ref().unwrap().source, "l3");
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.run(500);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut sim2 = Sim::new(999);
+        sim2.load_mod_actions(WORKSHOP).unwrap();
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.state_hash(), hash, "save/load must reproduce state");
+        sim.run(200); sim2.run(200);
+        assert_eq!(sim.state_hash(), sim2.state_hash(), "loaded sim must continue identically");
+    }
+
+    #[test]
+    fn tutorial_engine_advances_on_events() {
+        let mut sim = Sim::new(7);
+        let mut tut = TutorialEngine::load(include_str!("../../mods/tutorial/tutorial.json")).unwrap();
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.run(3000);
+        let done = tut.poll(&sim);
+        assert!(done.contains(&"chop".to_string()), "done: {done:?}");
+        assert!(tut.finished() || tut.current >= 3, "progress {}/{}", tut.current, tut.steps.len());
+    }
+
+    #[test]
+    fn diff_only_sends_changed_tiles() {
+        let mut sim = Sim::new(4);
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.run(2000);
+        let d = sim.snapshot_diff();
+        let changes = d["tile_changes"].as_array().unwrap();
+        assert!(changes.iter().any(|c| c[0] == 20 && c[1] == 20 && c[2] == 2),
+            "wall completion must appear in diff: {changes:?}");
+        let d2 = sim.snapshot_diff();
+        assert!(d2["tile_changes"].as_array().unwrap().len() <= changes.len());
     }
 
     #[test]
@@ -767,7 +990,7 @@ impl Sim {
             self.pawns.push(Pawn {
                 id: i as u32, name: self.locale.tr(&d.name_key),
                 x: 12 + (i as i32 % 8), y: 15 + (i as i32 / 8),
-                hunger: 80.0, sleep: 90.0, mood: 60.0, job: None, alive: true, direction: None,
+                hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -902,6 +1125,229 @@ impl Sim {
                 d.tick, self.pawns[pawn_id as usize].name, d.action_id, d.decided_by,
                 self.locale.tr(&d.reason_key), d.hunger, d.sleep, d.mood,
                 d.direction_goal.as_deref().unwrap_or("-"))
+        })
+    }
+}
+
+// ---------- item entities, hauling, blueprints (spec 10A) ----------
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ItemStack {
+    pub id: u32, pub item: String, pub count: i64,
+    pub x: i32, pub y: i32,
+    pub reserved_by: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Blueprint {
+    pub id: u32, pub x: i32, pub y: i32,
+    pub structure: String, // "wall"
+    pub needs: BTreeMap<String, i64>,
+    pub delivered: BTreeMap<String, i64>,
+    pub work_left: u32,
+    pub done: bool,
+}
+
+impl Sim {
+    pub fn spawn_item(&mut self, item: &str, count: i64, x: i32, y: i32) {
+        if count <= 0 { return; }
+        if let Some(s) = self.items.iter_mut().find(|s| s.item == item && s.x == x && s.y == y && s.reserved_by.is_none()) {
+            s.count += count; return;
+        }
+        let id = self.next_item_id; self.next_item_id += 1;
+        self.items.push(ItemStack { id, item: item.into(), count, x, y, reserved_by: None });
+    }
+    pub fn place_blueprint(&mut self, structure: &str, x: i32, y: i32) -> Result<u32, String> {
+        if self.tile(x, y) != Tile::Grass { return Err("blueprint needs empty ground".into()); }
+        let id = self.blueprints.len() as u32;
+        let needs: BTreeMap<String, i64> = [("wood".to_string(), 2)].into_iter().collect();
+        self.blueprints.push(Blueprint { id, x, y, structure: structure.into(),
+            needs, delivered: BTreeMap::new(), work_left: 25, done: false });
+        self.emit("blueprint_placed", None, &[("structure", structure.into())]);
+        Ok(id)
+    }
+    fn loose_stack(&self) -> Option<&ItemStack> {
+        self.items.iter().find(|s| s.reserved_by.is_none()
+            && self.tile(s.x, s.y) != Tile::Stockpile && s.count > 0)
+    }
+}
+
+// ---------- L3 provider (mock) + save/load ----------
+/// L3 sets direction only. A provider receives a semantic observation and
+/// returns a Direction; invalid output falls back to default direction.
+pub trait L3Provider {
+    fn decide_direction(&self, obs: &serde_json::Value) -> Result<(String, Option<String>), String>;
+}
+
+/// Deterministic mock: stands in for a real LLM in tests/offline play.
+pub struct MockL3;
+impl L3Provider for MockL3 {
+    fn decide_direction(&self, obs: &serde_json::Value) -> Result<(String, Option<String>), String> {
+        let stock = &obs["stock"];
+        let get = |k: &str| stock[k].as_i64().unwrap_or(0);
+        if get("clean_water") < 4 && get("dirty_water") >= 2 {
+            return Ok(("direction.purify".into(), Some("example.survival_workshop:purify_water".into())));
+        }
+        if get("food") < 8 { return Ok(("direction.stockpile_food".into(), Some("core:gather".into()))); }
+        if get("wood") < 8 { return Ok(("direction.chop".into(), Some("core:chop".into()))); }
+        Ok(("direction.stockpile_food".into(), Some("core:gather".into())))
+    }
+}
+
+impl Sim {
+    /// Ask L3 for a direction; on any failure keep current/default direction.
+    pub fn apply_l3_direction(&mut self, pawn_id: u32, provider: &dyn L3Provider) -> Result<(), String> {
+        let obs = self.observation(pawn_id);
+        let (goal, focus) = provider.decide_direction(&obs)?;
+        self.set_direction(pawn_id, &goal, focus, "l3")
+    }
+    pub fn save_json(&self) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "save_version": 1, "tick": self.tick,
+            "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
+            "commitments": self.commitments,
+            "relationships": self.relationships.iter().map(|(k, v)| (k.0, k.1, v)).collect::<Vec<_>>(),
+            "log": self.log, "next_item_id": self.next_item_id,
+        })).unwrap()
+    }
+    pub fn load_json(&mut self, json: &str) -> Result<(), String> {
+        let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if v["save_version"].as_u64() != Some(1) { return Err("unsupported save version".into()); }
+        self.tick = v["tick"].as_u64().unwrap_or(0);
+        self.tiles = v["tiles"].as_array().ok_or("tiles")?.iter()
+            .map(|t| match t.as_u64().unwrap_or(0) { 1 => Tile::Tree, 2 => Tile::Wall,
+                3 => Tile::Bed, 4 => Tile::Workbench, 5 => Tile::Stockpile, _ => Tile::Grass })
+            .collect();
+        self.pawns = serde_json::from_value(v["pawns"].clone()).map_err(|e| e.to_string())?;
+        self.items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
+        self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
+        self.commitments = serde_json::from_value(v["commitments"].clone()).map_err(|e| e.to_string())?;
+        let rels: Vec<(u32, u32, Relationship)> =
+            serde_json::from_value(v["relationships"].clone()).map_err(|e| e.to_string())?;
+        self.relationships = rels.into_iter().map(|(a, b, r)| ((a, b), r)).collect();
+        self.log = serde_json::from_value(v["log"].clone()).map_err(|e| e.to_string())?;
+        self.next_item_id = v["next_item_id"].as_u64().unwrap_or(0) as u32;
+        Ok(())
+    }
+}
+
+// ---------- tutorial Def engine ----------
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TutorialStep {
+    pub id: String,
+    pub text_key: String,
+    pub event_kind: String,
+    #[serde(default)] pub event_params: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TutorialEngine {
+    pub steps: Vec<TutorialStep>,
+    pub current: usize,
+    seen_events: usize,
+}
+impl TutorialEngine {
+    pub fn load(json: &str) -> Result<Self, String> {
+        let steps: Vec<TutorialStep> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        Ok(TutorialEngine { steps, current: 0, seen_events: 0 })
+    }
+    /// Advance while the current step's event has occurred. Returns completed step ids.
+    pub fn poll(&mut self, sim: &Sim) -> Vec<String> {
+        let mut done = vec![];
+        while self.current < self.steps.len() {
+            let step = &self.steps[self.current];
+            let hit = sim.events[self.seen_events.min(sim.events.len())..].iter().any(|e|
+                e.kind == step.event_kind
+                && step.event_params.iter().all(|(k, v)| e.params.get(k) == Some(v)));
+            if !hit { break; }
+            done.push(step.id.clone());
+            self.current += 1;
+        }
+        self.seen_events = sim.events.len();
+        done
+    }
+    pub fn finished(&self) -> bool { self.current >= self.steps.len() }
+}
+
+// ---------- WASM exports (GitHub Pages static hosting) ----------
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use super::*;
+    use std::sync::Mutex;
+    static SIM: Mutex<Option<Sim>> = Mutex::new(None);
+    static OUT: Mutex<String> = Mutex::new(String::new());
+
+    #[no_mangle] pub extern "C" fn nuwa_init() {
+        let mut sim = Sim::new(42);
+        sim.locale = Locale::new("zh-Hant");
+        let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
+        let _ = sim.locale.load(include_str!("../../mods/characters/locales/zh-Hant.json"));
+        let _ = sim.locale.load_fallback(include_str!("../locales/en.json"));
+        let _ = sim.load_mod_actions(include_str!("../../mods/survival-workshop/actions.json"));
+        let _ = sim.load_characters(include_str!("../../mods/characters/characters.json"));
+        for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+        *SIM.lock().unwrap() = Some(sim);
+    }
+    #[no_mangle] pub extern "C" fn nuwa_step(n: u32) {
+        if let Some(sim) = SIM.lock().unwrap().as_mut() { for _ in 0..n { sim.step(); } }
+    }
+    static SENT_FULL: Mutex<bool> = Mutex::new(false);
+    #[no_mangle] pub extern "C" fn nuwa_snapshot_ptr() -> *const u8 {
+        let mut out = OUT.lock().unwrap();
+        let mut guard = SIM.lock().unwrap();
+        *out = match guard.as_mut() {
+            Some(s) if !*SENT_FULL.lock().unwrap() => { *SENT_FULL.lock().unwrap() = true; s.snapshot().to_string() }
+            Some(s) => s.snapshot_diff().to_string(),
+            None => String::new(),
+        };
+        out.as_ptr()
+    }
+    #[no_mangle] pub extern "C" fn nuwa_snapshot_len() -> usize { OUT.lock().unwrap().len() }
+    #[no_mangle] pub extern "C" fn nuwa_alloc(len: usize) -> *mut u8 {
+        let mut buf = Vec::with_capacity(len);
+        let ptr = buf.as_mut_ptr();
+        std::mem::forget(buf);
+        ptr
+    }
+    /// cmd JSON: {"type":"intent","pawn_id":0,"action_id":"core:chop"}
+    ///           {"type":"blueprint","x":20,"y":20}
+    #[no_mangle] pub extern "C" fn nuwa_cmd(ptr: *const u8, len: usize) {
+        let s = unsafe { std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("") };
+        let v: serde_json::Value = serde_json::from_str(s).unwrap_or_default();
+        let mut guard = SIM.lock().unwrap();
+        let Some(sim) = guard.as_mut() else { return };
+        match v["type"].as_str() {
+            Some("intent") => { let _ = sim.submit_intent(Intent {
+                pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                action_id: v["action_id"].as_str().unwrap_or("").into(),
+                params: serde_json::json!({}), source: "player".into() }); }
+            Some("blueprint") => { let _ = sim.place_blueprint("wall",
+                v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32); }
+            _ => {}
+        }
+    }
+}
+
+// ---------- diff protocol (spec 04A) ----------
+impl Sim {
+    /// Incremental snapshot: only tiles changed since the last diff call,
+    /// plus small always-sent state (pawns/items/blueprints) and new
+    /// events/decisions. First call should follow a full snapshot.
+    pub fn snapshot_diff(&mut self) -> serde_json::Value {
+        let changes: Vec<serde_json::Value> = self.dirty_tiles.drain(..)
+            .map(|(x, y, c)| serde_json::json!([x, y, c])).collect();
+        let ev: Vec<String> = self.events[self.diff_event_cursor.min(self.events.len())..]
+            .iter().map(|e| self.render_event(e)).collect();
+        self.diff_event_cursor = self.events.len();
+        let dec: Vec<&DecisionRecord> = self.decisions[self.diff_decision_cursor.min(self.decisions.len())..]
+            .iter().collect();
+        self.diff_decision_cursor = self.decisions.len();
+        serde_json::json!({
+            "tick": self.tick, "tile_changes": changes,
+            "stock": self.stock_map(),
+            "pawns": self.snapshot()["pawns"].clone(),
+            "items": self.items, "blueprints": self.blueprints,
+            "new_events": ev, "new_decisions": dec,
         })
     }
 }

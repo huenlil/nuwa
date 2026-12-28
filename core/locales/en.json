@@ -17,5 +17,13 @@
  "decision.player": "player order",
  "decision.l3": "AI decision",
  "decision.l2_direction": "chosen under direction",
- "decision.l2_need": "chosen from needs"
+ "decision.l2_need": "chosen from needs",
+ "event.blueprint_placed": "blueprint placed {structure}",
+ "event.blueprint_delivered": "{pawn} delivered {item} x{count}",
+ "event.item_hauled": "{pawn} hauled {item} x{count}",
+ "event.structure_completed": "{pawn} built {structure}",
+ "event.mood_critical": "{pawn} mood critical ({mood})",
+ "action.core.socialize": "Socialize",
+ "action.core.wash": "Wash",
+ "action.core.relax": "Relax"
 }

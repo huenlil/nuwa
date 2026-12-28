@@ -1,0 +1,76 @@
+//! Browser client server: std-only HTTP. GET / = page, GET /snapshot,
+//! POST /intent {pawn_id, action_id}, POST /speed {value}, POST /blueprint {x,y}
+use nuwa_core::{Intent, Locale, MockL3, Sim};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+fn main() {
+    let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8080);
+    let mut sim = Sim::new(42);
+    sim.locale = Locale::new("zh-Hant");
+    let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
+    let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
+    let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
+    sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
+    sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
+    for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+    let sim = Arc::new(Mutex::new(sim));
+    let speed = Arc::new(Mutex::new(1u32));
+    { let sim = sim.clone(); let speed = speed.clone();
+      std::thread::spawn(move || loop {
+        let s = *speed.lock().unwrap();
+        if s > 0 { let mut g = sim.lock().unwrap(); for _ in 0..s { g.step(); } }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+      }); }
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
+    println!("nuwa web client on http://127.0.0.1:{port}");
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let sim = sim.clone(); let speed = speed.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let (method, path) = {
+                let mut it = req.split_whitespace();
+                (it.next().unwrap_or("").to_string(), it.next().unwrap_or("/").to_string())
+            };
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+            let (ctype, payload) = match (method.as_str(), path.as_str()) {
+                ("GET", "/") => ("text/html; charset=utf-8",
+                    include_str!("../../../web/index.html").to_string()),
+                ("GET", "/snapshot") => ("application/json", {
+                    static SENT: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    let mut g = sim.lock().unwrap();
+                    if SENT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        g.snapshot_diff().to_string()
+                    } else { g.snapshot().to_string() }
+                }),
+                ("POST", "/intent") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let intent = Intent { pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                        action_id: v["action_id"].as_str().unwrap_or("").into(),
+                        params: serde_json::json!({}), source: "player".into() };
+                    let r = sim.lock().unwrap().submit_intent(intent);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/speed") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    *speed.lock().unwrap() = v["value"].as_u64().unwrap_or(1) as u32;
+                    ("application/json", "{\"ok\":true}".into())
+                }
+                ("POST", "/blueprint") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().place_blueprint("wall",
+                        v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok()}).to_string())
+                }
+                _ => ("text/plain", "not found".into()),
+            };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+        });
+    }
+}

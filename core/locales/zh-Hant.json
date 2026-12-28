@@ -17,5 +17,13 @@
  "decision.player": "玩家命令",
  "decision.l3": "AI 決策",
  "decision.l2_direction": "依方向自主選擇",
- "decision.l2_need": "依需求自主選擇"
+ "decision.l2_need": "依需求自主選擇",
+ "event.blueprint_placed": "藍圖放置 {structure}",
+ "event.blueprint_delivered": "{pawn} 交付 {item} x{count}",
+ "event.item_hauled": "{pawn} 搬運 {item} x{count}",
+ "event.structure_completed": "{pawn} 建成 {structure}",
+ "event.mood_critical": "{pawn} 心情瀕臨崩潰（{mood}）",
+ "action.core.socialize": "社交",
+ "action.core.wash": "盥洗",
+ "action.core.relax": "放鬆"
 }

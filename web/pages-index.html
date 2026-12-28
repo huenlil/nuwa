@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<title>Nuwa — browser prototype</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#1a1d21;color:#e8e8e8;margin:12px}
+#wrap{display:flex;gap:12px;flex-wrap:wrap} canvas{background:#2e4630;border-radius:8px}
+.panel{max-width:360px;font-size:14px;line-height:1.5}
+button{margin:2px;padding:4px 10px;border-radius:6px;border:1px solid #555;background:#2a2e33;color:#eee;cursor:pointer}
+button:hover{background:#3a3f46} .sel{outline:2px solid #ffd75e}
+pre{white-space:pre-wrap;font-size:12px;color:#bbb}
+</style></head><body>
+<h3>Nuwa（女媧）browser prototype</h3>
+<div>
+ <button onclick="speed(0)">⏸</button><button onclick="speed(1)">▶</button>
+ <button onclick="speed(3)">⏩</button><button onclick="speed(6)">⏭</button>
+ <button id="bp" onclick="bpMode=!bpMode;this.classList.toggle('sel')">放藍圖（牆）</button>
+ <span id="tick"></span>
+</div>
+<div id="wrap">
+ <canvas id="c" width="640" height="640"></canvas>
+ <div class="panel"><div id="info">點角色看方向與決策；選角色後點動作下命令。</div>
+ <div id="acts"></div><h4>事件</h4><pre id="ev"></pre>
+ <h4>最近決策（可反查）</h4><pre id="dec"></pre></div>
+</div>
+<script>
+const T=20, cv=document.getElementById('c'), ctx=cv.getContext('2d');
+let snap=null, sel=null, bpMode=false, snapW=32, snapH=32;
+const colors=['#2e4630','#1e5c2e','#888','#c9a86a','#7a5c3e','#5c7a8a'];
+const acts=['core:chop','core:gather','core:eat','core:sleep','core:socialize','core:relax','core:wash','example.survival_workshop:purify_water','example.survival_workshop:preserve_food','example.survival_workshop:repair_machine'];
+let W=null, speedV=1;
+async function initWasm(){
+  const {instance}=await WebAssembly.instantiateStreaming(fetch('nuwa_core.wasm'),{});
+  W=instance.exports; W.nuwa_init();
+}
+function cmd(o){const b=new TextEncoder().encode(JSON.stringify(o));
+  const ptr=W.nuwa_alloc(b.length); new Uint8Array(W.memory.buffer,ptr,b.length).set(b);
+  W.nuwa_cmd(ptr,b.length);}
+async function post(p,b){
+  if(p==='/intent')cmd({type:'intent',...b});
+  else if(p==='/blueprint')cmd({type:'blueprint',...b});
+}
+function speed(v){speedV=v}
+cv.onclick=e=>{
+  const r=cv.getBoundingClientRect(), x=Math.floor((e.clientX-r.left)/T), y=Math.floor((e.clientY-r.top)/T);
+  if(bpMode){post('/blueprint',{x,y});return}
+  const p=snap.pawns.find(p=>Math.abs(p.x-x)<=1&&Math.abs(p.y-y)<=1);
+  if(p){sel=p.id;renderActs()}
+};
+function renderActs(){
+  document.getElementById('acts').innerHTML=acts.map(a=>
+   `<button onclick="post('/intent',{pawn_id:${sel},action_id:'${a}'})">${a.split(':').pop()}</button>`).join('');
+}
+async function loop(){
+  if(speedV>0)W.nuwa_step(speedV);
+  const ptr=W.nuwa_snapshot_ptr(), len=W.nuwa_snapshot_len();
+  snap=JSON.parse(new TextDecoder().decode(new Uint8Array(W.memory.buffer,ptr,len)));
+  document.getElementById('tick').textContent='tick '+snap.tick+'  庫存 '+JSON.stringify(snap.stock);
+  for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
+    ctx.fillStyle=colors[snap.tiles[y*snap.w+x]]||'#333';ctx.fillRect(x*T,y*T,T-1,T-1)}
+  ctx.fillStyle='#ffd75e';
+  for(const it of snap.items){ctx.beginPath();ctx.arc(it.x*T+10,it.y*T+10,3,0,7);ctx.fill()}
+  ctx.strokeStyle='#7fd4ff';
+  for(const b of snap.blueprints)if(!b.done)ctx.strokeRect(b.x*T+2,b.y*T+2,T-5,T-5);
+  for(const p of snap.pawns){
+    ctx.fillStyle=p.alive?(p.id===sel?'#ffd75e':'#f2f2f2'):'#555';
+    ctx.beginPath();ctx.arc(p.x*T+10,p.y*T+10,7,0,7);ctx.fill();
+    ctx.fillStyle='#111';ctx.font='9px sans-serif';ctx.fillText(p.name[0]||'?',p.x*T+7,p.y*T+13);
+  }
+  const p=snap.pawns.find(p=>p.id===sel);
+  if(p)document.getElementById('info').innerHTML=
+   `<b>${p.name}</b> ${p.species||''}<br>心情 ${p.mood.toFixed(0)} 飢餓 ${p.hunger.toFixed(0)} 睡眠 ${p.sleep.toFixed(0)} 歸屬 ${p.belonging.toFixed(0)}<br>`+
+   `方向：${p.direction?p.direction.goal+'（'+p.direction.source+'）':'無'}<br>工作：${p.job||'閒置'}<br>${p.personality||''}`;
+  if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
+    window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
+    window._dec=(snap.new_decisions||[]).concat(window._dec||[]).slice(0,12);
+    snap.events=window._ev;snap.decisions=window._dec;}
+  else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
+  document.getElementById('ev').textContent=snap.events.join('\n');
+  document.getElementById('dec').textContent=snap.decisions.map(d=>
+   `t${d.tick} #${d.pawn_id} ${d.action_id} ← ${d.decided_by}`).join('\n');
+  setTimeout(loop,250);
+}
+initWasm().then(loop);
+</script></body></html>

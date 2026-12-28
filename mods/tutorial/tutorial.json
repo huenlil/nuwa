@@ -1,0 +1,6 @@
+[
+ {"id":"chop","text_key":"tutorial.chop","event_kind":"action_completed","event_params":{"action":"core:chop"}},
+ {"id":"blueprint","text_key":"tutorial.blueprint","event_kind":"blueprint_placed"},
+ {"id":"build","text_key":"tutorial.build","event_kind":"structure_completed"},
+ {"id":"social","text_key":"tutorial.social","event_kind":"action_completed","event_params":{"action":"core:socialize"}}
+]
