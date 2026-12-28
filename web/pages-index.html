@@ -40,10 +40,10 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物）、加工台（鋸木板／工具／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
 <div class="hud" id="events"><div id="matalert" style="color:#ffb84d;font-weight:bold"></div><pre id="ev"></pre></div>
 <div class="hud" id="terraininfo">（指向地圖看地形）</div>
-<div class="hud" id="clockbar"><div id="tick"></div><button onclick="speed(0)">⏸</button><button onclick="speed(1)">▶</button><button onclick="speed(3)">⏩</button><button onclick="speed(6)">⏭</button></div>
+<div class="hud" id="clockbar"><div id="tick"></div><button onclick="setSpeed(0)">⏸</button><button onclick="setSpeed(1)">▶</button><button onclick="setSpeed(3)">⏩</button><button onclick="setSpeed(6)">⏭</button></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <div id="ctxmenu"></div>
-<div class="hud" id="bottombar"><button onclick="const a=document.getElementById('archmenu');a.style.display=a.style.display==='block'?'none':'block'" data-menu="architect">Architect</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="alert(I18N.menu.schedule+' 尚未實作（placeholder）')" data-menu="schedule">Schedule</button><button onclick="alert(I18N.menu.assign+' 尚未實作（placeholder）')" data-menu="assign">Assign</button><button onclick="alert(I18N.menu.animals+' 尚未實作（placeholder）')" data-menu="animals">Animals</button><button onclick="alert(I18N.menu.wildlife+' 尚未實作（placeholder）')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="alert(I18N.menu.world+' 尚未實作（placeholder）')" data-menu="world">World</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="alert(I18N.menu.factions+' 尚未實作（placeholder）')" data-menu="factions">Factions</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="alert(I18N.menu.menu+' 尚未實作（placeholder）')" data-menu="menu">Menu</button></div>
+<div class="hud" id="bottombar"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="alert(I18N.menu.schedule+' 尚未實作（placeholder）')" data-menu="schedule">Schedule</button><button onclick="alert(I18N.menu.assign+' 尚未實作（placeholder）')" data-menu="assign">Assign</button><button onclick="alert(I18N.menu.animals+' 尚未實作（placeholder）')" data-menu="animals">Animals</button><button onclick="alert(I18N.menu.wildlife+' 尚未實作（placeholder）')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="alert(I18N.menu.world+' 尚未實作（placeholder）')" data-menu="world">World</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="alert(I18N.menu.factions+' 尚未實作（placeholder）')" data-menu="factions">Factions</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="alert(I18N.menu.menu+' 尚未實作（placeholder）')" data-menu="menu">Menu</button></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後，✕ 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→✕。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
 <div class="hud" id="pawnbar"></div>
 <div class="hud" id="inspector"><div id="info">點角色看方向與決策；選角色後點動作下命令。</div>
@@ -52,12 +52,14 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <select id="dbgpawn" onchange="renderDebug()"><option value="">全部角色</option></select>
 <select id="dbgsrc" onchange="renderDebug()"><option value="">全部來源</option><option value="l2">L2 模擬</option><option value="l3">L3 AI 方向</option><option value="player">玩家</option></select>
 <label><input type="checkbox" id="dbgauto" checked> 自動捲動</label>
+<label><input type="checkbox" id="dbgcollision" onchange="dbgCollision=this.checked"> 角色碰撞框</label>
+<label><input type="checkbox" id="dbganchor" onchange="dbgAnchor=this.checked"> 錨點</label>
 <button onclick="clearDebug()">清空</button>
 <button onclick="document.getElementById('debugwin').style.display='none'">關閉</button></div>
 <pre id="debuglog"></pre></div>
 </div>
 <script>
-const VERSION='7a41fcd';document.getElementById('ver').textContent=VERSION;
+const VERSION='2134949';document.getElementById('ver').textContent=VERSION;
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
 function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
 const TILES={};
@@ -132,14 +134,14 @@ skill:{gathering:'採集',farming:'農耕',construction:'建造',crafting:'製�
 skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:'種植與收穫作物的速度與產量。',construction:'施工速度：每 tick 工作量 = 0.5 + 等級×0.075（20 級約 2 倍速）。',crafting:'在工作台生產物品的速度與品質。',cooking:'料理與保存食物的速度與品質。',medical:'治療傷病與手術的成功率。',research:'研究點累積速度（每完成一次研究 +1 + 等級×0.15）。',engineering:'維修機器、終端與電力設備的能力。',shooting:'遠程武器命中率。',melee:'近戰命中與傷害。',social:'說服、調解與建立關係的效果。',art:'創作藝術品的品質與美觀。'},
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
-action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器'},
-item:{clean_water:'淨水',dirty_water:'污水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手'},
-source:{player:'玩家命令',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
+action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器'},
+item:{clean_water:'淨水',dirty_water:'污水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'},
+source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
 tech:{comms_terminal:'通訊終端',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交'},
-menu:{architect:'建築',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'世界',history:'歷史',factions:'派系',debug:'除錯',menu:'選單'}};
+menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'世界',history:'歷史',factions:'派系',debug:'除錯',menu:'選單'}};
 document.querySelectorAll('[data-menu]').forEach(b=>b.textContent=I18N.menu[b.dataset.menu]||b.textContent);
 const SKILL_ZH=I18N.skill;
 const TRAIT_ZH=I18N.trait;
@@ -185,6 +187,26 @@ function drawTargetLine(){
 const pawnPos={};
 let snap=null, sel=null, bpMode=false, snapW=32, snapH=32;
 let hoverCell=null, cabinRot=0, lampGlow=[], moveMode=null, eraseDrag=null, suppressClick=false;
+// RimWorld controls state: multi-select set (sel = primary), same-type
+// object selection, Architect tab/category, debug overlays, speed keys
+let selSet=new Set(), selObjs=[], archTab='build', archCat='structure';
+let dbgCollision=false, dbgAnchor=false, curSpeed=1, lastSpeed=1;
+let selBox=null, designateDrag=null; const pawnPath={};
+function setSpeed(v){curSpeed=v;if(v>0)lastSpeed=v;speed(v);}
+function setSel(id,add){if(add){selSet.has(id)?selSet.delete(id):selSet.add(id);
+  sel=selSet.size?[...selSet][selSet.size-1]:null;}
+ else{selSet=new Set([id]);sel=id;} follow=sel; selObj=null; selObjs=[]; renderActs();}
+function selectedPawns(){return snap?snap.pawns.filter(p=>p.alive&&selSet.has(p.id)):[];}
+function designate(kind,x,y,x2,y2){post('/designate',
+  x2===undefined?{kind,x,y}:{kind,x,y,x2,y2});}
+function prioritize(kind,x,y,queue,action){const p=selectedPawns()[0];if(!p)return;
+  post(queue?'/queue':'/prioritize',
+    {pawn_id:p.id,kind,x,y,action_id:action||''});}
+function gotoSelected(x,y,queue){ // RW right-click ground: move selected
+  const offs=[[0,0],[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+  selectedPawns().forEach((p,i)=>{const o=offs[i%offs.length];
+    post(queue?'/queue':'/prioritize',
+      {pawn_id:p.id,kind:'goto',x:x+o[0],y:y+o[1]});});}
 const colors=['#2e4630','#1e5c2e','#888','#c9a86a','#7a5c3e','#5c7a8a'];
 const acts=['core:chop','core:gather','core:eat','core:sleep','core:socialize','core:relax','core:wash','example.survival_workshop:purify_water','example.survival_workshop:preserve_food','example.survival_workshop:repair_machine'];
 let W=null, speedV=1;
@@ -211,25 +233,63 @@ async function post(p,b){
   else if(p==='/clear_direction')cmd({type:'clear_direction',...b});
   else if(p==='/cancel_move')cmd({type:'cancel_move',...b});
   else if(p==='/cancel_demolish')cmd({type:'cancel_demolish',...b});
+  else if(p==='/designate')cmd({type:'designate',...b});
+  else if(p==='/cancel_designation')cmd({type:'cancel_designation',...b});
+  else if(p==='/prioritize')cmd({type:'prioritize',...b});
+  else if(p==='/queue')cmd({type:'queue',...b});
 }
 function speed(v){speedV=v}
 let drag=null;
 cv.addEventListener('wheel',e=>{e.preventDefault();
   T=Math.max(8,Math.min(48,T*(e.deltaY<0?1.15:0.87)));},{passive:false});
-cv.addEventListener('mousedown',e=>{if(e.button!==0)return;
-  if(bpMode==='erase'){const x=Math.floor(camX+(e.offsetX-cv.width/2)/T),y=Math.floor(camY+(e.offsetY-cv.height/2)/T);
-   eraseDrag={x1:x,y1:y,x2:x,y2:y};drag=null;return;}
-  drag={x:e.offsetX,y:e.offsetY,cx:camX,cy:camY,moved:false}});
-cv.addEventListener('mousemove',e=>{if(!drag)return;
+cv.addEventListener('mousedown',e=>{
+  const cell=()=>({x:Math.floor(camX+(e.offsetX-cv.width/2)/T),
+                  y:Math.floor(camY+(e.offsetY-cv.height/2)/T)});
+  if(e.button===1){e.preventDefault(); // middle-drag pans camera
+    drag={x:e.offsetX,y:e.offsetY,cx:camX,cy:camY,moved:false};return;}
+  if(e.button!==0)return;
+  if(bpMode==='erase'){const c=cell();
+   eraseDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};drag=null;return;}
+  if(typeof bpMode==='string'&&bpMode.startsWith('designate:')){
+   const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
+  if(bpMode||moveMode)return; // placement click handled in onclick
+  selBox={x:e.offsetX,y:e.offsetY,x2:e.offsetX,y2:e.offsetY,
+          shift:e.shiftKey,moved:false};});
+cv.addEventListener('mousemove',e=>{
+  if(selBox){selBox.x2=e.offsetX;selBox.y2=e.offsetY;
+    if(Math.abs(selBox.x2-selBox.x)+Math.abs(selBox.y2-selBox.y)>6)
+      selBox.moved=true;return;}
+  if(!drag)return;
   const dx=e.offsetX-drag.x,dy=e.offsetY-drag.y;
   if(Math.abs(dx)+Math.abs(dy)>4){drag.moved=true;follow=null;
     camX=drag.cx-dx/T;camY=drag.cy-dy/T;}});
-cv.addEventListener('mouseup',()=>{if(eraseDrag){post('/erase',eraseDrag);eraseDrag=null;suppressClick=true;}
+cv.addEventListener('mouseup',e=>{
+  if(eraseDrag){post('/erase',eraseDrag);eraseDrag=null;suppressClick=true;}
+  if(designateDrag){const kind=bpMode.split(':')[1];
+    if(kind==='cancel')post('/cancel_designation',designateDrag);
+    else designate(kind,designateDrag.x1,designateDrag.y1,
+                   designateDrag.x2,designateDrag.y2);
+    designateDrag=null;suppressClick=true;}
+  if(selBox&&selBox.moved&&snap){ // box-select pawns (RW)
+    const wx=v=>camX+(v-cv.width/2)/T, wy=v=>camY+(v-cv.height/2)/T;
+    const xa=Math.min(wx(selBox.x),wx(selBox.x2)),
+          xb=Math.max(wx(selBox.x),wx(selBox.x2)),
+          ya=Math.min(wy(selBox.y),wy(selBox.y2)),
+          yb=Math.max(wy(selBox.y),wy(selBox.y2));
+    const hit=snap.pawns.filter(p=>p.alive
+      &&p.x+0.5>=xa&&p.x+0.5<=xb&&p.y+0.5>=ya&&p.y+0.5<=yb);
+    if(hit.length){if(!selBox.shift)selSet=new Set();
+      hit.forEach(p=>selSet.add(p.id));
+      sel=hit[hit.length-1].id;follow=null;selObj=null;selObjs=[];
+      renderActs();}
+    suppressClick=true;}
+  selBox=null;
   setTimeout(()=>{drag=null;suppressClick=false},0)});
 cv.addEventListener('mousemove',e=>{
   if(!snap)return;
   const x=Math.floor(camX+(e.offsetX-cv.width/2)/T), y=Math.floor(camY+(e.offsetY-cv.height/2)/T);
   hoverCell={x,y}; if(eraseDrag){eraseDrag.x2=x;eraseDrag.y2=y;}
+  if(designateDrag){designateDrag.x2=x;designateDrag.y2=y;}
   const el=document.getElementById('terraininfo');
   if(x<0||y<0||x>=snap.w||y>=snap.h){el.textContent='（地圖外）';return}
   const kind=(snap.objects||[]).find(o=>o.x===x&&o.y===y);
@@ -262,15 +322,35 @@ cv.onclick=e=>{
   // pawn priority: nearest pawn within reach wins over objects
   const p=snap.pawns.filter(p=>Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-0.85&&fy<=p.y+1.05)
     .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
-  if(p){sel=p.id;follow=p.id;selObj=null;renderActs();return}
+  if(p){setSel(p.id,e.shiftKey);return}
   if(x<0||y<0||x>=snap.w||y>=snap.h)return;
   selObj=pickObject(x,y,fx,fy)||{type:'terrain',x,y,kind:(snap.terrain||[])[y*snap.w+x]||0};
+  if(!e.shiftKey){sel=null;selSet=new Set();} selObjs=[];
   follow=null;renderObjActs();renderObjInfo();
 };
 
+cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
+  const r=cv.getBoundingClientRect();
+  const fx=camX+(e.clientX-r.left-cv.width/2)/T,
+        fy=camY+(e.clientY-r.top-cv.height/2)/T;
+  const x=Math.floor(fx),y=Math.floor(fy);
+  const inView=(ox,oy)=>Math.abs(ox+0.5-camX)<=cv.width/2/T
+    &&Math.abs(oy+0.5-camY)<=cv.height/2/T;
+  const p=snap.pawns.filter(p=>p.alive&&Math.abs(p.x+0.5-fx)<=0.85
+    &&fy>=p.y-0.85&&fy<=p.y+1.05)[0];
+  if(p){const same=snap.pawns.filter(q=>q.alive
+      &&q.species===p.species&&inView(q.x,q.y));
+    selSet=new Set(same.map(q=>q.id));sel=p.id;follow=null;
+    selObj=null;selObjs=[];renderActs();return;}
+  const o=pickObject(x,y,fx,fy);
+  if(o&&o.type==='object'){selObjs=(snap.objects||[])
+      .filter(t=>t.kind===o.kind&&inView(t.x,t.y))
+      .map(t=>({type:'object',x:t.x,y:t.y,kind:t.kind}));
+    selObj=o;sel=null;selSet=new Set();follow=null;
+    renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
-const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手'};
+const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'};
 const OBJ_INFO={
  1:{name:'樹',desc:'可砍伐取得木材；樹冠遮擋視線，站在樹後會被遮住。',move:'移動成本 ×1.5（可穿越）'},
  2:{name:'牆',desc:'阻擋移動與視線的建築。',move:'不可穿越'},
@@ -299,12 +379,13 @@ const ZONE_INFO={
  5:{name:'儲物區',desc:'集中存放資源；小人搬運物資到此入庫。區域與地形／物件分層，可疊在地板上。'},
  7:{name:'種植區',desc:'規劃種植的區域（農業尚未實作）。'}};
 const DECOR_INFO={
- iron:{name:'鐵礦',desc:'露天鐵礦脈。開採系統尚未實作（placeholder）。'},
- gold:{name:'金礦',desc:'露天金礦脈。開採系統尚未實作（placeholder）。'},
+ iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
+ gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  coal:{name:'煤礦',desc:'露天煤礦。開採／燃料系統尚未實作（placeholder）。'},
- scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。回收系統尚未實作（placeholder）。'},
- wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。拆解系統尚未實作（placeholder）。'},
- parts:{name:'電子零件堆',desc:'散落的電子零件。回收系統尚未實作（placeholder）。'}};
+ scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。可用「指定→開採」回收。'},
+ wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。可用「指定→開採」拆解。'},
+ stone:{name:'石材堆',desc:'露天石材。指定開採取得石材，加工台切成石磚蓋石牆。'},
+ parts:{name:'電子零件堆',desc:'散落的電子零件。可用「指定→開採」回收。'}};
 function treeVariant(x,y){return ['pine','oak','birch','dead','berry'][(x*31+y*17)%5]}
 function objTitle(o){
  if(o.type==='blueprint')return '藍圖：'+(BP_ZH[o.kind]||o.kind);
@@ -323,15 +404,19 @@ function cancelDemolish(x,y){post('/cancel_demolish',{x,y});}
 function renderObjActs(){
  const el=document.getElementById('acts');
  if(!selObj){el.innerHTML='';return}
- const pawn=snap&&snap.pawns.find(p=>p.id===sel);
+ const pawn=snap&&snap.pawns.find(p=>p.id===sel&&p.alive);
+ const who=pawn?pawn.name.split('（')[0]:'';
+ // RW: designate publishes to everyone; prioritize needs a selected pawn
+ const desBtn=(label,kind)=>`<button onclick="designate('${kind}',${selObj.x},${selObj.y})">指定${label}（全體）</button>`
+  +(pawn?`<button onclick="prioritize('${kind}',${selObj.x},${selObj.y},false)">優先${label}（${who}）</button>`:'');
  const btn=(label,action)=>pawn
-  ?`<button onclick="post('/intent',{pawn_id:${sel},action_id:'${action}'})">${label}（${pawn.name.split('（')[0]}）</button>`
-  :`<button disabled title="先點選一名小人">${label}（先選小人）</button>`;
+  ?`<button onclick="prioritize(null,${selObj.x},${selObj.y},false,'${action}')">${label}（${who}）</button>`
+  :`<button disabled title="先點選一名小人再右鍵指派">${label}（先選小人）</button>`;
  let h='';
  if(selObj.type==='blueprint'){
-  const pawn2=commandPawn(selObj.x,selObj.y);
-  h=pawn2?`<button onclick="post('/build',{pawn_id:${pawn2.id},x:${selObj.x},y:${selObj.y}})">施工（${pawn2.name.split('（')[0]}）</button>`
-   :'<button disabled>施工（無可用小人）</button>';
+  h='<div style="opacity:.8;font-size:12px">藍圖已發布給全體，依建造優先級自動派工。</div>'
+   +(pawn?`<button onclick="prioritize('build',${selObj.x},${selObj.y},false)">優先施工（${who}）</button>`
+     :'<button disabled title="先點選一名小人">優先施工（先選小人）</button>');
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===selObj.x&&b.y===selObj.y);
   h+=bp&&bp.move_from
    ?`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`
@@ -340,8 +425,9 @@ function renderObjActs(){
    h+=`<button onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${bp.prefab==='cabin2'?'小木屋':'預製'}，退還材料）</button>`;
  }
  if(selObj.type==='object'){
-  if(selObj.kind===1)h=btn(treeVariant(selObj.x,selObj.y)==='berry'?'採集':'砍伐',
-    treeVariant(selObj.x,selObj.y)==='berry'?'core:gather':'core:chop');
+  if(selObj.kind===1)h=desBtn('砍樹','chop')+desBtn('採集','gather')
+    +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
+      ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
   else if(selObj.kind===3)h=btn('睡覺','core:sleep');
   else if(selObj.kind===4)h='<button onclick="openProd()">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food')+btn('維修','example.survival_workshop:repair_machine');
@@ -358,10 +444,15 @@ function renderObjActs(){
    else if(mv)h+=`<button onclick="moveMode={x:${selObj.x},y:${selObj.y}}">搬移位置（點新位置）</button>`;
    if((snap.demolish_orders||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
     h+=`<button onclick="cancelDemolish(${selObj.x},${selObj.y})">取消拆除</button>`;
-   else h+=pawn?`<button onclick="post('/intent',{pawn_id:${sel},action_id:'core:demolish',params:{x:${selObj.x},y:${selObj.y}}})">拆除（地板保留，退部分材料）</button>`
-     :`<button disabled title="先點選一名小人">拆除（先選小人）</button>`;
+   else h+=desBtn('拆除（地板保留，退部分材料）','demolish');
   }
  }
+ if(selObj.type==='decor')
+  h=desBtn('開採','mine')
+   +(((snap.designations||[]).some(d=>d.kind==='mine'&&d.x===selObj.x&&d.y===selObj.y))
+     ?`<button onclick="post('/cancel_designation',{kind:'mine',x:${selObj.x},y:${selObj.y}})">取消開採指定</button>`:'');
+ if(selObj.type==='terrain'&&(snap.items||[]).some(i=>i.x===selObj.x&&i.y===selObj.y))
+  h=desBtn('搬運','haul');
  if(selObj.type==='zone')
   h=`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;
  el.innerHTML=h;
@@ -404,12 +495,13 @@ function renderObjInfo(){
    extra+=durBar(ob.durability,ob.max_durability);
    if(o.kind===1)extra+=`<div>剩餘數量：${ob.quantity} 次採集<br>預估產量：${YIELD_ZH[ob.yield_item]||ob.yield_item} ×${ob.yield_count}／次採集；砍伐 🪵 木材 ×3`
     +(ob.quantity<=0?`<br>已枯竭，再生還需 ${ob.regrow_in??'—'} tick`:'')+'</div>';
-   else extra+=`<div>數量：${ob.quantity}</div>`;
+   else extra+=`<div>數量：${ob.quantity}</div>`
+    +(o.kind===2?`<div>材質：${{wood:'木牆（耐久 100，成本木材×2）',stone:'石牆（耐久 300，成本石磚×2）',metal:'金屬牆（耐久 250，成本鋼材×2）'}[ob.material||'wood']}</div>`:'');
   }
  }else if(o.type==='decor'){
   const d=decor.find(d=>d.k===o.kind&&Math.floor(d.x)===o.x&&Math.floor(d.y)===o.y);
   if(d&&d.durability!=null)extra+=durBar(d.durability,d.max_durability)
-   +`<div>剩餘數量：${d.quantity}<br>預估產量：${YIELD_ZH[d.yield_item]||d.yield_item} ×${d.yield_count}／次開採（開採尚未實作）</div>`;
+   +`<div>剩餘數量：${d.quantity}<br>預估產量：${YIELD_ZH[d.yield_item]||d.yield_item} ×${d.yield_count}／次開採（指定→開採）</div>`;
  }
  if(o.type==='blueprint'){
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
@@ -479,14 +571,28 @@ setInterval(()=>{if(!camKeys.size)return;
  if(camKeys.has('d')||camKeys.has('arrowright'))camX+=sp;
  camX=Math.max(0,Math.min(snap?snap.w:100,camX));
  camY=Math.max(0,Math.min(snap?snap.h:100,camY));},16);
-addEventListener('keydown',e=>{if(e.key==='r'||e.key==='R'){cabinRot=(cabinRot+1)%4;}
- if(e.key==='Escape'){bpMode=null;moveMode=null;eraseDrag=null;hideCtx();selObj=null;renderObjActs();
- document.getElementById('info').textContent='點角色看方向與決策；點物件看基本資訊。';}});
+addEventListener('keydown',e=>{
+ if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(e.key==='r'||e.key==='R'){cabinRot=(cabinRot+1)%4;}
+ if(e.key===' '){e.preventDefault();
+   setSpeed(curSpeed===0?lastSpeed:0);} // space = pause/resume (RW)
+ if(e.key==='1')setSpeed(1);
+ if(e.key==='2')setSpeed(3);
+ if(e.key==='3')setSpeed(6);
+ if(e.key==='Escape'){ // RW Esc hierarchy: menu > mode > selection
+  const m=document.getElementById('ctxmenu');
+  if(m&&m.style.display==='block'){hideCtx();return;}
+  if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;
+    designateDrag=null;return;}
+  sel=null;selSet=new Set();selObj=null;selObjs=[];follow=null;
+  renderObjActs();
+  document.getElementById('info').textContent='點角色看方向與決策；點物件看基本資訊。';}});
 function renderActs(){
   const p=snap&&snap.pawns.find(q=>q.id===sel);
-  document.getElementById('acts').innerHTML=acts.map(a=>
-   `<button onclick="post('/intent',{pawn_id:${sel},action_id:'${a}'})">${jobZh(a)}</button>`).join('')
-   +`<button ${p&&p.job?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消目前命令</button>`
+  const n=selSet.size, q=p&&p.job_queue?p.job_queue.length:0;
+  document.getElementById('acts').innerHTML=
+   `<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`
+   +`<button ${p&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
    +`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`;
 }
 
@@ -560,41 +666,63 @@ function drawCraftingBench(x,y){drawWorkbench(x,y);const px=x*T,py=y*T;
  ctx.strokeStyle='#c8ccd0';ctx.lineWidth=Math.max(2,T*0.07);ctx.beginPath(); // saw blade
  ctx.moveTo(px+T*0.16,py+T*0.68);ctx.lineTo(px+T*0.62,py+T*0.3);ctx.stroke();
  ctx.fillStyle='#8a5a34';rr(px+T*0.6,py+T*0.2,T*0.2,T*0.14,T*0.03);ctx.fill();} // saw handle
-function drawWall(x,y,set){ // connected wall block (autotile-lite): borders only where no wall neighbour
+function drawWall(x,y,set,material){ // autotile by neighbour mask:
+ // horizontal / vertical / corner / T / cross / end / pillar, with
+ // wood / stone / metal material appearance (Hu 2026-12-29)
  const px=x*T,py=y*T;
- ctx.fillStyle='rgba(0,0,0,0.28)';ctx.fillRect(px,py+T*0.12,T,T*0.88); // base shadow
- ctx.fillStyle='#8d7f6d';ctx.fillRect(px,py,T,T); // wall body over terrain
- ctx.fillStyle='#a3937f';ctx.fillRect(px,py,T,T*0.3); // top face
- ctx.strokeStyle='rgba(70,58,44,0.65)';ctx.lineWidth=1;
- ctx.beginPath();ctx.moveTo(px,py+T*0.3);ctx.lineTo(px+T,py+T*0.3);ctx.stroke();
- ctx.strokeStyle='rgba(40,32,22,0.85)';ctx.lineWidth=Math.max(1.5,T*0.07);ctx.beginPath();
- if(!set.has(x+','+(y-1))){ctx.moveTo(px,py);ctx.lineTo(px+T,py);}
- if(!set.has(x+','+(y+1))){ctx.moveTo(px,py+T);ctx.lineTo(px+T,py+T);}
- if(!set.has((x-1)+','+y)){ctx.moveTo(px,py);ctx.lineTo(px,py+T);}
- if(!set.has((x+1)+','+y)){ctx.moveTo(px+T,py);ctx.lineTo(px+T,py+T);}
+ const N=set.has(x+','+(y-1)),S=set.has(x+','+(y+1)),
+       W=set.has((x-1)+','+y),E=set.has((x+1)+','+y);
+ const mat=material||'wood';
+ const pal={wood:{base:'#7d5f3a',top:'#9a7a52',line:'rgba(52,36,18,0.85)',tex:'rgba(70,48,24,0.55)'},
+   stone:{base:'#76767e',top:'#9a9aa2',line:'rgba(38,38,44,0.85)',tex:'rgba(52,52,60,0.55)'},
+   metal:{base:'#5c6878',top:'#8292a6',line:'rgba(26,32,42,0.9)',tex:'rgba(210,225,240,0.5)'}}[mat]
+   ||{base:'#7d5f3a',top:'#9a7a52',line:'rgba(52,36,18,0.85)',tex:'rgba(70,48,24,0.55)'};
+ const a=0.16,b=0.84; // wall thickness band inside the tile
+ const arms=[[a,a,b-a,b-a]]; // centre block always
+ if(N)arms.push([a,0,b-a,a]); if(S)arms.push([a,b,b-a,1-b]);
+ if(W)arms.push([0,a,a,b-a]); if(E)arms.push([b,a,1-b,b-a]);
+ if(N||S){arms[0]=[a,a,b-a,b-a];}
+ const fillArms=(style,inset,dy)=>{ctx.fillStyle=style;
+   for(const r of arms)ctx.fillRect(px+(r[0]+inset)*T,py+(r[1]+inset+dy)*T,
+     (r[2]-2*inset)*T,(r[3]-2*inset)*T);};
+ fillArms('rgba(0,0,0,0.30)',0,0.07); // ground shadow
+ fillArms(pal.base,0,0);
+ fillArms(pal.top,0.09,-0.03); // top face
+ // material texture clipped to the wall shape
+ ctx.save();ctx.beginPath();
+ for(const r of arms)ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);
+ ctx.clip();ctx.strokeStyle=pal.tex;ctx.lineWidth=1;ctx.beginPath();
+ if(mat==='wood'){ // plank grain along the wall run
+   if(E||W||(!N&&!S)){for(const f of [0.38,0.62]){
+     ctx.moveTo(px,py+f*T);ctx.lineTo(px+T,py+f*T);}}
+   if(N||S){for(const f of [0.38,0.62]){
+     ctx.moveTo(px+f*T,py);ctx.lineTo(px+f*T,py+T);}}}
+ else if(mat==='stone'){ // block joints
+   ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);
+   ctx.moveTo(px+0.5*T,py);ctx.lineTo(px+0.5*T,py+T);
+   ctx.moveTo(px+0.25*T,py+0.5*T);ctx.lineTo(px+0.25*T,py+T);
+   ctx.moveTo(px+0.75*T,py);ctx.lineTo(px+0.75*T,py+0.5*T);}
+ else{ // metal panel seam
+   ctx.moveTo(px+0.5*T,py);ctx.lineTo(px+0.5*T,py+T);
+   ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);}
+ ctx.stroke();
+ if(mat==='metal'){ctx.fillStyle=pal.tex;
+   for(const [fx,fy] of [[0.28,0.28],[0.72,0.28],[0.28,0.72],[0.72,0.72]]){
+     ctx.beginPath();ctx.arc(px+fx*T,py+fy*T,Math.max(1,T*0.035),0,7);
+     ctx.fill();}}
+ ctx.restore();
+ // exposed edges only (no internal seams at junctions)
+ ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1.5,T*0.07);
+ ctx.beginPath();
+ const seg=(x1,y1,x2,y2)=>{ctx.moveTo(px+x1*T,py+y1*T);
+   ctx.lineTo(px+x2*T,py+y2*T);};
+ if(!N)seg(a,a,b,a); if(!S)seg(a,b,b,b);
+ if(!W)seg(a,a,a,b); if(!E)seg(b,a,b,b);
+ if(E&&!N)seg(b,a,1,a); if(E&&!S)seg(b,b,1,b);
+ if(W&&!N)seg(0,a,a,a); if(W&&!S)seg(0,b,a,b);
+ if(N&&!W)seg(a,0,a,a); if(N&&!E)seg(b,0,b,a);
+ if(S&&!W)seg(a,b,a,1); if(S&&!E)seg(b,b,b,1);
  ctx.stroke();}
-function drawTerrainTile(x,y,code){ // ground layer over seamless grass base
- const px=x*T,py=y*T;
- if(code===2){ // floor: wood planks
-  ctx.fillStyle='#9a7a52';ctx.fillRect(px,py,T,T);
-  ctx.strokeStyle='rgba(90,64,36,0.7)';ctx.lineWidth=1;ctx.beginPath();
-  for(let i=1;i<4;i++){ctx.moveTo(px,py+T*i/4);ctx.lineTo(px+T,py+T*i/4);}
-  ctx.moveTo(px+T*((x+y)%2?0.3:0.7),py);ctx.lineTo(px+T*((x+y)%2?0.3:0.7),py+T);
-  ctx.stroke();}
- else if(code===3){ // road: packed gravel
-  ctx.fillStyle='#7d7668';ctx.fillRect(px,py,T,T);
-  ctx.fillStyle='rgba(60,55,45,0.5)';
-  for(let i=0;i<5;i++){const hx=((x*31+y*17+i*13)%10)/10,hy=((x*17+y*29+i*7)%10)/10;
-   ctx.fillRect(px+hx*T,py+hy*T,2,2);}}
- else if(code===1){ctx.fillStyle='rgba(96,72,44,0.55)';ctx.fillRect(px,py,T,T);} // dirt
- else if(code===4){ctx.fillStyle='rgba(205,182,128,0.75)';ctx.fillRect(px,py,T,T);} // sand
- else if(code===5){ // shallow water
-  ctx.fillStyle='rgba(70,120,160,0.65)';ctx.fillRect(px,py,T,T);
-  ctx.strokeStyle='rgba(190,225,245,0.55)';ctx.lineWidth=1;ctx.beginPath();
-  ctx.moveTo(px+T*0.15,py+T*0.4);ctx.quadraticCurveTo(px+T*0.5,py+T*0.25,px+T*0.85,py+T*0.4);
-  ctx.moveTo(px+T*0.15,py+T*0.7);ctx.quadraticCurveTo(px+T*0.5,py+T*0.55,px+T*0.85,py+T*0.7);
-  ctx.stroke();}
-}
 
 // ---- cabin furniture / living devices (top-down canvas) ----
 function drawDoor(x,y){ // frame + panel; opens when a pawn is near
@@ -642,7 +770,7 @@ function drawWaterTank(x,y){const px=x*T,py=y*T;
  ctx.beginPath();ctx.moveTo(px+T*0.16,py+T*0.48);ctx.lineTo(px+T*0.84,py+T*0.48);
  ctx.moveTo(px+T*0.16,py+T*0.68);ctx.lineTo(px+T*0.84,py+T*0.68);ctx.stroke();}
 // ---- prefab preview + room labels + production queue UI ----
-const BP_ZH={wall:'牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.room':'房間'};
 function bpLayer(st){return st==='floor'||st==='road'?'terrain':st==='stockpile'?'zone':'object'}
 function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
@@ -837,13 +965,13 @@ async function loop(){
   // layer 3: objects, y-sorted (trees overhang tiles, depth by base y)
   lampGlow=[];
   const drawables=[];
-  const wallSet=new Set((snap.objects||[]).filter(o=>o.kind===2).map(o=>o.x+','+o.y));
+  const wallSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8).map(o=>o.x+','+o.y)); // doors connect walls
   for(const o of (snap.objects||[])){
     const x=o.x,y=o.y,t=o.kind;
     let ti=TILES[t];
     if(t===1){const v=['pine','oak','birch','dead','berry'][(x*31+y*17)%5];ti=ASSETS[v]||ti;}
     drawables.push({y:y+1,fn:()=>{
-      if(t===2){drawWall(x,y,wallSet);return;}
+      if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
       if(t===4){drawWorkbench(x,y);return;}
       if(t===14){drawResearchBench(x,y);return;}
@@ -886,19 +1014,56 @@ async function loop(){
   for(const d of (snap.demolish_orders||[])){ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}
+  {const icons={chop:'🪓',gather:'🧺',mine:'⛏️',haul:'📦'};
+   ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
+   for(const d of (snap.designations||[])){
+     if(!icons[d.kind])continue; // build/demolish already drawn
+     ctx.fillStyle='rgba(10,12,16,0.55)';
+     ctx.beginPath();ctx.arc(d.x*T+T/2,d.y*T+T*0.32,T*0.3,0,7);ctx.fill();
+     ctx.fillText(icons[d.kind],d.x*T+T/2,d.y*T+T*0.52);}}
   drawables.push({y:1e9,fn:()=>drawDecor()});
   for(const p of snap.pawns){
     const cur=pawnPos[p.id]||(pawnPos[p.id]={x:p.x,y:p.y,face:1});
-    { // axis-separated interpolation: never cut diagonally through a
-      // wall corner (core path is 4-dir; visual must match)
-      const dx=p.x-cur.x, dy=p.y-cur.y;
-      const blocked=(cx,cy)=>(snap.objects||[]).some(o=>o.x===Math.round(cx)&&o.y===Math.round(cy)
-        &&[2,4,6,9,12,13,14,15,16].includes(o.kind));
-      const xFirst=Math.abs(dx)>=Math.abs(dy)
-        ? !blocked(p.x,cur.y) : blocked(cur.x,p.y);
-      if(Math.abs(dx)>0.02&&(xFirst||Math.abs(dy)<=0.02))cur.x+=dx*0.35;
-      else if(Math.abs(dy)>0.02)cur.y+=dy*0.35;
-      else if(Math.abs(dx)>0.02)cur.x+=dx*0.35;
+    { // waypoint interpolation: BFS over walkable cells from the
+      // visual position to the core cell, so a lagging snapshot can
+      // never cut through the wall beside a door (Hu door bug).
+      // Core path is 4-dir; the visual path now matches it.
+      const key=p.id, curCell=[Math.round(cur.x),Math.round(cur.y)];
+      if(!pawnPath[key]||pawnPath[key].tx!==p.x||pawnPath[key].ty!==p.y){
+        const blocked=new Set((snap.objects||[])
+          .filter(o=>[2,4,6,9,12,13,14,15,16].includes(o.kind))
+          .map(o=>o.x+','+o.y));
+        const prev=new Map([[curCell.join(','),null]]);
+        const q=[curCell];let found=curCell[0]===p.x&&curCell[1]===p.y;
+        while(q.length&&!found){const [cx,cy]=q.shift();
+          for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+            const nx=cx+dx,ny=cy+dy,k=nx+','+ny;
+            if(prev.has(k))continue;
+            if(blocked.has(k)&&!(nx===p.x&&ny===p.y))continue;
+            if(nx<0||ny<0||nx>=snap.w||ny>=snap.h)continue;
+            prev.set(k,[cx,cy]);
+            if(nx===p.x&&ny===p.y){found=true;break;}
+            q.push([nx,ny]);}}
+        let path=[];
+        if(found){let c=[p.x,p.y];
+          while(c&&!(c[0]===curCell[0]&&c[1]===curCell[1])){
+            path.unshift(c);c=prev.get(c.join(','));}}
+        pawnPath[key]={tx:p.x,ty:p.y,path};}
+      const pp=pawnPath[key];
+      if(pp.path.length){
+        const total=pp.path.length
+          +Math.abs(pp.path[0][0]-cur.x)+Math.abs(pp.path[0][1]-cur.y);
+        let step=Math.max(0.22,total*0.45);
+        while(step>0&&pp.path.length){
+          const [wx,wy]=pp.path[0];
+          const dx=wx-cur.x,dy=wy-cur.y,dist=Math.abs(dx)+Math.abs(dy);
+          if(dist<=step){cur.x=wx;cur.y=wy;pp.path.shift();step-=dist;}
+          else if(Math.abs(dx)>0.001){
+            const m=Math.min(step,Math.abs(dx));
+            cur.x+=Math.sign(dx)*m;step-=m;}
+          else{const m=Math.min(step,Math.abs(dy));
+            cur.y+=Math.sign(dy)*m;step-=m;}}}
+      else{cur.x=p.x;cur.y=p.y;}
     }
     if(Math.abs(p.x-cur.x)>0.05)cur.face=p.x>cur.x?1:-1;
     const px=cur.x,py=cur.y,face=cur.face,moving=Math.abs(p.x-cur.x)+Math.abs(p.y-cur.y)>0.08;
@@ -944,7 +1109,38 @@ async function loop(){
   drawTargetLine(); // selected pawn expected-action line, over objects
   if(selObj){ctx.strokeStyle='#ffd75e';ctx.lineWidth=2;
     ctx.strokeRect(selObj.x*T+1,selObj.y*T+1,T-2,T-2);}
+  ctx.strokeStyle='rgba(255,215,94,0.65)';ctx.lineWidth=1.5;
+  for(const o of selObjs)ctx.strokeRect(o.x*T+2,o.y*T+2,T-4,T-4);
+  if(designateDrag){const a=designateDrag;
+   const xa=Math.min(a.x1,a.x2),xb=Math.max(a.x1,a.x2),
+         ya=Math.min(a.y1,a.y2),yb=Math.max(a.y1,a.y2);
+   ctx.fillStyle='rgba(255,180,60,0.25)';
+   ctx.fillRect(xa*T,ya*T,(xb-xa+1)*T,(yb-ya+1)*T);
+   ctx.strokeStyle='#ffb43c';ctx.lineWidth=2;
+   ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);}
+  if(dbgCollision||dbgAnchor){ // Debug menu overlays (Hu 2026-12-29)
+   for(const p of snap.pawns){const cur=pawnPos[p.id]||p;
+    if(dbgCollision){ctx.strokeStyle='#ff4d6d';ctx.lineWidth=1.5;
+      ctx.strokeRect((cur.x+0.2)*T,(cur.y+0.08)*T,T*0.6,T*0.84);
+      ctx.beginPath();ctx.arc((cur.x+0.5)*T,(cur.y+0.5)*T,T*0.3,0,7);
+      ctx.stroke();}
+    if(dbgAnchor){const ax=(cur.x+0.5)*T,ay=(cur.y+0.8)*T;
+      ctx.strokeStyle='#35e0e6';ctx.lineWidth=1.5;ctx.beginPath();
+      ctx.moveTo(ax-T*0.22,ay);ctx.lineTo(ax+T*0.22,ay);
+      ctx.moveTo(ax,ay-T*0.22);ctx.lineTo(ax,ay+T*0.22);ctx.stroke();
+      ctx.fillStyle='#35e0e6';ctx.font='10px monospace';
+      ctx.textAlign='left';ctx.fillText('#'+p.id+' ('+p.x+','+p.y+')',
+        ax+T*0.25,ay);}}
+   if(dbgAnchor&&selObj){const ax=(selObj.x+0.5)*T,ay=(selObj.y+0.5)*T;
+     ctx.strokeStyle='#35e0e6';ctx.lineWidth=1.5;ctx.beginPath();
+     ctx.moveTo(ax-T*0.3,ay);ctx.lineTo(ax+T*0.3,ay);
+     ctx.moveTo(ax,ay-T*0.3);ctx.lineTo(ax,ay+T*0.3);ctx.stroke();}}
   ctx.restore();
+  if(selBox&&selBox.moved){ctx.strokeStyle='#7fe07f';ctx.lineWidth=1.5;
+    ctx.fillStyle='rgba(127,224,127,0.15)';
+    const bx=Math.min(selBox.x,selBox.x2),by=Math.min(selBox.y,selBox.y2),
+          bw=Math.abs(selBox.x2-selBox.x),bh=Math.abs(selBox.y2-selBox.y);
+    ctx.fillRect(bx,by,bw,bh);ctx.strokeRect(bx,by,bw,bh);}
   // minimap
   const mw=150,mh=150,mx=cv.width-mw-10,my=200,ms=mw/snap.w;
   ctx.fillStyle='rgba(20,26,18,0.85)';ctx.fillRect(mx-3,my-3,mw+6,mh+6);
@@ -983,7 +1179,7 @@ async function loop(){
    ctx.font='15px sans-serif';ctx.textAlign='center';
    ctx.fillText(di.phase==='night'?'🌙':di.phase==='day'?'☀️':di.phase==='dawn'?'🌅':'🌇',sx,ty-5);}
   document.getElementById('pawnbar').innerHTML=snap.pawns.map(p=>
-    `<button class="${p.id===sel?'sel':''}" onclick="sel=${p.id};follow=${p.id};selObj=null;renderActs()">${p.name.split('（')[0]}<span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${p.job?jobZh(p.job):'閒置'}</small></button>`).join('');
+    `<button class="${selSet.has(p.id)?'sel':''}" onclick="setSel(${p.id},event.shiftKey)">${p.name.split('（')[0]}<span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${p.job?jobZh(p.job):'閒置'}</small></button>`).join('');
   if(selObj){renderObjInfo();renderObjActs();}else if(sel!==null)renderActs();
   const p=snap.pawns.find(p=>p.id===sel);
   if(p&&!selObj){
@@ -1025,6 +1221,8 @@ async function loop(){
   if(ah)ah.textContent=moveMode?'搬移模式：點新位置，小人會把物件搬過去（免材料，保留耐久）；Esc 取消'
    :bpMode==='cabin'?'點地圖放置小木屋（中心對齊），R 旋轉，Esc 取消；材料：木板×77（加工台生產佇列鋸木板）'
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
+   :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
+     ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
   :bpMode?'點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖'+(archCostText(bpMode)?'，材料：'+archCostText(bpMode):'（免費）')+'；Esc 取消':'';
   if(document.getElementById('prodwin').style.display==='block')renderBills();
   if(document.getElementById('workwin').style.display==='block')renderWork();
@@ -1043,25 +1241,60 @@ function setBpMode(st,btn){moveMode=null;
  bpMode=bpMode===st?null:st;
  document.querySelectorAll('#archbtns button').forEach(b=>b.classList.remove('sel'));
  if(bpMode&&btn)btn.classList.add('sel');}
+const ARCH_CATS=[['structure','結構'],['furniture','家具'],
+ ['production','生產'],['power','電力'],['zone','區域'],
+ ['orders','指定'],['erase','刪除']];
+function openArch(tab){const a=document.getElementById('archmenu');
+ if(a.style.display==='block'&&archTab===tab){a.style.display='none';return;}
+ archTab=tab;a.style.display='block';archBuilt=false;buildArchMenu();}
+function setArchCat(c){archCat=c;archBuilt=false;buildArchMenu();}
 function buildArchMenu(){
  if(archBuilt||!snap||!snap.blueprint_defs)return; archBuilt=true;
  const el=document.getElementById('archbtns'); if(!el)return;
  el.innerHTML='';
+ const row=(label)=>{const d=document.createElement('div');
+   d.style.cssText='display:flex;gap:2px;flex-wrap:wrap;align-items:center;margin:2px 0';
+   if(label){const sp=document.createElement('span');
+     sp.textContent=label;sp.style.cssText='opacity:.75;font-size:12px;min-width:44px';
+     d.appendChild(sp);} el.appendChild(d); return d;};
+ const mkBtn=(parent,label,fn,sel)=>{const b=document.createElement('button');
+   b.textContent=label;b.onclick=fn;if(sel)b.classList.add('sel');
+   parent.appendChild(b);return b;};
+ // top tabs: 建造 (categories) | 藍圖 (prefabs, independent entry)
+ const tabs=row('');
+ mkBtn(tabs,'建造',()=>{archTab='build';archBuilt=false;buildArchMenu();},
+   archTab==='build');
+ mkBtn(tabs,'藍圖（預製）',()=>{archTab='prefab';archBuilt=false;buildArchMenu();},
+   archTab==='prefab');
+ if(archTab==='prefab'){
+   const r=row('預製');
+   mkBtn(r,'小木屋（2人）',e=>setBpMode('cabin',e.target),bpMode==='cabin');
+   const note=row('');note.innerHTML='<span style="opacity:.75;font-size:12px">'
+     +'預製藍圖獨立於建造之外：整組放置、逐格交付施工、右鍵藍圖可優先施工／取消整組。R 旋轉。</span>';
+   return;}
+ const cats=row('分類');
+ for(const [c,label] of ARCH_CATS)
+   mkBtn(cats,label,()=>setArchCat(c),archCat===c);
+ const items=row('');
+ if(archCat==='orders'){ // RW Orders: designations for everyone
+   for(const [kind,label] of [['chop','🪓 指定砍樹'],['gather','🧺 指定採集'],
+       ['mine','⛏️ 指定開採'],['demolish','🧨 指定拆除'],
+       ['haul','📦 指定搬運'],['cancel','✕ 取消指定']])
+     mkBtn(items,label,e=>setBpMode('designate:'+kind,e.target),
+       bpMode==='designate:'+kind);
+   return;}
+ if(archCat==='erase'){
+   mkBtn(items,'刪除工具（框選）',e=>setBpMode('erase',e.target),
+     bpMode==='erase');
+   return;}
  for(const d of snap.blueprint_defs){
-  const b=document.createElement('button');
+  if((d.category||'structure')!==archCat)continue;
   const cost=Object.entries(d.needs||{})
     .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v).join(' ');
-  b.textContent=(BP_ZH[d.structure]||d.structure)+(cost?'（'+cost+'）':'（免費）');
-  b.onclick=()=>setBpMode(d.structure,b);
-  el.appendChild(b);}
- const c=document.createElement('button');
- c.textContent='小木屋（2人）';
- c.onclick=()=>setBpMode('cabin',c);
- el.appendChild(c);
- const del=document.createElement('button');
- del.textContent='刪除工具（框選）';
- del.onclick=()=>setBpMode('erase',del);
- el.appendChild(del);}
+  const dur=d.durability?'・耐久'+d.durability:'';
+  mkBtn(items,(BP_ZH[d.structure]||d.structure)
+    +(cost?'（'+cost+dur+'）':'（免費）'),
+    e=>setBpMode(d.structure,e.target),bpMode===d.structure);}}
 let ctxHandlers=[];
 function hideCtx(){const m=document.getElementById('ctxmenu');
  if(m)m.style.display='none';ctxHandlers=[];}
@@ -1086,54 +1319,71 @@ function targeted(pawn,action,x,y){post('/intent',
  {pawn_id:pawn.id,action_id:action,params:{x,y}});}
 cv.addEventListener('contextmenu',e=>{
  e.preventDefault(); if(!snap)return;
- if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;return;} // right-click cancels placement
+ if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;
+   designateDrag=null;return;} // right-click cancels placement (RW)
  const r=cv.getBoundingClientRect();
  const sx=e.clientX-r.left, sy=e.clientY-r.top;
  const fx=camX+(sx-cv.width/2)/T, fy=camY+(sy-cv.height/2)/T;
  const x=Math.floor(fx), y=Math.floor(fy);
  if(x<0||y<0||x>=snap.w||y>=snap.h)return;
- // pawn menu: info / follow / work orders for that pawn
+ const queue=e.shiftKey; // Shift = queue behind current order (RW)
+ const selP=selectedPawns(), primary=selP[0];
+ const who=primary?'（'+primary.name.split('（')[0]
+   +(queue?'・佇列':'')+'）':'';
+ // right-click a pawn: info/follow/cancel only (no direct work orders;
+ // work is designated, or prioritized by right-clicking the target)
  const p=snap.pawns.filter(p=>p.alive&&Math.abs(p.x+0.5-fx)<=0.85
    &&fy>=p.y-0.85&&fy<=p.y+1.05)
   .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
  if(p){showCtx(p.name+'（'+(p.job?jobZh(p.job):'閒置')+'）',[
-   {label:'查看資訊',fn:()=>{sel=p.id;follow=p.id;selObj=null;renderActs();}},
-   {label:'跟隨',fn:()=>{sel=p.id;follow=p.id;}},
-    ...acts.map(a=>({label:'命令：'+jobZh(a),
-      fn:()=>post('/intent',{pawn_id:p.id,action_id:a})})),
-   {label:'取消目前命令',disabled:!p.job,
+   {label:'查看資訊',fn:()=>setSel(p.id,false)},
+   {label:'加入選取',fn:()=>setSel(p.id,true)},
+   {label:'跟隨',fn:()=>{setSel(p.id,false);follow=p.id;}},
+   {label:'取消目前命令',disabled:!p.job&&!(p.job_queue||[]).length,
      fn:()=>post('/cancel_job',{pawn_id:p.id})},
    {label:'清除方向',disabled:!p.direction,
      fn:()=>post('/clear_direction',{pawn_id:p.id})},
   ],e.clientX,e.clientY);return;}
  const bpHit=(snap.blueprints||[]).find(b=>!b.done&&b.x===x&&b.y===y);
- if(bpHit){const bpawn=commandPawn(x,y);
-  const bitems=[
-   {label:'查看藍圖資訊',fn:()=>{selObj={type:'blueprint',x,y,kind:bpHit.structure,id:bpHit.id};renderObjActs();renderObjInfo();}},
-   {label:'施工'+(bpawn?'（'+bpawn.name.split('（')[0]+'）':''),
-    fn:()=>bpawn&&post('/build',{pawn_id:bpawn.id,x,y})},
-   bpHit.move_from
+ if(bpHit){const bitems=[
+   {label:'查看藍圖資訊',fn:()=>{selObj={type:'blueprint',x,y,kind:bpHit.structure,id:bpHit.id};renderObjActs();renderObjInfo();}}];
+  if(primary)bitems.push({label:'優先施工'+who,
+    fn:()=>prioritize('build',x,y,queue)});
+  else bitems.push({label:'已發布給全體（依建造優先級派工）',
+    disabled:true,fn:()=>{}});
+  bitems.push(bpHit.move_from
      ?{label:'取消搬移',fn:()=>cancelMove(x,y)}
-     :{label:'取消藍圖（退還材料）',fn:()=>post('/cancel_blueprint',{x,y})}];
+     :{label:'取消藍圖（退還材料）',fn:()=>post('/cancel_blueprint',{x,y})});
   if(bpHit.group_id!=null)bitems.push(
    {label:'取消整組（退還材料）',fn:()=>post('/cancel_blueprint',{group_id:bpHit.group_id})});
+  if(primary)bitems.push({label:'移動到此處'+who,
+    fn:()=>gotoSelected(x,y,queue)});
   showCtx('藍圖：'+(BP_ZH[bpHit.structure]||bpHit.structure)+' ('+x+','+y+')',
    bitems,e.clientX,e.clientY);return;}
  const o=pickObject(x,y,fx,fy);
- const pawn=commandPawn(x,y);
- const who=pawn?'（'+pawn.name.split('（')[0]+'）':'';
+ // work-target menu: selected pawn -> prioritize; none -> designate
+ const workItems=(kind,label,ox,oy)=>primary
+   ?[{label:'優先'+label+who,fn:()=>prioritize(kind,ox,oy,queue)}]
+   :[{label:'指定'+label+'（發布給全體）',fn:()=>designate(kind,ox,oy)}];
+ if(o&&o.type==='decor'){const items=[
+   {label:'查看資訊',fn:()=>{selObj=o;renderObjActs();renderObjInfo();}},
+   ...workItems('mine','開採',o.x,o.y)];
+  if(primary)items.push({label:'移動到此處'+who,
+    fn:()=>gotoSelected(x,y,queue)});
+  showCtx(objTitle(o)+' ('+o.x+','+o.y+')',items,e.clientX,e.clientY);return;}
  if(o&&o.type==='object'){
   const items=[{label:'查看資訊',fn:()=>{selObj=o;renderObjActs();renderObjInfo();}}];
-  if(o.kind===1){items.push(
-   {label:'砍伐'+who,fn:()=>pawn&&targeted(pawn,'core:chop',o.x,o.y)},
-   {label:'採集'+who,fn:()=>pawn&&targeted(pawn,'core:gather',o.x,o.y)});}
-  if(o.kind===3)items.push({label:'睡覺'+who,
-   fn:()=>pawn&&targeted(pawn,'core:sleep',o.x,o.y)});
+  if(o.kind===1){items.push(...workItems('chop','砍樹',o.x,o.y),
+    ...workItems('gather','採集',o.x,o.y));
+   if((snap.designations||[]).some(d=>d.x===o.x&&d.y===o.y))
+    items.push({label:'取消指定',fn:()=>post('/cancel_designation',{x:o.x,y:o.y})});}
+  if(o.kind===3&&primary)items.push({label:'優先睡覺'+who,
+   fn:()=>prioritize(null,o.x,o.y,queue,'core:sleep')});
   if(o.kind===4||o.kind===15||o.kind===16)items.push(
    {label:'生產佇列',fn:()=>{selObj=o;renderObjActs();renderObjInfo();openProd();}});
-  if(o.kind===14)items.push(
-   {label:'研究'+who,fn:()=>pawn&&targeted(pawn,'core:research',o.x,o.y)},
-   {label:'開啟研究視窗',fn:()=>document.getElementById('research').style.display='block'});
+  if(o.kind===14){if(primary)items.push({label:'優先研究'+who,
+     fn:()=>prioritize(null,o.x,o.y,queue,'core:research')});
+   items.push({label:'開啟研究視窗',fn:()=>document.getElementById('research').style.display='block'});}
   if(o.kind===6)items.push({label:'開啟研究視窗',
    fn:()=>document.getElementById('research').style.display='block'});
   if(pendingMove(o.x,o.y))
@@ -1143,26 +1393,28 @@ cv.addEventListener('contextmenu',e=>{
      renderObjActs();renderObjInfo();}});
   if(o.kind!==1){
    if((snap.demolish_orders||[]).some(d=>d.x===o.x&&d.y===o.y))
-    items.push({label:'取消拆除',fn:()=>cancelDemolish(o.x,o.y)});
-   else items.push({label:'拆除（退部分材料）'+who,
-    fn:()=>pawn&&targeted(pawn,'core:demolish',o.x,o.y)});}
+    items.push({label:'取消拆除指定',fn:()=>cancelDemolish(o.x,o.y)});
+   else items.push(...workItems('demolish','拆除（退部分材料）',o.x,o.y));}
+  if(primary)items.push({label:'移動到此處'+who,
+    fn:()=>gotoSelected(x,y,queue)});
   showCtx(objTitle(o)+' ('+o.x+','+o.y+')',items,e.clientX,e.clientY);return;}
- // ground / zone menu: goto (selected pawn, RW-style) + build + zone mark
+ // ground / zone / loose items
  const zone=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
+ const loose=(snap.items||[]).some(i=>i.x===x&&i.y===y)
+   &&!(zone&&zone.kind===5);
+ if(primary&&!zone&&!loose){gotoSelected(x,y,queue);return;}
+ // RW: right-click empty ground with a pawn selected = move there
  const terr=TERRAIN_INFO[(snap.terrain||[])[y*snap.w+x]||0].name;
  const items=[];
- const selPawn=snap.pawns.find(q=>q.id===sel&&q.alive);
- if(selPawn)items.push({label:'移動到此處（'+selPawn.name.split('（')[0]+'）',
-   fn:()=>post('/goto',{pawn_id:selPawn.id,x,y})});
- for(const st of ['wall','floor','workbench','research_bench','stove','crafting_bench','bed','stockpile','growing'])
-  items.push({label:'建造：'+(BP_ZH[st]||st)
-    +(archCostText(st)?'（'+archCostText(st)+'）':'（免費）'),
-    fn:()=>post('/blueprint',{x,y,structure:st})});
+ if(primary)items.push({label:'移動到此處'+who,
+   fn:()=>gotoSelected(x,y,queue)});
+ if(loose)items.push(...workItems('haul','搬運',x,y));
  if(zone){items.push({label:'查看'+ZONE_INFO[zone.kind].name+'資訊',
    fn:()=>{selObj={type:'zone',x,y,kind:zone.kind};
      renderObjActs();renderObjInfo();}});
   items.push({label:'刪除區域（物品保留在地面）',
     fn:()=>deleteZone(x,y)});}
+ if(!items.length)return;
  showCtx((zone?ZONE_INFO[zone.kind].name+'／':'')+terr+' ('+x+','+y+')',
   items,e.clientX,e.clientY);
 });

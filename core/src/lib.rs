@@ -138,6 +138,17 @@ pub struct Pawn {
     /// 0 = disabled. Direct player orders bypass priorities.
     #[serde(default = "default_work_priorities")]
     pub work_priorities: BTreeMap<String, u8>,
+    /// Shift-queued player orders (RimWorld): executed in order when
+    /// the current job finishes. Direct orders without Shift replace.
+    #[serde(default)] pub job_queue: Vec<QueuedOrder>,
+}
+
+/// One Shift-queued player order. kind: goto | prioritize | intent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueuedOrder {
+    pub kind: String,
+    #[serde(default)] pub action_id: String,
+    pub x: i32, pub y: i32,
 }
 
 /// Work groups shown in the Work panel, in display order.
@@ -155,7 +166,7 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         "core:build_blueprint" | "core:deliver" | "core:build_wall"
         | "core:demolish" | "core:move_object" => "construction",
         "core:haul" => "hauling",
-        "core:chop" | "core:gather" => "gathering",
+        "core:chop" | "core:gather" | "core:mine" => "gathering",
         "core:bill" => "production",
         "core:research" => "research",
         "core:socialize" | "core:relax" => "social",
@@ -207,6 +218,8 @@ pub struct ObjectState {
     #[serde(default)] pub yield_item: Option<String>,
     #[serde(default)] pub yield_count: i64,
     #[serde(default)] pub regrow_at: Option<u64>,
+    /// Building material (walls: wood | stone | metal; None = default).
+    #[serde(default)] pub material: Option<String>,
 }
 impl ObjectState {
     fn for_kind(k: ObjKind, tree_charges: i32) -> Self {
@@ -227,8 +240,25 @@ impl ObjectState {
             ObjKind::CraftingBench => (120, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
-            yield_item, yield_count, regrow_at: None }
+            yield_item, yield_count, regrow_at: None,
+            material: if k == ObjKind::Wall {
+                Some("wood".into()) } else { None } }
     }
+}
+
+/// Wall materials (Hu 2026-12-29): same ObjKind::Wall, different
+/// structure id / cost / durability / appearance. Legacy "wall" is
+/// the wood wall. Durability mirrors RimWorld ratios (wood weakest).
+pub fn wall_material(structure: &str) -> Option<&'static str> {
+    match structure {
+        "wall" | "wall_wood" => Some("wood"),
+        "wall_stone" => Some("stone"),
+        "wall_metal" => Some("metal"),
+        _ => None,
+    }
+}
+pub fn wall_durability(material: &str) -> i32 {
+    match material { "stone" => 300, "metal" => 250, _ => 100 }
 }
 
 /// Mineral / scrap node: core-owned (was client-only decor), with
@@ -298,6 +328,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
         mk("core:gather", "Gather berries and wild food from vegetation.", 25, "tree", &[], &[("food", 2)]),
+        mk("core:mine", "Mine a designated resource node (stone/ore/scrap).", 40, "any", &[], &[]),
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
         mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
         mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
@@ -339,6 +370,13 @@ pub struct Sim {
     pub blueprints: Vec<Blueprint>,
     /// Pending demolish designations (Architect erase tool box-select).
     pub demolish_orders: Vec<(i32, i32)>,
+    /// Colony-wide work designations (RimWorld Orders): published to
+    /// everyone, idle pawns pick them up by Work-panel priority.
+    /// Demolish designations live in demolish_orders (legacy storage),
+    /// build designations are blueprints; both surface in the snapshot
+    /// designation list alongside these.
+    pub designations: Vec<Designation>,
+    pub next_designation_id: u32,
     pub bills: Vec<Bill>,
     pub next_bill_id: u32,
     pub next_item_id: u32,
@@ -392,7 +430,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -427,7 +465,8 @@ impl Sim {
         {
             let mut rr = Rng::new(seed ^ 0x51AB_C0DE);
             let kinds = [("iron", "iron_ore"), ("gold", "gold_ore"), ("coal", "coal"),
-                         ("scrap", "scrap_metal"), ("wreck", "parts"), ("parts", "parts")];
+                         ("scrap", "scrap_metal"), ("wreck", "parts"), ("parts", "parts"),
+                         ("stone", "stone")];
             for i in 0..70 {
                 let (kind, yield_item) = kinds[i % kinds.len()];
                 let quantity = sim.params.objects.mineral_quantity;
@@ -446,7 +485,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(),
+                work_priorities: default_work_priorities(), job_queue: vec![],
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -550,6 +589,16 @@ impl Sim {
                 None => { self.object_state.remove(&format!("{x},{y}")); }
             }
             self.mark_dirty(x, y);
+        }
+    }
+    /// Place a wall of a material: durability + material recorded in
+    /// ObjectState (snapshot material drives client appearance).
+    pub fn set_wall(&mut self, x: i32, y: i32, material: &str) {
+        self.set_object(x, y, Some(ObjKind::Wall));
+        if let Some(st) = self.object_state.get_mut(&format!("{x},{y}")) {
+            st.material = Some(material.to_string());
+            st.durability = wall_durability(material);
+            st.max_durability = wall_durability(material);
         }
     }
     pub fn set_zone(&mut self, x: i32, y: i32, z: Option<ZoneKind>) {
@@ -666,7 +715,7 @@ impl Sim {
     /// a different target instead of piling onto the same cell.
     fn job_is_exclusive(&self, j: &Job) -> bool {
         matches!(j.action_id.as_str(),
-            "core:gather" | "core:chop" | "core:sleep" | "core:demolish"
+            "core:gather" | "core:chop" | "core:mine" | "core:sleep" | "core:demolish"
             | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
             | "core:move_object")
         || self.registry.get(&j.action_id)
@@ -1106,6 +1155,8 @@ impl Sim {
                 st.regrow_at = None;
             }
         }
+        self.dispatch_queued_orders(); // Shift-queued player orders first
+        self.assign_designations(); // colony-wide designations by Work priority
         self.assign_logistics(); // deterministic logistics: runs in replay too
         self.ensure_blueprint_material_bills();
         self.assign_bills(); // production queue (bills) at workbenches
@@ -1199,6 +1250,13 @@ impl Sim {
             }
             let Some(job) = self.pawns[i].job.clone() else { continue };
             // harvest target gone (felled) or depleted: drop job, re-decide
+            if job.action_id == "core:mine"
+                && !self.resources.iter().any(|r| r.quantity > 0
+                    && r.x.floor() as i32 == job.tx
+                    && r.y.floor() as i32 == job.ty) {
+                self.pawns[i].job = None;
+                continue;
+            }
             if (job.action_id == "core:chop" || job.action_id == "core:gather")
                 && (self.object_at(job.tx, job.ty) != Some(ObjKind::Tree)
                     || (job.action_id == "core:gather"
@@ -1442,8 +1500,12 @@ impl Sim {
                 // a tree on a prefab cell is cleared by construction
                 "terminal" => { self.set_object(bx, by, Some(ObjKind::Terminal));
                     self.has_terminal = true; self.terminals.push((bx, by)); }
-                st => self.set_object(bx, by,
-                    Some(structure_kind(st).unwrap_or(ObjKind::Wall))),
+                st => if let Some(mat) = wall_material(st) {
+                        self.set_wall(bx, by, mat);
+                    } else {
+                        self.set_object(bx, by,
+                            Some(structure_kind(st).unwrap_or(ObjKind::Wall)));
+                    },
             }
             self.emit("structure_completed", Some(self.pawns[pi].id),
                       &[("structure", self.blueprints[bid].structure.clone())]);
@@ -1503,18 +1565,38 @@ impl Sim {
                 }
             }
             "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
+            "core:mine" => {
+                if let Some(r) = self.resources.iter_mut().find(|r|
+                    r.quantity > 0 && r.x.floor() as i32 == job.tx
+                    && r.y.floor() as i32 == job.ty) {
+                    r.quantity -= 1;
+                    r.durability = (r.durability - 20).max(0);
+                    let (item, count) = (r.yield_item.clone(), r.yield_count);
+                    self.spawn_item(&item, count, px, py);
+                }
+            }
             "core:demolish" => { // object goes, floor underneath stays;
                 self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
                 // refund roughly half the build cost
                 if let Some(kind) = self.object_at(job.tx, job.ty) {
                     if kind != ObjKind::Tree {
+                        let wall_mat = self.object_state_at(job.tx, job.ty)
+                            .and_then(|st| st.material.clone());
                         self.set_object(job.tx, job.ty, None);
                         if kind == ObjKind::Terminal {
                             self.terminals.retain(|t| *t != (job.tx, job.ty));
                             self.has_terminal = !self.terminals.is_empty();
                             self.spawn_item("parts", 1, px, py);
                         } else if kind == ObjKind::Wall {
-                            self.spawn_item("wood", 1, px, py);
+                            // refund half the wall material (2 -> 1)
+                            let mat = wall_mat
+                                .unwrap_or_else(|| "wood".into());
+                            let item = match mat.as_str() {
+                                "stone" => "stone_block",
+                                "metal" => "steel",
+                                _ => "wood",
+                            };
+                            self.spawn_item(item, 1, px, py);
                         } else {
                             let refund: i64 = blueprint_cost(
                                 kind_structure(kind), false)
@@ -1571,7 +1653,7 @@ impl Sim {
                 self.research_points += 1.0 + skill as f64 * 0.15;
                 self.check_tech_unlock();
             }
-            "core:build_wall" => self.set_object(job.tx, job.ty, Some(ObjKind::Wall)),
+            "core:build_wall" => self.set_wall(job.tx, job.ty, "wood"),
             _ => {}
         }
         let pid0 = self.pawns[pi].id; self.emit("action_completed", Some(pid0), &[("action", job.action_id.clone())]);
@@ -1596,11 +1678,24 @@ impl Sim {
             for b in ((p.sleep * 100.0) as i64).to_le_bytes() { mix(b); }
             mix(p.alive as u8);
             for g in WORK_GROUPS { mix(p.work_priority(g)); }
+            for q in &p.job_queue {
+                for b in q.kind.bytes() { mix(b); }
+                for b in q.x.to_le_bytes() { mix(b); }
+                for b in q.y.to_le_bytes() { mix(b); }
+            }
+        }
+        for d in &self.designations {
+            for b in d.kind.bytes() { mix(b); }
+            for b in d.x.to_le_bytes() { mix(b); }
+            for b in d.y.to_le_bytes() { mix(b); }
         }
         for (k, st) in &self.object_state {
             for b in k.bytes() { mix(b); }
             for b in st.durability.to_le_bytes() { mix(b); }
             for b in st.quantity.to_le_bytes() { mix(b); }
+            if let Some(m) = &st.material {
+                for b in m.bytes() { mix(b); }
+            }
         }
         for r in &self.resources {
             for b in r.durability.to_le_bytes() { mix(b); }
@@ -1666,6 +1761,7 @@ impl Sim {
                         "quantity": st.map(|s| s.quantity),
                         "yield_item": st.and_then(|s| s.yield_item.clone()),
                         "yield_count": st.map(|s| s.yield_count),
+                        "material": st.and_then(|s| s.material.clone()),
                         "regrow_in": st.and_then(|s| s.regrow_at)
                             .map(|t| t.saturating_sub(self.tick))})
                 }).collect::<Vec<_>>(),
@@ -1689,6 +1785,7 @@ impl Sim {
                 "knowledge": p.knowledge,
                 "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
                 "work_priorities": p.work_priorities,
+                "job_queue": p.job_queue,
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
                     .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
                     .collect::<std::collections::BTreeMap<_, _>>()),
@@ -1715,6 +1812,17 @@ impl Sim {
             "zone_alerts": self.zone_alerts(),
             "demolish_orders": self.demolish_orders.iter()
                 .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
+                .collect::<Vec<_>>(),
+            // unified designation view: chop/gather/mine/haul +
+            // demolish orders + pending blueprints as build
+            "designations": self.designations.iter()
+                .map(|d| serde_json::json!({"id": d.id, "kind": d.kind,
+                    "x": d.x, "y": d.y, "stack_id": d.stack_id}))
+                .chain(self.demolish_orders.iter().map(|&(x, y)|
+                    serde_json::json!({"kind": "demolish", "x": x, "y": y})))
+                .chain(self.blueprints.iter().filter(|b| !b.done)
+                    .map(|b| serde_json::json!({"kind": "build",
+                        "x": b.x, "y": b.y, "structure": b.structure})))
                 .collect::<Vec<_>>(),
             "work_groups": WORK_GROUPS,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
@@ -2753,6 +2861,183 @@ mod tests {
         assert!(sim.delete_zone(20, 20).is_err(), "no zone = error");
     }
 
+
+    #[test]
+    fn designation_dispatch_follows_work_priority() {
+        // RW Orders: publish chop to everyone; the pawn with the best
+        // gathering priority picks it up, not a player-chosen pawn.
+        let mut sim = Sim::new(11);
+        sim.auto_l2 = false;
+        // tree near camp
+        sim.set_object(55, 50, Some(ObjKind::Tree));
+        for p in &mut sim.pawns {
+            p.work_priorities.insert("gathering".into(), 4);
+        }
+        sim.pawns[2].work_priorities.insert("gathering".into(), 1);
+        sim.designate("chop", 55, 50).unwrap();
+        sim.step();
+        let worker = sim.pawns.iter().find(|p| p.job.as_ref()
+            .map_or(false, |j| j.action_id == "core:chop"
+                && (j.tx, j.ty) == (55, 50))).map(|p| p.id);
+        assert_eq!(worker, Some(2), "priority-1 gatherer takes the order");
+        // disabled group: nobody takes a new designation
+        let mut sim2 = Sim::new(11);
+        sim2.auto_l2 = false;
+        sim2.set_object(55, 50, Some(ObjKind::Tree));
+        for p in &mut sim2.pawns {
+            p.work_priorities.insert("gathering".into(), 0);
+        }
+        sim2.designate("chop", 55, 50).unwrap();
+        sim2.step();
+        assert!(sim2.pawns.iter().all(|p| p.job.is_none()),
+            "gathering disabled for all = designation waits");
+        assert_eq!(sim2.designations.len(), 1, "order stays published");
+        // cancel designation (single + rect box)
+        assert_eq!(sim2.cancel_designation(Some("chop"), 55, 50), 1);
+        assert!(sim2.designations.is_empty());
+        sim2.set_object(56, 50, Some(ObjKind::Tree));
+        sim2.set_object(57, 50, Some(ObjKind::Tree));
+        assert_eq!(sim2.designate_rect("chop", 55, 50, 57, 50), 3);
+        assert_eq!(sim2.cancel_designations_rect(55, 50, 57, 50), 3);
+    }
+
+    #[test]
+    fn prioritize_assigns_selected_pawn_over_priority_table() {
+        // RW: select pawn, right-click target = that pawn does it now,
+        // even with gathering disabled in the Work table.
+        let mut sim = Sim::new(12);
+        sim.auto_l2 = false;
+        sim.set_object(55, 50, Some(ObjKind::Tree));
+        sim.pawns[1].work_priorities.insert("gathering".into(), 0);
+        sim.prioritize(1, "chop", 55, 50).unwrap();
+        let j = sim.pawns[1].job.as_ref().unwrap();
+        assert_eq!(j.action_id, "core:chop");
+        assert_eq!((j.tx, j.ty), (55, 50));
+        assert_eq!(sim.designations.len(), 1,
+            "prioritize also publishes the designation");
+        // reservation: another pawn cannot take the same target
+        assert!(sim.prioritize(2, "chop", 55, 50).is_err());
+        // decision audit records the player as decider
+        assert!(sim.decisions.iter().any(|d| d.pawn_id == 1
+            && d.decided_by == "player"));
+    }
+
+    #[test]
+    fn wall_materials_cost_durability_and_refund() {
+        let mut sim = Sim::new(13);
+        sim.auto_l2 = false;
+        // costs differ per material
+        assert_eq!(blueprint_cost("wall_wood", false)["wood"], 2);
+        assert_eq!(blueprint_cost("wall_stone", false)["stone_block"], 2);
+        assert_eq!(blueprint_cost("wall_metal", false)["steel"], 2);
+        assert_eq!(blueprint_category("wall_stone"), "structure");
+        assert_eq!(blueprint_category("lamp"), "power");
+        // build a stone wall: material + durability recorded
+        sim.spawn_item("stone_block", 4, 50, 50);
+        sim.place_blueprint("wall_stone", 60, 60).unwrap();
+        sim.run(600);
+        assert_eq!(sim.object_at(60, 60), Some(ObjKind::Wall));
+        let st = sim.object_state_at(60, 60).unwrap();
+        assert_eq!(st.material.as_deref(), Some("stone"));
+        assert_eq!(st.max_durability, 300);
+        let snap = sim.snapshot();
+        let obj = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["x"] == 60 && o["y"] == 60).unwrap();
+        assert_eq!(obj["material"], "stone", "snapshot carries material");
+        // demolish refunds the wall's own material
+        sim.designate("demolish", 60, 60).unwrap();
+        sim.run(600);
+        assert_eq!(sim.object_at(60, 60), None);
+        assert!(sim.stock_map().get("stone_block").copied().unwrap_or(0)
+            + sim.items.iter().filter(|i| i.item == "stone_block")
+                .map(|i| i.count).sum::<i64>() >= 3,
+            "stone_block refunded (4 - 2 built + 1 refund)");
+        // metal wall durability, legacy wall = wood
+        sim.set_wall(61, 60, "metal");
+        assert_eq!(sim.object_state_at(61, 60).unwrap().max_durability, 250);
+        sim.set_object(62, 60, Some(ObjKind::Wall));
+        assert_eq!(sim.object_state_at(62, 60).unwrap()
+            .material.as_deref(), Some("wood"));
+        // save/load keeps material + designations
+        sim.set_object(55, 50, Some(ObjKind::Tree));
+        sim.designate("chop", 55, 50).unwrap();
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(13);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.object_state_at(61, 60).unwrap()
+            .material.as_deref(), Some("metal"));
+        assert_eq!(sim2.designations.len(), 1);
+        assert_eq!(sim2.designations[0].kind, "chop");
+    }
+
+    #[test]
+    fn shift_queue_orders_run_in_sequence() {
+        let mut sim = Sim::new(14);
+        sim.auto_l2 = false;
+        sim.prioritize(0, "goto", 52, 52).unwrap();
+        let n = sim.queue_order(0, QueuedOrder {
+            kind: "goto".into(), action_id: String::new(),
+            x: 48, y: 48 }).unwrap();
+        assert_eq!(n, 1, "second order queued behind the first");
+        // run until both moves finish
+        for _ in 0..400 {
+            sim.step();
+            if sim.pawns[0].job.is_none()
+                && sim.pawns[0].job_queue.is_empty() { break; }
+        }
+        assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (48, 48),
+            "queued goto executed after the first");
+        // cancel clears the queue too
+        sim.prioritize(0, "goto", 52, 52).unwrap();
+        sim.queue_order(0, QueuedOrder { kind: "goto".into(),
+            action_id: String::new(), x: 48, y: 48 }).unwrap();
+        sim.cancel_pawn_job(0).unwrap();
+        assert!(sim.pawns[0].job_queue.is_empty());
+    }
+
+    #[test]
+    fn mine_designation_yields_resource() {
+        let mut sim = Sim::new(15);
+        sim.auto_l2 = false;
+        let node = sim.resources.iter()
+            .find(|r| r.kind == "stone").cloned()
+            .expect("stone nodes exist for stone walls");
+        let (nx, ny) = (node.x.floor() as i32, node.y.floor() as i32);
+        sim.designate("mine", nx, ny).unwrap();
+        sim.run(800);
+        let total_stone = sim.stock_map().get("stone").copied().unwrap_or(0)
+            + sim.items.iter().filter(|i| i.item == "stone")
+                .map(|i| i.count).sum::<i64>();
+        assert!(total_stone > 0, "mined stone exists: {total_stone}");
+    }
+
+    #[test]
+    fn door_is_the_only_way_through_a_wall() {
+        // Hu door bug: pawn must enter via the door cell, never the
+        // wall cells beside it (core path is 4-dir; client follows
+        // BFS waypoints -- see web pawnPath).
+        let mut sim = Sim::new(16);
+        sim.auto_l2 = false;
+        // horizontal wall row y=40, x=44..56, door at x=50
+        for x in 44..=56 {
+            sim.set_object(x, 40, Some(if x == 50 {
+                ObjKind::Door } else { ObjKind::Wall }));
+        }
+        sim.pawns[0].x = 53; sim.pawns[0].y = 42; // right of the door
+        sim.prioritize(0, "goto", 47, 38).unwrap(); // inside, left side
+        let mut visited_door = false;
+        for _ in 0..200 {
+            sim.step();
+            let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+            assert!(sim.object_at(x, y) != Some(ObjKind::Wall),
+                "pawn inside wall at {x},{y}");
+            if (x, y) == (50, 40) { visited_door = true; }
+            if sim.pawns[0].job.is_none() { break; }
+        }
+        assert!(visited_door, "path went through the door cell");
+        assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (47, 38));
+    }
+
     #[test]
     fn cancel_order_direction_move_and_bills() {
         let mut sim = Sim::new(9);
@@ -3056,7 +3341,7 @@ impl Sim {
                 id: i as u32, name: self.locale.tr(&d.name_key),
                 x: 47 + (i as i32 % 8), y: 49 + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(),
+                work_priorities: default_work_priorities(), job_queue: vec![],
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -3223,6 +3508,18 @@ pub struct ItemStack {
     pub reserved_by: Option<u32>,
 }
 
+/// Colony-wide work designation (RimWorld Orders tool): the player
+/// publishes work to everyone; idle pawns pick it up in Work-panel
+/// priority order. kind: chop | gather | mine | haul. Demolish and
+/// build designations reuse demolish_orders / blueprints storage.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Designation {
+    pub id: u32,
+    pub kind: String,
+    pub x: i32, pub y: i32,
+    #[serde(default)] pub stack_id: Option<u32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Blueprint {
     pub id: u32, pub x: i32, pub y: i32,
@@ -3253,7 +3550,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
     if prefab {
         return match structure {
             "floor" => m(&[("plank", 1)]),
-            "wall" => m(&[("plank", 2)]),
+            "wall" | "wall_wood" => m(&[("plank", 2)]),
             "door" => m(&[("plank", 3)]),
             "bed" => m(&[("plank", 4)]),
             "table" => m(&[("plank", 3)]),
@@ -3283,13 +3580,17 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "heater" => m(&[("plank", 3)]),
         "water_tank" => m(&[("plank", 3)]),
         "stockpile" | "growing" => m(&[]),
-        _ => m(&[("wood", 2)]), // wall
+        "wall" | "wall_wood" => m(&[("wood", 2)]),
+        "wall_stone" => m(&[("stone_block", 2)]),
+        "wall_metal" => m(&[("steel", 2)]),
+        _ => m(&[("wood", 2)]),
     }
 }
 pub fn blueprint_work(structure: &str) -> u32 {
     match structure {
         "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
-        "lamp" => 40, "table" => 60, "door" => 60, "wall" => 60,
+        "lamp" => 40, "table" => 60, "door" => 60,
+        "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "heater" => 80, "water_tank" => 80, "stove" => 80,
         _ => 120,
     }
@@ -3302,13 +3603,15 @@ fn blueprint_layer(structure: &str) -> &'static str {
     }
 }
 /// Structures the player can place as single blueprints (Architect).
-pub const BUILDABLE: &[&str] = &["wall", "floor", "road", "door", "terminal",
+pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
+    "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
     "bed", "table", "chair", "lamp", "heater", "water_tank",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
-        "wall" => Some(ObjKind::Wall), "bed" => Some(ObjKind::Bed),
+        "wall" | "wall_wood" | "wall_stone" | "wall_metal" => Some(ObjKind::Wall),
+        "bed" => Some(ObjKind::Bed),
         "workbench" => Some(ObjKind::Workbench),
         "research_bench" => Some(ObjKind::ResearchBench),
         "stove" => Some(ObjKind::Stove),
@@ -3344,9 +3647,25 @@ pub fn is_movable(kind: ObjKind) -> bool {
 }
 /// Single-blueprint catalogue for clients (Architect menu + costs);
 /// the client renders this instead of carrying its own price list.
+/// Architect menu category (RimWorld Architect tabs).
+pub fn blueprint_category(structure: &str) -> &'static str {
+    match structure {
+        "wall_wood" | "wall_stone" | "wall_metal" | "door"
+        | "floor" | "road" => "structure",
+        "bed" | "table" | "chair" => "furniture",
+        "workbench" | "research_bench" | "stove" | "crafting_bench"
+        | "water_tank" => "production",
+        "lamp" | "heater" | "terminal" => "power",
+        "stockpile" | "growing" => "zone",
+        _ => "structure",
+    }
+}
 pub fn blueprint_defs() -> serde_json::Value {
     serde_json::Value::Array(BUILDABLE.iter().map(|st| serde_json::json!({
         "structure": st, "layer": blueprint_layer(st),
+        "category": blueprint_category(st),
+        "material": wall_material(st),
+        "durability": wall_material(st).map(wall_durability),
         "needs": blueprint_cost(st, false), "work": blueprint_work(st),
     })).collect())
 }
@@ -3465,7 +3784,9 @@ impl Sim {
         id
     }
     pub fn place_blueprint(&mut self, structure: &str, x: i32, y: i32) -> Result<u32, String> {
-        if !BUILDABLE.contains(&structure) {
+        // legacy "wall" = wood wall (old saves/tests); Architect
+        // offers wall_wood/wall_stone/wall_metal explicitly
+        if !BUILDABLE.contains(&structure) && structure != "wall" {
             return Err(format!("unknown structure {structure}"));
         }
         if !self.blueprint_cell_free(structure, x, y, true)? {
@@ -3737,6 +4058,358 @@ impl Sim {
         }
         Ok(())
     }
+
+    // ---------- designations + prioritize + shift queue (RW controls) ----------
+    fn designation_target_ok(&self, kind: &str, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) { return false; }
+        match kind {
+            "chop" => self.object_at(x, y) == Some(ObjKind::Tree),
+            "gather" => self.object_at(x, y) == Some(ObjKind::Tree)
+                && self.object_state_at(x, y)
+                    .map_or(false, |st| st.quantity > 0),
+            "mine" => self.resources.iter().any(|r| r.quantity > 0
+                && r.x.floor() as i32 == x && r.y.floor() as i32 == y),
+            "haul" => self.items.iter().any(|st| st.x == x && st.y == y
+                && st.count > 0
+                && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
+            "demolish" => matches!(self.object_at(x, y),
+                Some(k) if k != ObjKind::Tree),
+            "build" => self.blueprints.iter()
+                .any(|b| !b.done && b.x == x && b.y == y),
+            _ => false,
+        }
+    }
+    /// Publish work to the whole colony (RW Orders). Returns the
+    /// designation id (0 for demolish/build, stored elsewhere).
+    pub fn designate(&mut self, kind: &str, x: i32, y: i32)
+        -> Result<u32, String> {
+        if !matches!(kind, "chop" | "gather" | "mine" | "haul"
+                     | "demolish" | "build") {
+            return Err(format!("unknown designation {kind}"));
+        }
+        if !self.designation_target_ok(kind, x, y) {
+            return Err(format!("nothing to {kind} at {x},{y}"));
+        }
+        match kind {
+            "demolish" => {
+                if !self.demolish_orders.contains(&(x, y)) {
+                    self.demolish_orders.push((x, y));
+                }
+                Ok(0)
+            }
+            "build" => Ok(0), // the blueprint itself is the designation
+            _ => {
+                if let Some(d) = self.designations.iter()
+                    .find(|d| d.kind == kind && d.x == x && d.y == y) {
+                    return Ok(d.id);
+                }
+                let stack_id = if kind == "haul" {
+                    self.items.iter()
+                        .find(|st| st.x == x && st.y == y && st.count > 0)
+                        .map(|st| st.id)
+                } else { None };
+                let id = self.next_designation_id;
+                self.next_designation_id += 1;
+                self.designations.push(Designation {
+                    id, kind: kind.into(), x, y, stack_id });
+                self.emit("designation_added", None,
+                          &[("designation", kind.into())]);
+                Ok(id)
+            }
+        }
+    }
+    /// Box-select designation (RW Orders drag). Returns cells added.
+    pub fn designate_rect(&mut self, kind: &str, x1: i32, y1: i32,
+                          x2: i32, y2: i32) -> usize {
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        let before = self.designations.len() + self.demolish_orders.len();
+        for y in ya..=yb { for x in xa..=xb {
+            let _ = self.designate(kind, x, y);
+        }}
+        self.designations.len() + self.demolish_orders.len() - before
+    }
+    /// Cancel designation(s) at a cell (RW Cancel tool). kind None =
+    /// every designation kind on the cell. Returns count removed.
+    pub fn cancel_designation(&mut self, kind: Option<&str>,
+                              x: i32, y: i32) -> usize {
+        let mut n = 0;
+        let before = self.designations.len();
+        self.designations.retain(|d| !(d.x == x && d.y == y
+            && kind.map_or(true, |k| d.kind == k)));
+        n += before - self.designations.len();
+        if kind.map_or(true, |k| k == "demolish") {
+            if self.cancel_demolish(x, y).is_ok() { n += 1; }
+        }
+        if kind == Some("build") {
+            if let Some(id) = self.blueprints.iter()
+                .find(|b| !b.done && b.x == x && b.y == y).map(|b| b.id) {
+                if self.cancel_blueprint(id).is_ok() { n += 1; }
+            }
+        }
+        n
+    }
+    pub fn cancel_designations_rect(&mut self, x1: i32, y1: i32,
+                                    x2: i32, y2: i32) -> usize {
+        let (xa, xb) = (x1.min(x2), x1.max(x2));
+        let (ya, yb) = (y1.min(y2), y1.max(y2));
+        let mut n = 0;
+        for y in ya..=yb { for x in xa..=xb {
+            n += self.cancel_designation(None, x, y);
+        }}
+        n
+    }
+    fn designation_job(&mut self, pi: usize, d: &Designation)
+        -> Option<Job> {
+        let pid = self.pawns[pi].id;
+        let work = |action: &str| self.registry.get(action)
+            .map(|def| def.work_ticks).unwrap_or(25);
+        let base = |action: &str, tx: i32, ty: i32, work_left: u32| Job {
+            action_id: action.into(), tx, ty, work_left,
+            stack_id: None, blueprint_id: None, bill_id: None,
+            carrying: None, carrying_object: None, carrying_state: None,
+            phase: 0, work_acc: 0.0 };
+        match d.kind.as_str() {
+            "chop" => Some(base("core:chop", d.x, d.y, work("core:chop"))),
+            "gather" => Some(base("core:gather", d.x, d.y,
+                                  work("core:gather"))),
+            "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
+            "haul" => {
+                let stack = self.items.iter()
+                    .find(|st| Some(st.id) == d.stack_id
+                        || (st.x == d.x && st.y == d.y))
+                    .filter(|st| st.count > 0
+                        && st.reserved_by.map_or(true, |r| r == pid))
+                    .cloned()?;
+                if let Some(st) = self.items.iter_mut()
+                    .find(|st| st.id == stack.id) {
+                    st.reserved_by = Some(pid);
+                }
+                let mut j = base("core:haul", stack.x, stack.y, 0);
+                j.stack_id = Some(stack.id);
+                Some(j)
+            }
+            _ => None,
+        }
+    }
+    fn record_decision(&mut self, pawn_id: u32, action_id: &str,
+                       decided_by: &str) {
+        let Some(p) = self.pawns.iter().find(|p| p.id == pawn_id) else {
+            return };
+        self.decisions.push(DecisionRecord {
+            tick: self.tick, pawn_id, action_id: action_id.into(),
+            reason_key: format!("decision.{decided_by}"),
+            direction_goal: p.direction.as_ref()
+                .map(|d| d.goal_key.clone()),
+            hunger: p.hunger, sleep: p.sleep, mood: p.mood,
+            decided_by: decided_by.into(),
+        });
+    }
+    /// Idle pawns pick up published designations. Worker choice is by
+    /// Work-panel priority for the designation's group (then skill,
+    /// then id) -- the player does not assign a person (RW logic).
+    fn assign_designations(&mut self) {
+        // stale designations (tree felled, node depleted, item gone)
+        let valid: Vec<bool> = self.designations.iter()
+            .map(|d| self.designation_target_ok(&d.kind, d.x, d.y))
+            .collect();
+        let mut vi = valid.iter();
+        self.designations.retain(|_| *vi.next().unwrap());
+        for di in 0..self.designations.len() {
+            let d = self.designations[di].clone();
+            if self.target_claimed(d.x, d.y, u32::MAX) { continue; }
+            let group = match d.kind.as_str() {
+                "haul" => "hauling",
+                _ => "gathering",
+            };
+            let Some(pi) = self.idle_worker_for(Some(group)) else {
+                continue };
+            if let Some(job) = self.designation_job(pi, &d) {
+                let action = job.action_id.clone();
+                let pid = self.pawns[pi].id;
+                self.pawns[pi].job = Some(job);
+                self.record_decision(pid, &action, "designation");
+            }
+        }
+    }
+    /// Interrupt a pawn's current job for a direct player order
+    /// (refunds/releases via cancel_pawn_job; queued orders kept).
+    fn interrupt_pawn(&mut self, pawn_id: u32) -> Result<(), String> {
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if self.pawns[pi].job.as_ref()
+            .map_or(false, |j| j.carrying_object.is_some()) {
+            return Err("pawn is carrying furniture".into());
+        }
+        if self.pawns[pi].job.is_some() {
+            let queue = std::mem::take(&mut self.pawns[pi].job_queue);
+            let r = self.cancel_pawn_job(pawn_id);
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == pawn_id) {
+                p.job_queue = queue;
+            }
+            r?;
+        }
+        Ok(())
+    }
+    /// RW prioritize: player selected a pawn, then right-clicked a
+    /// target. The work is designated for the colony AND this pawn is
+    /// ordered to do it now, bypassing Work priorities.
+    pub fn prioritize(&mut self, pawn_id: u32, kind: &str,
+                      x: i32, y: i32) -> Result<(), String> {
+        match kind {
+            "goto" => { self.interrupt_pawn(pawn_id)?;
+                        self.order_goto(pawn_id, x, y) }
+            "build" => { self.interrupt_pawn(pawn_id)?;
+                         self.order_build(pawn_id, x, y) }
+            "demolish" => {
+                self.designate("demolish", x, y)?;
+                self.interrupt_pawn(pawn_id)?;
+                // interrupt may have withdrawn the designation if the
+                // pawn was already demolishing this cell: re-add
+                let _ = self.designate("demolish", x, y);
+                self.submit_intent(Intent { pawn_id,
+                    action_id: "core:demolish".into(),
+                    params: serde_json::json!({"x": x, "y": y}),
+                    source: "player".into() })
+            }
+            "chop" | "gather" | "mine" | "haul" => {
+                self.designate(kind, x, y)?;
+                let d = self.designations.iter()
+                    .find(|d| d.kind == kind && d.x == x && d.y == y)
+                    .cloned().unwrap();
+                if self.target_claimed(x, y, pawn_id) {
+                    return Err(
+                        "target already claimed by another pawn".into());
+                }
+                self.interrupt_pawn(pawn_id)?;
+                let pi = self.pawns.iter()
+                    .position(|p| p.id == pawn_id).unwrap();
+                let job = self.designation_job(pi, &d)
+                    .ok_or_else(|| "target no longer available"
+                        .to_string())?;
+                let action = job.action_id.clone();
+                self.pawns[pi].job = Some(job);
+                self.record_decision(pawn_id, &action, "player");
+                self.log.push(LogEntry { tick: self.tick, intent: Intent {
+                    pawn_id, action_id: action,
+                    params: serde_json::json!({"x": x, "y": y,
+                        "prioritize": kind}),
+                    source: "player".into() } });
+                Ok(())
+            }
+            _ => Err(format!("unknown prioritize kind {kind}")),
+        }
+    }
+    /// Prioritize a station action (sleep/research/production action)
+    /// at an exact cell for the selected pawn.
+    pub fn prioritize_action(&mut self, pawn_id: u32, action_id: &str,
+                             x: i32, y: i32) -> Result<(), String> {
+        self.interrupt_pawn(pawn_id)?;
+        self.submit_intent(Intent { pawn_id,
+            action_id: action_id.into(),
+            params: serde_json::json!({"x": x, "y": y}),
+            source: "player".into() })
+    }
+    /// Shift+order: queue behind the current job (RW). With no current
+    /// job and an empty queue the order executes immediately.
+    pub fn queue_order(&mut self, pawn_id: u32, order: QueuedOrder)
+        -> Result<usize, String> {
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if self.pawns[pi].job.is_none()
+            && self.pawns[pi].job_queue.is_empty() {
+            self.execute_order(pawn_id, &order)?;
+            return Ok(0);
+        }
+        self.pawns[pi].job_queue.push(order);
+        Ok(self.pawns[pi].job_queue.len())
+    }
+    fn execute_order(&mut self, pawn_id: u32, order: &QueuedOrder)
+        -> Result<(), String> {
+        match order.kind.as_str() {
+            "goto" => self.prioritize(pawn_id, "goto", order.x, order.y),
+            "prioritize" => self.prioritize(pawn_id, &order.action_id,
+                                            order.x, order.y),
+            "intent" => self.prioritize_action(pawn_id, &order.action_id,
+                                               order.x, order.y),
+            k => Err(format!("unknown queued order {k}")),
+        }
+    }
+    /// Shared JSON command for designation / prioritize / queue
+    /// (HTTP endpoints + WASM cmd both delegate here).
+    pub fn apply_designation_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let kind = v["kind"].as_str().unwrap_or("");
+        let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
+                      v["y"].as_i64().unwrap_or(0) as i32);
+        let rect = match (v["x2"].as_i64(), v["y2"].as_i64()) {
+            (Some(x2), Some(y2)) => Some((x2 as i32, y2 as i32)),
+            _ => None,
+        };
+        match v["type"].as_str().unwrap_or("") {
+            "designate" => {
+                let n = match rect {
+                    Some((x2, y2)) =>
+                        self.designate_rect(kind, x, y, x2, y2),
+                    None => { self.designate(kind, x, y)?; 1 }
+                };
+                Ok(serde_json::json!({"count": n}))
+            }
+            "cancel_designation" => {
+                let n = match rect {
+                    Some((x2, y2)) =>
+                        self.cancel_designations_rect(x, y, x2, y2),
+                    None => self.cancel_designation(
+                        if kind.is_empty() { None } else { Some(kind) },
+                        x, y),
+                };
+                Ok(serde_json::json!({"count": n}))
+            }
+            "prioritize" | "queue" => {
+                let pawn_id = v["pawn_id"].as_u64().unwrap_or(0) as u32;
+                let action = v["action_id"].as_str().unwrap_or("");
+                let queued = v["type"].as_str() == Some("queue")
+                    || v["queue"].as_bool().unwrap_or(false);
+                if queued {
+                    let order = if !action.is_empty() {
+                        QueuedOrder { kind: "intent".into(),
+                            action_id: action.into(), x, y }
+                    } else if kind == "goto" {
+                        QueuedOrder { kind: "goto".into(),
+                            action_id: String::new(), x, y }
+                    } else {
+                        QueuedOrder { kind: "prioritize".into(),
+                            action_id: kind.into(), x, y }
+                    };
+                    let n = self.queue_order(pawn_id, order)?;
+                    Ok(serde_json::json!({"queued": n}))
+                } else if !action.is_empty() {
+                    self.prioritize_action(pawn_id, action, x, y)?;
+                    Ok(serde_json::json!({}))
+                } else {
+                    self.prioritize(pawn_id, kind, x, y)?;
+                    Ok(serde_json::json!({}))
+                }
+            }
+            t => Err(format!("unknown designation cmd {t}")),
+        }
+    }
+    fn dispatch_queued_orders(&mut self) {
+        for pi in 0..self.pawns.len() {
+            while self.pawns[pi].alive && self.pawns[pi].job.is_none()
+                && !self.pawns[pi].job_queue.is_empty() {
+                let order = self.pawns[pi].job_queue.remove(0);
+                let pid = self.pawns[pi].id;
+                if self.execute_order(pid, &order).is_err() {
+                    continue; // stale order: drop, try the next
+                }
+            }
+        }
+    }
+
     /// Architect erase tool, one box-select: erase zone cells, cancel
     /// pending blueprints (refunded), designate objects for demolition.
     pub fn erase_rect(&mut self, x1: i32, y1: i32, x2: i32, y2: i32)
@@ -3769,8 +4442,16 @@ impl Sim {
     pub fn cancel_pawn_job(&mut self, pawn_id: u32) -> Result<String, String> {
         let pi = self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
-        let job = self.pawns[pi].job.clone()
-            .ok_or_else(|| format!("pawn {pawn_id} has no job to cancel"))?;
+        // explicit cancel also drops Shift-queued orders (RW);
+        // interrupt_pawn preserves the queue around this call
+        let had_queue = !self.pawns[pi].job_queue.is_empty();
+        self.pawns[pi].job_queue.clear();
+        let job = match self.pawns[pi].job.clone() {
+            Some(j) => j,
+            None if had_queue => return Ok("queued_orders".into()),
+            None => return Err(
+                format!("pawn {pawn_id} has no job to cancel")),
+        };
         if job.action_id == "core:move_object" {
             if let Some(bid) = job.blueprint_id {
                 self.cancel_blueprint(bid)?;
@@ -3982,12 +4663,15 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         "repair_machine" => r("repair_machine", "crafting_bench", 80, Some("wrench"), vec![("parts", 1)], vec![]),
         "make_saw" => r("make_saw", "crafting_bench", 90, None, vec![("wood", 1), ("parts", 2)], vec![("saw", 1)]),
         "make_pot" => r("make_pot", "crafting_bench", 90, None, vec![("parts", 2)], vec![("pot", 1)]),
+        // wall material chain: mine stone -> cut blocks; mine iron -> smelt steel
+        "cut_stone_block" => r("cut_stone_block", "crafting_bench", 60, None, vec![("stone", 1)], vec![("stone_block", 1)]),
+        "smelt_steel" => r("smelt_steel", "stove", 80, None, vec![("iron_ore", 2)], vec![("steel", 1)]),
         _ => return None,
     })
 }
 pub fn recipe_defs() -> serde_json::Value {
     ["make_plank", "purify_water", "preserve_food", "repair_machine",
-     "make_saw", "make_pot"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+     "make_saw", "make_pot", "cut_stone_block", "smelt_steel"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -4095,7 +4779,7 @@ impl Sim {
         for item in items {
             let missing = self.blueprint_demand(&item) - self.stock_of(&item);
             if missing <= 0 { continue; }
-            let Some(recipe) = ["make_plank","purify_water","preserve_food","make_saw","make_pot"]
+            let Some(recipe) = ["make_plank","purify_water","preserve_food","make_saw","make_pot","cut_stone_block","smelt_steel"]
                 .iter().filter_map(|id| recipe_def(id))
                 .find(|r| r.produces.iter().any(|(k, _)| *k == item)) else { continue };
             let per = recipe.produces.iter().find(|(k, _)| *k == item).unwrap().1.max(1);
@@ -4184,6 +4868,8 @@ impl Sim {
             "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
             "bills": self.bills, "next_bill_id": self.next_bill_id,
             "demolish_orders": self.demolish_orders,
+            "designations": self.designations,
+            "next_designation_id": self.next_designation_id,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
             "terminals": self.terminals, "has_terminal": self.has_terminal,
@@ -4243,6 +4929,10 @@ impl Sim {
         self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
         self.demolish_orders = serde_json::from_value(
             v["demolish_orders"].clone()).unwrap_or_default();
+        self.designations = serde_json::from_value(
+            v["designations"].clone()).unwrap_or_default();
+        self.next_designation_id = v["next_designation_id"].as_u64()
+            .unwrap_or(self.designations.len() as u64) as u32;
         self.next_bill_id = v["next_bill_id"].as_u64()
             .unwrap_or(self.bills.len() as u64) as u32;
         self.commitments = serde_json::from_value(v["commitments"].clone()).map_err(|e| e.to_string())?;
@@ -4429,6 +5119,9 @@ mod wasm {
             Some("cancel_move") => { let _ = sim.cancel_move_object(
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("designate") | Some("cancel_designation")
+            | Some("prioritize") | Some("queue") => {
+                let _ = sim.apply_designation_cmd(&v); }
             Some("cancel_demolish") => { let _ = sim.cancel_demolish(
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }

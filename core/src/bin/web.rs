@@ -185,6 +185,21 @@ fn main() {
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
                 }
+                ("POST", "/designate") | ("POST", "/cancel_designation")
+                | ("POST", "/prioritize") | ("POST", "/queue") => {
+                    let mut v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    v["type"] = serde_json::json!(
+                        path.trim_start_matches('/'));
+                    let r = sim.lock().unwrap()
+                        .apply_designation_cmd(&v);
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
                 ("POST", "/bill") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().apply_bill_cmd(&v);
