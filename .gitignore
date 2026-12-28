@@ -5,6 +5,7 @@ Cargo.lock.orig
 # Godot
 .godot/
 *.import
+dist/
 
 # Local / secrets
 .env
