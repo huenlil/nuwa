@@ -58,5 +58,25 @@
     "stock_query_requires_terminal": true,
     "witness_radius_multiplier": 3,
     "terminal_radius": 25
+  },
+  "objects": {
+    "tree_charges": 3,
+    "tree_regrow_ticks": 1800,
+    "mineral_quantity": 5
+  },
+  "terrain": {
+    "grass": 1.0,
+    "dirt": 1.0,
+    "floor": 0.9,
+    "road": 0.75,
+    "sand": 1.3,
+    "shallow_water": 1.6
+  },
+  "daynight": {
+    "ticks_per_day": 3600,
+    "night_start_hour": 22,
+    "night_end_hour": 6,
+    "night_sleep_threshold": 55,
+    "night_sleep_decay_multiplier": 1.6
   }
 }

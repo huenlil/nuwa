@@ -24,21 +24,55 @@ impl Rng {
     pub fn below(&mut self, n: u64) -> u64 { if n == 0 { 0 } else { self.next_u64() % n } }
 }
 
-// ---------- world ----------
+// ---------- world: three independent layers ----------
+// A cell is terrain (ground) + optional object (entity on the ground) +
+// optional zone (designated area). Wall and floor are separate layers:
+// building a wall on a floor keeps the floor, demolishing the wall
+// leaves the floor. Movement cost = terrain cost x object factor;
+// blocking objects make the cell impassable regardless of terrain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Tile { Grass, Tree, Wall, Bed, Workbench, Stockpile, Terminal }
-impl Tile {
-    pub fn walkable(self) -> bool { self.move_cost().is_some() }
-    /// Terrain move-cost multiplier (spec: distance/terrain). None = impassable.
-    pub fn move_cost(self) -> Option<f32> {
-        match self {
-            Tile::Grass | Tile::Stockpile => Some(1.0),
-            Tile::Bed => Some(1.2),
-            Tile::Tree => Some(1.5),
-            Tile::Wall | Tile::Workbench | Tile::Terminal => None,
-        }
-    }
-    fn code(self) -> u8 { match self { Tile::Grass=>0, Tile::Tree=>1, Tile::Wall=>2, Tile::Bed=>3, Tile::Workbench=>4, Tile::Stockpile=>5, Tile::Terminal=>6 } }
+pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater }
+impl Terrain {
+    pub fn code(self) -> u8 { match self { Terrain::Grass=>0, Terrain::Dirt=>1,
+        Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5 } }
+    pub fn from_code(c: u64) -> Terrain { match c { 1=>Terrain::Dirt, 2=>Terrain::Floor,
+        3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater, _=>Terrain::Grass } }
+    /// Base move-cost multiplier (spec: distance/terrain; tunable via params).
+    pub fn base_cost(self, p: &TerrainParams) -> f32 { match self {
+        Terrain::Grass => p.grass, Terrain::Dirt => p.dirt, Terrain::Floor => p.floor,
+        Terrain::Road => p.road, Terrain::Sand => p.sand,
+        Terrain::ShallowWater => p.shallow_water } }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank }
+impl ObjKind {
+    /// Snapshot codes kept stable from the old single-tile scheme
+    /// (5 was stockpile, now a zone; see ZoneKind).
+    pub fn code(self) -> u8 { match self { ObjKind::Tree=>1, ObjKind::Wall=>2,
+        ObjKind::Bed=>3, ObjKind::Workbench=>4, ObjKind::Terminal=>6,
+        ObjKind::Door=>8, ObjKind::Table=>9, ObjKind::Chair=>10,
+        ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13 } }
+    pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
+        2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
+        6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
+        10=>Some(ObjKind::Chair), 11=>Some(ObjKind::Lamp), 12=>Some(ObjKind::Heater),
+        13=>Some(ObjKind::WaterTank), _=>None } }
+    /// Object move factor; None = impassable. Doors/chairs/lamps are
+    /// passable furniture; tables/heaters/tanks block their cell.
+    pub fn move_factor(self) -> Option<f32> { match self {
+        ObjKind::Tree => Some(1.5), ObjKind::Bed => Some(1.2),
+        ObjKind::Door => Some(1.1), ObjKind::Chair | ObjKind::Lamp => Some(1.0),
+        ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
+        | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank => None } }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ZoneKind { Stockpile, Growing }
+impl ZoneKind {
+    pub fn code(self) -> u8 { match self { ZoneKind::Stockpile=>5, ZoneKind::Growing=>7 } }
+    pub fn from_code(c: u64) -> Option<ZoneKind> { match c {
+        5=>Some(ZoneKind::Stockpile), 7=>Some(ZoneKind::Growing), _=>None } }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +97,46 @@ pub struct Pawn {
     #[serde(default)] pub knowledge: std::collections::BTreeSet<String>,
     /// Stock levels this pawn last saw at the stockpile (not global truth).
     #[serde(default)] pub known_stock: std::collections::BTreeMap<String, i64>,
+    /// Work-group priorities (Work panel): 1 = first .. 4 = last,
+    /// 0 = disabled. Direct player orders bypass priorities.
+    #[serde(default = "default_work_priorities")]
+    pub work_priorities: BTreeMap<String, u8>,
+}
+
+/// Work groups shown in the Work panel, in display order.
+pub const WORK_GROUPS: &[&str] = &["construction", "hauling", "gathering",
+    "production", "research", "social"];
+pub fn default_work_priorities() -> BTreeMap<String, u8> {
+    [("construction", 2), ("hauling", 2), ("gathering", 3),
+     ("production", 3), ("research", 4), ("social", 4)]
+        .iter().map(|(k, v)| (k.to_string(), *v)).collect()
+}
+/// Which work group an action belongs to (None = survival / direct order,
+/// never gated by priorities).
+pub fn action_work_group(action_id: &str) -> Option<&'static str> {
+    Some(match action_id {
+        "core:build_blueprint" | "core:deliver" | "core:build_wall"
+        | "core:demolish" | "core:move_object" => "construction",
+        "core:haul" => "hauling",
+        "core:chop" | "core:gather" => "gathering",
+        "core:bill" => "production",
+        "core:research" => "research",
+        "core:socialize" | "core:relax" => "social",
+        _ if action_id.contains("purify_water")
+            || action_id.contains("preserve_food")
+            || action_id.contains("repair_machine") => "production",
+        _ => return None,
+    })
+}
+impl Pawn {
+    /// 1..=4 priority, 0 = disabled (missing entry = default 3).
+    pub fn work_priority(&self, group: &str) -> u8 {
+        self.work_priorities.get(group).copied().unwrap_or(3).min(4)
+    }
+    pub fn skill_level(&self, skill: &str) -> u8 {
+        self.attr.as_ref().and_then(|a| a.skills.get(skill))
+            .map(|v| v.level).unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,8 +146,62 @@ pub struct Job {
     pub work_left: u32,
     #[serde(default)] pub stack_id: Option<u32>,
     #[serde(default)] pub blueprint_id: Option<u32>,
+    #[serde(default)] pub bill_id: Option<u32>,
     #[serde(default)] pub carrying: Option<(String, i64)>,
+    /// Whole furniture being relocated (core:move_object), with its
+    /// durability state preserved across the move.
+    #[serde(default)] pub carrying_object: Option<String>,
+    #[serde(default)] pub carrying_state: Option<ObjectState>,
     #[serde(default)] pub phase: u8,
+    /// Fractional work accumulator: construction speed scales with the
+    /// construction skill (0.5 + level*0.075 per tick), so progress is
+    /// not limited to whole ticks.
+    #[serde(default)] pub work_acc: f32,
+}
+
+/// Durability / remaining quantity of a world object (tree, structure).
+/// Trees: durability == remaining harvest charges; gather consumes one
+/// charge, chop fells the tree. Depleted trees regrow charges over time.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObjectState {
+    pub durability: i32,
+    pub max_durability: i32,
+    pub quantity: i64,
+    #[serde(default)] pub yield_item: Option<String>,
+    #[serde(default)] pub yield_count: i64,
+    #[serde(default)] pub regrow_at: Option<u64>,
+}
+impl ObjectState {
+    fn for_kind(k: ObjKind, tree_charges: i32) -> Self {
+        let (durability, quantity, yield_item, yield_count) = match k {
+            ObjKind::Tree => (tree_charges, tree_charges as i64, Some("food".to_string()), 2),
+            ObjKind::Wall => (100, 1, None, 0),
+            ObjKind::Bed => (80, 1, None, 0),
+            ObjKind::Workbench => (120, 1, None, 0),
+            ObjKind::Terminal => (150, 1, None, 0),
+            ObjKind::Door => (80, 1, None, 0),
+            ObjKind::Table => (80, 1, None, 0),
+            ObjKind::Chair => (50, 1, None, 0),
+            ObjKind::Lamp => (40, 1, None, 0),
+            ObjKind::Heater => (100, 1, None, 0),
+            ObjKind::WaterTank => (100, 1, None, 0),
+        };
+        ObjectState { durability, max_durability: durability, quantity,
+            yield_item, yield_count, regrow_at: None }
+    }
+}
+
+/// Mineral / scrap node: core-owned (was client-only decor), with
+/// durability and remaining quantity. Mining action not yet implemented.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceNode {
+    pub kind: String, // iron | gold | coal | scrap | wreck | parts
+    pub x: f32, pub y: f32,
+    pub durability: i32,
+    pub max_durability: i32,
+    pub quantity: i64,
+    pub yield_item: String,
+    pub yield_count: i64,
 }
 
 // ---------- action registry ----------
@@ -128,6 +256,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:research", "Research at a workbench to accumulate research points.", 40, "workbench", &[], &[]),
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
+        mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
         mk("core:gather", "Gather berries and wild food from vegetation.", 25, "tree", &[], &[("food", 2)]),
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
         mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
@@ -151,7 +280,9 @@ pub struct LogEntry { pub tick: u64, pub intent: Intent }
 // ---------- simulation ----------
 pub struct Sim {
     pub w: i32, pub h: i32,
-    pub tiles: Vec<Tile>,
+    pub terrain: Vec<Terrain>,
+    pub objects: Vec<Option<ObjKind>>,
+    pub zones: Vec<Option<ZoneKind>>,
     pub pawns: Vec<Pawn>,
     pub stock: BTreeMap<String, i64>,
     pub registry: ActionRegistry,
@@ -166,6 +297,8 @@ pub struct Sim {
     pub decisions: Vec<DecisionRecord>,
     pub items: Vec<ItemStack>,
     pub blueprints: Vec<Blueprint>,
+    pub bills: Vec<Bill>,
+    pub next_bill_id: u32,
     pub next_item_id: u32,
     pub dirty_tiles: Vec<(i32, i32, u8)>,
     pub diff_event_cursor: usize,
@@ -176,6 +309,8 @@ pub struct Sim {
     pub research_points: f64,
     pub current_tech: Option<String>,
     pub unlocked_tech: std::collections::BTreeSet<String>,
+    pub object_state: BTreeMap<String, ObjectState>,
+    pub resources: Vec<ResourceNode>,
     pub power_stored: f64,
     pub power_gen: f64,
     pub power_use: f64,
@@ -185,26 +320,86 @@ impl Sim {
     pub fn new(seed: u64) -> Self {
         let (w, h) = (100, 100);
         let mut rng = Rng::new(seed);
-        let mut tiles = vec![Tile::Grass; (w * h) as usize];
+        let mut terrain = vec![Terrain::Grass; (w * h) as usize];
+        // terrain variety from a separate stream: tree/pawn generation
+        // streams stay byte-identical to before the layer refactor.
+        {
+            let mut tr = Rng::new(seed ^ 0x7E44_A1A5);
+            let blob = |terrain: &mut Vec<Terrain>, tr: &mut Rng, kind: Terrain, n: usize| {
+                for _ in 0..n {
+                    let (mut x, mut y) = (tr.below(w as u64) as i32, tr.below(h as u64) as i32);
+                    for _ in 0..(6 + tr.below(14)) {
+                        if (x - 50).abs() + (y - 50).abs() > 6 {
+                            terrain[(y * w + x) as usize] = kind;
+                        }
+                        x = (x + tr.below(3) as i32 - 1).clamp(0, w - 1);
+                        y = (y + tr.below(3) as i32 - 1).clamp(0, h - 1);
+                    }
+                }
+            };
+            blob(&mut terrain, &mut tr, Terrain::Dirt, 26);
+            blob(&mut terrain, &mut tr, Terrain::Sand, 7);
+            blob(&mut terrain, &mut tr, Terrain::ShallowWater, 6);
+        }
+        let mut objects = vec![None; (w * h) as usize];
         for _ in 0..880 {
             let x = rng.below(w as u64) as i32;
             let y = rng.below(h as u64) as i32;
-            tiles[(y * w + x) as usize] = Tile::Tree;
+            objects[(y * w + x) as usize] = Some(ObjKind::Tree);
         }
+        let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
-            w, h, tiles, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 0, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
+            w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
-        // starting camp: stockpile, beds, workbench
-        sim.set(50, 50, Tile::Stockpile);
-        sim.set(48, 48, Tile::Bed); sim.set(49, 48, Tile::Bed); sim.set(50, 48, Tile::Bed);
-        sim.set(52, 50, Tile::Workbench);
+        // starting camp: stockpile zone, beds, workbench, floor underneath
+        // (floor is terrain: it survives the furniture above it).
+        for (x, y) in [(50, 50), (48, 48), (49, 48), (50, 48), (52, 50)] {
+            sim.set_terrain(x, y, Terrain::Floor);
+        }
+        sim.set_zone(50, 50, Some(ZoneKind::Stockpile));
+        sim.set_object(48, 48, Some(ObjKind::Bed));
+        sim.set_object(49, 48, Some(ObjKind::Bed));
+        sim.set_object(50, 48, Some(ObjKind::Bed));
+        sim.set_object(52, 50, Some(ObjKind::Workbench));
+        // starting tool kit (equipment, not consumable resources):
+        // production bills check for these; missing tool = cannot start.
+        sim.spawn_item("saw", 1, 50, 50);
+        sim.spawn_item("pot", 1, 50, 50);
+        sim.spawn_item("wrench", 1, 50, 50);
+        // object durability/quantity for every object (trees incl.)
+        for y in 0..h { for x in 0..w {
+            if let Some(k) = sim.object_at(x, y) {
+                let st = ObjectState::for_kind(k, sim.params.objects.tree_charges);
+                sim.object_state.insert(format!("{x},{y}"), st);
+            }
+        }}
+        // mineral/scrap nodes (deterministic; separate stream so pawn
+        // attribute generation is unchanged)
+        {
+            let mut rr = Rng::new(seed ^ 0x51AB_C0DE);
+            let kinds = [("iron", "iron_ore"), ("gold", "gold_ore"), ("coal", "coal"),
+                         ("scrap", "scrap_metal"), ("wreck", "parts"), ("parts", "parts")];
+            for i in 0..70 {
+                let (kind, yield_item) = kinds[i % kinds.len()];
+                let quantity = sim.params.objects.mineral_quantity;
+                sim.resources.push(ResourceNode {
+                    kind: kind.into(),
+                    x: 4.0 + (rr.below(9200) as f32) / 100.0,
+                    y: 4.0 + (rr.below(9200) as f32) / 100.0,
+                    durability: (quantity as i32) * 20,
+                    max_durability: (quantity as i32) * 20,
+                    quantity, yield_item: yield_item.into(), yield_count: 1,
+                });
+            }
+        }
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
+                work_priorities: default_work_priorities(),
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -223,9 +418,81 @@ impl Sim {
     }
 
     fn idx(&self, x: i32, y: i32) -> usize { (y * self.w + x) as usize }
-    fn set(&mut self, x: i32, y: i32, t: Tile) { let i = self.idx(x, y); if self.tiles[i] != t { self.tiles[i] = t; self.dirty_tiles.push((x, y, t.code())); } }
-    pub fn tile(&self, x: i32, y: i32) -> Tile {
-        if x < 0 || y < 0 || x >= self.w || y >= self.h { Tile::Wall } else { self.tiles[self.idx(x, y)] }
+    fn in_bounds(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && x < self.w && y < self.h }
+    pub fn terrain_at(&self, x: i32, y: i32) -> Terrain {
+        if self.in_bounds(x, y) { self.terrain[self.idx(x, y)] } else { Terrain::Grass } }
+    pub fn object_at(&self, x: i32, y: i32) -> Option<ObjKind> {
+        // out of bounds reads as a wall: impassable, unbuildable
+        if self.in_bounds(x, y) { self.objects[self.idx(x, y)] } else { Some(ObjKind::Wall) } }
+    pub fn zone_at(&self, x: i32, y: i32) -> Option<ZoneKind> {
+        if self.in_bounds(x, y) { self.zones[self.idx(x, y)] } else { None } }
+    /// Movement cost of a cell: terrain cost x object factor.
+    /// None = impassable (blocking object or out of bounds).
+    pub fn move_cost_at(&self, x: i32, y: i32) -> Option<f32> {
+        if !self.in_bounds(x, y) { return None; }
+        let base = self.terrain_at(x, y).base_cost(&self.params.terrain);
+        match self.object_at(x, y) {
+            None => Some(base),
+            Some(k) => k.move_factor().map(|f| base * f),
+        }
+    }
+    pub fn walkable_at(&self, x: i32, y: i32) -> bool { self.move_cost_at(x, y).is_some() }
+    /// Legacy single-code view of a cell (object > zone > grass), kept
+    /// for the diff protocol / older clients. New code uses the layers.
+    fn legacy_code(&self, x: i32, y: i32) -> u8 {
+        if let Some(k) = self.object_at(x, y) { return k.code(); }
+        if let Some(z) = self.zone_at(x, y) { return z.code(); }
+        0
+    }
+    fn mark_dirty(&mut self, x: i32, y: i32) {
+        let c = self.legacy_code(x, y);
+        self.dirty_tiles.push((x, y, c));
+    }
+    pub fn set_terrain(&mut self, x: i32, y: i32, t: Terrain) {
+        if !self.in_bounds(x, y) { return; }
+        let i = self.idx(x, y);
+        if self.terrain[i] != t { self.terrain[i] = t; self.mark_dirty(x, y); }
+    }
+    pub fn set_object(&mut self, x: i32, y: i32, k: Option<ObjKind>) {
+        if !self.in_bounds(x, y) { return; }
+        let i = self.idx(x, y);
+        if self.objects[i] != k {
+            self.objects[i] = k;
+            match k {
+                Some(kind) => { let st = ObjectState::for_kind(kind,
+                    self.params.objects.tree_charges);
+                    self.object_state.insert(format!("{x},{y}"), st); }
+                None => { self.object_state.remove(&format!("{x},{y}")); }
+            }
+            self.mark_dirty(x, y);
+        }
+    }
+    pub fn set_zone(&mut self, x: i32, y: i32, z: Option<ZoneKind>) {
+        if !self.in_bounds(x, y) { return; }
+        let i = self.idx(x, y);
+        if self.zones[i] != z { self.zones[i] = z; self.mark_dirty(x, y); }
+    }
+    pub fn object_state_at(&self, x: i32, y: i32) -> Option<&ObjectState> {
+        self.object_state.get(&format!("{x},{y}"))
+    }
+    /// Generic reservation (RimWorld-style): an exclusive job target --
+    /// tree/bed/workbench/wall station, blueprint construction/delivery,
+    /// wall building -- is claimed by at most one pawn. Others must pick
+    /// a different target instead of piling onto the same cell.
+    fn job_is_exclusive(&self, j: &Job) -> bool {
+        matches!(j.action_id.as_str(),
+            "core:gather" | "core:chop" | "core:sleep" | "core:demolish"
+            | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
+            | "core:move_object")
+        || self.registry.get(&j.action_id)
+            .map_or(false, |d| matches!(d.station.as_str(),
+                "tree" | "bed" | "workbench" | "wall"))
+    }
+    fn target_claimed(&self, x: i32, y: i32, pawn_id: u32) -> bool {
+        self.pawns.iter().any(|q| q.alive && q.id != pawn_id
+            && q.job.as_ref().map_or(false, |j|
+                j.tx == x && j.ty == y && self.job_is_exclusive(j)))
     }
     fn stock_of(&self, k: &str) -> i64 {
         self.items.iter().filter(|s| s.item == k).map(|s| s.count).sum()
@@ -244,19 +511,32 @@ impl Sim {
         self.items.retain(|s| s.count > 0);
     }
 
-    fn find_station(&self, station: &str, from: (i32, i32)) -> Option<(i32, i32)> {
-        let want = match station {
-            "tree" => Some(Tile::Tree), "bed" => Some(Tile::Bed),
-            "workbench" => Some(Tile::Workbench), "stockpile" => Some(Tile::Stockpile),
-            _ => None,
-        };
+    /// Nearest station cell. Exclusive targets already claimed by
+    /// another pawn's job are skipped (generic reservation), so the
+    /// whole colony does not pile onto one bush/bed/workbench/wall;
+    /// depleted trees (quantity 0) are skipped for gather but remain
+    /// choppable. Stockpile is a zone: shared, ring offsets spread pawns.
+    fn find_station(&self, station: &str, from: (i32, i32),
+                    pawn_id: u32, action_id: &str) -> Option<(i32, i32)> {
         let mut best: Option<(i32, i32, i32)> = None;
         for y in 0..self.h { for x in 0..self.w {
-            let hit = match want { Some(t) => self.tile(x, y) == t, None => self.tile(x, y) == Tile::Grass };
-            if hit {
-                let d = (x - from.0).abs() + (y - from.1).abs();
-                if best.map_or(true, |(_, _, bd)| d < bd) { best = Some((x, y, d)); }
+            let hit = match station {
+                "tree" => self.object_at(x, y) == Some(ObjKind::Tree),
+                "bed" => self.object_at(x, y) == Some(ObjKind::Bed),
+                "workbench" => self.object_at(x, y) == Some(ObjKind::Workbench),
+                "wall" => self.object_at(x, y) == Some(ObjKind::Wall),
+                "stockpile" => self.zone_at(x, y) == Some(ZoneKind::Stockpile),
+                // "any": empty ground (no object); terrain may be floor/road
+                _ => self.object_at(x, y).is_none() && self.walkable_at(x, y),
+            };
+            if !hit { continue; }
+            if station != "stockpile" && self.target_claimed(x, y, pawn_id) { continue; }
+            if action_id == "core:gather"
+                && self.object_state_at(x, y).map_or(false, |st| st.quantity <= 0) {
+                continue;
             }
+            let d = (x - from.0).abs() + (y - from.1).abs();
+            if best.map_or(true, |(_, _, bd)| d < bd) { best = Some((x, y, d)); }
         }}
         best.map(|(x, y, _)| (x, y))
     }
@@ -264,6 +544,24 @@ impl Sim {
     /// Validate an intent against the registry and world state, then queue it
     /// as a job. This is the only door through which L3/player intent acts.
     pub fn submit_intent(&mut self, intent: Intent) -> Result<(), String> {
+        // Right-click "施工" order: not a registry action; params pin the
+        // blueprint cell. Delegates so replay of the command log works.
+        if intent.action_id == "core:build_blueprint" {
+            let (x, y) = (intent.params["x"].as_i64().unwrap_or(-1) as i32,
+                          intent.params["y"].as_i64().unwrap_or(-1) as i32);
+            return self.order_build(intent.pawn_id, x, y);
+        }
+        // Work priorities gate autonomous (L2/L3) assignment; a direct
+        // player order always goes through.
+        if intent.source != "player" {
+            if let Some(g) = action_work_group(&intent.action_id) {
+                if let Some(p) = self.pawns.iter().find(|p| p.id == intent.pawn_id) {
+                    if p.work_priority(g) == 0 {
+                        return Err(format!("work group {g} disabled for pawn"));
+                    }
+                }
+            }
+        }
         let def = self.registry.get(&intent.action_id)
             .ok_or_else(|| format!("unknown action {}", intent.action_id))?.clone();
         let pi = self.pawns.iter().position(|p| p.id == intent.pawn_id && p.alive)
@@ -272,15 +570,43 @@ impl Sim {
             if self.stock_of(k) < *v { return Err(format!("insufficient {k}")); }
         }
         let from = (self.pawns[pi].x, self.pawns[pi].y);
-        let (mut tx, mut ty) = self.find_station(&def.station, from)
-            .ok_or_else(|| format!("no station for {}", def.station))?;
+        // Targeted intent (right-click menu): params {x,y} pins the job
+        // to that exact cell instead of the nearest station.
+        let target = match (intent.params["x"].as_i64(), intent.params["y"].as_i64()) {
+            (Some(x), Some(y)) => Some((x as i32, y as i32)), _ => None };
+        let (mut tx, mut ty) = if let Some((x, y)) = target {
+            if !self.in_bounds(x, y) { return Err("target out of bounds".into()); }
+            let ok = match intent.action_id.as_str() {
+                // demolish: any built object except trees (chop those);
+                // untargeted demolish stays wall-only via find_station
+                "core:demolish" => matches!(self.object_at(x, y),
+                    Some(k) if k != ObjKind::Tree),
+                "core:chop" | "core:gather" =>
+                    self.object_at(x, y) == Some(ObjKind::Tree),
+                "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed),
+                _ if def.station == "workbench" =>
+                    self.object_at(x, y) == Some(ObjKind::Workbench),
+                _ if def.station == "stockpile" =>
+                    self.zone_at(x, y) == Some(ZoneKind::Stockpile),
+                _ => true,
+            };
+            if !ok { return Err(format!("invalid target for {}", intent.action_id)); }
+            if def.station != "stockpile"
+                && self.target_claimed(x, y, intent.pawn_id) {
+                return Err("target already claimed by another pawn".into());
+            }
+            (x, y)
+        } else {
+            self.find_station(&def.station, from, intent.pawn_id, &intent.action_id)
+                .ok_or_else(|| format!("no station for {}", def.station))?
+        };
         if def.station == "stockpile" {
             let ring = [(2,0),(-2,0),(0,2),(0,-2),(2,2),(-2,-2),(2,-2),(-2,2)];
             let (dx, dy) = ring[(intent.pawn_id as usize) % ring.len()];
             tx += dx; ty += dy;
         }
         for (k, v) in &def.consumes { self.deduct(k, *v); }
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, carrying: None, phase: 0 });
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             _ => if self.pawns[pi].direction.as_ref()
@@ -324,7 +650,7 @@ impl Sim {
             }
             for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
                 let (nx, ny) = (x + dx, y + dy);
-                let Some(cost) = self.tile(nx, ny).move_cost() else { continue };
+                let Some(cost) = self.move_cost_at(nx, ny) else { continue };
                 let ng = g[&(x, y)] + cost;
                 if ng < *g.get(&(nx, ny)).unwrap_or(&f32::INFINITY) {
                     g.insert((nx, ny), ng);
@@ -337,88 +663,240 @@ impl Sim {
     }
 
 
+    /// Day/night clock: tick 0 = midnight, ticks_per_day ticks per day
+    /// (3600 = 150 ticks/hour). Single source for client tint, solar
+    /// power and sleep schedule so they can never drift apart.
+    pub fn hour_of_day(&self) -> f32 {
+        (self.tick % self.params.daynight.ticks_per_day) as f32
+            / self.params.daynight.ticks_per_day as f32 * 24.0
+    }
+    pub fn is_night(&self) -> bool {
+        let h = self.hour_of_day();
+        let d = &self.params.daynight;
+        if d.night_start_hour <= d.night_end_hour {
+            h >= d.night_start_hour && h < d.night_end_hour
+        } else { h >= d.night_start_hour || h < d.night_end_hour }
+    }
+    /// 0 at night, 1 at noon; sunrise 06:00, sunset 18:00.
+    pub fn daylight(&self) -> f64 {
+        (((self.hour_of_day() as f64 - 6.0) / 12.0) * std::f64::consts::PI)
+            .sin().clamp(0.0, 1.0)
+    }
+    pub fn day_phase(&self) -> &'static str {
+        match self.hour_of_day() {
+            h if (5.0..8.0).contains(&h) => "dawn",
+            h if (8.0..17.0).contains(&h) => "day",
+            h if (17.0..20.0).contains(&h) => "dusk",
+            _ => "night",
+        }
+    }
+    fn is_night_owl(p: &Pawn) -> bool {
+        p.attr.as_ref().map_or(false, |a| a.traits.iter().any(|t| t == "night_owl"))
+    }
+    /// Sleep schedule: at night pawns head to bed well before exhaustion
+    /// (raised threshold); night owls keep the daytime threshold.
+    fn sleep_threshold_for(&self, p: &Pawn) -> f32 {
+        if self.is_night() && !Self::is_night_owl(p) {
+            self.params.thresholds.sleep_rest
+                .max(self.params.daynight.night_sleep_threshold)
+        } else { self.params.thresholds.sleep_rest }
+    }
+
     /// L2 Utility AI: pick a job for an idle pawn from needs + stock.
     fn utility_choice(&self, p: &Pawn) -> Option<String> {
-        if p.sleep < self.params.thresholds.sleep_rest { return Some("core:sleep".into()); }
+        if p.sleep < self.sleep_threshold_for(p) { return Some("core:sleep".into()); }
         if p.hunger < self.params.thresholds.hunger_eat && self.stock_of("food") > 0 { return Some("core:eat".into()); }
-        if p.belonging < self.params.thresholds.belonging_socialize { return Some("core:socialize".into()); }
+        if p.belonging < self.params.thresholds.belonging_socialize
+            && p.work_priority("social") > 0 { return Some("core:socialize".into()); }
         if p.hygiene < self.params.thresholds.hygiene_wash && self.stock_of("clean_water") > 0 { return Some("core:wash".into()); }
         let ent_threshold = self.params.thresholds.entertainment_relax - p.attr.as_ref().map(|a| a.personality.diligence as f32).unwrap_or(0.0) / 100.0 * self.params.personality.diligence_entertainment_threshold;
-        if p.entertainment < ent_threshold { return Some("core:relax".into()); }
+        if p.entertainment < ent_threshold && p.work_priority("social") > 0 { return Some("core:relax".into()); }
         if p.mood < self.params.thresholds.mood_drink && self.stock_of("clean_water") > 0 { return Some("core:drink_water".into()); }
         // direction layer: AI/player-set focus biases daily choices (survival still first)
         if let Some(d) = &p.direction {
             if let Some(a) = &d.focus_action {
                 if let Some(def) = self.registry.get(a) {
-                    if def.consumes.iter().all(|(k, v)| self.stock_of(k) >= *v) {
+                    let target_of = |k: &str| match k {
+                        "food" => Some(self.params.production.food_target),
+                        "wood" => Some(self.params.production.wood_target),
+                        "clean_water" => Some(self.params.production.clean_water_target),
+                        "preserved_food" => Some(self.params.production.preserved_food_target),
+                        _ => None,
+                    };
+                    let satiated = !def.produces.is_empty()
+                        && def.produces.keys().all(|k| target_of(k)
+                            .map_or(false, |t| self.stock_of(k) >= t));
+                    let group_ok = action_work_group(a)
+                        .map_or(true, |g| p.work_priority(g) > 0);
+                    if group_ok && !satiated
+                        && def.consumes.iter().all(|(k, v)| self.stock_of(k) >= *v) {
                         return Some(a.clone());
                     }
                 }
             }
         }
-        // mod action discovered purely through the registry
+        // Discretionary work candidates, chosen by Work-panel priority
+        // (1 first .. 4 last, 0 = disabled); ties keep the order below.
+        let mut cands: Vec<(u8, usize, String)> = vec![];
+        let mut push_cand = |prio: u8, order: usize, action: &str,
+                             cands: &mut Vec<(u8, usize, String)>| {
+            if prio > 0 { cands.push((prio, order, action.into())); }
+        };
+        // construction material chain: pending blueprints needing planks
+        // outrank gathering within the same priority, so wood gets
+        // chopped for sawing
+        if self.blueprint_demand("plank") > self.stock_of("plank")
+            && self.stock_of("wood") < self.blueprint_demand("plank") / 3 + 2 {
+            push_cand(p.work_priority("gathering"), 0, "core:chop", &mut cands);
+        }
+        // mod actions discovered purely through the registry (production)
         if self.registry.get("example.survival_workshop:purify_water").is_some()
             && self.stock_of("dirty_water") >= 2 && p.known_stock.get("clean_water").copied().unwrap_or(0) < self.params.production.clean_water_target {
-            return Some("example.survival_workshop:purify_water".into());
+            push_cand(p.work_priority("production"), 1,
+                      "example.survival_workshop:purify_water", &mut cands);
         }
         if self.registry.get("example.survival_workshop:preserve_food").is_some()
             && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.params.production.preserved_food_target {
-            return Some("example.survival_workshop:preserve_food".into());
+            push_cand(p.work_priority("production"), 2,
+                      "example.survival_workshop:preserve_food", &mut cands);
         }
-        if p.known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target && self.stock_of("food") < self.params.production.food_target * 3 { return Some("core:gather".into()); }
-        if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 { return Some("core:chop".into()); }
-        if p.hunger < self.params.thresholds.hunger_eat_late && self.stock_of("food") > 0 { return Some("core:eat".into()); }
-        if self.current_tech.is_some() { return Some("core:research".into()); }
-        // idle default: socialize/relax, never infinite production
-        // idle rotation by pawn + time: socialize / relax / light gather, spread out
-        match (p.id as u64 + self.tick / 200) % 3 {
-            0 => Some("core:socialize".into()),
-            1 => Some("core:relax".into()),
-            _ => Some("core:research".into()),
+        if p.known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target && self.stock_of("food") < self.params.production.food_target * 3 {
+            push_cand(p.work_priority("gathering"), 3, "core:gather", &mut cands);
         }
+        if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 {
+            push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
+        }
+        if p.hunger < self.params.thresholds.hunger_eat_late && self.stock_of("food") > 0 {
+            return Some("core:eat".into());
+        }
+        let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
+            && q.job.as_ref().map_or(false, |j| self.registry.get(&j.action_id)
+                .map_or(false, |d| d.station == "workbench")));
+        if self.current_tech.is_some() && !bench_claimed {
+            push_cand(p.work_priority("research"), 5, "core:research", &mut cands);
+        }
+        if !cands.is_empty() {
+            cands.sort_by_key(|(prio, order, _)| (*prio, *order));
+            return Some(cands[0].2.clone());
+        }
+        // idle default: socialize/relax/research rotation, never infinite
+        // production; disabled groups are skipped in the rotation
+        let rotation: Vec<&str> = match (p.id as u64 + self.tick / 200) % 3 {
+            0 => vec!["core:socialize", "core:relax"],
+            1 => vec!["core:relax", "core:socialize"],
+            _ => vec!["core:research", "core:relax", "core:socialize"],
+        };
+        for a in rotation {
+            if a == "core:research" && bench_claimed { continue; }
+            if action_work_group(a).map_or(true, |g| p.work_priority(g) > 0) {
+                return Some(a.into());
+            }
+        }
+        None
+    }
+
+    /// Idle pawn available for logistics/production: survival needs
+    /// (eat/sleep) outrank construction, otherwise a big prefab would
+    /// claim every pawn until they starve.
+    fn idle_worker(&self) -> Option<usize> { self.idle_worker_for(None) }
+    /// Idle pawn for a work group: survival needs outrank work, the
+    /// group must not be disabled, lowest priority number first, then
+    /// highest relevant skill (construction for building), then id.
+    fn idle_worker_for(&self, group: Option<&str>) -> Option<usize> {
+        let skill = match group {
+            Some("construction") => "construction",
+            Some("production") => "crafting",
+            Some("gathering") => "gathering",
+            Some("research") => "research",
+            _ => "",
+        };
+        self.pawns.iter().enumerate()
+            .filter(|(_, p)| p.alive && p.job.is_none()
+                && p.hunger >= self.params.thresholds.hunger_eat
+                && p.sleep >= self.sleep_threshold_for(p)
+                && group.map_or(true, |g| p.work_priority(g) > 0))
+            .min_by_key(|(_, p)| (
+                group.map_or(3, |g| p.work_priority(g)),
+                std::cmp::Reverse(p.skill_level(skill)), p.id))
+            .map(|(i, _)| i)
     }
 
     fn assign_logistics(&mut self) {
-        // blueprint: deliver materials, then build
+        // Blueprints: at most ONE pawn per blueprint (deliver or build);
+        // different blueprints progress in parallel with different pawns.
         for bi in 0..self.blueprints.len() {
             if self.blueprints[bi].done { continue; }
             let bp = self.blueprints[bi].clone();
-            let ready = bp.needs.iter().all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
-            let Some(pi) = self.pawns.iter().position(|p| p.alive && p.job.is_none()) else { return };
+            let claimed = self.pawns.iter().any(|q| q.alive
+                && q.job.as_ref().map_or(false, |j| j.blueprint_id == Some(bp.id)));
+            if claimed { continue; }
+            // Relocation blueprint: pawn picks the furniture up at the
+            // source cell and reinstalls it at the blueprint cell.
+            // Source claimed by another exclusive job (sleeping in the
+            // bed, working at the bench) -> wait, do not yank it away.
+            if let Some((fx, fy)) = bp.move_from {
+                if self.object_at(fx, fy).is_none() {
+                    self.blueprints[bi].done = true; // source gone: cancel
+                    continue;
+                }
+                if self.target_claimed(fx, fy, u32::MAX) { continue; }
+                let Some(pi) = self.idle_worker_for(Some("construction"))
+                    else { break };
+                self.pawns[pi].job = Some(Job { action_id: "core:move_object".into(),
+                    tx: fx, ty: fy, work_left: 0,
+                    stack_id: None, blueprint_id: Some(bp.id), bill_id: None,
+                    carrying: None, carrying_object: None, carrying_state: None,
+                    phase: 0, work_acc: 0.0 });
+                continue;
+            }
+            let Some(pi) = self.idle_worker_for(Some("construction"))
+                else { break };
+            let ready = bp.needs.iter()
+                .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
             if ready {
                 self.pawns[pi].job = Some(Job { action_id: "core:build_blueprint".into(),
                     tx: bp.x, ty: bp.y, work_left: bp.work_left,
-                    stack_id: None, blueprint_id: Some(bp.id), carrying: None, phase: 0 });
-            } else if let Some((item, need)) = bp.needs.iter()
+                    stack_id: None, blueprint_id: Some(bp.id), bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+            } else if let Some(item) = bp.needs.iter()
                 .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
-                .map(|(k, v)| (k.clone(), *v - bp.delivered.get(k).copied().unwrap_or(0))) {
+                .map(|(k, _)| k.clone()) {
                 if let Some(stack) = self.items.iter()
                     .find(|s| s.item == item && s.reserved_by.is_none() && s.count > 0).cloned() {
                     let pid = self.pawns[pi].id;
-                    if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
+                    if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) {
+                        st.reserved_by = Some(pid); }
                     self.pawns[pi].job = Some(Job { action_id: "core:deliver".into(),
                         tx: stack.x, ty: stack.y, work_left: 0,
-                        stack_id: Some(stack.id), blueprint_id: Some(bp.id),
-                        carrying: None, phase: 0 });
-                    let _ = need;
+                        stack_id: Some(stack.id), blueprint_id: Some(bp.id), bill_id: None,
+                        carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
                 }
             }
-            return;
         }
-        // haul loose items to stockpile
-        if let Some(stack) = self.loose_stack().cloned() {
-            if let Some(pi) = self.pawns.iter().position(|p| p.alive && p.job.is_none()) {
+        // haul loose items to stockpile: every idle pawn, not one per tick
+        while let Some(stack) = self.loose_stack().cloned() {
+            if let Some(pi) = self.idle_worker_for(Some("hauling")) {
                 let pid = self.pawns[pi].id;
                 if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
                 self.pawns[pi].job = Some(Job { action_id: "core:haul".into(),
                     tx: stack.x, ty: stack.y, work_left: 0,
-                    stack_id: Some(stack.id), blueprint_id: None, carrying: None, phase: 0 });
-            }
+                    stack_id: Some(stack.id), blueprint_id: None, bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+            } else { break; }
         }
     }
 
     pub fn step(&mut self) {
+        // depleted trees regrow harvest charges
+        let tick = self.tick;
+        for st in self.object_state.values_mut() {
+            if st.regrow_at.map_or(false, |t| tick >= t) {
+                st.quantity = st.max_durability as i64;
+                st.durability = st.max_durability;
+                st.regrow_at = None;
+            }
+        }
         self.assign_logistics(); // deterministic logistics: runs in replay too
+        self.ensure_blueprint_material_bills();
+        self.assign_bills(); // production queue (bills) at workbenches
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
@@ -433,7 +911,10 @@ impl Sim {
         for i in 0..self.pawns.len() {
             if !self.pawns[i].alive { continue; }
             self.pawns[i].hunger = (self.pawns[i].hunger - self.params.needs.hunger_decay).max(0.0);
-            self.pawns[i].sleep = (self.pawns[i].sleep - self.params.needs.sleep_decay).max(0.0);
+            let sleep_decay = self.params.needs.sleep_decay
+                * if self.is_night() && !Self::is_night_owl(&self.pawns[i]) {
+                    self.params.daynight.night_sleep_decay_multiplier } else { 1.0 };
+            self.pawns[i].sleep = (self.pawns[i].sleep - sleep_decay).max(0.0);
             // personality multipliers (docs/character-parameters.md)
             let (ext, cur) = self.pawns[i].attr.as_ref()
                 .map(|a| (a.personality.extraversion as f32, a.personality.curiosity as f32))
@@ -473,14 +954,50 @@ impl Sim {
                 self.emit("mood_critical", Some(pid), &[("mood", format!("{mood:.0}"))]);
             }
             if self.pawns[i].hunger <= 0.0 {
+                // drop relocated furniture on the spot rather than lose it
+                if let Some(j) = self.pawns[i].job.clone() {
+                    if let Some(st) = &j.carrying_object {
+                        let (px, py) = (self.pawns[i].x, self.pawns[i].y);
+                        if self.object_at(px, py).is_none() {
+                            if let Some(kind) = structure_kind(st) {
+                                self.set_object(px, py, Some(kind));
+                                if let Some(state) = j.carrying_state {
+                                    self.object_state.insert(
+                                        format!("{px},{py}"), state);
+                                }
+                                if kind == ObjKind::Terminal {
+                                    self.terminals.push((px, py));
+                                    self.has_terminal = true;
+                                }
+                            }
+                        }
+                        if let Some(bid) = j.blueprint_id {
+                            if let Some(bp) = self.blueprints.get_mut(bid as usize) {
+                                bp.done = true;
+                            }
+                        }
+                    }
+                }
                 self.pawns[i].alive = false;
                 let pid = self.pawns[i].id; self.emit("pawn_starved", Some(pid), &[]);
                 continue;
             }
             let Some(job) = self.pawns[i].job.clone() else { continue };
+            // harvest target gone (felled) or depleted: drop job, re-decide
+            if (job.action_id == "core:chop" || job.action_id == "core:gather")
+                && (self.object_at(job.tx, job.ty) != Some(ObjKind::Tree)
+                    || (job.action_id == "core:gather"
+                        && self.object_state_at(job.tx, job.ty)
+                            .map_or(false, |st| st.quantity <= 0))) {
+                self.pawns[i].job = None;
+                continue;
+            }
             let (px, py) = (self.pawns[i].x, self.pawns[i].y);
             let dist = (job.tx - px).abs() + (job.ty - py).abs();
-            if dist > 1 {
+            // goto orders end ON the cell (RimWorld right-click move);
+            // work jobs stop adjacent to their station
+            if dist > 1 || (job.action_id == "core:goto" && dist == 1
+                && self.walkable_at(job.tx, job.ty)) {
                 if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty) {
                     self.pawns[i].x = nx; self.pawns[i].y = ny;
                 } else {
@@ -488,7 +1005,30 @@ impl Sim {
                     self.pawns[i].job = None;
                 }
             } else if job.work_left > 0 {
-                self.pawns[i].job.as_mut().unwrap().work_left -= 1;
+                // construction speed scales with skill: 0.5 + level*0.075
+                // work per tick (level 0 slow, level 20 = 2x base)
+                let speed = if matches!(job.action_id.as_str(),
+                    "core:build_blueprint" | "core:build_wall"
+                    | "core:move_object") {
+                    0.5 + self.pawns[i].skill_level("construction") as f32 * 0.075
+                } else { 1.0 };
+                {
+                    let j = self.pawns[i].job.as_mut().unwrap();
+                    j.work_acc += speed;
+                    while j.work_acc >= 1.0 && j.work_left > 0 {
+                        j.work_left -= 1; j.work_acc -= 1.0;
+                    }
+                    if j.work_left == 0 { j.work_acc = 0.0; }
+                }
+                // keep blueprint progress in sync for the progress bar
+                if job.action_id == "core:build_blueprint" {
+                    if let Some(bid) = job.blueprint_id {
+                        let left = self.pawns[i].job.as_ref().unwrap().work_left;
+                        if let Some(bp) = self.blueprints.get_mut(bid as usize) {
+                            bp.work_left = left;
+                        }
+                    }
+                }
                 if job.action_id == "core:sleep" {
                     self.pawns[i].sleep = (self.pawns[i].sleep + self.params.recovery.sleep_per_tick).min(100.0);
                 }
@@ -508,7 +1048,7 @@ impl Sim {
                     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                         let (nx, ny) = (x + dx, y + dy);
                         if nx >= 0 && ny >= 0 && nx < self.w as i32 && ny < self.h as i32
-                            && self.tiles[(ny as usize) * (self.w as usize) + nx as usize].walkable()
+                            && self.walkable_at(nx, ny)
                             && !self.pawns.iter().any(|q| q.alive && q.x == nx && q.y == ny) {
                             self.pawns[j].x = nx; self.pawns[j].y = ny; break;
                         }
@@ -518,20 +1058,85 @@ impl Sim {
         }
         // power: solar (day curve) + wind (variable) + fuel generator; battery buffer
         {
-            let day_frac = (self.tick % 3600) as f64 / 3600.0;
-            let daylight = (day_frac * std::f64::consts::TAU).sin().max(0.0);
+            let daylight = self.daylight(); // peak at noon, 0 at night
             let solar = if self.unlocked_tech.contains("solar_power") { 30.0 * daylight } else { 8.0 * daylight };
             let wind = 6.0 + 4.0 * ((self.tick as f64) * 0.01).sin().abs();
             let fuel = if self.stock_map().get("wood").copied().unwrap_or(0) > 0 { 10.0 } else { 0.0 };
             self.power_gen = solar + wind + fuel;
             let robots = self.pawns.iter().filter(|p| p.alive && p.attr.as_ref().map(|a| a.species == Species::Robot).unwrap_or(false)).count() as f64;
-            self.power_use = self.terminals.len() as f64 * 5.0 + robots * 3.0 + 4.0;
+            let lamps = self.objects.iter().filter(|o| **o == Some(ObjKind::Lamp)).count() as f64;
+            let heaters = self.objects.iter().filter(|o| **o == Some(ObjKind::Heater)).count() as f64;
+            self.power_use = self.terminals.len() as f64 * 5.0 + robots * 3.0 + 4.0
+                + lamps * 1.0 + heaters * 3.0;
             self.power_stored = (self.power_stored + (self.power_gen - self.power_use) * 0.01).clamp(0.0, 200.0);
         }
         self.tick += 1;
     }
 
     fn complete_job(&mut self, pi: usize, job: &Job) {
+        if job.action_id == "core:goto" {
+            self.pawns[pi].job = None;
+            return;
+        }
+        // relocation: pick the furniture up (durability state travels
+        // with it), carry it, reinstall at the blueprint cell. No
+        // material cost; the object itself is hauled (RW reinstall).
+        if job.action_id == "core:move_object" {
+            let bid = job.blueprint_id.map(|b| b as usize);
+            if job.phase == 0 {
+                let Some(kind) = self.object_at(job.tx, job.ty) else {
+                    if let Some(b) = bid { self.blueprints[b].done = true; }
+                    self.pawns[pi].job = None; return;
+                };
+                let state = self.object_state_at(job.tx, job.ty).cloned();
+                self.set_object(job.tx, job.ty, None);
+                if kind == ObjKind::Terminal {
+                    self.terminals.retain(|t| *t != (job.tx, job.ty));
+                    self.has_terminal = !self.terminals.is_empty();
+                }
+                let (dx, dy, work) = bid
+                    .and_then(|b| self.blueprints.get(b))
+                    .map(|bp| (bp.x, bp.y, bp.work_left))
+                    .unwrap_or((job.tx, job.ty, 0));
+                let j = self.pawns[pi].job.as_mut().unwrap();
+                j.carrying_object = Some(kind_structure(kind).to_string());
+                j.carrying_state = state;
+                j.tx = dx; j.ty = dy; j.phase = 1; j.work_left = work;
+                self.pawns[pi].job = Some(j.clone());
+                return;
+            }
+            // phase 1: install (destination reserved by the blueprint;
+            // if something else got there first, drop beside it)
+            let structure = job.carrying_object.clone().unwrap_or_default();
+            if let Some(kind) = structure_kind(&structure) {
+                let (mut dx, mut dy) = (job.tx, job.ty);
+                if self.object_at(dx, dy).is_some() {
+                    'outer: for r in 1..4 {
+                        for (ox, oy) in [(r,0),(-r,0),(0,r),(0,-r)] {
+                            let (nx, ny) = (job.tx + ox, job.ty + oy);
+                            if self.in_bounds(nx, ny)
+                                && self.object_at(nx, ny).is_none() {
+                                dx = nx; dy = ny; break 'outer;
+                            }
+                        }
+                    }
+                }
+                self.set_object(dx, dy, Some(kind));
+                if let Some(state) = &job.carrying_state {
+                    self.object_state.insert(format!("{dx},{dy}"), state.clone());
+                }
+                if kind == ObjKind::Terminal {
+                    self.terminals.push((dx, dy));
+                    self.has_terminal = true;
+                }
+                let pid = self.pawns[pi].id;
+                self.emit("object_moved", Some(pid),
+                          &[("structure", structure.clone())]);
+            }
+            if let Some(b) = bid { self.blueprints[b].done = true; }
+            self.pawns[pi].job = None;
+            return;
+        }
         // logistics jobs: two-phase (pick up -> carry -> drop/deliver)
         if job.action_id == "core:haul" || job.action_id == "core:deliver" {
             if job.phase == 0 {
@@ -577,18 +1182,109 @@ impl Sim {
             let bid = job.blueprint_id.unwrap() as usize;
             self.blueprints[bid].done = true;
             let (bx, by) = (self.blueprints[bid].x, self.blueprints[bid].y);
-            self.set(bx, by, if self.blueprints[bid].structure == "terminal" { Tile::Terminal } else { Tile::Wall });
-            if self.blueprints[bid].structure == "terminal" { self.has_terminal = true; self.terminals.push((bx, by)); }
+            match self.blueprints[bid].structure.as_str() {
+                // terrain structures replace the ground only; a tree on
+                // the cell is cleared as part of laying the floor
+                "floor" => { if self.object_at(bx, by) == Some(ObjKind::Tree) {
+                        self.set_object(bx, by, None); }
+                    self.set_terrain(bx, by, Terrain::Floor) }
+                "road" => self.set_terrain(bx, by, Terrain::Road),
+                // zone structures designate an area (no object)
+                "stockpile" => self.set_zone(bx, by, Some(ZoneKind::Stockpile)),
+                "growing" => self.set_zone(bx, by, Some(ZoneKind::Growing)),
+                // object structures sit on whatever terrain is below;
+                // a tree on a prefab cell is cleared by construction
+                "terminal" => { self.set_object(bx, by, Some(ObjKind::Terminal));
+                    self.has_terminal = true; self.terminals.push((bx, by)); }
+                "bed" => self.set_object(bx, by, Some(ObjKind::Bed)),
+                "workbench" => self.set_object(bx, by, Some(ObjKind::Workbench)),
+                "door" => self.set_object(bx, by, Some(ObjKind::Door)),
+                "table" => self.set_object(bx, by, Some(ObjKind::Table)),
+                "chair" => self.set_object(bx, by, Some(ObjKind::Chair)),
+                "lamp" => self.set_object(bx, by, Some(ObjKind::Lamp)),
+                "heater" => self.set_object(bx, by, Some(ObjKind::Heater)),
+                "water_tank" => self.set_object(bx, by, Some(ObjKind::WaterTank)),
+                _ => self.set_object(bx, by, Some(ObjKind::Wall)),
+            }
             self.emit("structure_completed", Some(self.pawns[pi].id),
                       &[("structure", self.blueprints[bid].structure.clone())]);
             self.pawns[pi].job = None;
             return;
         }
+        if job.action_id == "core:bill" {
+            if let Some(bid) = job.bill_id {
+                if let Some(bill) = self.bills.iter().find(|b| b.id == bid).cloned() {
+                    if let Some(recipe) = recipe_def(&bill.recipe_id) {
+                        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                        for (k, v) in &recipe.produces { self.spawn_item(k, *v, px, py); }
+                        if bill.recipe_id == "repair_machine" {
+                            for q in &mut self.pawns {
+                                if let Some(a) = &mut q.attr {
+                                    if a.species != Species::Human {
+                                        a.hygiene = (a.hygiene + 40.0).min(100.0);
+                                        a.safety = (a.safety + 20.0).min(100.0);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(b) = self.bills.iter_mut().find(|b| b.id == bid) {
+                            b.done_count += 1;
+                            if b.mode == "count" {
+                                b.remaining = (b.remaining - 1).max(0);
+                            }
+                        }
+                        self.bills.retain(|b| !(b.mode == "count" && b.remaining <= 0));
+                        let pid = self.pawns[pi].id;
+                        self.emit("bill_completed", Some(pid),
+                                  &[("recipe", bill.recipe_id.clone())]);
+                    }
+                }
+            }
+            self.pawns[pi].job = None;
+            return;
+        }
         let Some(def) = self.registry.get(&job.action_id).cloned() else { return };
+        // harvest validity: tree must still exist (and have charges to gather)
+        if job.action_id == "core:chop" || job.action_id == "core:gather" {
+            if self.object_at(job.tx, job.ty) != Some(ObjKind::Tree) { return; }
+            if job.action_id == "core:gather"
+                && self.object_state_at(job.tx, job.ty).map_or(true, |st| st.quantity <= 0) {
+                return;
+            }
+        }
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
         match job.action_id.as_str() {
-            "core:chop" => self.set(job.tx, job.ty, Tile::Grass),
+            "core:gather" => {
+                let regrow = self.tick + self.params.objects.tree_regrow_ticks;
+                if let Some(st) = self.object_state.get_mut(&format!("{},{}", job.tx, job.ty)) {
+                    st.quantity = (st.quantity - 1).max(0);
+                    st.durability = (st.durability - 1).max(0);
+                    if st.quantity <= 0 { st.regrow_at = Some(regrow); }
+                }
+            }
+            "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
+            "core:demolish" => { // object goes, floor underneath stays;
+                // refund roughly half the build cost
+                if let Some(kind) = self.object_at(job.tx, job.ty) {
+                    if kind != ObjKind::Tree {
+                        self.set_object(job.tx, job.ty, None);
+                        if kind == ObjKind::Terminal {
+                            self.terminals.retain(|t| *t != (job.tx, job.ty));
+                            self.has_terminal = !self.terminals.is_empty();
+                            self.spawn_item("parts", 1, px, py);
+                        } else if kind == ObjKind::Wall {
+                            self.spawn_item("wood", 1, px, py);
+                        } else {
+                            let refund: i64 = blueprint_cost(
+                                kind_structure(kind), false)
+                                .get("plank").copied().unwrap_or(0) / 2;
+                            if refund > 0 {
+                                self.spawn_item("plank", refund, px, py);
+                            }
+                        }
+                    }
+                } }
             "core:eat" => self.pawns[pi].hunger = (self.pawns[pi].hunger + self.params.recovery.eat_hunger).min(100.0),
             "core:socialize" => { self.pawns[pi].belonging = (self.pawns[pi].belonging + self.params.recovery.socialize_belonging).min(100.0);
                 // topic from shared context (deterministic; L3 may expand to dialogue)
@@ -635,7 +1331,7 @@ impl Sim {
                 self.research_points += 1.0 + skill as f64 * 0.15;
                 self.check_tech_unlock();
             }
-            "core:build_wall" => self.set(job.tx, job.ty, Tile::Wall),
+            "core:build_wall" => self.set_object(job.tx, job.ty, Some(ObjKind::Wall)),
             _ => {}
         }
         let pid0 = self.pawns[pi].id; self.emit("action_completed", Some(pid0), &[("action", job.action_id.clone())]);
@@ -649,7 +1345,9 @@ impl Sim {
     pub fn state_hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |b: u8| { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01b3); };
-        for t in &self.tiles { mix(t.code()); }
+        for t in &self.terrain { mix(t.code()); }
+        for o in &self.objects { mix(o.map(|k| k.code()).unwrap_or(0)); }
+        for z in &self.zones { mix(z.map(|k| k.code()).unwrap_or(0)); }
         for it in &self.items { for b in it.item.bytes() { mix(b); } for b in it.count.to_le_bytes() { mix(b); } for b in it.x.to_le_bytes() { mix(b); } for b in it.y.to_le_bytes() { mix(b); } }
         for p in &self.pawns {
             for b in p.x.to_le_bytes() { mix(b); }
@@ -657,6 +1355,21 @@ impl Sim {
             for b in ((p.hunger * 100.0) as i64).to_le_bytes() { mix(b); }
             for b in ((p.sleep * 100.0) as i64).to_le_bytes() { mix(b); }
             mix(p.alive as u8);
+            for g in WORK_GROUPS { mix(p.work_priority(g)); }
+        }
+        for (k, st) in &self.object_state {
+            for b in k.bytes() { mix(b); }
+            for b in st.durability.to_le_bytes() { mix(b); }
+            for b in st.quantity.to_le_bytes() { mix(b); }
+        }
+        for r in &self.resources {
+            for b in r.durability.to_le_bytes() { mix(b); }
+            for b in r.quantity.to_le_bytes() { mix(b); }
+        }
+        for b in &self.bills {
+            for byte in b.recipe_id.bytes() { mix(byte); }
+            for byte in b.remaining.to_le_bytes() { mix(byte); }
+            mix(b.suspended as u8);
         }
         for b in self.tick.to_le_bytes() { mix(b); }
         h
@@ -684,11 +1397,33 @@ impl Sim {
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "tick": self.tick, "w": self.w, "h": self.h,
-            "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
-            // terrain vs objects separated: terrain is ground only, objects are entities on it
-            "terrain": self.tiles.iter().map(|_| 0u8).collect::<Vec<_>>(),
-            "objects": self.tiles.iter().enumerate().filter(|(_, t)| **t != Tile::Grass)
-                .map(|(i, t)| serde_json::json!({"x": (i as i32) % self.w, "y": (i as i32) / self.w, "kind": t.code()})).collect::<Vec<_>>(),
+            "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
+                "hour": self.hour_of_day(), "phase": self.day_phase(),
+                "daylight": self.daylight(), "is_night": self.is_night()},
+            // legacy derived single-code view (object > zone > grass)
+            "tiles": (0..self.h).flat_map(|y| (0..self.w)
+                .map(move |x| self.legacy_code(x, y))).collect::<Vec<_>>(),
+            // three layers: terrain codes per cell, object entities, zones
+            "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            "zones": self.zones.iter().enumerate()
+                .filter_map(|(i, z)| z.map(|z| serde_json::json!({
+                    "x": (i as i32) % self.w, "y": (i as i32) / self.w,
+                    "kind": z.code() }))).collect::<Vec<_>>(),
+            "objects": self.objects.iter().enumerate()
+                .filter_map(|(i, o)| o.map(|k| (i, k)))
+                .map(|(i, k)| {
+                    let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
+                    let st = self.object_state_at(x, y);
+                    serde_json::json!({"x": x, "y": y, "kind": k.code(),
+                        "durability": st.map(|s| s.durability),
+                        "max_durability": st.map(|s| s.max_durability),
+                        "quantity": st.map(|s| s.quantity),
+                        "yield_item": st.and_then(|s| s.yield_item.clone()),
+                        "yield_count": st.map(|s| s.yield_count),
+                        "regrow_in": st.and_then(|s| s.regrow_at)
+                            .map(|t| t.saturating_sub(self.tick))})
+                }).collect::<Vec<_>>(),
+            "resources": self.resources,
             "stock": self.stock_map(),
             "pawns": self.pawns.iter().map(|p| serde_json::json!({
                 "id": p.id, "name": p.name, "x": p.x, "y": p.y,
@@ -707,6 +1442,7 @@ impl Sim {
                 "direction": p.direction.as_ref().map(|d| serde_json::json!({"goal": self.locale.tr(&d.goal_key), "focus": d.focus_action, "source": d.source})),
                 "knowledge": p.knowledge,
                 "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
+                "work_priorities": p.work_priorities,
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
                     .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
                     .collect::<std::collections::BTreeMap<_, _>>()),
@@ -716,6 +1452,20 @@ impl Sim {
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
             "items": self.items, "blueprints": self.blueprints,
+            "blueprint_groups": self.blueprint_groups(),
+            "prefabs": prefab_defs(), "blueprint_defs": blueprint_defs(),
+            "rooms": self.rooms(),
+            "bills": self.bills.iter().map(|b| serde_json::json!({
+                "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
+                "amount": b.amount, "remaining": b.remaining,
+                "done_count": b.done_count, "suspended": b.suspended, "auto": b.auto,
+                "blocked": self.bill_blocked(b),
+                "active": self.pawns.iter().any(|p| p.job.as_ref()
+                    .map_or(false, |j| j.bill_id == Some(b.id))),
+            })).collect::<Vec<_>>(),
+            "recipes": recipe_defs(),
+            "material_alerts": self.material_alerts(),
+            "work_groups": WORK_GROUPS,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
     }
@@ -763,6 +1513,37 @@ mod tests {
         assert!(sim.pawns.iter().all(|p| p.alive), "events: {:?}", sim.events);
         assert!(sim.has_event("action_completed", Some(("action", "example.survival_workshop:purify_water"))),
             "AI never used the mod action; events: {:?}", &sim.events[..sim.events.len().min(20)]);
+    }
+
+    #[test]
+    fn night_schedule_sends_pawns_to_bed() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        // noon (tick 1800): sleep 40 is above the daytime threshold (25)
+        sim.tick = 1800;
+        sim.pawns[0].sleep = 40.0; sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].belonging = 90.0; sim.pawns[0].entertainment = 90.0;
+        sim.pawns[0].hygiene = 90.0; sim.pawns[0].mood = 90.0;
+        assert_ne!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+                   Some("core:sleep"), "daytime: no forced sleep at 40");
+        assert_eq!(sim.day_phase(), "day");
+        assert!(sim.daylight() > 0.99, "noon daylight peak");
+        // 23:00 (tick 3450): same sleep value now means bedtime
+        sim.tick = 3450;
+        assert!(sim.is_night());
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+                   Some("core:sleep"), "night: raised threshold sends pawn to bed");
+        assert_eq!(sim.daylight(), 0.0);
+        let snap = sim.snapshot();
+        assert_eq!(snap["time"]["phase"], "night");
+        assert_eq!(snap["time"]["is_night"], true);
+        // night owl keeps daytime schedule
+        sim.pawns[0].attr.as_mut().unwrap().traits.push("night_owl".into());
+        assert_ne!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+                   Some("core:sleep"), "night owl exempt");
+        // dawn/dusk phases for client colour temperature
+        sim.tick = 975; assert_eq!(sim.day_phase(), "dawn");   // 06:30
+        sim.tick = 2775; assert_eq!(sim.day_phase(), "dusk");  // 18:30
     }
 
     #[test]
@@ -868,7 +1649,7 @@ mod tests {
         sim.run(2000);
         assert!(sim.blueprints[0].done, "blueprint not built; events: {:?}",
             sim.events.iter().map(|e| &e.kind).collect::<Vec<_>>());
-        assert_eq!(sim.tile(20, 20), Tile::Wall);
+        assert_eq!(sim.object_at(20, 20), Some(ObjKind::Wall));
         assert!(sim.has_event("structure_completed", Some(("structure", "wall"))));
     }
 
@@ -942,6 +1723,72 @@ mod tests {
     }
 
     #[test]
+    fn zero_stock_demo_gathers_and_chops_into_stockpile() {
+        // Regression: initial stock 0 + all 8 pawns given L3 gather
+        // direction used to pile onto the one bush by the stockpile and
+        // gather it forever (no depletion, direction never satiated),
+        // so wood never arrived. Food AND wood must reach the stockpile,
+        // and harvest targets must be spread across pawns.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
+        for i in 0..8 { sim.apply_l3_direction(i, &MockL3).unwrap(); }
+        assert_eq!(sim.stock_of("food"), 0);
+        assert_eq!(sim.stock_of("wood"), 0);
+        sim.step();
+        let targets: Vec<(i32, i32)> = sim.pawns.iter()
+            .filter_map(|p| p.job.as_ref())
+            .filter(|j| j.action_id == "core:gather" || j.action_id == "core:chop")
+            .map(|j| (j.tx, j.ty)).collect();
+        let mut uniq = targets.clone(); uniq.sort(); uniq.dedup();
+        assert_eq!(targets.len(), uniq.len(),
+            "harvest targets must not be shared: {targets:?}");
+        assert!(targets.len() >= 4, "pawns should be harvesting: {targets:?}");
+        let mut food_at_stockpile = 0; let mut wood_at_stockpile = 0;
+        for _ in 0..900 {
+            sim.step();
+            let at = |item: &str| sim.items.iter()
+                .filter(|i| i.item == item && (i.x, i.y) == (50, 50))
+                .map(|i| i.count).sum::<i64>();
+            food_at_stockpile = food_at_stockpile.max(at("food"));
+            wood_at_stockpile = wood_at_stockpile.max(at("wood"));
+            if food_at_stockpile > 0 && wood_at_stockpile > 0 { break; }
+        }
+        assert!(food_at_stockpile > 0, "food never reached stockpile; stock={:?}", sim.stock_map());
+        assert!(wood_at_stockpile > 0, "wood never reached stockpile; stock={:?}", sim.stock_map());
+    }
+
+    #[test]
+    fn tree_durability_depletes_and_regrows() {
+        let mut sim = Sim::new(42);
+        // snapshot carries durability/quantity/yield for objects + minerals
+        let snap = sim.snapshot();
+        let tree = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["kind"] == 1).unwrap().clone();
+        assert_eq!(tree["durability"], 3);
+        assert_eq!(tree["max_durability"], 3);
+        assert_eq!(tree["quantity"], 3);
+        assert_eq!(tree["yield_item"], "food");
+        assert_eq!(tree["yield_count"], 2);
+        let resources = snap["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), 70);
+        assert!(resources.iter().all(|r| r["quantity"] == 5
+            && r["durability"] == 100 && r["max_durability"] == 100));
+        // deplete a far-away tree: regrow restores charges
+        let (tx, ty) = (0..100).flat_map(|y| (0..100).map(move |x| (x, y)))
+            .find(|&(x, y)| x < 10 && y < 10 && sim.object_at(x, y) == Some(ObjKind::Tree)).unwrap();
+        {
+            let st = sim.object_state.get_mut(&format!("{tx},{ty}")).unwrap();
+            st.quantity = 0; st.durability = 0; st.regrow_at = Some(sim.tick + 5);
+        }
+        sim.run(6);
+        let st = sim.object_state_at(tx, ty).expect("tree must regrow, not vanish");
+        assert_eq!(st.quantity, 3);
+        assert_eq!(st.durability, 3);
+        assert!(st.regrow_at.is_none());
+    }
+
+    #[test]
     fn engineering_team_scenario_has_terminal() {
         let scenarios: Vec<Scenario> =
             serde_json::from_str(include_str!("../../mods/scenarios/scenarios.json")).unwrap();
@@ -953,12 +1800,518 @@ mod tests {
     }
 
     #[test]
+    fn layers_wall_and_floor_are_independent() {
+        // Floor blueprint -> wall blueprint on the same cell -> demolish:
+        // the floor (terrain) must survive both the wall and its removal.
+        let mut sim = Sim::new(9);
+        sim.set_object(20, 20, None);
+        sim.set_terrain(20, 20, Terrain::Grass);
+        sim.spawn_item("wood", 10, 50, 50);
+        sim.place_blueprint("floor", 20, 20).unwrap();
+        for _ in 0..3000 { sim.step(); if sim.blueprints[0].done { break; } }
+        assert!(sim.blueprints[0].done, "floor blueprint not built");
+        assert_eq!(sim.terrain_at(20, 20), Terrain::Floor);
+        assert_eq!(sim.object_at(20, 20), None);
+        assert!((sim.move_cost_at(20, 20).unwrap() - 0.9).abs() < 0.001);
+        // wall on top of the floor: object layer, terrain untouched
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        for _ in 0..3000 { sim.step(); if sim.blueprints[1].done { break; } }
+        assert!(sim.blueprints[1].done, "wall blueprint not built");
+        assert_eq!(sim.object_at(20, 20), Some(ObjKind::Wall));
+        assert_eq!(sim.terrain_at(20, 20), Terrain::Floor,
+            "building a wall must not erase the floor");
+        assert_eq!(sim.move_cost_at(20, 20), None, "wall impassable on any terrain");
+        // demolish: wall goes, floor remains and is walkable again
+        sim.auto_l2 = false;
+        for p in &mut sim.pawns { p.job = None; }
+        sim.submit_intent(Intent { pawn_id: 0, action_id: "core:demolish".into(),
+            params: serde_json::json!({}), source: "player".into() }).unwrap();
+        sim.run(600);
+        assert_eq!(sim.object_at(20, 20), None, "wall not demolished");
+        assert_eq!(sim.terrain_at(20, 20), Terrain::Floor,
+            "demolishing a wall must keep the floor");
+        assert!((sim.move_cost_at(20, 20).unwrap() - 0.9).abs() < 0.001);
+        // movement cost = terrain x object factor
+        sim.set_terrain(21, 20, Terrain::Road);
+        sim.set_object(21, 20, Some(ObjKind::Tree));
+        assert!((sim.move_cost_at(21, 20).unwrap() - 0.75 * 1.5).abs() < 0.001);
+        sim.set_zone(21, 20, Some(ZoneKind::Stockpile));
+        assert_eq!(sim.terrain_at(21, 20), Terrain::Road);
+        assert_eq!(sim.object_at(21, 20), Some(ObjKind::Tree),
+            "zone designation must not disturb terrain/object layers");
+    }
+
+    #[test]
+    fn construction_blueprint_is_exclusive() {
+        // One pawn per blueprint (deliver or build); two blueprints may
+        // still progress in parallel.
+        let mut sim = Sim::new(9);
+        sim.set_object(20, 20, None);
+        sim.set_object(24, 20, None);
+        sim.spawn_item("wood", 20, 50, 50);
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.place_blueprint("wall", 24, 20).unwrap();
+        for _ in 0..4000 {
+            sim.step();
+            for bid in [0u32, 1] {
+                let n = sim.pawns.iter().filter(|p| p.job.as_ref()
+                    .map_or(false, |j| j.blueprint_id == Some(bid))).count();
+                assert!(n <= 1, "blueprint {bid} claimed by {n} pawns at tick {}",
+                    sim.tick);
+            }
+            if sim.blueprints.iter().all(|b| b.done) { break; }
+        }
+        assert!(sim.blueprints.iter().all(|b| b.done),
+            "both blueprints should complete: {:?}", sim.blueprints);
+    }
+
+    #[test]
+    fn workbench_and_bed_are_exclusive() {
+        let mut sim = Sim::new(3);
+        sim.auto_l2 = false;
+        sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() }).unwrap();
+        // the single workbench is claimed: a second researcher is rejected
+        let r = sim.submit_intent(Intent { pawn_id: 1, action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() });
+        assert!(r.is_err(), "second pawn must not share the workbench");
+        // beds: three pawns, three beds, all distinct targets
+        for pid in 0..3 {
+            sim.submit_intent(Intent { pawn_id: pid, action_id: "core:sleep".into(),
+                params: serde_json::json!({}), source: "player".into() }).unwrap();
+        }
+        let mut targets: Vec<(i32, i32)> = sim.pawns.iter()
+            .map(|p| { let j = p.job.as_ref().unwrap(); (j.tx, j.ty) }).collect();
+        targets.sort(); targets.dedup();
+        assert_eq!(targets.len(), 3, "each sleeper needs its own bed: {targets:?}");
+    }
+
+
+    #[test]
+    fn blueprint_without_planks_auto_saws_and_builds() {
+        // Regression (Hu): cabin + workbench blueprints placed with zero
+        // planks and NO manual bill -> nobody sawed, nobody built, pawns
+        // relaxed. Material demand must auto-order production and chop.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
+        for i in 0..8 { sim.apply_l3_direction(i, &MockL3).unwrap(); }
+        for y in 38..46 { for x in 38..48 {
+            if sim.object_at(x, y) == Some(ObjKind::Tree) { sim.set_object(x, y, None); }
+        }}
+        sim.place_prefab("cabin2", 40, 40, 0).unwrap();
+        sim.place_blueprint("workbench", 56, 52).unwrap();
+        assert_eq!(sim.stock_of("plank"), 0);
+        // missing-material alert is exposed for UI
+        let alerts = sim.material_alerts();
+        assert!(alerts.as_array().unwrap().iter()
+            .any(|a| a["item"] == "plank" && a["missing"].as_i64().unwrap() > 0),
+            "alerts: {alerts}");
+        let start: Vec<(i32, i32)> = sim.pawns.iter().map(|p| (p.x, p.y)).collect();
+        let mut moved = false; let mut saw_bill = false; let mut built = 0usize;
+        for _ in 0..9000 {
+            sim.step();
+            if sim.pawns.iter().zip(&start).any(|(p, s)| (p.x, p.y) != *s) { moved = true; }
+            if sim.bills.iter().any(|b| b.auto && b.recipe_id == "make_plank") { saw_bill = true; }
+            built = sim.blueprints.iter().filter(|b| b.done).count();
+            if built >= 10 { break; }
+        }
+        assert!(moved, "pawns never moved");
+        assert!(saw_bill, "no auto saw bill created; bills={:?}", sim.bills);
+        assert!(built >= 10, "only {built} blueprint cells built; stock={:?}", sim.stock_map());
+        assert!(sim.stock_map().get("food").copied().unwrap_or(0) > 0
+            || sim.has_event("item_hauled", Some(("item", "food"))));
+    }
+
+    #[test]
+    fn cabin_prefab_builds_two_person_house() {
+        // Prefab blueprint: one placement -> floor/walls/door/furniture
+        // blueprints, delivered + built in parallel (1 pawn per cell).
+        let mut sim = Sim::new(9);
+        for y in 18..25 { for x in 18..27 {
+            if sim.object_at(x, y) == Some(ObjKind::Tree) {
+                sim.set_object(x, y, None);
+            }
+            sim.set_terrain(x, y, Terrain::Grass);
+        }}
+        // total cost is plank-based (production queue makes planks)
+        let defs = prefab_defs();
+        assert_eq!(defs[0]["total_needs"]["plank"], 77);
+        assert!(defs[0]["total_needs"].get("parts").is_none(), "cabin must be buildable: parts have no source yet");
+        sim.spawn_item("plank", 90, 50, 50);
+        sim.spawn_item("parts", 4, 50, 50);
+        sim.spawn_item("food", 60, 50, 50);
+        let gid = sim.place_prefab("cabin2", 20, 20, 0).unwrap();
+        let cells = sim.blueprints.iter()
+            .filter(|b| b.group_id == Some(gid)).count();
+        assert_eq!(cells, 45, "15 floor + 19 wall + door + 8 furniture + 2 zone");
+        // overlapping placement is rejected atomically
+        assert!(sim.place_prefab("cabin2", 21, 20, 0).is_err());
+        for _ in 0..30000 {
+            sim.step();
+            if sim.blueprints.iter().all(|b| b.done) { break; }
+        }
+        assert!(sim.blueprints.iter().all(|b| b.done),
+            "cabin not finished: {}/{} done",
+            sim.blueprints.iter().filter(|b| b.done).count(), cells);
+        // structure: perimeter walls, door south, floor inside
+        assert_eq!(sim.object_at(20, 20), Some(ObjKind::Wall));
+        assert_eq!(sim.object_at(26, 24), Some(ObjKind::Wall));
+        assert_eq!(sim.object_at(23, 24), Some(ObjKind::Door));
+        assert!(sim.walkable_at(23, 24), "door must be passable");
+        assert_eq!(sim.terrain_at(23, 22), Terrain::Floor);
+        // living furniture for two
+        assert_eq!(sim.object_at(21, 21), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(25, 21), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(22, 22), Some(ObjKind::Table));
+        assert_eq!(sim.object_at(21, 22), Some(ObjKind::Chair));
+        assert_eq!(sim.object_at(24, 22), Some(ObjKind::Lamp));
+        assert_eq!(sim.object_at(23, 21), Some(ObjKind::Heater));
+        assert_eq!(sim.object_at(25, 22), Some(ObjKind::WaterTank));
+        assert_eq!(sim.zone_at(21, 23), Some(ZoneKind::Stockpile));
+        // room detection labels the enclosed cabin
+        let rooms = sim.rooms();
+        assert!(rooms.as_array().unwrap().iter()
+            .any(|r| r["label_key"] == "room.cabin" && r["beds"] == 2),
+            "rooms: {rooms}");
+        // rotation: door moves to the west side at rot 1
+        let mut sim2 = Sim::new(9);
+        for y in 18..28 { for x in 18..28 {
+            if sim2.object_at(x, y) == Some(ObjKind::Tree) {
+                sim2.set_object(x, y, None);
+            }
+        }}
+        sim2.place_prefab("cabin2", 20, 20, 1).unwrap();
+        assert!(sim2.blueprints.iter().any(|b| b.structure == "door"
+            && b.x == 20 && b.y == 23), "rotated door: {:?}",
+            sim2.blueprints.iter().filter(|b| b.structure == "door")
+                .map(|b| (b.x, b.y)).collect::<Vec<_>>());
+    }
+
+
+    #[test]
+    fn buildable_singles_workbench_furniture_zones() {
+        // Architect singles: workbench/bed (plank cost, delivered +
+        // built), stockpile/growing zones (free). Catalogue is core data.
+        let defs = blueprint_defs();
+        let wb = defs.as_array().unwrap().iter()
+            .find(|d| d["structure"] == "workbench").unwrap();
+        assert_eq!(wb["needs"]["plank"], 6);
+        let mut sim = Sim::new(9);
+        sim.spawn_item("plank", 20, 50, 50);
+        sim.spawn_item("food", 30, 50, 50);
+        assert!(sim.place_blueprint("nope", 20, 20).is_err());
+        sim.place_blueprint("workbench", 20, 20).unwrap();
+        sim.place_blueprint("bed", 22, 20).unwrap();
+        sim.place_blueprint("lamp", 24, 20).unwrap();
+        sim.place_blueprint("stockpile", 26, 20).unwrap();
+        sim.place_blueprint("growing", 28, 20).unwrap();
+        for _ in 0..9000 {
+            sim.step();
+            if sim.blueprints.iter().all(|b| b.done) { break; }
+        }
+        assert!(sim.blueprints.iter().all(|b| b.done),
+            "singles not built: {:?}", sim.blueprints);
+        assert_eq!(sim.object_at(20, 20), Some(ObjKind::Workbench));
+        assert_eq!(sim.object_at(22, 20), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(24, 20), Some(ObjKind::Lamp));
+        assert_eq!(sim.zone_at(26, 20), Some(ZoneKind::Stockpile));
+        assert_eq!(sim.zone_at(28, 20), Some(ZoneKind::Growing));
+    }
+
+    #[test]
+    fn move_object_reinstalls_with_durability() {
+        // Relocation: pawn carries the furniture itself, no material
+        // cost, durability preserved, one mover (reservation).
+        let mut sim = Sim::new(9);
+        sim.spawn_item("food", 20, 50, 50);
+        assert_eq!(sim.object_at(48, 48), Some(ObjKind::Bed));
+        sim.object_state.get_mut("48,48").unwrap().durability = 37;
+        sim.set_object(44, 44, None);
+        sim.set_object(40, 40, Some(ObjKind::Wall));
+        assert!(sim.order_move_object(40, 40, 41, 40).is_err(),
+            "walls cannot be moved");
+        assert!(sim.order_move_object(48, 48, 48, 48).is_err());
+        sim.order_move_object(48, 48, 44, 44).unwrap();
+        assert!(sim.order_move_object(48, 48, 45, 44).is_err(),
+            "duplicate move order must be rejected");
+        for _ in 0..6000 {
+            sim.step();
+            let movers = sim.pawns.iter()
+                .filter(|p| p.job.as_ref().map_or(false,
+                    |j| j.action_id == "core:move_object")).count();
+            assert!(movers <= 1, "move claimed by {movers} pawns");
+            if sim.blueprints.iter().all(|b| b.done) { break; }
+        }
+        assert!(sim.blueprints.iter().all(|b| b.done), "move not finished");
+        assert_eq!(sim.object_at(48, 48), None, "source cell vacated");
+        assert_eq!(sim.object_at(44, 44), Some(ObjKind::Bed));
+        assert_eq!(sim.object_state_at(44, 44).unwrap().durability, 37,
+            "durability travels with the furniture");
+        assert!(sim.has_event("object_moved", Some(("structure", "bed"))));
+        // terminal relocation keeps LAN bookkeeping in sync
+        sim.set_object(54, 50, Some(ObjKind::Terminal));
+        sim.terminals.push((54, 50)); sim.has_terminal = true;
+        sim.set_object(56, 50, None);
+        sim.order_move_object(54, 50, 56, 50).unwrap();
+        for _ in 0..6000 {
+            sim.step();
+            if sim.object_at(56, 50) == Some(ObjKind::Terminal) { break; }
+        }
+        assert_eq!(sim.object_at(56, 50), Some(ObjKind::Terminal));
+        assert!(sim.terminals.contains(&(56, 50))
+            && !sim.terminals.contains(&(54, 50)) && sim.has_terminal);
+    }
+
+    #[test]
+    fn targeted_demolish_and_goto_orders() {
+        // Right-click paths: targeted intent pins the exact cell;
+        // demolish works on furniture with a partial plank refund;
+        // goto ends ON the ordered cell.
+        let mut sim = Sim::new(9);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.set_object(46, 50, Some(ObjKind::Table));
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:demolish".into(),
+            params: serde_json::json!({"x": 46, "y": 50}),
+            source: "player".into() }).unwrap();
+        assert_eq!(sim.pawns[0].job.as_ref().unwrap().tx, 46);
+        sim.order_goto(1, 45, 52).unwrap();
+        assert!(sim.order_goto(1, 52, 50).is_err(),
+            "goto into a workbench cell must be rejected");
+        let mut reached = false;
+        for _ in 0..3000 {
+            sim.step();
+            // L2 reassigns the pawn after arrival, so record the
+            // exact-cell arrival when it happens
+            if (sim.pawns[1].x, sim.pawns[1].y) == (45, 52) { reached = true; }
+            if sim.object_at(46, 50).is_none() && reached { break; }
+        }
+        assert_eq!(sim.object_at(46, 50), None, "table demolished");
+        assert!(sim.stock_of("plank") >= 1,
+            "demolish refunds planks: {:?}", sim.stock_map());
+        assert!(reached, "goto ends on the exact cell");
+    }
+
+    #[test]
+    fn production_bill_makes_planks_with_tool() {
+        // Bill queue: order 2x make_plank (wood + saw -> 3 planks each),
+        // output is hauled into the stockpile; queue then empties.
+        let mut sim = Sim::new(9);
+        assert_eq!(sim.stock_of("saw"), 1, "starting tool kit");
+        sim.spawn_item("wood", 10, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        let bid = sim.add_bill("make_plank", "count", 2).unwrap();
+        for _ in 0..6000 {
+            sim.step();
+            if sim.bills.is_empty() && sim.stock_of("plank") >= 6 { break; }
+        }
+        assert!(sim.bills.is_empty(), "count bill must finish and leave queue");
+        assert!(sim.stock_of("plank") >= 6,
+            "planks must be produced into stock: {:?}", sim.stock_map());
+        assert_eq!(sim.stock_of("saw"), 1, "tool is equipment, not consumed");
+        assert!(sim.has_event("bill_completed", Some(("recipe", "make_plank"))));
+        let _ = bid;
+        // missing tool blocks the bill (no production, reason reported)
+        sim.deduct("saw", 1);
+        let bid2 = sim.add_bill("make_plank", "count", 1).unwrap();
+        let bill = sim.bills.iter().find(|b| b.id == bid2).unwrap().clone();
+        assert_eq!(sim.bill_blocked(&bill).as_deref(), Some("missing_tool:saw"));
+        let plank_before = sim.stock_of("plank");
+        sim.run(600);
+        assert_eq!(sim.stock_of("plank"), plank_before,
+            "no saw = no planks");
+        // queue controls: suspend / reorder / delete / until-stock
+        let b3 = sim.add_bill("preserve_food", "until", 3).unwrap();
+        sim.set_bill_suspended(b3, true).unwrap();
+        assert_eq!(sim.bills[1].suspended, true);
+        sim.move_bill(b3, -1).unwrap();
+        assert_eq!(sim.bills[0].id, b3, "reorder moves bill up");
+        sim.delete_bill(b3).unwrap();
+        assert!(sim.bills.iter().all(|b| b.id != b3));
+        assert!(sim.add_bill("nope", "count", 1).is_err());
+    }
+
+    #[test]
+    fn save_v2_layers_and_v1_migration() {
+        let mut sim = Sim::new(11);
+        sim.run(100);
+        let saved = sim.save_json();
+        let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(v["save_version"], 2);
+        assert_eq!(v["terrain"].as_array().unwrap().len(), 10000);
+        assert!(v["zones"].as_array().unwrap().iter()
+            .any(|z| z["x"] == 50 && z["y"] == 50 && z["kind"] == 5));
+        let mut sim2 = Sim::new(999);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.state_hash(), sim.state_hash());
+        assert_eq!(sim2.terrain_at(48, 48), Terrain::Floor);
+        assert_eq!(sim2.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim2.zone_at(50, 50), Some(ZoneKind::Stockpile));
+        // v1 save (single tiles array) migrates into layers
+        let mut v1 = v.clone();
+        v1["save_version"] = serde_json::json!(1);
+        v1["tiles"] = sim.snapshot()["tiles"].clone();
+        v1.as_object_mut().unwrap().remove("terrain");
+        v1.as_object_mut().unwrap().remove("objects");
+        v1.as_object_mut().unwrap().remove("zones");
+        let mut sim3 = Sim::new(999);
+        sim3.load_json(&v1.to_string()).unwrap();
+        assert_eq!(sim3.zone_at(50, 50), Some(ZoneKind::Stockpile));
+        assert_eq!(sim3.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim3.object_at(52, 50), Some(ObjKind::Workbench));
+        // documented v1 loss: ground under objects was never stored
+        assert_eq!(sim3.terrain_at(48, 48), Terrain::Grass);
+        assert!(sim3.object_state_at(50, 50).is_none(),
+            "stockpile is a zone now, not an object with durability");
+    }
+
+    #[test]
     fn research_unlocks_tech() {
         let mut sim = Sim::new(3);
         sim.choose_tech("comms_terminal").unwrap();
         sim.run(6000);
         assert!(sim.unlocked_tech.contains("comms_terminal"),
             "points={} current={:?}", sim.research_points, sim.current_tech);
+    }
+
+    #[test]
+    fn work_priorities_gate_and_order_construction() {
+        // Disabled construction: nobody autonomously builds; the
+        // blueprint waits. Re-enable one pawn at priority 1 and that
+        // pawn (not a priority-4 pawn) gets the construction job.
+        let mut sim = Sim::new(9);
+        sim.spawn_item("wood", 10, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        for pid in 0..3 {
+            sim.set_work_priority(pid, "construction", 0).unwrap();
+        }
+        assert!(sim.set_work_priority(0, "nope", 1).is_err());
+        assert!(sim.set_work_priority(0, "construction", 5).is_err());
+        let bid = sim.place_blueprint("wall", 46, 50).unwrap();
+        sim.run(300);
+        assert!(!sim.blueprints[bid as usize].done,
+            "construction disabled for all: blueprint must wait");
+        assert_eq!(sim.object_at(46, 50), None);
+        // L2 intent for a disabled group is rejected, player order is not
+        assert!(sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:build_wall".into(),
+            params: serde_json::json!({}), source: "l2".into() }).is_err());
+        // pawn 2 = priority 1, pawn 1 = priority 4, pawn 0 stays disabled
+        sim.set_work_priority(2, "construction", 1).unwrap();
+        sim.set_work_priority(1, "construction", 4).unwrap();
+        for p in &mut sim.pawns { p.job = None; p.hunger = 90.0; p.sleep = 90.0; }
+        sim.assign_logistics();
+        let builder = sim.pawns.iter()
+            .find(|p| p.job.as_ref()
+                .map_or(false, |j| j.blueprint_id == Some(bid)))
+            .map(|p| p.id);
+        assert_eq!(builder, Some(2),
+            "priority-1 pawn gets construction before priority-4");
+        sim.run(2000);
+        assert!(sim.blueprints[bid as usize].done);
+        assert_eq!(sim.object_at(46, 50), Some(ObjKind::Wall));
+        // priorities survive save/load and appear in the snapshot
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][2]["work_priorities"]["construction"], 1);
+        assert!(snap["work_groups"].as_array().unwrap()
+            .iter().any(|g| g == "construction"));
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(999);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.pawns[2].work_priority("construction"), 1);
+        assert_eq!(sim2.pawns[0].work_priority("construction"), 0);
+    }
+
+    #[test]
+    fn construction_skill_speeds_building() {
+        // Same blueprint, same spot: level-20 builder finishes the
+        // work phase much sooner than level-0 (0.5 vs 2.0 work/tick).
+        let build_ticks = |level: u8| -> u64 {
+            let mut sim = Sim::new(9);
+            sim.auto_l2 = false;
+            sim.spawn_item("wood", 10, 50, 50);
+            sim.pawns[0].attr.as_mut().unwrap()
+                .skills.get_mut("construction").unwrap().level = level;
+            sim.pawns[0].x = 45; sim.pawns[0].y = 50;
+            let bid = sim.place_blueprint("wall", 46, 50).unwrap();
+            // materials pre-delivered: pure construction work phase
+            sim.blueprints[bid as usize].delivered
+                .insert("wood".into(), 2);
+            sim.order_build(0, 46, 50).unwrap();
+            assert_eq!(sim.pawns[0].job.as_ref().unwrap().action_id,
+                       "core:build_blueprint");
+            let total = sim.blueprints[bid as usize].work_total;
+            assert!(total > 0);
+            for t in 0..2000 {
+                sim.step();
+                if sim.blueprints[bid as usize].done { return t; }
+                // progress syncs to the blueprint for the progress bar
+                assert!(sim.blueprints[bid as usize].work_left <= total);
+            }
+            u64::MAX
+        };
+        let slow = build_ticks(0);
+        let fast = build_ticks(20);
+        assert!(fast < slow, "level20 {fast} must beat level0 {slow}");
+        assert!(fast * 2 < slow,
+            "level20 should be >2x faster: fast={fast} slow={slow}");
+    }
+
+    #[test]
+    fn right_click_build_order_and_cancel_refund() {
+        // order_build: chosen pawn delivers then builds, even with
+        // construction disabled in the Work panel (direct order).
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        sim.spawn_item("plank", 10, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.set_work_priority(1, "construction", 0).unwrap();
+        let bid = sim.place_blueprint("bed", 46, 50).unwrap();
+        sim.order_build(1, 46, 50).unwrap();
+        assert_eq!(sim.pawns[1].job.as_ref().unwrap().action_id,
+                   "core:deliver", "missing material: deliver first");
+        // exclusive: a second pawn cannot take the same blueprint
+        assert!(sim.order_build(0, 46, 50).is_err());
+        for _ in 0..3000 {
+            sim.step();
+            if sim.blueprints[bid as usize].done { break; }
+            // after delivery the same pawn must be re-orderable to build
+            if sim.pawns[1].job.is_none()
+                && !sim.blueprints[bid as usize].done {
+                sim.order_build(1, 46, 50).unwrap();
+            }
+        }
+        assert!(sim.blueprints[bid as usize].done);
+        assert_eq!(sim.object_at(46, 50), Some(ObjKind::Bed));
+        assert!(sim.decisions_for(1).iter()
+            .any(|d| d.action_id == "core:build_blueprint"
+                && d.decided_by == "player"));
+        // cancel: delivered materials refunded in full, worker stops
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        sim.spawn_item("plank", 10, 50, 50);
+        let bid = sim.place_blueprint("bed", 46, 50).unwrap();
+        sim.blueprints[bid as usize].delivered.insert("plank".into(), 3);
+        sim.order_build(0, 46, 50).unwrap(); // deliver the last plank
+        sim.cancel_blueprint(bid).unwrap();
+        assert!(sim.blueprints[bid as usize].cancelled);
+        assert!(sim.pawns[0].job.is_none(), "worker stops on cancel");
+        assert_eq!(sim.stock_of("plank"), 13,
+            "3 delivered planks refunded on top of the 10 in stock");
+        assert!(sim.cancel_blueprint(bid).is_err(), "double cancel rejected");
+        assert!(sim.has_event("blueprint_cancelled",
+            Some(("structure", "bed"))));
+        // group cancel refunds every pending cell of a prefab
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        let g = sim.place_prefab("cabin2", 30, 30, 0).unwrap();
+        sim.blueprints[0].delivered.insert("plank".into(), 1);
+        let n = sim.cancel_blueprint_group(g).unwrap();
+        assert!(n > 10, "cabin cells cancelled: {n}");
+        assert!(sim.blueprints.iter().all(|b| b.done && b.cancelled));
+        assert_eq!(sim.stock_of("plank"), 1);
+        assert_eq!(sim.blueprint_demand("plank"), 0);
     }
 
     #[test]
@@ -1183,6 +2536,7 @@ impl Sim {
                 id: i as u32, name: self.locale.tr(&d.name_key),
                 x: 47 + (i as i32 % 8), y: 49 + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
+                work_priorities: default_work_priorities(),
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -1253,7 +2607,10 @@ impl Sim {
         if s.starts_with("event.") {
             // no template: structured fallback, still no stored prose
             let ps: Vec<String> = e.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            return format!("tick {} {} {}", e.tick, e.kind, ps.join(" "));
+            let kind_key = format!("event.{}", e.kind);
+            let kind = self.locale.tr(&kind_key);
+            let kind = if kind == kind_key { e.kind.clone() } else { kind };
+            return format!("tick {} {} {}", e.tick, kind, ps.join(" "));
         }
         s = s.replace("{tick}", &e.tick.to_string());
         if let Some(pid) = e.pawn_id {
@@ -1261,7 +2618,24 @@ impl Sim {
                 s = s.replace("{pawn}", &p.name);
             }
         }
-        for (k, v) in &e.params { s = s.replace(&format!("{{{k}}}"), v); }
+        for (k, v) in &e.params {
+            // param values are ids/keys: translate through locale tables
+            // (action./structure./item./recipe./goal keys), fallback raw
+            let key = match k.as_str() {
+                "action" => Some(format!("action.{}", v.replace(':', "."))),
+                "structure" => Some(format!("structure.{v}")),
+                "item" => Some(format!("item.{v}")),
+                "recipe" => Some(format!("recipe.{v}")),
+                "goal" | "topic" => Some(v.clone()),
+                "source" => Some(format!("decision.{v}")),
+                _ => None,
+            };
+            let text = key.map(|key| {
+                let t = self.locale.tr(&key);
+                if t == key { v.clone() } else { t }
+            }).unwrap_or_else(|| v.clone());
+            s = s.replace(&format!("{{{k}}}"), &text);
+        }
         s
     }
 }
@@ -1332,11 +2706,178 @@ pub struct ItemStack {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Blueprint {
     pub id: u32, pub x: i32, pub y: i32,
-    pub structure: String, // "wall"
+    pub structure: String, // "wall" | "floor" | "door" | ...
     pub needs: BTreeMap<String, i64>,
     pub delivered: BTreeMap<String, i64>,
     pub work_left: u32,
+    /// Total construction work (progress bar denominator).
+    #[serde(default)] pub work_total: u32,
     pub done: bool,
+    /// Cancelled by the player (delivered materials refunded).
+    #[serde(default)] pub cancelled: bool,
+    /// Relocation blueprint: furniture is picked up at move_from and
+    /// reinstalled here, no material needs (RW reinstall).
+    #[serde(default)] pub move_from: Option<(i32, i32)>,
+    /// Prefab group this cell belongs to (None = single blueprint).
+    #[serde(default)] pub group_id: Option<u32>,
+    #[serde(default)] pub prefab: Option<String>,
+}
+
+/// Material cost of one blueprint cell. Single blueprints use raw wood;
+/// prefab (cabin) cells use planks, which the production queue makes
+/// from wood with a saw (1 wood -> 3 planks), so a cabin is mostly
+/// plank cost only (parts have no source until mining lands).
+pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
+    let m = |pairs: &[(&str, i64)]| pairs.iter()
+        .map(|(k, v)| (k.to_string(), *v)).collect();
+    if prefab {
+        return match structure {
+            "floor" => m(&[("plank", 1)]),
+            "wall" => m(&[("plank", 2)]),
+            "door" => m(&[("plank", 3)]),
+            "bed" => m(&[("plank", 4)]),
+            "table" => m(&[("plank", 3)]),
+            "chair" => m(&[("plank", 1)]),
+            "lamp" => m(&[("plank", 2)]),
+            "heater" => m(&[("plank", 3)]),
+            "water_tank" => m(&[("plank", 3)]),
+            "stockpile" => m(&[]),
+            _ => m(&[("plank", 2)]),
+        };
+    }
+    // Single furniture uses the same plank costs as prefab cells, so
+    // Architect singles and the cabin agree; lamp/heater need no parts
+    // (parts have no source until mining lands).
+    match structure {
+        "terminal" => m(&[("parts", 2), ("wood", 1)]),
+        "floor" | "road" => m(&[("wood", 1)]),
+        "door" => m(&[("plank", 3)]),
+        "workbench" => m(&[("plank", 6)]),
+        "bed" => m(&[("plank", 4)]),
+        "table" => m(&[("plank", 3)]),
+        "chair" => m(&[("plank", 1)]),
+        "lamp" => m(&[("plank", 2)]),
+        "heater" => m(&[("plank", 3)]),
+        "water_tank" => m(&[("plank", 3)]),
+        "stockpile" | "growing" => m(&[]),
+        _ => m(&[("wood", 2)]), // wall
+    }
+}
+pub fn blueprint_work(structure: &str) -> u32 {
+    match structure {
+        "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
+        "lamp" => 40, "table" => 60, "door" => 60, "wall" => 60,
+        "bed" => 80, "heater" => 80, "water_tank" => 80,
+        _ => 120,
+    }
+}
+fn blueprint_layer(structure: &str) -> &'static str {
+    match structure {
+        "floor" | "road" => "terrain",
+        "stockpile" | "growing" => "zone",
+        _ => "object",
+    }
+}
+/// Structures the player can place as single blueprints (Architect).
+pub const BUILDABLE: &[&str] = &["wall", "floor", "road", "door", "terminal",
+    "workbench", "bed", "table", "chair", "lamp", "heater", "water_tank",
+    "stockpile", "growing"];
+pub fn structure_kind(structure: &str) -> Option<ObjKind> {
+    match structure {
+        "wall" => Some(ObjKind::Wall), "bed" => Some(ObjKind::Bed),
+        "workbench" => Some(ObjKind::Workbench),
+        "terminal" => Some(ObjKind::Terminal),
+        "door" => Some(ObjKind::Door), "table" => Some(ObjKind::Table),
+        "chair" => Some(ObjKind::Chair), "lamp" => Some(ObjKind::Lamp),
+        "heater" => Some(ObjKind::Heater),
+        "water_tank" => Some(ObjKind::WaterTank),
+        _ => None,
+    }
+}
+pub fn kind_structure(kind: ObjKind) -> &'static str {
+    match kind {
+        ObjKind::Tree => "tree", ObjKind::Wall => "wall",
+        ObjKind::Bed => "bed", ObjKind::Workbench => "workbench",
+        ObjKind::Terminal => "terminal", ObjKind::Door => "door",
+        ObjKind::Table => "table", ObjKind::Chair => "chair",
+        ObjKind::Lamp => "lamp", ObjKind::Heater => "heater",
+        ObjKind::WaterTank => "water_tank",
+    }
+}
+/// Furniture that can be relocated as-is (not trees/walls/doors).
+pub fn is_movable(kind: ObjKind) -> bool {
+    matches!(kind, ObjKind::Bed | ObjKind::Workbench | ObjKind::Table
+        | ObjKind::Chair | ObjKind::Lamp | ObjKind::Heater
+        | ObjKind::WaterTank | ObjKind::Terminal)
+}
+/// Single-blueprint catalogue for clients (Architect menu + costs);
+/// the client renders this instead of carrying its own price list.
+pub fn blueprint_defs() -> serde_json::Value {
+    serde_json::Value::Array(BUILDABLE.iter().map(|st| serde_json::json!({
+        "structure": st, "layer": blueprint_layer(st),
+        "needs": blueprint_cost(st, false), "work": blueprint_work(st),
+    })).collect())
+}
+
+/// Prefab blueprint definition: a multi-cell layout placed in one click.
+/// Cells are (dx, dy, structure) in the unrotated footprint.
+pub struct PrefabDef {
+    pub id: &'static str,
+    pub name_key: &'static str,
+    pub w: i32, pub h: i32,
+    pub cells: Vec<(i32, i32, &'static str)>,
+}
+/// Default 2-person cabin, 7x5: plank floor, walls + door (south),
+/// 2 beds, table + 2 chairs, lamp, heater, water tank, stockpile zone.
+/// Interior is 5x3; door cell is passable so construction can proceed
+/// inside after the perimeter closes.
+pub fn cabin_def() -> PrefabDef {
+    let mut cells = vec![];
+    for y in 0..5 { for x in 0..7 {
+        let perimeter = x == 0 || x == 6 || y == 0 || y == 4;
+        if perimeter {
+            cells.push((x, y, if x == 3 && y == 4 { "door" } else { "wall" }));
+        } else {
+            cells.push((x, y, "floor"));
+        }
+    }}
+    // living furniture on the interior floor
+    cells.push((1, 1, "bed"));
+    cells.push((5, 1, "bed"));
+    cells.push((3, 1, "heater"));
+    cells.push((1, 2, "chair"));
+    cells.push((2, 2, "table"));
+    cells.push((3, 2, "chair"));
+    cells.push((4, 2, "lamp"));
+    cells.push((5, 2, "water_tank"));
+    cells.push((1, 3, "stockpile"));
+    cells.push((2, 3, "stockpile"));
+    PrefabDef { id: "cabin2", name_key: "prefab.cabin2", w: 7, h: 5, cells }
+}
+pub fn prefab_def(id: &str) -> Option<PrefabDef> {
+    match id { "cabin2" => Some(cabin_def()), _ => None }
+}
+/// Prefab catalogue for clients (preview layout + total material cost).
+pub fn prefab_defs() -> serde_json::Value {
+    let d = cabin_def();
+    let mut total: BTreeMap<String, i64> = BTreeMap::new();
+    for (_, _, st) in &d.cells {
+        for (k, v) in blueprint_cost(st, true) { *total.entry(k).or_insert(0) += v; }
+    }
+    serde_json::json!([{
+        "id": d.id, "name_key": d.name_key, "w": d.w, "h": d.h,
+        "cells": d.cells.iter().map(|(x, y, st)| serde_json::json!(
+            {"dx": x, "dy": y, "structure": st})).collect::<Vec<_>>(),
+        "total_needs": total,
+    }])
+}
+fn rotate_cell(dx: i32, dy: i32, w: i32, h: i32, rot: u32) -> (i32, i32, i32, i32) {
+    match rot % 4 {
+        1 => (h - 1 - dy, dx, h, w),
+        2 => (w - 1 - dx, h - 1 - dy, w, h),
+        3 => (dy, w - 1 - dx, h, w),
+        _ => (dx, dy, w, h),
+    }
 }
 
 impl Sim {
@@ -1348,20 +2889,575 @@ impl Sim {
         let id = self.next_item_id; self.next_item_id += 1;
         self.items.push(ItemStack { id, item: item.into(), count, x, y, reserved_by: None });
     }
-    pub fn place_blueprint(&mut self, structure: &str, x: i32, y: i32) -> Result<u32, String> {
-        if self.tile(x, y) != Tile::Grass { return Err("blueprint needs empty ground".into()); }
+    fn blueprint_cell_free(&self, structure: &str, x: i32, y: i32,
+                           allow_tree: bool) -> Result<bool, String> {
+        // Ok(true) = place, Ok(false) = already satisfied, skip (prefab)
+        if !self.in_bounds(x, y) { return Err("blueprint out of bounds".into()); }
+        if self.blueprints.iter().any(|b| !b.done && b.x == x && b.y == y
+            && blueprint_layer(&b.structure) == blueprint_layer(structure)) {
+            return Err("blueprint already planned on this layer".into());
+        }
+        match blueprint_layer(structure) {
+            "terrain" => {
+                if (structure == "floor" && self.terrain_at(x, y) == Terrain::Floor)
+                    || (structure == "road" && self.terrain_at(x, y) == Terrain::Road) {
+                    return Ok(false);
+                }
+                match self.object_at(x, y) {
+                    None => Ok(true),
+                    Some(ObjKind::Tree) if allow_tree => Ok(true),
+                    _ => Err("floor/road blueprint needs a cell without an object".into()),
+                }
+            }
+            "zone" => {
+                let want = if structure == "growing" {
+                    ZoneKind::Growing } else { ZoneKind::Stockpile };
+                if self.zone_at(x, y) == Some(want) { return Ok(false); }
+                Ok(true)
+            }
+            _ => match self.object_at(x, y) {
+                None => Ok(true),
+                Some(ObjKind::Tree) if allow_tree => Ok(true),
+                _ => Err("blueprint needs a cell without an object".into()),
+            },
+        }
+    }
+    fn push_blueprint(&mut self, structure: &str, x: i32, y: i32,
+                      group_id: Option<u32>, prefab: Option<String>) -> u32 {
         let id = self.blueprints.len() as u32;
-        let needs: BTreeMap<String, i64> = if structure == "terminal" {
-            [("parts".to_string(), 2), ("wood".to_string(), 1)].into_iter().collect()
-        } else { [("wood".to_string(), 2)].into_iter().collect() };
         self.blueprints.push(Blueprint { id, x, y, structure: structure.into(),
-            needs, delivered: BTreeMap::new(), work_left: 120, done: false });
+            needs: blueprint_cost(structure, prefab.is_some()),
+            delivered: BTreeMap::new(), work_left: blueprint_work(structure),
+            work_total: blueprint_work(structure),
+            done: false, cancelled: false, move_from: None, group_id, prefab });
+        id
+    }
+    pub fn place_blueprint(&mut self, structure: &str, x: i32, y: i32) -> Result<u32, String> {
+        if !BUILDABLE.contains(&structure) {
+            return Err(format!("unknown structure {structure}"));
+        }
+        if !self.blueprint_cell_free(structure, x, y, true)? {
+            return Err("already there".into());
+        }
+        let id = self.push_blueprint(structure, x, y, None, None);
         self.emit("blueprint_placed", None, &[("structure", structure.into())]);
         Ok(id)
     }
+    /// Order furniture relocation: creates a no-material blueprint at
+    /// the destination; an idle pawn picks the object up at (fx,fy)
+    /// and reinstalls it at (tx,ty), durability preserved. The
+    /// destination cell is reserved by the pending blueprint, the
+    /// source by the mover's exclusive job.
+    pub fn order_move_object(&mut self, fx: i32, fy: i32,
+                             tx: i32, ty: i32) -> Result<u32, String> {
+        let kind = self.object_at(fx, fy)
+            .ok_or_else(|| "no object at source".to_string())?;
+        if !is_movable(kind) {
+            return Err(format!("{} cannot be moved", kind_structure(kind)));
+        }
+        if (fx, fy) == (tx, ty) { return Err("already there".into()); }
+        if self.blueprints.iter().any(|b| !b.done
+            && b.move_from == Some((fx, fy))) {
+            return Err("move already ordered for this object".into());
+        }
+        let structure = kind_structure(kind);
+        if !self.blueprint_cell_free(structure, tx, ty, false)? {
+            return Err("destination occupied".into());
+        }
+        let id = self.blueprints.len() as u32;
+        self.blueprints.push(Blueprint { id, x: tx, y: ty,
+            structure: structure.into(), needs: BTreeMap::new(),
+            delivered: BTreeMap::new(), work_left: 40, work_total: 40,
+            done: false, cancelled: false,
+            move_from: Some((fx, fy)), group_id: None, prefab: None });
+        self.emit("move_ordered", None, &[("structure", structure.into())]);
+        Ok(id)
+    }
+    /// Player goto order (right-click ground with a pawn selected):
+    /// the pawn walks onto the cell. Recorded as a player decision.
+    pub fn order_goto(&mut self, pawn_id: u32, x: i32, y: i32)
+        -> Result<(), String> {
+        let pi = self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if !self.in_bounds(x, y) { return Err("goto out of bounds".into()); }
+        if !self.walkable_at(x, y) {
+            return Err("goto target is not walkable".into());
+        }
+        self.pawns[pi].job = Some(Job { action_id: "core:goto".into(),
+            tx: x, ty: y, work_left: 0, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0 });
+        let p = &self.pawns[pi];
+        self.decisions.push(DecisionRecord {
+            tick: self.tick, pawn_id, action_id: "core:goto".into(),
+            reason_key: "decision.player".into(),
+            direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
+            hunger: p.hunger, sleep: p.sleep, mood: p.mood,
+            decided_by: "player".into(),
+        });
+        self.log.push(LogEntry { tick: self.tick, intent: Intent {
+            pawn_id, action_id: "core:goto".into(),
+            params: serde_json::json!({"x": x, "y": y}),
+            source: "player".into() } });
+        Ok(())
+    }
+    /// Set one pawn's work-group priority (Work panel): 1..=4, 0=disabled.
+    pub fn set_work_priority(&mut self, pawn_id: u32, group: &str,
+                             priority: u8) -> Result<(), String> {
+        if !WORK_GROUPS.contains(&group) {
+            return Err(format!("unknown work group {group}"));
+        }
+        if priority > 4 { return Err("priority must be 0..=4".into()); }
+        let p = self.pawns.iter_mut().find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        p.work_priorities.insert(group.into(), priority);
+        Ok(())
+    }
+    /// Release whatever a pawn's current job holds (reserved stack,
+    /// carried items) before a direct player order replaces it.
+    fn release_job_holds(&mut self, pi: usize) {
+        if let Some(j) = self.pawns[pi].job.clone() {
+            if let Some(sid) = j.stack_id {
+                if let Some(st) = self.items.iter_mut().find(|s| s.id == sid) {
+                    st.reserved_by = None;
+                }
+            }
+            if let Some((item, count)) = &j.carrying {
+                let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                self.spawn_item(item, *count, px, py);
+            }
+        }
+    }
+    /// Direct construction order (right-click blueprint -> 施工):
+    /// the chosen pawn delivers missing material first, then builds.
+    /// Bypasses work priorities (explicit player control), but the
+    /// blueprint stays exclusive: another pawn already on it = error.
+    pub fn order_build(&mut self, pawn_id: u32, x: i32, y: i32)
+        -> Result<(), String> {
+        let pi = self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        let bp = self.blueprints.iter()
+            .find(|b| !b.done && b.x == x && b.y == y).cloned()
+            .ok_or_else(|| "no pending blueprint here".to_string())?;
+        if self.pawns.iter().any(|q| q.alive && q.id != pawn_id
+            && q.job.as_ref().map_or(false, |j| j.blueprint_id == Some(bp.id))) {
+            return Err("blueprint already claimed by another pawn".into());
+        }
+        if self.pawns[pi].job.as_ref()
+            .map_or(false, |j| j.carrying_object.is_some()) {
+            return Err("pawn is carrying furniture".into());
+        }
+        // relocation blueprint: pick up + reinstall
+        let job = if let Some((fx, fy)) = bp.move_from {
+            if self.object_at(fx, fy).is_none() {
+                return Err("object to move is gone".into());
+            }
+            Job { action_id: "core:move_object".into(), tx: fx, ty: fy,
+                work_left: 0, stack_id: None, blueprint_id: Some(bp.id),
+                bill_id: None, carrying: None, carrying_object: None,
+                carrying_state: None, phase: 0, work_acc: 0.0 }
+        } else if bp.needs.iter()
+            .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v) {
+            Job { action_id: "core:build_blueprint".into(), tx: bp.x, ty: bp.y,
+                work_left: bp.work_left, stack_id: None,
+                blueprint_id: Some(bp.id), bill_id: None, carrying: None,
+                carrying_object: None, carrying_state: None, phase: 0,
+                work_acc: 0.0 }
+        } else {
+            let item = bp.needs.iter()
+                .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
+                .map(|(k, _)| k.clone()).unwrap();
+            let stack = self.items.iter()
+                .find(|st| st.item == item && st.reserved_by.is_none()
+                    && st.count > 0).cloned()
+                .ok_or_else(|| format!("missing material {item}"))?;
+            if let Some(st) = self.items.iter_mut().find(|st| st.id == stack.id) {
+                st.reserved_by = Some(pawn_id);
+            }
+            Job { action_id: "core:deliver".into(), tx: stack.x, ty: stack.y,
+                work_left: 0, stack_id: Some(stack.id),
+                blueprint_id: Some(bp.id), bill_id: None, carrying: None,
+                carrying_object: None, carrying_state: None, phase: 0,
+                work_acc: 0.0 }
+        };
+        self.release_job_holds(pi);
+        self.pawns[pi].job = Some(job);
+        let p = &self.pawns[pi];
+        self.decisions.push(DecisionRecord {
+            tick: self.tick, pawn_id,
+            action_id: "core:build_blueprint".into(),
+            reason_key: "decision.player".into(),
+            direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
+            hunger: p.hunger, sleep: p.sleep, mood: p.mood,
+            decided_by: "player".into(),
+        });
+        self.log.push(LogEntry { tick: self.tick, intent: Intent {
+            pawn_id, action_id: "core:build_blueprint".into(),
+            params: serde_json::json!({"x": x, "y": y}),
+            source: "player".into() } });
+        Ok(())
+    }
+    /// Cancel a pending blueprint: delivered materials are refunded in
+    /// full as loose items on the cell; any pawn working on it stops
+    /// (carried material is dropped, never destroyed).
+    pub fn cancel_blueprint(&mut self, blueprint_id: u32) -> Result<(), String> {
+        let bi = blueprint_id as usize;
+        let bp = self.blueprints.get(bi).cloned()
+            .ok_or_else(|| format!("no blueprint {blueprint_id}"))?;
+        if bp.done { return Err("blueprint already done".into()); }
+        for pi in 0..self.pawns.len() {
+            let on_it = self.pawns[pi].job.as_ref()
+                .map_or(false, |j| j.blueprint_id == Some(blueprint_id));
+            if on_it {
+                if self.pawns[pi].job.as_ref()
+                    .map_or(false, |j| j.carrying_object.is_some()) {
+                    // furniture already picked up: reinstall on the spot
+                    let j = self.pawns[pi].job.clone().unwrap();
+                    let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                    if self.object_at(px, py).is_none() {
+                        if let Some(kind) = j.carrying_object.as_deref()
+                            .and_then(structure_kind) {
+                            self.set_object(px, py, Some(kind));
+                            if let Some(state) = j.carrying_state {
+                                self.object_state.insert(
+                                    format!("{px},{py}"), state);
+                            }
+                            if kind == ObjKind::Terminal {
+                                self.terminals.push((px, py));
+                                self.has_terminal = true;
+                            }
+                        }
+                    }
+                    self.pawns[pi].job = None;
+                } else {
+                    self.release_job_holds(pi);
+                    self.pawns[pi].job = None;
+                }
+            }
+        }
+        for (item, count) in &bp.delivered {
+            self.spawn_item(item, *count, bp.x, bp.y);
+        }
+        self.blueprints[bi].delivered.clear();
+        self.blueprints[bi].done = true;
+        self.blueprints[bi].cancelled = true;
+        self.emit("blueprint_cancelled", None,
+                  &[("structure", bp.structure.clone())]);
+        Ok(())
+    }
+    /// Cancel every pending blueprint of a prefab group (refund each).
+    pub fn cancel_blueprint_group(&mut self, group_id: u32)
+        -> Result<usize, String> {
+        let ids: Vec<u32> = self.blueprints.iter()
+            .filter(|b| !b.done && b.group_id == Some(group_id))
+            .map(|b| b.id).collect();
+        if ids.is_empty() {
+            return Err(format!("no pending blueprints in group {group_id}"));
+        }
+        let n = ids.len();
+        for id in ids { self.cancel_blueprint(id)?; }
+        Ok(n)
+    }
+    /// Place a whole prefab (e.g. cabin2) as one blueprint group.
+    /// Atomic: every cell is validated first; on any conflict nothing
+    /// is placed. Trees inside the footprint are clearable (construction
+    /// fells them). Cells already satisfied (existing floor/stockpile)
+    /// are skipped and not charged. Returns the group id.
+    pub fn place_prefab(&mut self, prefab: &str, x: i32, y: i32,
+                        rotation: u32) -> Result<u32, String> {
+        let def = prefab_def(prefab).ok_or_else(|| format!("unknown prefab {prefab}"))?;
+        let mut plan: Vec<(i32, i32, &'static str)> = vec![];
+        for (dx, dy, st) in &def.cells {
+            let (rx, ry, _, _) = rotate_cell(*dx, *dy, def.w, def.h, rotation);
+            let (cx, cy) = (x + rx, y + ry);
+            if self.blueprint_cell_free(st, cx, cy, true)? {
+                plan.push((cx, cy, st));
+            }
+        }
+        let group_id = self.blueprints.iter()
+            .filter_map(|b| b.group_id).max().map(|g| g + 1).unwrap_or(0);
+        for (cx, cy, st) in &plan {
+            self.push_blueprint(st, *cx, *cy, Some(group_id), Some(prefab.into()));
+        }
+        self.emit("prefab_placed", None, &[("prefab", prefab.into()),
+            ("cells", plan.len().to_string())]);
+        Ok(group_id)
+    }
+    /// Aggregate material/progress per prefab group for the UI.
+    /// Missing construction materials, for map icons / alert bar:
+    /// [{item, missing, demand, stock, label}] label = prefab or structure.
+    pub fn material_alerts(&self) -> serde_json::Value {
+        let mut out = vec![];
+        let mut items: Vec<String> = vec![];
+        for b in self.blueprints.iter().filter(|b| !b.done && b.move_from.is_none()) {
+            for k in b.needs.keys() { if !items.contains(k) { items.push(k.clone()); } }
+        }
+        for item in items {
+            let demand = self.blueprint_demand(&item);
+            let stock = self.stock_of(&item);
+            if demand > stock {
+                let label = self.blueprints.iter()
+                    .find(|b| !b.done && b.needs.contains_key(&item))
+                    .map(|b| b.prefab.clone().unwrap_or_else(|| b.structure.clone()))
+                    .unwrap_or_default();
+                out.push(serde_json::json!({"item": item, "missing": demand - stock,
+                    "demand": demand, "stock": stock, "label": label}));
+            }
+        }
+        serde_json::Value::Array(out)
+    }
+    pub fn blueprint_groups(&self) -> serde_json::Value {
+        let mut groups: BTreeMap<u32, serde_json::Value> = BTreeMap::new();
+        for b in &self.blueprints {
+            let Some(g) = b.group_id else { continue };
+            let e = groups.entry(g).or_insert_with(|| serde_json::json!({
+                "group_id": g, "prefab": b.prefab, "cells": 0, "done_cells": 0,
+                "needs": {}, "delivered": {}, "x": b.x, "y": b.y }));
+            e["cells"] = serde_json::json!(e["cells"].as_i64().unwrap() + 1);
+            if b.done { e["done_cells"] =
+                serde_json::json!(e["done_cells"].as_i64().unwrap() + 1); }
+            for (k, v) in &b.needs {
+                let cur = e["needs"][k].as_i64().unwrap_or(0);
+                e["needs"][k] = serde_json::json!(cur + v);
+            }
+            for (k, v) in &b.delivered {
+                let cur = e["delivered"][k].as_i64().unwrap_or(0);
+                e["delivered"][k] = serde_json::json!(cur + v);
+            }
+        }
+        serde_json::Value::Array(groups.into_values().collect())
+    }
+    /// Room detection (simple): flood-fill areas enclosed by walls/doors.
+    /// A region that does not touch the map edge is a room; its label
+    /// comes from the furniture inside (2 beds + living gear = cabin).
+    pub fn rooms(&self) -> serde_json::Value {
+        let mut seen = vec![false; (self.w * self.h) as usize];
+        let mut out = vec![];
+        let enclosed = |x: i32, y: i32| matches!(self.object_at(x, y),
+            Some(ObjKind::Wall) | Some(ObjKind::Door));
+        for sy in 0..self.h { for sx in 0..self.w {
+            if seen[self.idx(sx, sy)] || enclosed(sx, sy) { continue; }
+            let mut stack = vec![(sx, sy)];
+            seen[self.idx(sx, sy)] = true;
+            let mut cells = vec![];
+            let mut touches_edge = false;
+            while let Some((x, y)) = stack.pop() {
+                cells.push((x, y));
+                if x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
+                    touches_edge = true;
+                }
+                for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if self.in_bounds(nx, ny) && !seen[self.idx(nx, ny)]
+                        && !enclosed(nx, ny) {
+                        seen[self.idx(nx, ny)] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+            if touches_edge || cells.is_empty() { continue; }
+            let count = |k: ObjKind| cells.iter()
+                .filter(|&&(x, y)| self.object_at(x, y) == Some(k)).count();
+            let beds = count(ObjKind::Bed);
+            let label = if beds >= 2 && count(ObjKind::Table) >= 1 { "room.cabin" }
+                else if beds >= 1 { "room.bedroom" }
+                else if count(ObjKind::Workbench) >= 1 { "room.workshop" }
+                else { "room.room" };
+            let cx = cells.iter().map(|c| c.0).sum::<i32>() as f32 / cells.len() as f32;
+            let cy = cells.iter().map(|c| c.1).sum::<i32>() as f32 / cells.len() as f32;
+            out.push(serde_json::json!({
+                "label_key": label, "cells": cells.len(), "beds": beds,
+                "cx": cx, "cy": cy,
+                "x": cells.iter().map(|c| c.0).min().unwrap(),
+                "y": cells.iter().map(|c| c.1).min().unwrap(),
+                "w": cells.iter().map(|c| c.0).max().unwrap()
+                    - cells.iter().map(|c| c.0).min().unwrap() + 1,
+                "h": cells.iter().map(|c| c.1).max().unwrap()
+                    - cells.iter().map(|c| c.1).min().unwrap() + 1,
+            }));
+        }}
+        serde_json::Value::Array(out)
+    }
     fn loose_stack(&self) -> Option<&ItemStack> {
+        // tools stay at the stockpile; never haul the tool kit around
         self.items.iter().find(|s| s.reserved_by.is_none()
-            && self.tile(s.x, s.y) != Tile::Stockpile && s.count > 0)
+            && self.zone_at(s.x, s.y) != Some(ZoneKind::Stockpile) && s.count > 0)
+    }
+}
+
+// ---------- production queue (bills) ----------
+// Workbench bills: player orders (make N / until stock X / forever),
+// executed in queue order by one pawn per workbench. Recipes need a
+// tool (saw/pot/wrench) present in stock; the tool is equipment and is
+// not consumed. Missing tool or input = bill blocked, pawn does other
+// work instead of queueing on the bench.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Bill {
+    pub id: u32,
+    pub recipe_id: String,
+    pub mode: String, // "count" | "until" | "forever"
+    pub amount: i64,
+    #[serde(default)] pub remaining: i64,
+    #[serde(default)] pub done_count: i64,
+    #[serde(default)] pub suspended: bool,
+    /// auto-created from blueprint material demand (not player-ordered)
+    #[serde(default)] pub auto: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Recipe {
+    pub id: &'static str,
+    pub work_ticks: u32,
+    pub tool: Option<&'static str>,
+    pub consumes: Vec<(&'static str, i64)>,
+    pub produces: Vec<(&'static str, i64)>,
+}
+pub fn recipe_def(id: &str) -> Option<Recipe> {
+    let r = |id, work_ticks, tool, consumes, produces| Recipe {
+        id, work_ticks, tool, consumes, produces };
+    Some(match id {
+        // cabin material chain: wood --saw--> planks
+        "make_plank" => r("make_plank", 60, Some("saw"), vec![("wood", 1)], vec![("plank", 3)]),
+        "purify_water" => r("purify_water", 50, Some("pot"), vec![("dirty_water", 2)], vec![("clean_water", 2)]),
+        "preserve_food" => r("preserve_food", 70, Some("pot"), vec![("food", 2)], vec![("preserved_food", 1)]),
+        "repair_machine" => r("repair_machine", 80, Some("wrench"), vec![("parts", 1)], vec![]),
+        "make_saw" => r("make_saw", 90, None, vec![("wood", 1), ("parts", 2)], vec![("saw", 1)]),
+        "make_pot" => r("make_pot", 90, None, vec![("parts", 2)], vec![("pot", 1)]),
+        _ => return None,
+    })
+}
+pub fn recipe_defs() -> serde_json::Value {
+    ["make_plank", "purify_water", "preserve_food", "repair_machine",
+     "make_saw", "make_pot"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+        serde_json::json!({"id": r.id, "work_ticks": r.work_ticks, "tool": r.tool,
+            "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
+            "produces": r.produces.iter().cloned().collect::<BTreeMap<_, _>>()})
+    }).collect::<Vec<_>>().into()
+}
+
+impl Sim {
+    pub fn add_bill(&mut self, recipe_id: &str, mode: &str, amount: i64)
+        -> Result<u32, String> {
+        recipe_def(recipe_id).ok_or_else(|| format!("unknown recipe {recipe_id}"))?;
+        if !matches!(mode, "count" | "until" | "forever") {
+            return Err(format!("unknown bill mode {mode}"));
+        }
+        let id = self.next_bill_id; self.next_bill_id += 1;
+        self.bills.push(Bill { id, recipe_id: recipe_id.into(), mode: mode.into(),
+            amount, remaining: if mode == "count" { amount.max(1) } else { 0 },
+            done_count: 0, suspended: false, auto: false });
+        Ok(id)
+    }
+    pub fn set_bill_suspended(&mut self, id: u32, suspended: bool) -> Result<(), String> {
+        let b = self.bills.iter_mut().find(|b| b.id == id)
+            .ok_or_else(|| format!("no bill {id}"))?;
+        b.suspended = suspended; Ok(())
+    }
+    pub fn delete_bill(&mut self, id: u32) -> Result<(), String> {
+        let before = self.bills.len();
+        self.bills.retain(|b| b.id != id);
+        if self.bills.len() == before { return Err(format!("no bill {id}")); }
+        Ok(())
+    }
+    pub fn move_bill(&mut self, id: u32, dir: i32) -> Result<(), String> {
+        let i = self.bills.iter().position(|b| b.id == id)
+            .ok_or_else(|| format!("no bill {id}"))?;
+        let j = (i as i32 + dir).clamp(0, self.bills.len() as i32 - 1) as usize;
+        self.bills.swap(i, j); Ok(())
+    }
+    /// Why a bill cannot start right now (None = ready).
+    pub fn bill_blocked(&self, b: &Bill) -> Option<String> {
+        if b.suspended { return Some("suspended".into()); }
+        let recipe = recipe_def(&b.recipe_id)?;
+        if b.mode == "count" && b.remaining <= 0 { return Some("done".into()); }
+        if b.mode == "until" {
+            if let Some((item, _)) = recipe.produces.first() {
+                if self.stock_of(item) >= b.amount { return Some("stock_reached".into()); }
+            }
+        }
+        if let Some(tool) = recipe.tool {
+            if self.stock_of(tool) <= 0 { return Some(format!("missing_tool:{tool}")); }
+        }
+        for (k, v) in &recipe.consumes {
+            if self.stock_of(k) < *v { return Some(format!("missing_input:{k}")); }
+        }
+        if self.object_at(52, 50) != Some(ObjKind::Workbench)
+            && !(0..self.h).any(|y| (0..self.w).any(|x|
+                self.object_at(x, y) == Some(ObjKind::Workbench))) {
+            return Some("no_workbench".into());
+        }
+        None
+    }
+    /// Bill queue command from clients: {op:add|suspend|resume|delete|up|down, ...}
+    pub fn apply_bill_cmd(&mut self, v: &serde_json::Value) -> Result<u32, String> {
+        let id = v["id"].as_u64().unwrap_or(0) as u32;
+        match v["op"].as_str().unwrap_or("add") {
+            "add" => self.add_bill(v["recipe_id"].as_str().unwrap_or(""),
+                v["mode"].as_str().unwrap_or("count"),
+                v["amount"].as_i64().unwrap_or(1)),
+            "suspend" => self.set_bill_suspended(id, true).map(|_| id),
+            "resume" => self.set_bill_suspended(id, false).map(|_| id),
+            "delete" => self.delete_bill(id).map(|_| id),
+            "up" => self.move_bill(id, -1).map(|_| id),
+            "down" => self.move_bill(id, 1).map(|_| id),
+            op => Err(format!("unknown bill op {op}")),
+        }
+    }
+    /// Total undelivered material demand from pending blueprints.
+    pub fn blueprint_demand(&self, item: &str) -> i64 {
+        self.blueprints.iter().filter(|b| !b.done && b.move_from.is_none())
+            .map(|b| (b.needs.get(item).copied().unwrap_or(0)
+                - b.delivered.get(item).copied().unwrap_or(0)).max(0)).sum()
+    }
+    /// Material chain must not dead-end: a placed blueprint that needs
+    /// planks auto-orders sawing (and chopping via utility priority),
+    /// instead of waiting for a manual bill nobody placed.
+    fn ensure_blueprint_material_bills(&mut self) {
+        let mut items: Vec<String> = vec![];
+        for b in self.blueprints.iter().filter(|b| !b.done && b.move_from.is_none()) {
+            for k in b.needs.keys() { if !items.contains(k) { items.push(k.clone()); } }
+        }
+        for item in items {
+            let missing = self.blueprint_demand(&item) - self.stock_of(&item);
+            if missing <= 0 { continue; }
+            let Some(recipe) = ["make_plank","purify_water","preserve_food","make_saw","make_pot"]
+                .iter().filter_map(|id| recipe_def(id))
+                .find(|r| r.produces.iter().any(|(k, _)| *k == item)) else { continue };
+            let per = recipe.produces.iter().find(|(k, _)| *k == item).unwrap().1.max(1);
+            let batches = (missing + per - 1) / per;
+            if let Some(b) = self.bills.iter_mut().find(|b| b.auto && b.recipe_id == recipe.id) {
+                b.remaining = b.remaining.max(batches);
+                b.suspended = false;
+            } else if !self.bills.iter().any(|b| b.recipe_id == recipe.id && !b.suspended
+                && (b.mode == "forever" || (b.mode == "count" && b.remaining >= batches)
+                    || (b.mode == "until" && b.amount >= self.stock_of(&item) + missing))) {
+                let id = self.next_bill_id; self.next_bill_id += 1;
+                self.bills.push(Bill { id, recipe_id: recipe.id.into(), mode: "count".into(),
+                    amount: batches, remaining: batches, done_count: 0,
+                    suspended: false, auto: true });
+            }
+        }
+    }
+    fn assign_bills(&mut self) {
+        // queue order; one pawn per workbench (generic reservation)
+        for bi in 0..self.bills.len() {
+            let bill = self.bills[bi].clone();
+            if self.bill_blocked(&bill).is_some() { continue; }
+            if self.pawns.iter().any(|q| q.alive && q.job.as_ref()
+                .map_or(false, |j| j.bill_id == Some(bill.id))) { continue; }
+            let Some(pi) = self.idle_worker_for(Some("production"))
+                else { break };
+            let pid = self.pawns[pi].id;
+            let from = (self.pawns[pi].x, self.pawns[pi].y);
+            let Some((tx, ty)) = self.find_station("workbench", from, pid, "core:bill")
+                else { continue };
+            let recipe = recipe_def(&bill.recipe_id).unwrap();
+            for (k, v) in &recipe.consumes { self.deduct(k, *v); }
+            self.pawns[pi].job = Some(Job { action_id: "core:bill".into(),
+                tx, ty, work_left: recipe.work_ticks, stack_id: None,
+                blueprint_id: None, bill_id: Some(bill.id),
+                carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+            let _ = bi;
+        }
     }
 }
 
@@ -1396,33 +3492,118 @@ impl Sim {
     }
     pub fn save_json(&self) -> String {
         serde_json::to_string(&serde_json::json!({
-            "save_version": 1, "tick": self.tick,
-            "tiles": self.tiles.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            // v2: three layers. v1 (single tiles array) still loads via
+            // migration in load_json; floor-under-wall cannot be
+            // recovered from v1 (it never stored it) and becomes grass.
+            "save_version": 2, "tick": self.tick, "w": self.w, "h": self.h,
+            "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            "objects": self.objects.iter().enumerate()
+                .filter_map(|(i, o)| o.map(|k| serde_json::json!({
+                    "x": (i as i32) % self.w, "y": (i as i32) / self.w,
+                    "kind": k.code() }))).collect::<Vec<_>>(),
+            "zones": self.zones.iter().enumerate()
+                .filter_map(|(i, z)| z.map(|z| serde_json::json!({
+                    "x": (i as i32) % self.w, "y": (i as i32) / self.w,
+                    "kind": z.code() }))).collect::<Vec<_>>(),
             "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
+            "bills": self.bills, "next_bill_id": self.next_bill_id,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
+            "terminals": self.terminals, "has_terminal": self.has_terminal,
             "commitments": self.commitments,
             "relationships": self.relationships.iter().map(|(k, v)| (k.0, k.1, v)).collect::<Vec<_>>(),
             "log": self.log, "next_item_id": self.next_item_id,
+            "object_state": self.object_state, "resources": self.resources,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
         let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if v["save_version"].as_u64() != Some(1) { return Err("unsupported save version".into()); }
+        let version = v["save_version"].as_u64().unwrap_or(0);
+        if version != 1 && version != 2 {
+            return Err(format!("unsupported save version {version}"));
+        }
         self.tick = v["tick"].as_u64().unwrap_or(0);
-        self.tiles = v["tiles"].as_array().ok_or("tiles")?.iter()
-            .map(|t| match t.as_u64().unwrap_or(0) { 1 => Tile::Tree, 2 => Tile::Wall,
-                3 => Tile::Bed, 4 => Tile::Workbench, 5 => Tile::Stockpile, 6 => Tile::Terminal, _ => Tile::Grass })
-            .collect();
+        let n = (self.w * self.h) as usize;
+        self.terrain = vec![Terrain::Grass; n];
+        self.objects = vec![None; n];
+        self.zones = vec![None; n];
+        if version == 2 {
+            let terr = v["terrain"].as_array().ok_or("terrain")?;
+            if terr.len() != n { return Err("terrain size mismatch".into()); }
+            self.terrain = terr.iter()
+                .map(|t| Terrain::from_code(t.as_u64().unwrap_or(0))).collect();
+            for o in v["objects"].as_array().cloned().unwrap_or_default() {
+                let (x, y) = (o["x"].as_i64().unwrap_or(-1) as i32,
+                              o["y"].as_i64().unwrap_or(-1) as i32);
+                if self.in_bounds(x, y) {
+                    let i = self.idx(x, y);
+                    self.objects[i] = ObjKind::from_code(o["kind"].as_u64().unwrap_or(0));
+                }
+            }
+            for z in v["zones"].as_array().cloned().unwrap_or_default() {
+                let (x, y) = (z["x"].as_i64().unwrap_or(-1) as i32,
+                              z["y"].as_i64().unwrap_or(-1) as i32);
+                if self.in_bounds(x, y) {
+                    let i = self.idx(x, y);
+                    self.zones[i] = ZoneKind::from_code(z["kind"].as_u64().unwrap_or(0));
+                }
+            }
+        } else {
+            // v1 migration: single code per cell splits into layers;
+            // ground under objects/zones was never stored -> grass.
+            let tiles = v["tiles"].as_array().ok_or("tiles")?;
+            if tiles.len() != n { return Err("tiles size mismatch".into()); }
+            for (i, t) in tiles.iter().enumerate() {
+                match t.as_u64().unwrap_or(0) {
+                    5 => self.zones[i] = Some(ZoneKind::Stockpile),
+                    c => self.objects[i] = ObjKind::from_code(c),
+                }
+            }
+        }
         self.pawns = serde_json::from_value(v["pawns"].clone()).map_err(|e| e.to_string())?;
         self.items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
         self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
+        self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
+        self.next_bill_id = v["next_bill_id"].as_u64()
+            .unwrap_or(self.bills.len() as u64) as u32;
         self.commitments = serde_json::from_value(v["commitments"].clone()).map_err(|e| e.to_string())?;
         let rels: Vec<(u32, u32, Relationship)> =
             serde_json::from_value(v["relationships"].clone()).map_err(|e| e.to_string())?;
         self.relationships = rels.into_iter().map(|(a, b, r)| ((a, b), r)).collect();
         self.log = serde_json::from_value(v["log"].clone()).map_err(|e| e.to_string())?;
         self.next_item_id = v["next_item_id"].as_u64().unwrap_or(0) as u32;
+        self.research_points = v["research"]["points"].as_f64().unwrap_or(0.0);
+        self.current_tech = v["research"]["current"].as_str().map(|s| s.to_string());
+        self.unlocked_tech = serde_json::from_value(
+            v["research"]["unlocked"].clone()).unwrap_or_default();
+        self.power_stored = v["power"]["stored"].as_f64().unwrap_or(50.0);
+        self.terminals = serde_json::from_value(v["terminals"].clone()).unwrap_or_default();
+        if self.terminals.is_empty() {
+            // rebuild from object layer (v1 saves never stored terminals)
+            for y in 0..self.h { for x in 0..self.w {
+                if self.object_at(x, y) == Some(ObjKind::Terminal) {
+                    self.terminals.push((x, y));
+                }
+            }}
+        }
+        self.has_terminal = v["has_terminal"].as_bool()
+            .unwrap_or(!self.terminals.is_empty());
+        self.object_state = serde_json::from_value(v["object_state"].clone()).unwrap_or_default();
+        // drop stale entries (e.g. v1 stockpile) and fill missing defaults
+        let object_cells: std::collections::BTreeSet<String> = (0..self.h)
+            .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.object_at(x, y).is_some())
+            .map(|(x, y)| format!("{x},{y}")).collect();
+        self.object_state.retain(|k, _| object_cells.contains(k));
+        for y in 0..self.h { for x in 0..self.w {
+            if let Some(k) = self.object_at(x, y) {
+                self.object_state.entry(format!("{x},{y}"))
+                    .or_insert_with(|| ObjectState::for_kind(
+                        k, self.params.objects.tree_charges));
+            }
+        }}
+        self.resources = serde_json::from_value(v["resources"].clone()).unwrap_or_default();
+        self.dirty_tiles.clear();
         Ok(())
     }
 }
@@ -1515,10 +3696,50 @@ mod wasm {
             Some("intent") => { let _ = sim.submit_intent(Intent {
                 pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
                 action_id: v["action_id"].as_str().unwrap_or("").into(),
-                params: serde_json::json!({}), source: "player".into() }); }
+                params: v["params"].clone(), source: "player".into() }); }
+            Some("move") => { let _ = sim.order_move_object(
+                v["from_x"].as_i64().unwrap_or(0) as i32,
+                v["from_y"].as_i64().unwrap_or(0) as i32,
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("goto") => { let _ = sim.order_goto(
+                v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32); }
             Some("tech") => { sim.choose_tech(v["id"].as_str().unwrap_or("")); }
-            Some("blueprint") => { let _ = sim.place_blueprint(v["structure"].as_str().unwrap_or("wall"),
-                v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("blueprint") => {
+                let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
+                              v["y"].as_i64().unwrap_or(0) as i32);
+                if let Some(prefab) = v["prefab"].as_str() {
+                    let _ = sim.place_prefab(prefab, x, y,
+                        v["rotation"].as_u64().unwrap_or(0) as u32);
+                } else {
+                    let _ = sim.place_blueprint(
+                        v["structure"].as_str().unwrap_or("wall"), x, y);
+                } }
+            Some("bill") => { let _ = sim.apply_bill_cmd(&v); }
+            Some("build") => { let _ = sim.order_build(
+                v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("work") => { let _ = sim.set_work_priority(
+                v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                v["group"].as_str().unwrap_or(""),
+                v["priority"].as_u64().unwrap_or(3) as u8); }
+            Some("cancel_blueprint") => {
+                if let Some(g) = v["group_id"].as_u64() {
+                    let _ = sim.cancel_blueprint_group(g as u32);
+                } else if let (Some(x), Some(y)) =
+                    (v["x"].as_i64(), v["y"].as_i64()) {
+                    if let Some(b) = sim.blueprints.iter()
+                        .find(|b| !b.done && b.x == x as i32 && b.y == y as i32)
+                        .map(|b| b.id) {
+                        let _ = sim.cancel_blueprint(b);
+                    }
+                } else {
+                    let _ = sim.cancel_blueprint(
+                        v["id"].as_u64().unwrap_or(0) as u32);
+                } }
             _ => {}
         }
     }
@@ -1556,7 +3777,23 @@ pub struct Params {
     #[serde(default)] pub mood_weights: MoodWeights, #[serde(default)] pub recovery: RecoveryParams,
     #[serde(default)] pub personality: PersonalityParams, #[serde(default)] pub production: ProductionParams,
     #[serde(default)] pub social: SocialParams, #[serde(default)] pub knowledge: KnowledgeParams,
+    #[serde(default)] pub objects: ObjectParams,
+    #[serde(default)] pub terrain: TerrainParams,
+    #[serde(default)] pub daynight: DayNightParams,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct DayNightParams { pub ticks_per_day: u64, pub night_start_hour: f32,
+    pub night_end_hour: f32, pub night_sleep_threshold: f32,
+    pub night_sleep_decay_multiplier: f32 }
+impl Default for DayNightParams { fn default() -> Self { DayNightParams {
+    ticks_per_day: 3600, night_start_hour: 22.0, night_end_hour: 6.0,
+    night_sleep_threshold: 55.0, night_sleep_decay_multiplier: 1.6 } } }
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct TerrainParams { pub grass: f32, pub dirt: f32, pub floor: f32,
+    pub road: f32, pub sand: f32, pub shallow_water: f32 }
+impl Default for TerrainParams { fn default() -> Self { TerrainParams {
+    grass: 1.0, dirt: 1.0, floor: 0.9, road: 0.75, sand: 1.3,
+    shallow_water: 1.6 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct NeedParams { pub hunger_decay: f32, pub sleep_decay: f32, pub belonging_decay: f32,
     pub entertainment_decay: f32, pub hygiene_decay: f32, pub safety_decay_isolated: f32,
@@ -1605,10 +3842,15 @@ impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
 impl Default for ProductionParams { fn default() -> Self { ProductionParams {
     clean_water_target: 6, preserved_food_target: 6, food_target: 9, wood_target: 12 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct ObjectParams { pub tree_charges: i32, pub tree_regrow_ticks: u64,
+    pub mineral_quantity: i64 }
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct KnowledgeParams { pub stock_query_requires_terminal: bool,
     pub witness_radius_multiplier: i32, pub terminal_radius: i32 }
 impl Default for KnowledgeParams { fn default() -> Self { KnowledgeParams {
     stock_query_requires_terminal: true, witness_radius_multiplier: 3, terminal_radius: 25 } } }
+impl Default for ObjectParams { fn default() -> Self { ObjectParams {
+    tree_charges: 3, tree_regrow_ticks: 1800, mineral_quantity: 5 } } }
 impl Default for SocialParams { fn default() -> Self { SocialParams {
     commitment_fulfill_trust: 10, commitment_breach_trust: -25,
     commitment_breach_affection: -10 } } }
@@ -1649,7 +3891,7 @@ impl Sim {
             if let Ok(p) = serde_json::from_value(base) { self.params = p; }
         }
         for st in &sc.starting_structures {
-            if st == "terminal" { self.set(51, 50, Tile::Terminal); self.has_terminal = true; self.terminals.push((51, 50)); }
+            if st == "terminal" { self.set_object(51, 50, Some(ObjKind::Terminal)); self.has_terminal = true; self.terminals.push((51, 50)); }
         }
         for (item, n) in &sc.starting_stock {
             if *n > 0 { self.spawn_item(item, *n, 50, 50); }

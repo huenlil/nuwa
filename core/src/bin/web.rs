@@ -47,7 +47,7 @@ fn main() {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let intent = Intent { pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
                         action_id: v["action_id"].as_str().unwrap_or("").into(),
-                        params: serde_json::json!({}), source: "player".into() };
+                        params: v["params"].clone(), source: "player".into() };
                     let r = sim.lock().unwrap().submit_intent(intent);
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
@@ -65,9 +65,79 @@ fn main() {
                 }
                 ("POST", "/blueprint") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-                    let r = sim.lock().unwrap().place_blueprint(v["structure"].as_str().unwrap_or("wall"),
-                        v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32);
-                    ("application/json", serde_json::json!({"ok": r.is_ok()}).to_string())
+                    let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
+                                  v["y"].as_i64().unwrap_or(0) as i32);
+                    let mut g = sim.lock().unwrap();
+                    let r = if let Some(prefab) = v["prefab"].as_str() {
+                        g.place_prefab(prefab, x, y,
+                            v["rotation"].as_u64().unwrap_or(0) as u32)
+                    } else {
+                        g.place_blueprint(v["structure"].as_str().unwrap_or("wall"), x, y)
+                    };
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/move") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().order_move_object(
+                        v["from_x"].as_i64().unwrap_or(0) as i32,
+                        v["from_y"].as_i64().unwrap_or(0) as i32,
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/goto") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().order_goto(
+                        v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/build") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().order_build(
+                        v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/work") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().set_work_priority(
+                        v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                        v["group"].as_str().unwrap_or(""),
+                        v["priority"].as_u64().unwrap_or(3) as u8);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/cancel_blueprint") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let mut g = sim.lock().unwrap();
+                    let r = if let Some(gr) = v["group_id"].as_u64() {
+                        g.cancel_blueprint_group(gr as u32).map(|_| ())
+                    } else if let (Some(x), Some(y)) =
+                        (v["x"].as_i64(), v["y"].as_i64()) {
+                        match g.blueprints.iter()
+                            .find(|b| !b.done && b.x == x as i32 && b.y == y as i32)
+                            .map(|b| b.id) {
+                            Some(id) => g.cancel_blueprint(id),
+                            None => Err("no pending blueprint here".into()),
+                        }
+                    } else {
+                        g.cancel_blueprint(v["id"].as_u64().unwrap_or(0) as u32)
+                    };
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/bill") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().apply_bill_cmd(&v);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
                 }
                 _ => ("text/plain", "not found".into()),
             };
