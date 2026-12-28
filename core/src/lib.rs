@@ -73,6 +73,8 @@ impl ZoneKind {
     pub fn code(self) -> u8 { match self { ZoneKind::Stockpile=>5, ZoneKind::Growing=>7 } }
     pub fn from_code(c: u64) -> Option<ZoneKind> { match c {
         5=>Some(ZoneKind::Stockpile), 7=>Some(ZoneKind::Growing), _=>None } }
+    pub fn id(self) -> &'static str { match self {
+        ZoneKind::Stockpile => "stockpile", ZoneKind::Growing => "growing" } }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -297,6 +299,8 @@ pub struct Sim {
     pub decisions: Vec<DecisionRecord>,
     pub items: Vec<ItemStack>,
     pub blueprints: Vec<Blueprint>,
+    /// Pending demolish designations (Architect erase tool box-select).
+    pub demolish_orders: Vec<(i32, i32)>,
     pub bills: Vec<Bill>,
     pub next_bill_id: u32,
     pub next_item_id: u32,
@@ -350,7 +354,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, workbench, floor underneath
@@ -472,6 +476,106 @@ impl Sim {
         if !self.in_bounds(x, y) { return; }
         let i = self.idx(x, y);
         if self.zones[i] != z { self.zones[i] = z; self.mark_dirty(x, y); }
+    }
+    pub fn has_stockpile(&self) -> bool {
+        self.zones.iter().any(|z| *z == Some(ZoneKind::Stockpile))
+    }
+    /// Nearest stockpile cell (Manhattan, scan order breaks ties --
+    /// deterministic). Hauling targets this, never a hardcoded cell.
+    pub fn nearest_stockpile(&self, from: (i32, i32)) -> Option<(i32, i32)> {
+        let mut best: Option<(i32, i32, i32)> = None;
+        for y in 0..self.h { for x in 0..self.w {
+            if self.zone_at(x, y) == Some(ZoneKind::Stockpile) {
+                let d = (x - from.0).abs() + (y - from.1).abs();
+                if best.map_or(true, |(_, _, bd)| d < bd) { best = Some((x, y, d)); }
+            }
+        }}
+        best.map(|(x, y, _)| (x, y))
+    }
+    /// Alert shown when hauling has nowhere to go.
+    pub fn zone_alerts(&self) -> serde_json::Value {
+        if self.has_stockpile() { return serde_json::json!([]); }
+        let loose: i64 = self.items.iter()
+            .filter(|s| self.zone_at(s.x, s.y) != Some(ZoneKind::Stockpile))
+            .map(|s| s.count).sum();
+        serde_json::json!([{ "kind": "no_stockpile", "loose_items": loose }])
+    }
+    /// Delete the connected same-kind zone containing (x, y) (the whole
+    /// stockpile / growing area the player clicked). Items on those
+    /// cells stay exactly where they are as ground items; haul jobs
+    /// retarget to another stockpile, or pause (carried items dropped
+    /// in place) when none remains. Returns cells removed.
+    pub fn delete_zone(&mut self, x: i32, y: i32) -> Result<usize, String> {
+        let kind = self.zone_at(x, y)
+            .ok_or_else(|| format!("no zone at {x},{y}"))?;
+        let mut cells = vec![]; let mut seen = std::collections::BTreeSet::new();
+        let mut stack = vec![(x, y)];
+        while let Some((cx, cy)) = stack.pop() {
+            if !seen.insert((cx, cy)) || self.zone_at(cx, cy) != Some(kind) {
+                continue;
+            }
+            cells.push((cx, cy, kind));
+            for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                stack.push((cx + dx, cy + dy));
+            }
+        }
+        Ok(self.delete_zone_cells(cells))
+    }
+    /// Erase every zone cell inside a rectangle (Architect delete tool
+    /// box-select). Partially erasing a zone is allowed. Returns the
+    /// number of cells removed (0 = nothing there, not an error).
+    pub fn delete_zone_rect(&mut self, x1: i32, y1: i32, x2: i32, y2: i32)
+        -> usize {
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        let mut cells = vec![];
+        for y in ya..=yb { for x in xa..=xb {
+            if let Some(kind) = self.zone_at(x, y) { cells.push((x, y, kind)); }
+        }}
+        self.delete_zone_cells(cells)
+    }
+    fn delete_zone_cells(&mut self, cells: Vec<(i32, i32, ZoneKind)>) -> usize {
+        if cells.is_empty() { return 0; }
+        let n = cells.len();
+        let mut by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (x, y, kind) in &cells {
+            self.set_zone(*x, *y, None);
+            *by_kind.entry(kind.id()).or_insert(0) += 1;
+        }
+        // Items are untouched: they simply become ground items. Haul
+        // jobs already carrying toward a deleted stockpile retarget to
+        // the nearest remaining one; with none left they pause here
+        // (carried stack dropped at the pawn, reservation released),
+        // and assign_logistics stops dispatching new haul jobs.
+        for pi in 0..self.pawns.len() {
+            let is_haul = self.pawns[pi].job.as_ref()
+                .map_or(false, |j| j.action_id == "core:haul");
+            if !is_haul { continue; }
+            if self.has_stockpile() {
+                let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                let retarget = {
+                    let j = self.pawns[pi].job.as_ref().unwrap();
+                    if j.phase == 1
+                        && self.zone_at(j.tx, j.ty)
+                            != Some(ZoneKind::Stockpile) {
+                        self.nearest_stockpile((px, py))
+                    } else { None }
+                };
+                if let Some((tx, ty)) = retarget {
+                    let j = self.pawns[pi].job.as_mut().unwrap();
+                    j.tx = tx; j.ty = ty;
+                }
+            } else {
+                self.release_job_holds(pi);
+                self.pawns[pi].job = None;
+            }
+        }
+        for (kind, count) in by_kind {
+            self.emit("zone_deleted", None,
+                      &[("structure", kind.into()),
+                        ("count", count.to_string())]);
+        }
+        n
     }
     pub fn object_state_at(&self, x: i32, y: i32) -> Option<&ObjectState> {
         self.object_state.get(&format!("{x},{y}"))
@@ -738,7 +842,7 @@ impl Sim {
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
-        let push_cand = |prio: u8, order: usize, action: &str,
+        let mut push_cand = |prio: u8, order: usize, action: &str,
                              cands: &mut Vec<(u8, usize, String)>| {
             if prio > 0 { cands.push((prio, order, action.into())); }
         };
@@ -795,6 +899,10 @@ impl Sim {
         None
     }
 
+    /// Idle pawn available for logistics/production: survival needs
+    /// (eat/sleep) outrank construction, otherwise a big prefab would
+    /// claim every pawn until they starve.
+    fn idle_worker(&self) -> Option<usize> { self.idle_worker_for(None) }
     /// Idle pawn for a work group: survival needs outrank work, the
     /// group must not be disabled, lowest priority number first, then
     /// highest relevant skill (construction for building), then id.
@@ -868,8 +976,28 @@ impl Sim {
                 }
             }
         }
-        // haul loose items to stockpile: every idle pawn, not one per tick
-        while let Some(stack) = self.loose_stack().cloned() {
+        // demolish designations (Architect erase tool): one pawn each,
+        // different objects in parallel; stale orders drop out
+        let orders = self.demolish_orders.clone();
+        self.demolish_orders = orders.into_iter()
+            .filter(|&(x, y)| matches!(self.object_at(x, y),
+                Some(k) if k != ObjKind::Tree)).collect();
+        for &(x, y) in &self.demolish_orders.clone() {
+            if self.target_claimed(x, y, u32::MAX) { continue; }
+            let Some(pi) = self.idle_worker_for(Some("construction"))
+                else { break };
+            let work = self.registry.get("core:demolish")
+                .map(|d| d.work_ticks).unwrap_or(25);
+            self.pawns[pi].job = Some(Job { action_id: "core:demolish".into(),
+                tx: x, ty: y, work_left: work,
+                stack_id: None, blueprint_id: None, bill_id: None,
+                carrying: None, carrying_object: None, carrying_state: None,
+                phase: 0, work_acc: 0.0 });
+        }
+        // haul loose items to stockpile: every idle pawn, not one per
+        // tick. No stockpile = hauling paused (zone_alerts warns).
+        while self.has_stockpile() {
+            let Some(stack) = self.loose_stack().cloned() else { break };
             if let Some(pi) = self.idle_worker_for(Some("hauling")) {
                 let pid = self.pawns[pi].id;
                 if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
@@ -930,8 +1058,11 @@ impl Sim {
                 else { (self.pawns[i].safety - self.params.needs.safety_decay_isolated * (1.0 - bravery / 100.0 * self.params.personality.bravery_safety)).max(0.0) };
             // belonging also recovers passively near others
             if near { self.pawns[i].belonging = (self.pawns[i].belonging + self.params.needs.belonging_recover_near).min(100.0); }
-            let near_stockpile = (self.pawns[i].x - 50).abs() + (self.pawns[i].y - 50).abs()
-                <= self.params.needs.social_radius;
+            let near_stockpile = self.nearest_stockpile(
+                    (self.pawns[i].x, self.pawns[i].y))
+                .map_or(false, |(sx, sy)|
+                    (self.pawns[i].x - sx).abs() + (self.pawns[i].y - sy).abs()
+                        <= self.params.needs.social_radius);
             let in_lan = self.terminals.iter().any(|(tx, ty)|
                 (self.pawns[i].x - tx).abs() + (self.pawns[i].y - ty).abs()
                     <= self.params.knowledge.terminal_radius);
@@ -1138,11 +1269,21 @@ impl Sim {
             if job.phase == 0 {
                 if let Some(sid) = job.stack_id {
                     if let Some(pos) = self.items.iter().position(|s| s.id == sid) {
-                        let stack = self.items.remove(pos);
-                        let (tx, ty) = if job.action_id == "core:deliver" {
+                        // haul destination is the nearest stockpile to the
+                        // stack; none left = pause, item stays on ground
+                        let dest = if job.action_id == "core:deliver" {
                             let bp = &self.blueprints[job.blueprint_id.unwrap() as usize];
-                            (bp.x, bp.y)
-                        } else { (50, 50) };
+                            Some((bp.x, bp.y))
+                        } else {
+                            self.nearest_stockpile(
+                                (self.items[pos].x, self.items[pos].y))
+                        };
+                        let Some((tx, ty)) = dest else {
+                            self.items[pos].reserved_by = None;
+                            self.pawns[pi].job = None;
+                            return;
+                        };
+                        let stack = self.items.remove(pos);
                         let j = self.pawns[pi].job.as_mut().unwrap();
                         j.carrying = Some((stack.item, stack.count));
                         j.tx = tx; j.ty = ty; j.phase = 1;
@@ -1165,7 +1306,17 @@ impl Sim {
                         self.emit("blueprint_delivered", Some(self.pawns[pi].id),
                                   &[("item", item.clone()), ("count", give.to_string())]);
                     } else {
-                        self.spawn_item(item, *count, 50, 50);
+                        // target stockpile may have been deleted en route
+                        // (delete_zone retargets; this is the safety net):
+                        // nearest remaining stockpile, else drop in place
+                        let (dx, dy) =
+                            if self.zone_at(job.tx, job.ty)
+                                == Some(ZoneKind::Stockpile) {
+                                (job.tx, job.ty)
+                            } else if let Some(d) = self.nearest_stockpile(
+                                (self.pawns[pi].x, self.pawns[pi].y)) { d }
+                            else { (self.pawns[pi].x, self.pawns[pi].y) };
+                        self.spawn_item(item, *count, dx, dy);
                         self.emit("item_hauled", Some(self.pawns[pi].id),
                                   &[("item", item.clone()), ("count", count.to_string())]);
                     }
@@ -1261,6 +1412,7 @@ impl Sim {
             }
             "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
             "core:demolish" => { // object goes, floor underneath stays;
+                self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
                 // refund roughly half the build cost
                 if let Some(kind) = self.object_at(job.tx, job.ty) {
                     if kind != ObjKind::Tree {
@@ -1362,6 +1514,10 @@ impl Sim {
             for b in r.durability.to_le_bytes() { mix(b); }
             for b in r.quantity.to_le_bytes() { mix(b); }
         }
+        for &(x, y) in &self.demolish_orders {
+            for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); }
+        }
         for b in &self.bills {
             for byte in b.recipe_id.bytes() { mix(byte); }
             for byte in b.remaining.to_le_bytes() { mix(byte); }
@@ -1376,7 +1532,9 @@ impl Sim {
     /// producing actions (chop/gather/purify...) drop loose items that get
     /// hauled to the stockpile. Phase 1 already targets the destination.
     fn job_then(&self, j: &Job) -> serde_json::Value {
-        let stockpile = serde_json::json!({"x": 50, "y": 50, "kind": "stockpile"});
+        let stockpile = self.nearest_stockpile((j.tx, j.ty))
+            .map(|(x, y)| serde_json::json!({"x": x, "y": y, "kind": "stockpile"}))
+            .unwrap_or(serde_json::Value::Null);
         match j.action_id.as_str() {
             "core:haul" if j.phase == 0 => stockpile,
             "core:deliver" if j.phase == 0 => j.blueprint_id
@@ -1461,6 +1619,10 @@ impl Sim {
             })).collect::<Vec<_>>(),
             "recipes": recipe_defs(),
             "material_alerts": self.material_alerts(),
+            "zone_alerts": self.zone_alerts(),
+            "demolish_orders": self.demolish_orders.iter()
+                .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
+                .collect::<Vec<_>>(),
             "work_groups": WORK_GROUPS,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
@@ -2311,6 +2473,148 @@ mod tests {
     }
 
     #[test]
+    fn delete_zone_keeps_items_and_reroutes_or_pauses_hauling() {
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        // connected stockpile (50,50)+(51,50), separate one at (60,50)
+        sim.set_zone(51, 50, Some(ZoneKind::Stockpile));
+        sim.set_zone(60, 50, Some(ZoneKind::Stockpile));
+        sim.spawn_item("wood", 7, 50, 50);
+        sim.spawn_item("food", 4, 51, 50);
+        // pawn mid-haul toward the connected stockpile
+        sim.pawns[0].job = Some(Job { action_id: "core:haul".into(),
+            tx: 50, ty: 50, work_left: 0, stack_id: None,
+            blueprint_id: None, bill_id: None,
+            carrying: Some(("wood".into(), 2)), carrying_object: None,
+            carrying_state: None, phase: 1, work_acc: 0.0 });
+        let n = sim.delete_zone(50, 50).unwrap();
+        assert_eq!(n, 2, "connected zone deleted as one area");
+        assert_eq!(sim.zone_at(50, 50), None);
+        assert_eq!(sim.zone_at(51, 50), None);
+        assert_eq!(sim.zone_at(60, 50), Some(ZoneKind::Stockpile),
+            "separate stockpile untouched");
+        // items stay on the ground, counts intact
+        assert_eq!(sim.items.iter()
+            .filter(|i| i.item == "wood" && (i.x, i.y) == (50, 50))
+            .map(|i| i.count).sum::<i64>(), 7);
+        assert_eq!(sim.items.iter()
+            .filter(|i| i.item == "food" && (i.x, i.y) == (51, 50))
+            .map(|i| i.count).sum::<i64>(), 4);
+        // haul retargeted to the remaining stockpile
+        let j = sim.pawns[0].job.as_ref().unwrap();
+        assert_eq!((j.tx, j.ty), (60, 50), "haul rerouted");
+        assert!(sim.has_event("zone_deleted",
+            Some(("structure", "stockpile"))));
+        // deleting the last stockpile pauses hauling + warns
+        sim.delete_zone(60, 50).unwrap();
+        assert!(!sim.has_stockpile());
+        assert!(sim.pawns[0].job.is_none(), "haul paused, job released");
+        let (px, py) = (sim.pawns[0].x, sim.pawns[0].y);
+        assert!(sim.items.iter().any(|i| i.item == "wood"
+            && i.count >= 2 && (i.x, i.y) == (px, py)),
+            "carried wood dropped at pawn, not destroyed");
+        assert_eq!(sim.zone_alerts()[0]["kind"], "no_stockpile");
+        assert_eq!(sim.snapshot()["zone_alerts"][0]["kind"], "no_stockpile");
+        // no new haul jobs are dispatched without a stockpile
+        sim.spawn_item("parts", 3, 45, 50);
+        sim.run(20);
+        assert!(sim.pawns.iter().all(|p| p.job.as_ref()
+            .map_or(true, |j| j.action_id != "core:haul")),
+            "hauling stays paused");
+        assert_eq!(sim.items.iter()
+            .filter(|i| i.item == "parts" && (i.x, i.y) == (45, 50))
+            .map(|i| i.count).sum::<i64>(), 3, "loose items preserved");
+        // growing zone + rect erase (partial allowed)
+        sim.set_zone(20, 20, Some(ZoneKind::Growing));
+        sim.set_zone(21, 20, Some(ZoneKind::Growing));
+        sim.set_zone(22, 20, Some(ZoneKind::Growing));
+        assert_eq!(sim.delete_zone_rect(20, 20, 21, 20), 2);
+        assert_eq!(sim.zone_at(22, 20), Some(ZoneKind::Growing));
+        assert!(sim.delete_zone(20, 20).is_err(), "no zone = error");
+    }
+
+    #[test]
+    fn cancel_order_direction_move_and_bills() {
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        sim.spawn_item("food", 5, 50, 50);
+        sim.spawn_item("wood", 5, 50, 50);
+        // cancel current command: consumed food refunded
+        sim.set_direction(0, "direction.chop",
+            Some("core:chop".into()), "player").unwrap();
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:eat".into(), params: serde_json::json!({}),
+            source: "player".into() }).unwrap();
+        assert_eq!(sim.stock_of("food"), 4, "eat consumed 1 upfront");
+        assert_eq!(sim.cancel_pawn_job(0).unwrap(), "core:eat");
+        assert!(sim.pawns[0].job.is_none());
+        assert_eq!(sim.stock_of("food"), 5, "cancel refunds the food");
+        assert!(sim.cancel_pawn_job(0).is_err(), "nothing to cancel");
+        // clear direction
+        sim.clear_direction(0).unwrap();
+        assert!(sim.pawns[0].direction.is_none());
+        assert!(sim.clear_direction(0).is_err());
+        // cancel pending move by source cell; furniture stays put
+        sim.set_object(44, 44, None);
+        sim.order_move_object(48, 48, 44, 44).unwrap();
+        sim.cancel_move_object(48, 48).unwrap();
+        assert!(sim.blueprints.iter().all(|b| b.done && b.cancelled));
+        assert_eq!(sim.object_at(48, 48), Some(ObjKind::Bed));
+        assert!(sim.cancel_move_object(48, 48).is_err());
+        // production orders: delete active bill stops worker + refunds,
+        // clear removes the rest
+        let b1 = sim.add_bill("make_plank", "count", 2).unwrap();
+        let b2 = sim.add_bill("make_plank", "count", 1).unwrap();
+        sim.step(); // assigns a worker, deducts 1 wood
+        let worker = sim.pawns.iter()
+            .find(|p| p.job.as_ref().map_or(false,
+                |j| j.bill_id == Some(b1))).map(|p| p.id);
+        assert!(worker.is_some(), "bill worker assigned");
+        assert_eq!(sim.stock_of("wood"), 4);
+        sim.delete_bill(b1).unwrap();
+        assert_eq!(sim.stock_of("wood"), 5, "ingredients refunded");
+        assert!(sim.pawns.iter().all(|p| p.job.as_ref()
+            .map_or(true, |j| j.bill_id != Some(b1))));
+        assert_eq!(sim.clear_bills(), 1);
+        assert!(sim.bills.is_empty());
+        let _ = b2;
+    }
+
+    #[test]
+    fn erase_rect_cancels_blueprints_and_orders_demolish() {
+        let mut sim = Sim::new(9);
+        sim.auto_l2 = false;
+        sim.spawn_item("plank", 10, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        // blueprint + zone + furniture inside one box
+        let bid = sim.place_blueprint("bed", 40, 40).unwrap();
+        sim.blueprints[bid as usize].delivered.insert("plank".into(), 2);
+        sim.set_zone(41, 40, Some(ZoneKind::Growing));
+        sim.set_object(42, 40, Some(ObjKind::Table));
+        let r = sim.erase_rect(39, 39, 43, 41);
+        assert_eq!(r["zones_deleted"], 1);
+        assert_eq!(r["blueprints_cancelled"], 1);
+        assert_eq!(r["demolish_ordered"], 1);
+        assert_eq!(sim.zone_at(41, 40), None);
+        assert!(sim.blueprints[bid as usize].cancelled);
+        assert_eq!(sim.stock_of("plank"), 12, "delivered planks refunded");
+        assert_eq!(sim.demolish_orders, vec![(42, 40)]);
+        // cancel the demolish designation before anyone starts
+        sim.cancel_demolish(42, 40).unwrap();
+        assert!(sim.demolish_orders.is_empty());
+        assert_eq!(sim.object_at(42, 40), Some(ObjKind::Table));
+        assert!(sim.cancel_demolish(42, 40).is_err());
+        // re-order and let a worker actually demolish it
+        assert_eq!(sim.order_demolish_rect(42, 40, 42, 40), 1);
+        for _ in 0..3000 {
+            sim.step();
+            if sim.object_at(42, 40).is_none() { break; }
+        }
+        assert_eq!(sim.object_at(42, 40), None, "table demolished");
+        assert!(sim.demolish_orders.is_empty());
+    }
+
+    #[test]
     fn mod_action_exposed_as_ai_tool() {
         let mut sim = Sim::new(1);
         assert!(!sim.registry.ids().iter().any(|i| i.contains("purify")));
@@ -3154,6 +3458,128 @@ impl Sim {
         for id in ids { self.cancel_blueprint(id)?; }
         Ok(n)
     }
+    /// Cancel every pending blueprint touching a rectangle (cell in
+    /// rect, or a relocation whose source is in rect). Refunds each.
+    pub fn cancel_blueprints_rect(&mut self, x1: i32, y1: i32,
+                                  x2: i32, y2: i32) -> usize {
+        let (xa, xb) = (x1.min(x2), x1.max(x2));
+        let (ya, yb) = (y1.min(y2), y1.max(y2));
+        let inside = |x: i32, y: i32| x >= xa && x <= xb && y >= ya && y <= yb;
+        let ids: Vec<u32> = self.blueprints.iter()
+            .filter(|b| !b.done && (inside(b.x, b.y)
+                || b.move_from.map_or(false, |(fx, fy)| inside(fx, fy))))
+            .map(|b| b.id).collect();
+        let n = ids.len();
+        for id in ids { let _ = self.cancel_blueprint(id); }
+        n
+    }
+    /// Designate every non-tree object in a rectangle for demolition
+    /// (Architect erase tool). Idle construction workers pick the
+    /// orders up, one pawn per object. Returns new designations.
+    pub fn order_demolish_rect(&mut self, x1: i32, y1: i32,
+                               x2: i32, y2: i32) -> usize {
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        let mut n = 0;
+        for y in ya..=yb { for x in xa..=xb {
+            if matches!(self.object_at(x, y), Some(k) if k != ObjKind::Tree)
+                && !self.demolish_orders.contains(&(x, y)) {
+                self.demolish_orders.push((x, y)); n += 1;
+            }
+        }}
+        n
+    }
+    /// Cancel a demolish designation (and stop a pawn already on it).
+    pub fn cancel_demolish(&mut self, x: i32, y: i32) -> Result<(), String> {
+        let before = self.demolish_orders.len();
+        self.demolish_orders.retain(|&c| c != (x, y));
+        let mut stopped = false;
+        for pi in 0..self.pawns.len() {
+            if self.pawns[pi].job.as_ref().map_or(false, |j|
+                j.action_id == "core:demolish" && j.tx == x && j.ty == y) {
+                self.pawns[pi].job = None; stopped = true;
+            }
+        }
+        if self.demolish_orders.len() == before && !stopped {
+            return Err(format!("no demolish order at {x},{y}"));
+        }
+        Ok(())
+    }
+    /// Architect erase tool, one box-select: erase zone cells, cancel
+    /// pending blueprints (refunded), designate objects for demolition.
+    pub fn erase_rect(&mut self, x1: i32, y1: i32, x2: i32, y2: i32)
+        -> serde_json::Value {
+        let blueprints = self.cancel_blueprints_rect(x1, y1, x2, y2);
+        let zones = self.delete_zone_rect(x1, y1, x2, y2);
+        let demolish = self.order_demolish_rect(x1, y1, x2, y2);
+        serde_json::json!({ "zones_deleted": zones,
+            "blueprints_cancelled": blueprints,
+            "demolish_ordered": demolish })
+    }
+    /// Cancel a pending furniture relocation by source or destination
+    /// cell. Furniture already picked up is reinstalled on the spot.
+    pub fn cancel_move_object(&mut self, x: i32, y: i32)
+        -> Result<(), String> {
+        let id = self.blueprints.iter()
+            .find(|b| !b.done && b.move_from.is_some()
+                && (b.move_from == Some((x, y)) || (b.x, b.y) == (x, y)))
+            .map(|b| b.id)
+            .ok_or_else(|| format!("no pending move at {x},{y}"))?;
+        self.cancel_blueprint(id)
+    }
+    /// Cancel a pawn's current job/order. Nothing is destroyed:
+    /// reserved stacks are released, carried items drop at the pawn,
+    /// consumed inputs (eat/wash/bill ingredients) are refunded as
+    /// ground items, relocated furniture is reinstalled on the spot
+    /// (and its move blueprint cancelled). Blueprints/bills themselves
+    /// stay queued -- cancel those separately. A demolish designation
+    /// the pawn was executing is also withdrawn.
+    pub fn cancel_pawn_job(&mut self, pawn_id: u32) -> Result<String, String> {
+        let pi = self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        let job = self.pawns[pi].job.clone()
+            .ok_or_else(|| format!("pawn {pawn_id} has no job to cancel"))?;
+        if job.action_id == "core:move_object" {
+            if let Some(bid) = job.blueprint_id {
+                self.cancel_blueprint(bid)?;
+                self.emit("order_cancelled", Some(pawn_id),
+                          &[("action", job.action_id.clone())]);
+                return Ok(job.action_id);
+            }
+        }
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        if job.action_id == "core:bill" {
+            if let Some(bill) = job.bill_id.and_then(|id|
+                self.bills.iter().find(|b| b.id == id).cloned()) {
+                if let Some(recipe) = recipe_def(&bill.recipe_id) {
+                    for (k, v) in &recipe.consumes {
+                        self.spawn_item(k, *v, px, py);
+                    }
+                }
+            }
+        } else if let Some(def) = self.registry.get(&job.action_id).cloned() {
+            // inputs were deducted when the intent was accepted
+            for (k, v) in &def.consumes { self.spawn_item(k, *v, px, py); }
+        }
+        if job.action_id == "core:demolish" {
+            self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
+        }
+        self.release_job_holds(pi);
+        self.pawns[pi].job = None;
+        self.emit("order_cancelled", Some(pawn_id),
+                  &[("action", job.action_id.clone())]);
+        Ok(job.action_id)
+    }
+    /// Clear a pawn's L3/player direction; L2 falls back to needs.
+    pub fn clear_direction(&mut self, pawn_id: u32) -> Result<(), String> {
+        let p = self.pawns.iter_mut().find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if p.direction.take().is_none() {
+            return Err(format!("pawn {pawn_id} has no direction"));
+        }
+        self.emit("direction_cleared", Some(pawn_id), &[]);
+        Ok(())
+    }
     /// Place a whole prefab (e.g. cabin2) as one blueprint group.
     /// Atomic: every cell is validated first; on any conflict nothing
     /// is placed. Trees inside the footprint are clearable (construction
@@ -3349,10 +3775,23 @@ impl Sim {
         b.suspended = suspended; Ok(())
     }
     pub fn delete_bill(&mut self, id: u32) -> Result<(), String> {
-        let before = self.bills.len();
+        if !self.bills.iter().any(|b| b.id == id) {
+            return Err(format!("no bill {id}"));
+        }
+        // stop the pawn executing it (ingredients refunded, not lost)
+        let workers: Vec<u32> = self.pawns.iter()
+            .filter(|p| p.job.as_ref().map_or(false, |j| j.bill_id == Some(id)))
+            .map(|p| p.id).collect();
+        for pid in workers { let _ = self.cancel_pawn_job(pid); }
         self.bills.retain(|b| b.id != id);
-        if self.bills.len() == before { return Err(format!("no bill {id}")); }
         Ok(())
+    }
+    /// Delete every production order (active workers stop, refunded).
+    pub fn clear_bills(&mut self) -> usize {
+        let ids: Vec<u32> = self.bills.iter().map(|b| b.id).collect();
+        let n = ids.len();
+        for id in ids { let _ = self.delete_bill(id); }
+        n
     }
     pub fn move_bill(&mut self, id: u32, dir: i32) -> Result<(), String> {
         let i = self.bills.iter().position(|b| b.id == id)
@@ -3393,6 +3832,7 @@ impl Sim {
             "suspend" => self.set_bill_suspended(id, true).map(|_| id),
             "resume" => self.set_bill_suspended(id, false).map(|_| id),
             "delete" => self.delete_bill(id).map(|_| id),
+            "clear" => Ok(self.clear_bills() as u32),
             "up" => self.move_bill(id, -1).map(|_| id),
             "down" => self.move_bill(id, 1).map(|_| id),
             op => Err(format!("unknown bill op {op}")),
@@ -3503,6 +3943,7 @@ impl Sim {
                     "kind": z.code() }))).collect::<Vec<_>>(),
             "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
             "bills": self.bills, "next_bill_id": self.next_bill_id,
+            "demolish_orders": self.demolish_orders,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
             "terminals": self.terminals, "has_terminal": self.has_terminal,
@@ -3560,6 +4001,8 @@ impl Sim {
         self.items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
         self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
         self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
+        self.demolish_orders = serde_json::from_value(
+            v["demolish_orders"].clone()).unwrap_or_default();
         self.next_bill_id = v["next_bill_id"].as_u64()
             .unwrap_or(self.bills.len() as u64) as u32;
         self.commitments = serde_json::from_value(v["commitments"].clone()).map_err(|e| e.to_string())?;
@@ -3722,6 +4165,33 @@ mod wasm {
                 v["pawn_id"].as_u64().unwrap_or(0) as u32,
                 v["group"].as_str().unwrap_or(""),
                 v["priority"].as_u64().unwrap_or(3) as u8); }
+            Some("delete_zone") => {
+                if let (Some(x2), Some(y2)) =
+                    (v["x2"].as_i64(), v["y2"].as_i64()) {
+                    sim.delete_zone_rect(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32,
+                        x2 as i32, y2 as i32);
+                } else {
+                    let _ = sim.delete_zone(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                } }
+            Some("erase") => { sim.erase_rect(
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32,
+                v["x2"].as_i64().unwrap_or(0) as i32,
+                v["y2"].as_i64().unwrap_or(0) as i32); }
+            Some("cancel_job") => { let _ = sim.cancel_pawn_job(
+                v["pawn_id"].as_u64().unwrap_or(0) as u32); }
+            Some("clear_direction") => { let _ = sim.clear_direction(
+                v["pawn_id"].as_u64().unwrap_or(0) as u32); }
+            Some("cancel_move") => { let _ = sim.cancel_move_object(
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("cancel_demolish") => { let _ = sim.cancel_demolish(
+                v["x"].as_i64().unwrap_or(0) as i32,
+                v["y"].as_i64().unwrap_or(0) as i32); }
             Some("cancel_blueprint") => {
                 if let Some(g) = v["group_id"].as_u64() {
                     let _ = sim.cancel_blueprint_group(g as u32);

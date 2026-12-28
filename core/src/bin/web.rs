@@ -133,6 +133,58 @@ fn main() {
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
                 }
+                ("POST", "/delete_zone") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let mut g = sim.lock().unwrap();
+                    let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
+                                  v["y"].as_i64().unwrap_or(0) as i32);
+                    let r = if let (Some(x2), Some(y2)) =
+                        (v["x2"].as_i64(), v["y2"].as_i64()) {
+                        Ok(g.delete_zone_rect(x, y, x2 as i32, y2 as i32))
+                    } else { g.delete_zone(x, y) };
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "deleted": r.as_ref().ok(), "error": r.err()}).to_string())
+                }
+                ("POST", "/erase") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().erase_rect(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32,
+                        v["x2"].as_i64().unwrap_or(0) as i32,
+                        v["y2"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": true,
+                        "result": r}).to_string())
+                }
+                ("POST", "/cancel_job") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().cancel_pawn_job(
+                        v["pawn_id"].as_u64().unwrap_or(0) as u32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "cancelled": r.as_ref().ok(), "error": r.err()}).to_string())
+                }
+                ("POST", "/clear_direction") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().clear_direction(
+                        v["pawn_id"].as_u64().unwrap_or(0) as u32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/cancel_move") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().cancel_move_object(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/cancel_demolish") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().cancel_demolish(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32);
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
                 ("POST", "/bill") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().apply_bill_cmd(&v);
