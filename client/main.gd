@@ -191,18 +191,6 @@ var ai_config_synced := false
 # Draggable / resizable window layout persistence
 var all_windows: Array = []
 var saved_win_rects: Dictionary = {}
-var win_maximized := false
-
-# Quit confirm-save dialog
-var quit_confirm_overlay: Control
-var quit_slot_edit: LineEdit
-var lbl_quit_status: Label
-var btn_quit_save: Button
-var btn_quit_nosave: Button
-var btn_quit_cancel: Button
-var quit_after_save := false
-var quit_save_timer := 0.0
-var quit_prev_speed := 1
 
 # Automation / CLI flags
 var screenshot_requested := false
@@ -219,7 +207,6 @@ var open_research_on_start := false
 var open_save_on_start := false
 var open_pause_on_start := false
 var open_main_menu_on_start := false
-var open_quit_prompt_on_start := false
 
 # Inspector collapsible states
 var skills_open := false
@@ -473,8 +460,6 @@ var hud_dirty := true
 var last_hud_tick := -1
 
 func _ready() -> void:
-	get_tree().set_auto_accept_quit(false)
-	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_load_settings()
 	_load_locale()
 	_load_ai_settings()
@@ -496,7 +481,6 @@ func _ready() -> void:
 	_apply_font_size(ui_font_size)
 	_apply_content_font_size(content_font_size)
 	_apply_saved_window_rects()
-	call_deferred("_apply_saved_window_rects")
 	_load_fallback_snapshot()
 	if open_build_on_start:
 		_set_build_bar_visible(true)
@@ -520,8 +504,6 @@ func _ready() -> void:
 		_toggle_modal(work_win)
 	elif open_debug_on_start:
 		_toggle_modal(debug_win)
-	elif open_quit_prompt_on_start:
-		_request_quit_with_save_prompt()
 	if open_main_menu_on_start or (not skip_main_menu and not screenshot_requested):
 		_set_main_menu_visible(true)
 	_try_connect()
@@ -595,8 +577,6 @@ func _load_ui_settings() -> void:
 			ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
 		if parsed.has("content_font_size"):
 			content_font_size = clampi(int(parsed["content_font_size"]), MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
-		if parsed.has("win_maximized"):
-			win_maximized = bool(parsed["win_maximized"])
 		if parsed.has("windows") and parsed["windows"] is Dictionary:
 			saved_win_rects = (parsed["windows"] as Dictionary).duplicate(true)
 		elif parsed.has("alerts_w") and parsed.has("alerts_h"):
@@ -615,7 +595,6 @@ func _save_ui_settings_disk() -> void:
 		var data := {
 			"font_size": ui_font_size,
 			"content_font_size": content_font_size,
-			"win_maximized": win_maximized,
 			"windows": clean_wins,
 		}
 		f.store_string(JSON.stringify(data, "  "))
@@ -650,11 +629,6 @@ func _on_win_layout_changed(win_id: String, rect: Rect2) -> void:
 		"h": int(round(rect.size.y)),
 	}
 	_save_ui_settings_disk()
-
-func _on_viewport_size_changed() -> void:
-	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
-		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
-	_apply_saved_window_rects()
 
 func _apply_saved_window_rects() -> void:
 	for w in all_windows:
@@ -692,11 +666,8 @@ func _apply_content_font_size(sz: int) -> void:
 	if lbl_traits_body: lbl_traits_body.add_theme_font_size_override("font_size", detail_sz)
 	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
 	_syncing_font_controls = true
-	var prev_fill := _filling_settings
-	_filling_settings = true
 	if slider_content_font_size: slider_content_font_size.value = sz
 	if spin_content_font_size: spin_content_font_size.value = sz
-	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh: Control.GrowDirection, gv: Control.GrowDirection) -> void:
@@ -823,7 +794,7 @@ func _apply_font_size(sz: int) -> void:
 
 	var centered_modals := [
 		[warehouse_win, Vector2(clampf(roundf(560.0 * sc), 520.0, 760.0), 0.0)],
-		[menu_win, Vector2(clampf(roundf(640.0 * sc), 600.0, 860.0), clampf(roundf(520.0 * sc), 480.0, 680.0))],
+		[menu_win, Vector2(clampf(roundf(410.0 * sc), 390.0, 580.0), 0.0)],
 		[arch_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 660.0), 0.0)],
 		[prefab_win, Vector2(clampf(roundf(420.0 * sc), 400.0, 600.0), 0.0)],
 		[work_win, Vector2(clampf(roundf(580.0 * sc), 540.0, 860.0), 0.0)],
@@ -848,20 +819,10 @@ func _apply_font_size(sz: int) -> void:
 		debug_win.offset_bottom = -bottom_h - 6.0
 		debug_win.offset_top = -bottom_h - 6.0 - dbg_h
 		debug_win.custom_minimum_size = Vector2.ZERO
-	if tutorial_panel and not _win_has_custom(tutorial_panel):
-		_restore_anchors(tutorial_panel, 1.0, 0.5, 1.0, 0.5, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BOTH)
-		tutorial_panel.offset_right = -6.0
-		tutorial_panel.offset_left = -6.0
-		tutorial_panel.offset_top = 0.0
-		tutorial_panel.offset_bottom = 0.0
-		tutorial_panel.custom_minimum_size = Vector2(300, 0)
 
 	_syncing_font_controls = true
-	var prev_fill := _filling_settings
-	_filling_settings = true
 	if slider_font_size: slider_font_size.value = sz
 	if spin_font_size: spin_font_size.value = sz
-	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _parse_user_args() -> void:
@@ -895,9 +856,6 @@ func _parse_user_args() -> void:
 			open_main_menu_on_start = true
 		elif arg == "--open-pause":
 			open_pause_on_start = true
-			skip_main_menu = true
-		elif arg == "--open-quit-prompt":
-			open_quit_prompt_on_start = true
 			skip_main_menu = true
 		elif arg.begins_with("--font-size="):
 			var fs := int(arg.substr(12))
@@ -1262,11 +1220,6 @@ func _update_particles() -> void:
 		dust_particles.amount_ratio *= density
 	if firefly_particles:
 		firefly_particles.amount_ratio *= density
-	for sk in smoke_pool.keys():
-		var sgp: GPUParticles2D = smoke_pool[sk]
-		if is_instance_valid(sgp):
-			sgp.visible = density > 0.01
-			sgp.amount_ratio = density
 	var wth := _weather()
 	var wkind := str(wth["kind"])
 	var precip := float(wth["precipitation"])
@@ -1359,9 +1312,6 @@ func _sync_smoke() -> void:
 		ramp_tex.gradient = ramp
 		mat.color_ramp = ramp_tex
 		gp.process_material = mat
-		var d := clampf(float(settings.get("particle_density", 1.0)), 0.0, 1.0)
-		gp.visible = d > 0.01
-		gp.amount_ratio = d
 		smoke_root.add_child(gp)
 		smoke_pool[key] = gp
 
@@ -2366,7 +2316,7 @@ func _setup_hud() -> void:
 
 	# 10b. Tutorial panel (snapshot.tutorial): mid-right, hidden when the
 	# core sends no tutorial block. Skip/reset send tutorial commands.
-	tutorial_panel = _make_nuwa_window("tutorial", "bl", Vector2(260, 120), true)
+	tutorial_panel = PanelContainer.new()
 	tutorial_panel.visible = false
 	tutorial_panel.anchor_left = 1.0; tutorial_panel.anchor_right = 1.0
 	tutorial_panel.anchor_top = 0.5; tutorial_panel.anchor_bottom = 0.5
@@ -2432,7 +2382,6 @@ func _setup_hud() -> void:
 	_setup_save_window(root)
 	_setup_pause_overlay(root)
 	_setup_main_menu_overlay(root)
-	_setup_quit_confirm_overlay(root)
 
 func _on_menu_button(mid: String, mlabel: String) -> void:
 	match mid:
@@ -2555,7 +2504,8 @@ func _rebuild_build_bar() -> void:
 				var locked := not bool(d.get("unlocked", true))
 				var cap_st := st
 				add_item.call(("🔒 " if locked else "") + I18n.structure_name(st),
-					" ".join(cost_parts) + ("（需研究解鎖）" if locked else ""),
+					" ".join(cost_parts) + ("（需研究解鎖）" if locked else "")
+					+ ("；電線鋪在物件下層，連通發電／電池／耗電裝置成同一電網，未連線裝置未供電" if st == "wire" else ""),
 					func() -> void:
 						_enter_tool_mode("blueprint", cap_st, "", ""))
 	if build_item_row.get_child_count() == 0:
@@ -2778,24 +2728,264 @@ func _weapon_detail_text(pawn: Dictionary) -> String:
 	if _weapon_id_of(v) == "":
 		v = gear.get("weapon", null)
 	var wid := _weapon_id_of(v)
+	var combat := _pawn_combat(pawn)
+	var cover := _cover_pct(combat.get("cover", null))
 	if wid == "":
-		return "無（徒手）"
+		return "無（徒手）" + (("　🛡 掩體 %d%%" % cover) if cover >= 0 else "")
 	var out := I18n.weapon_name(wid)
-	if v is Dictionary:
+	if true:
 		var parts: Array[String] = []
-		if v.get("damage", null) != null:
+		if v is Dictionary and v.get("damage", null) != null:
 			parts.append("傷害 %s" % _fmt_num(v.get("damage")))
-		if v.get("range", null) != null:
+		if v is Dictionary and v.get("range", null) != null:
 			parts.append("射程 %s" % _fmt_num(v.get("range")))
-		if v.get("ammo", null) != null:
-			parts.append("彈藥 %s" % _fmt_num(v.get("ammo")))
-		if v.get("quality", null) != null:
+		if combat.get("ammo", null) != null:
+			parts.append("🏹 箭矢 %s" % _fmt_num(combat.get("ammo")))
+		if combat.get("quiver", null) != null:
+			parts.append("箭袋 %s" % _fmt_num(combat.get("quiver")))
+		if cover >= 0:
+			parts.append("🛡 掩體 %d%%" % cover)
+		if v is Dictionary and v.get("quality", null) != null:
 			var q = v.get("quality")
 			parts.append("品質 %s" % (str(q) if q is String
 				else "%d%%" % int(round(_pct(q)))))
 		if not parts.is_empty():
 			out += "（" + "、".join(parts) + "）"
 	return out
+
+# ---- wires / power networks / ammo+cover / expedition detail ----
+# Contract (core parallel, all optional): snap.wires[{x,y,
+# network_id,powered}], power.networks[{id,gen,use,stored,cap,
+# outage,wire_cells,devices,consumers}], power.wire_count,
+# objects[].network_id; pawn.ammo, pawn.weapon_detail{ammo,quiver},
+# pawn.combat{ammo,quiver,cover}, hostiles[].cover, reload
+# {type:combat,op:reload,pawn_id}; expeditions[].party_members/
+# nodes/loot/log/phase. Missing -> absent, never crash.
+func _cover_pct(v: Variant) -> int:
+	if v == null:
+		return -1
+	var n := float(v)
+	return int(round(clampf(n * 100.0 if n <= 1.0 else n, 0.0, 100.0)))
+
+func _pawn_combat(pawn: Dictionary) -> Dictionary:
+	var wd: Dictionary = pawn.get("weapon_detail", {}) \
+		if pawn.get("weapon_detail") is Dictionary else {}
+	var cb: Dictionary = pawn.get("combat", {}) \
+		if pawn.get("combat") is Dictionary else {}
+	var gear: Dictionary = pawn.get("gear", {}) \
+		if pawn.get("gear") is Dictionary else {}
+	var w = pawn.get("weapon", null)
+	if _weapon_id_of(w) == "":
+		w = gear.get("weapon", null)
+	var wo: Dictionary = w if w is Dictionary else {}
+	var ammo = pawn.get("ammo", null)
+	if ammo == null: ammo = wd.get("ammo", null)
+	if ammo == null: ammo = cb.get("ammo", null)
+	if ammo == null: ammo = wo.get("ammo", null)
+	var quiver = wd.get("quiver", null)
+	if quiver == null: quiver = cb.get("quiver", null)
+	if quiver == null: quiver = pawn.get("quiver", null)
+	if quiver == null: quiver = wo.get("quiver", null)
+	var cover = cb.get("cover", null)
+	if cover == null: cover = pawn.get("cover", null)
+	if cover == null: cover = wd.get("cover", null)
+	return {"ammo": ammo, "quiver": quiver, "cover": cover}
+
+func _power_networks() -> Array:
+	var pw = snap.get("power", null)
+	if pw is Dictionary and pw.get("networks") is Array:
+		return pw.get("networks")
+	return []
+
+func _network_by_id(nid: Variant) -> Dictionary:
+	for n in _power_networks():
+		if n is Dictionary and str(n.get("id", "")) == str(nid):
+			return n
+	return {}
+
+func _object_network_text(o: Dictionary) -> String:
+	var wire: Dictionary = {}
+	var wires = snap.get("wires", [])
+	if wires is Array:
+		for w in wires:
+			if w is Dictionary and int(w.get("x", -999)) == int(o.get("x", -1)) \
+					and int(w.get("y", -999)) == int(o.get("y", -1)):
+				wire = w
+				break
+	var nid = o.get("network_id", wire.get("network_id", null))
+	if nid == null and o.get("powered", null) == null and wire.is_empty():
+		return ""
+	var net := _network_by_id(nid) if nid != null else {}
+	var powered = o.get("powered", wire.get("powered", null))
+	if powered == null and not net.is_empty():
+		powered = not bool(net.get("outage", false))
+	var txt := "🔌 電網：%s　供電：%s" % [
+		("#" + str(nid)) if nid != null else "未連接",
+		"—" if powered == null else ("供電中" if bool(powered) else "⚠ 未供電")]
+	if not net.is_empty():
+		txt += "（發電 %d／耗電 %d／儲電 %d/%d／電線 %s 格／裝置 %s／耗電裝置 %s%s）" % [
+			int(net.get("gen", 0)), int(net.get("use", 0)),
+			int(net.get("stored", 0)), int(net.get("cap", 0)),
+			_fmt_num(net.get("wire_cells", null)),
+			_fmt_num(net.get("devices", null)),
+			_fmt_num(net.get("consumers", null)),
+			"／⚠ 停電" if bool(net.get("outage", false)) else ""]
+	return txt
+
+func _exp_party_members(e: Dictionary) -> Array:
+	if e.get("party_members") is Array:
+		return e.get("party_members")
+	var mp = e.get("map_preview", null)
+	if mp is Dictionary:
+		if mp.get("members") is Array:
+			return mp.get("members")
+		if mp.get("party") is Array:
+			return mp.get("party")
+	return []
+
+func _exp_nodes(e: Dictionary) -> Array:
+	if e.get("nodes") is Array and not (e.get("nodes") as Array).is_empty():
+		return e.get("nodes")
+	var mp = e.get("map_preview", null)
+	if mp is Dictionary and mp.get("resources") is Array:
+		return mp.get("resources")
+	return []
+
+func _exp_action_zh(a: Variant) -> String:
+	var key := str(a)
+	return str({"move": "移動", "moving": "移動", "travel": "趕路",
+		"gather": "採集", "gathering": "採集", "mine": "開採",
+		"chop": "砍伐", "haul": "搬運", "eat": "進食",
+		"sleep": "睡覺", "rest": "休息", "return": "返回",
+		"returning": "返回", "idle": "待機", "explore": "探索",
+		"exploring": "探索", "fight": "戰鬥", "flee": "撤退",
+		"load": "裝載", "unload": "卸載"}.get(key,
+		I18n.action_name(key) if key != "" else "待機"))
+
+func _exp_phase_zh(e: Dictionary) -> String:
+	var phase := str(e.get("phase", e.get("status", "")))
+	return str({"travelling": "🧭 前往中", "traveling": "🧭 前往中",
+		"exploring": "🔭 探索中", "gathering": "🧺 採集中",
+		"working": "⛏ 工作中", "returning": "↩️ 返回中",
+		"completed": "✅ 已完成", "recalled": "↩️ 已召回",
+		"cancelled": "已取消", "pending": "待出發",
+		"active": "進行中", "arrived": "已抵達"}.get(phase, phase))
+
+func _exp_detail_lines(e: Dictionary) -> Array[String]:
+	var lines: Array[String] = []
+	lines.append("階段：%s" % _exp_phase_zh(e))
+	var members := _exp_party_members(e)
+	for m in members:
+		if not (m is Dictionary):
+			continue
+		var line := "● %s（%s,%s）%s" % [
+			str(m.get("name", "#" + str(m.get("pawn_id", "?")))),
+			_fmt_num(m.get("x", null)), _fmt_num(m.get("y", null)),
+			_exp_action_zh(m.get("action", ""))]
+		if m.get("target_x", null) != null:
+			line += " → (%s,%s)" % [_fmt_num(m.get("target_x")),
+				_fmt_num(m.get("target_y"))]
+		if str(m.get("carrying", "")) not in ["", "<null>"]:
+			line += "　攜帶 %s" % I18n.item_name(str(m.get("carrying")))
+		if m.get("hunger", null) != null:
+			line += "　飢餓 %d" % int(round(float(m.get("hunger"))))
+		if m.get("sleep", null) != null:
+			line += "　睡眠 %d" % int(round(float(m.get("sleep"))))
+		lines.append(line)
+	var node_parts: Array[String] = []
+	for nd in _exp_nodes(e):
+		if nd is Dictionary:
+			node_parts.append("%s (%s,%s) 剩 %s" % [
+				I18n.item_name(str(nd.get("kind", nd.get("item", "資源")))),
+				_fmt_num(nd.get("x", null)), _fmt_num(nd.get("y", null)),
+				_fmt_num(nd.get("quantity", nd.get("count", null)))])
+	if not node_parts.is_empty():
+		lines.append("資源節點：" + "、".join(node_parts))
+	var loot_parts: Array[String] = []
+	var loot = e.get("loot", null)
+	if loot is Dictionary:
+		var lk: Array = loot.keys()
+		lk.sort()
+		for k in lk:
+			if int(loot[k]) > 0:
+				loot_parts.append("%s×%d" % [I18n.item_name(str(k)), int(loot[k])])
+	elif loot is Array:
+		for it in loot:
+			if it is Dictionary:
+				loot_parts.append("%s×%s" % [
+					I18n.item_name(str(it.get("item", it.get("kind", "")))),
+					_fmt_num(it.get("count", it.get("quantity", 1)))])
+			elif str(it) != "":
+				loot_parts.append(I18n.item_name(str(it)))
+	lines.append("🎒 戰利品：" + ("、".join(loot_parts)
+		if not loot_parts.is_empty() else "（尚無）"))
+	var log = e.get("log", null)
+	if log is Array and not (log as Array).is_empty():
+		lines.append("最近紀錄：")
+		var start := maxi(0, (log as Array).size() - 5)
+		for i in range((log as Array).size() - 1, start - 1, -1):
+			var le = log[i]
+			if le is Dictionary:
+				var who := ""
+				if le.get("pawn_id", null) != null:
+					var q := _find_pawn(int(le.get("pawn_id")))
+					who = str(q.get("name", "#" + str(le.get("pawn_id")))) \
+						if not q.is_empty() else "#" + str(le.get("pawn_id"))
+				lines.append("tick %s %s %s%s" % [
+					_fmt_num(le.get("tick", null)), who,
+					_exp_action_zh(le.get("action", ""))
+						if str(le.get("action", "")) != "" else "",
+					("：" + str(le.get("text"))) \
+						if str(le.get("text", "")) not in ["", "<null>"] else ""])
+	return lines
+
+# Wires under objects: centre dot + segment toward each connected
+# neighbour (wire cell, or object on the same network). Powered
+# bright amber, unpowered dark brown-grey.
+func _draw_wires(x0: int, y0: int, x1: int, y1: int) -> void:
+	var wires = snap.get("wires", [])
+	if not (wires is Array) or (wires as Array).is_empty():
+		return
+	var wire_map: Dictionary = {}
+	for w in wires:
+		if w is Dictionary:
+			wire_map[Vector2i(int(w.get("x", 0)), int(w.get("y", 0)))] = w
+	var obj_net: Dictionary = {}
+	var objs = snap.get("objects", [])
+	if objs is Array:
+		for o in objs:
+			if o is Dictionary and o.get("network_id", null) != null:
+				obj_net[Vector2i(int(o.get("x", 0)),
+					int(o.get("y", 0)))] = o.get("network_id")
+	for w in wires:
+		if not (w is Dictionary):
+			continue
+		var wx := int(w.get("x", 0))
+		var wy := int(w.get("y", 0))
+		if wx < x0 - 1 or wx > x1 + 1 or wy < y0 - 1 or wy > y1 + 1:
+			continue
+		var centre := Vector2(wx + 0.5, wy + 0.5) * TILE
+		var on := bool(w.get("powered", true))
+		var col := Color(1.0, 0.72, 0.28, 0.95) if on \
+			else Color(0.30, 0.26, 0.21, 0.9)
+		var linked := false
+		for d in [Vector2i(1, 0), Vector2i(-1, 0),
+				Vector2i(0, 1), Vector2i(0, -1)]:
+			var nk: Vector2i = Vector2i(wx, wy) + d
+			var to_wire := wire_map.has(nk)
+			var to_obj := obj_net.has(nk) and w.get("network_id", null) != null \
+				and str(obj_net[nk]) == str(w.get("network_id"))
+			if not to_wire and not to_obj:
+				continue
+			linked = true
+			draw_line(centre, centre + Vector2(d) * TILE * 0.5,
+				col, maxf(2.0, TILE * 0.13), true)
+		if on:
+			draw_circle(centre, maxf(3.0, TILE * 0.24),
+				Color(1.0, 0.84, 0.37, 0.25))
+		draw_circle(centre, maxf(2.0, TILE * (0.11 if linked else 0.16)),
+			Color(1.0, 0.84, 0.37) if on else Color(0.35, 0.29, 0.23))
+
 
 func _hostile_name_text(h: Dictionary) -> String:
 	var nm := _str_field(h, ["name"])
@@ -2992,7 +3182,7 @@ func _refresh_tutorial() -> void:
 
 # map_preview -> [Texture2D|null, caption]. Terrain codes share
 # TERRAIN_COLORS; char rows and marker points are also accepted.
-func _map_preview_texture(preview: Variant) -> Array:
+func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 	var caption_parts: Array[String] = []
 	var grid: Array = []  # rows of Color
 	var markers: Array = []
@@ -3093,6 +3283,52 @@ func _map_preview_texture(preview: Variant) -> Array:
 		elif mkind.contains("poi") or mkind.contains("ruin"):
 			mcol = Color(0.98, 0.55, 0.30)
 		img.set_pixel(mx, my, mcol)
+	# Expedition live state: nodes (remaining qty), each party
+	# member as a distinct 2x2 block, party average ring pixel.
+	if not exp.is_empty():
+		var node_parts: Array[String] = []
+		for nd in _exp_nodes(exp):
+			if not (nd is Dictionary):
+				continue
+			var nx := int(nd.get("x", -1))
+			var ny := int(nd.get("y", -1))
+			var qty = nd.get("quantity", nd.get("count", null))
+			node_parts.append("%s 剩 %s" % [
+				I18n.item_name(str(nd.get("kind", nd.get("item", "資源")))),
+				_fmt_num(qty)])
+			if nx >= 0 and ny >= 0 and nx < mw and ny < mh:
+				img.set_pixel(nx, ny, Color(0.45, 0.42, 0.36)
+					if qty != null and int(qty) <= 0
+					else Color(1.0, 0.72, 0.30))
+		if not node_parts.is_empty():
+			caption_parts.append("節點：" + "、".join(node_parts))
+		var mp2 = exp.get("map_preview", null)
+		if mp2 is Dictionary and mp2.get("party") is Dictionary:
+			var pp: Dictionary = mp2.get("party")
+			var px := int(pp.get("x", -1))
+			var py := int(pp.get("y", -1))
+			if px >= 0 and py >= 0 and px < mw and py < mh:
+				img.set_pixel(px, py, Color(0.98, 0.95, 0.92))
+			caption_parts.append("隊伍平均位置 (%s,%s)" % [
+				_fmt_num(pp.get("x", null)), _fmt_num(pp.get("y", null))])
+		var member_cols := [Color(0.78, 0.35, 0.27),
+			Color(0.24, 0.49, 0.69), Color(0.42, 0.56, 0.39),
+			Color(0.73, 0.50, 0.18), Color(0.48, 0.37, 0.66)]
+		var mi := 0
+		for m in _exp_party_members(exp):
+			if m is Dictionary:
+				var mx2 := int(m.get("x", -1))
+				var my2 := int(m.get("y", -1))
+				if mx2 >= 0 and my2 >= 0 and mx2 < mw and my2 < mh:
+					var mc: Color = member_cols[mi % member_cols.size()]
+					for oy2 in range(2):
+						for ox2 in range(2):
+							if mx2 + ox2 < mw and my2 + oy2 < mh:
+								img.set_pixel(mx2 + ox2, my2 + oy2, mc)
+				caption_parts.append("● %s·%s" % [
+					str(m.get("name", "#" + str(m.get("pawn_id", "?")))),
+					_exp_action_zh(m.get("action", ""))])
+			mi += 1
 	caption_parts.append("%d×%d" % [mw, mh])
 	if not res_names.is_empty():
 		caption_parts.append("標記：" + "、".join(res_names))
@@ -3100,8 +3336,8 @@ func _map_preview_texture(preview: Variant) -> Array:
 		"　".join(caption_parts)]
 
 # Append a map_preview mini-map (texture + caption) to sys_box.
-func _add_map_preview_row(preview: Variant, label: String) -> void:
-	var built := _map_preview_texture(preview)
+func _add_map_preview_row(preview: Variant, label: String, exp: Dictionary = {}) -> void:
+	var built := _map_preview_texture(preview, exp)
 	var tex: Texture2D = built[0]
 	var caption := str(built[1])
 	if tex == null and caption == "":
@@ -3393,12 +3629,18 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				"done": "已完成", "recalled": "已召回",
 				"pending": "待出發", "active": "進行中"}.get(estatus, estatus))
 			var names: Array[String] = []
-			var emembers = e.get("members", e.get("pawn_ids", []))
-			if emembers is Array:
+			for pm in _exp_party_members(e):
+				if pm is Dictionary:
+					names.append(str(pm.get("name",
+						"#" + str(pm.get("pawn_id", "?")))))
+			var emembers = e.get("members",
+				e.get("member_ids", e.get("pawn_ids", [])))
+			if emembers is Array and names.is_empty():
 				for mid2 in emembers:
 					names.append(pawn_name.call(int(mid2)) \
 						if mid2 is int or mid2 is float else str(mid2))
-			var etxt := "遠征 #%s　%s　成員：%s" % [str(eid), estatus_zh,
+			var etxt := "遠征 #%s　%s　成員：%s" % [str(eid),
+				_exp_phase_zh(e) if str(e.get("phase", "")) != "" else estatus_zh,
 				"、".join(names) if not names.is_empty() else "—"]
 			var emap = e.get("map_id", e.get("destination", null))
 			if emap != null:
@@ -3414,9 +3656,14 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				ebuttons.append(["召回", {"type": "expedition",
 					"op": "recall", "expedition_id": eid, "id": eid}])
 			_sys_row(etxt, ebuttons)
+			for dline in _exp_detail_lines(e):
+				_sys_row(dline, [])
 			if e.get("map_preview", null) != null:
 				_add_map_preview_row(e.get("map_preview"),
-					"🗺 遠征 #%s 目的地預覽" % str(eid))
+					"🗺 遠征 #%s 目的地小地圖（●每位隊員）" % str(eid), e)
+			elif not _exp_party_members(e).is_empty():
+				_add_map_preview_row({"w": 40, "h": 40, "terrain": []},
+					"🗺 遠征 #%s 目的地小地圖（●每位隊員）" % str(eid), e)
 		return
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
@@ -3783,6 +4030,9 @@ func _draw_hostile(hdata: Dictionary) -> void:
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.25, 0.22, 0.20))
 	# Name + HP bar above head (bar hidden when core sends no HP).
 	var nm := _hostile_name_text(hdata)
+	var hcover := _cover_pct(hdata.get("cover", null))
+	if hcover >= 0:
+		nm += " 🛡%d%%" % hcover
 	var fs := clampi(content_font_size - 2, 10, 22)
 	var nm_w := ui_font.get_string_size(nm,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -4449,7 +4699,7 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 # also saved on Apply when its form changed.
 func _settings_defaults() -> Dictionary:
 	return {
-		"resolution": "1920x1080", "fullscreen": false, "vsync": true,
+		"resolution": "1280x800", "fullscreen": false, "vsync": true,
 		"particle_density": 1.0, "paper_alpha": 0.08,
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
@@ -4467,8 +4717,6 @@ func _load_settings() -> void:
 				for k in settings.keys():
 					if parsed.has(k):
 						settings[k] = parsed[k]
-	if str(settings.get("autosave", "")) == "half":
-		settings["autosave"] = "half_daily"
 	pending_settings = settings.duplicate()
 
 func _save_settings_disk() -> void:
@@ -4498,43 +4746,19 @@ func _apply_settings(persist: bool) -> void:
 	if paper_mat:
 		paper_mat.set_shader_parameter("noise_alpha",
 			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
-	var auto_val := str(settings.get("autosave", "daily"))
-	if auto_val == "half":
-		auto_val = "half_daily"
-		settings["autosave"] = auto_val
-	save_settings["autosave"] = auto_val
-	if persist:
-		_send_json_line({"type": "save", "op": "settings",
-			"mode": str(save_settings.get("mode", "free")),
-			"autosave": auto_val})
-	if DisplayServer.get_name() != "headless" and not screenshot_requested:
-		if bool(settings.get("fullscreen", false)):
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-		elif not persist and win_maximized:
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
-		else:
-			if persist:
-				win_maximized = false
-				_save_ui_settings_disk()
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-			var res := str(settings.get("resolution", "1920x1080")).split("x")
-			if res.size() == 2:
-				var target_sz := Vector2i(
-					clampi(int(res[0]), 640, 7680),
-					clampi(int(res[1]), 400, 4320))
-				var usable := DisplayServer.screen_get_usable_rect()
-				if usable.size.x >= 640 and usable.size.y >= 400:
-					target_sz.x = mini(target_sz.x, usable.size.x)
-					target_sz.y = mini(target_sz.y, usable.size.y)
-					DisplayServer.window_set_size(target_sz)
-					DisplayServer.window_set_position(
-						usable.position + (usable.size - target_sz) / 2)
-				else:
-					DisplayServer.window_set_size(target_sz)
+	save_settings["autosave"] = str(settings.get("autosave", "daily"))
+	if DisplayServer.get_name() != "headless":
+		var res := str(settings.get("resolution", "1280x800")).split("x")
+		if res.size() == 2:
+			DisplayServer.window_set_size(Vector2i(
+				clampi(int(res[0]), 640, 7680), clampi(int(res[1]), 400, 4320)))
+		DisplayServer.window_set_mode(
+			DisplayServer.WINDOW_MODE_FULLSCREEN
+			if bool(settings.get("fullscreen", false))
+			else DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_vsync_mode(
 			DisplayServer.VSYNC_ENABLED if bool(settings.get("vsync", true))
 			else DisplayServer.VSYNC_DISABLED)
-		call_deferred("_apply_saved_window_rects")
 	if persist:
 		_save_settings_disk()
 
@@ -4575,8 +4799,6 @@ func _fill_settings_form() -> void:
 		elif ctrl is OptionButton:
 			var values: Array = ctrl.get_meta("values")
 			var idx := values.find(val)
-			if key == "resolution" and idx < 0:
-				idx = values.find("1920x1080")
 			(ctrl as OptionButton).select(maxi(0, idx))
 	_filling_settings = false
 	_fill_ai_form()
@@ -4723,8 +4945,8 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Video ---
 	var video := _settings_tab_page("畫面")
 	_add_set_option(video, "resolution", "解析度",
-		["1280 × 720 (HD)", "1600 × 900", "1920 × 1080 (FHD)", "2560 × 1440 (2K)", "3840 × 2160 (4K)"],
-		["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"])
+		["960 × 600", "1280 × 800", "1600 × 1000", "1920 × 1080"],
+		["960x600", "1280x800", "1600x1000", "1920x1080"])
 	_add_set_check(video, "fullscreen", "全螢幕")
 	_add_set_check(video, "vsync", "VSync 垂直同步")
 	_add_set_slider(video, "particle_density", "粒子密度",
@@ -4772,7 +4994,7 @@ func _setup_menu_window(root: Control) -> void:
 	controls.add_child(bind_grid)
 	for bind_def in [
 			["平移鏡頭", "WASD / 方向鍵"], ["縮放", "滾輪 / Q・E"],
-			["暫停 / 繼續", "Space"], ["倍速 1x / 3x / 6x", "1 / 2 / 3"],
+			["暫停 / 繼續", "Space"], ["倍速 1x / 2x / 3x", "1 / 2 / 3"],
 			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
 			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
 			["回到營地", "C / Home"], ["關閉視窗 / 暫停選單", "ESC"]]:
@@ -4788,7 +5010,7 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Gameplay (+ AI merged in) ---
 	var gameplay := _settings_tab_page("遊戲性")
 	_add_set_option(gameplay, "autosave", "自動存檔頻率",
-		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
+		["每日", "半日", "事件", "關閉"], ["daily", "half", "event", "off"])
 	_add_set_slider(gameplay, "pan_speed", "鏡頭平移速度", 0.5, 2.0, 0.1, "%.1fx")
 	_add_set_check(gameplay, "edge_scroll", "邊緣捲動")
 	_add_set_option(gameplay, "language", "語言 Language",
@@ -4865,7 +5087,6 @@ func _setup_menu_window(root: Control) -> void:
 		saved_win_rects.clear()
 		for w in all_windows:
 			w.clear_custom_rect()
-		_apply_font_size(ui_font_size)
 		_save_ui_settings_disk()
 		_show_toast("視窗佈局已重設"))
 	foot.add_child(b_reset_layout)
@@ -5071,7 +5292,8 @@ func _setup_main_menu_overlay(root: Control) -> void:
 	v.add_child(_menu_button("○ 設定 Options", func() -> void:
 		_show_modal(menu_win)))
 	v.add_child(_menu_button("○ 離開 Quit", func() -> void:
-		_perform_quit()))
+		_cleanup_core()
+		get_tree().quit()))
 
 func _set_main_menu_visible(show: bool) -> void:
 	if main_menu_overlay:
@@ -5128,7 +5350,8 @@ func _setup_pause_overlay(root: Control) -> void:
 		pause_overlay.visible = false
 		_set_main_menu_visible(true)))
 	v.add_child(_menu_button("離開遊戲 Quit", func() -> void:
-		_request_quit_with_save_prompt()))
+		_cleanup_core()
+		get_tree().quit()))
 
 func _set_pause_visible(show: bool) -> void:
 	if not pause_overlay:
@@ -5139,146 +5362,6 @@ func _set_pause_visible(show: bool) -> void:
 		send_speed(0)
 	else:
 		send_speed(last_nonzero_speed)
-
-func _setup_quit_confirm_overlay(root: Control) -> void:
-	quit_confirm_overlay = Control.new()
-	quit_confirm_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	quit_confirm_overlay.visible = false
-	quit_confirm_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.add_child(quit_confirm_overlay)
-	var dim := ColorRect.new()
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.18, 0.16, 0.14, 0.55)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	quit_confirm_overlay.add_child(dim)
-	var card := PanelContainer.new()
-	card.anchor_left = 0.5; card.anchor_right = 0.5
-	card.anchor_top = 0.5; card.anchor_bottom = 0.5
-	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	card.grow_vertical = Control.GROW_DIRECTION_BOTH
-	card.custom_minimum_size = Vector2(460, 0)
-	card.add_theme_stylebox_override("panel",
-		_make_panel_style(Color(COL_WASHI, 0.98), COL_WOOD, 14))
-	quit_confirm_overlay.add_child(card)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	card.add_child(v)
-	var title := Label.new()
-	title.text = "離開遊戲前是否先存檔？"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", COL_VERMILION)
-	v.add_child(title)
-	var sub := Label.new()
-	sub.text = "選擇槽位儲存目前進度，或直接離開遊戲。"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.add_theme_color_override("font_color", COL_INK)
-	v.add_child(sub)
-	var slot_row := HBoxContainer.new()
-	slot_row.add_theme_constant_override("separation", 8)
-	v.add_child(slot_row)
-	var slot_lbl := Label.new()
-	slot_lbl.text = "存檔槽位："
-	slot_row.add_child(slot_lbl)
-	quit_slot_edit = LineEdit.new()
-	quit_slot_edit.placeholder_text = "槽位名稱（英數、-、_）"
-	quit_slot_edit.text = "slot1"
-	quit_slot_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slot_row.add_child(quit_slot_edit)
-	lbl_quit_status = Label.new()
-	lbl_quit_status.text = ""
-	lbl_quit_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
-	v.add_child(lbl_quit_status)
-	var btn_row := HBoxContainer.new()
-	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 8)
-	v.add_child(btn_row)
-	btn_quit_save = Button.new()
-	btn_quit_save.text = "儲存並離開"
-	btn_quit_save.focus_mode = Control.FOCUS_NONE
-	btn_quit_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_quit_save.pressed.connect(_on_quit_save_pressed)
-	btn_row.add_child(btn_quit_save)
-	btn_quit_nosave = Button.new()
-	btn_quit_nosave.text = "直接離開（不存檔）"
-	btn_quit_nosave.focus_mode = Control.FOCUS_NONE
-	btn_quit_nosave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_quit_nosave.pressed.connect(_perform_quit)
-	btn_row.add_child(btn_quit_nosave)
-	btn_quit_cancel = Button.new()
-	btn_quit_cancel.text = "取消"
-	btn_quit_cancel.focus_mode = Control.FOCUS_NONE
-	btn_quit_cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_quit_cancel.pressed.connect(_cancel_quit_prompt)
-	btn_row.add_child(btn_quit_cancel)
-
-func _request_quit_with_save_prompt() -> void:
-	if not quit_confirm_overlay:
-		_perform_quit()
-		return
-	if quit_confirm_overlay.visible:
-		quit_confirm_overlay.move_to_front()
-		return
-	quit_prev_speed = current_speed
-	if current_speed > 0:
-		send_speed(0)
-	var is_ironman := str(save_settings.get("mode", "free")) == "ironman"
-	var default_slot := "ironman" if is_ironman else (
-		save_slot_edit.text.strip_edges()
-		if (save_slot_edit and save_slot_edit.text.strip_edges() != "")
-		else "slot1")
-	quit_slot_edit.text = default_slot
-	quit_slot_edit.editable = not is_ironman
-	quit_after_save = false
-	quit_save_timer = 0.0
-	lbl_quit_status.text = ""
-	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
-	btn_quit_save.disabled = false
-	btn_quit_nosave.disabled = false
-	btn_quit_cancel.disabled = false
-	quit_confirm_overlay.visible = true
-	quit_confirm_overlay.move_to_front()
-
-func _on_quit_save_pressed() -> void:
-	var slot := quit_slot_edit.text.strip_edges()
-	if slot == "":
-		lbl_quit_status.text = "請輸入存檔槽位名稱"
-		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
-		return
-	quit_after_save = true
-	quit_save_timer = 0.0
-	btn_quit_save.disabled = true
-	btn_quit_nosave.disabled = true
-	lbl_quit_status.text = "正在儲存至槽位 %s…" % slot
-	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
-	if save_slot_edit:
-		save_slot_edit.text = slot
-	if not _save_to_slot(slot):
-		quit_after_save = false
-		btn_quit_save.disabled = false
-		btn_quit_nosave.disabled = false
-		lbl_quit_status.text = "尚未連上 core，無法存檔；可選擇直接離開。"
-		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
-
-func _cancel_quit_prompt() -> void:
-	if quit_confirm_overlay:
-		quit_confirm_overlay.visible = false
-	quit_after_save = false
-	quit_save_timer = 0.0
-	if btn_quit_save: btn_quit_save.disabled = false
-	if btn_quit_nosave: btn_quit_nosave.disabled = false
-	if btn_quit_cancel: btn_quit_cancel.disabled = false
-	if not (pause_overlay and pause_overlay.visible) and quit_prev_speed > 0:
-		send_speed(quit_prev_speed)
-
-func _perform_quit() -> void:
-	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
-		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
-	_save_ui_settings_disk()
-	_cleanup_core()
-	get_tree().quit()
 
 func _setup_save_window(root: Control) -> void:
 	save_win = _make_modal("save", 760.0)
@@ -5361,7 +5444,7 @@ func _setup_save_window(root: Control) -> void:
 	b_apply.focus_mode = Control.FOCUS_NONE
 	b_apply.pressed.connect(func() -> void:
 		var mode := "ironman" if opt_save_mode.selected == 1 else "free"
-		var auto: String = ["daily", "half_daily", "event", "off"][opt_save_autosave.selected]
+		var auto: String = ["daily", "half", "event", "off"][opt_save_autosave.selected]
 		_send_json_line({"type": "save", "op": "settings",
 			"mode": mode, "autosave": auto}))
 	set_row.add_child(b_apply)
@@ -5386,11 +5469,10 @@ func _request_save_list() -> void:
 		if save_status_label:
 			save_status_label.text = "尚未連上 core，無法讀取存檔清單"
 
-func _save_to_slot(override_slot: String = "") -> bool:
-	var slot := override_slot.strip_edges() if override_slot.strip_edges() != "" else (
-		save_slot_edit.text.strip_edges() if save_slot_edit else "")
+func _save_to_slot() -> void:
+	var slot := save_slot_edit.text.strip_edges()
 	if slot == "":
-		return false
+		return
 	# Local preview thumbnail (spec 7.4 right preview); the save itself
 	# is written by core host into core/saves, shared with web.
 	DirAccess.make_dir_recursive_absolute(
@@ -5399,7 +5481,7 @@ func _save_to_slot(override_slot: String = "") -> bool:
 	if img:
 		img.save_png(ProjectSettings.globalize_path(
 			"user://save_previews/%s.png" % slot))
-	return _send_json_line({"type": "save", "op": "save", "slot": slot})
+	_send_json_line({"type": "save", "op": "save", "slot": slot})
 
 func _refresh_save_list() -> void:
 	if not save_list_box:
@@ -5430,7 +5512,7 @@ func _refresh_save_list() -> void:
 	if opt_save_mode:
 		opt_save_mode.selected = 1 if str(save_settings.get("mode", "free")) == "ironman" else 0
 	if opt_save_autosave:
-		var autos := ["daily", "half_daily", "event", "off"]
+		var autos := ["daily", "half", "event", "off"]
 		opt_save_autosave.selected = maxi(0,
 			autos.find(str(save_settings.get("autosave", "daily"))))
 
@@ -5460,14 +5542,6 @@ func _handle_save_reply(v: Dictionary) -> void:
 	var ok := bool(v.get("ok", false))
 	if not ok:
 		var err := str(v.get("error", "unknown"))
-		if op == "save" and quit_after_save:
-			quit_after_save = false
-			quit_save_timer = 0.0
-			if btn_quit_save: btn_quit_save.disabled = false
-			if btn_quit_nosave: btn_quit_nosave.disabled = false
-			if lbl_quit_status:
-				lbl_quit_status.text = "存檔失敗：" + err
-				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 		if save_status_label:
 			save_status_label.text = "存檔操作失敗：" + err
 		_show_toast("存檔失敗：" + err, true)
@@ -5480,14 +5554,10 @@ func _handle_save_reply(v: Dictionary) -> void:
 					save_slots = res["slots"]
 				if res.get("settings") is Dictionary:
 					save_settings = res["settings"]
-					settings["autosave"] = str(save_settings.get("autosave", "daily"))
 			_refresh_save_list()
 			if save_status_label:
 				save_status_label.text = "共 %d 個存檔（core/saves，與 Web 共用）" % save_slots.size()
 		"save":
-			if quit_after_save:
-				_perform_quit()
-				return
 			_show_toast("已儲存到槽位 " + save_slot_edit.text.strip_edges())
 			_request_save_list()
 		"load":
@@ -5542,8 +5612,7 @@ func _update_tool_banner() -> void:
 func _is_typing_focus() -> bool:
 	if _any_modal_visible():
 		return true
-	if (quit_confirm_overlay and quit_confirm_overlay.visible) \
-			or (main_menu_overlay and main_menu_overlay.visible) \
+	if (main_menu_overlay and main_menu_overlay.visible) \
 			or (pause_overlay and pause_overlay.visible):
 		return true
 	var fo := get_viewport().gui_get_focus_owner()
@@ -5742,12 +5811,8 @@ func _cleanup_core() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if screenshot_requested \
-				or (main_menu_overlay and main_menu_overlay.visible) \
-				or not live_snapshot_received:
-			_perform_quit()
-		else:
-			_request_quit_with_save_prompt()
+		_cleanup_core()
+		get_tree().quit()
 
 func _exit_tree() -> void:
 	_cleanup_core()
@@ -5776,17 +5841,6 @@ func _process(delta: float) -> void:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and toast_panel:
 			toast_panel.visible = false
-
-	if quit_after_save:
-		quit_save_timer += delta
-		if quit_save_timer >= 5.0:
-			quit_after_save = false
-			quit_save_timer = 0.0
-			if btn_quit_save: btn_quit_save.disabled = false
-			if btn_quit_nosave: btn_quit_nosave.disabled = false
-			if lbl_quit_status:
-				lbl_quit_status.text = "存檔回應逾時，請重試或直接離開。"
-				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 
 	# Poll TCP stream
 	peer.poll()
@@ -5891,7 +5945,6 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
 	if move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
 			and not _any_modal_visible() \
-			and not (quit_confirm_overlay and quit_confirm_overlay.visible) \
 			and not (main_menu_overlay and main_menu_overlay.visible) \
 			and not (pause_overlay and pause_overlay.visible):
 		var mp := get_viewport().get_mouse_position()
@@ -6085,9 +6138,31 @@ func _refresh_hud() -> void:
 		var pst := int(pw.get("stored", 0))
 		var pcap := int(pw.get("cap", 200))
 		var pnet := int(pw.get("gen", 0)) - int(pw.get("use", 0))
-		lbl_surv_power.text = "⚡ %d/%d%s" % [pst, pcap, _trend_suffix("power", pst)]
+		var nets := _power_networks()
+		var out_ids: Array[String] = []
+		var net_tips: Array[String] = []
+		for n in nets:
+			if n is Dictionary:
+				if bool(n.get("outage", false)):
+					out_ids.append("#" + str(n.get("id", "?")))
+				net_tips.append("電網#%s 發%d/耗%d 儲%d/%d 線%s 裝置%s/耗電%s%s" % [
+					str(n.get("id", "?")), int(n.get("gen", 0)),
+					int(n.get("use", 0)), int(n.get("stored", 0)),
+					int(n.get("cap", 0)), _fmt_num(n.get("wire_cells", null)),
+					_fmt_num(n.get("devices", null)),
+					_fmt_num(n.get("consumers", null)),
+					" 停電" if bool(n.get("outage", false)) else ""])
+		lbl_surv_power.text = "⚡ %d/%d%s%s%s" % [pst, pcap,
+			_trend_suffix("power", pst),
+			("・電網%d" % nets.size()) if not nets.is_empty() else "",
+			("・停電" + "、".join(out_ids)) if not out_ids.is_empty() else ""]
+		lbl_surv_power.tooltip_text = "發電 %d／耗電 %d%s%s" % [
+			int(pw.get("gen", 0)), int(pw.get("use", 0)),
+			("；電線 %s 格" % _fmt_num(pw.get("wire_count", null)))
+				if pw.get("wire_count", null) != null else "",
+			("；" + "；".join(net_tips)) if not net_tips.is_empty() else ""]
 		lbl_surv_power.add_theme_color_override("font_color",
-			Color(0.72, 0.26, 0.20) if pst <= 5 else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
+			Color(0.72, 0.26, 0.20) if pst <= 5 or not out_ids.is_empty() else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
 
 	var mood_sum := 0.0
 	for p in pawns:
@@ -6980,8 +7055,11 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 				if not candidates.has(wid2):
 					candidates[wid2] = cnt
 	var away := bool(sel_p.get("away", false))
-	var sig := "%d|%s|%s|%s|%s" % [selected, current, str(away),
-		str(live_connected), str(candidates)]
+	var combat_sig := _pawn_combat(sel_p)
+	var sig := "%d|%s|%s|%s|%s|%s|%s|%s" % [selected, current, str(away),
+		str(live_connected), str(candidates),
+		str(combat_sig.get("ammo")), str(combat_sig.get("quiver")),
+		str(combat_sig.get("cover"))]
 	if sig == weapon_sig:
 		return
 	weapon_sig = sig
@@ -6990,9 +7068,25 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 	if sel_p.is_empty():
 		return
 	var hdr := Label.new()
-	hdr.text = "⚔ 武器裝備"
+	hdr.text = "⚔ 武器裝備：" + _weapon_detail_text(sel_p)
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
 	weapon_box.add_child(hdr)
+	if current == "bow":
+		var rb := Button.new()
+		rb.text = "🏹 補箭（箭袋→箭矢）"
+		rb.focus_mode = Control.FOCUS_NONE
+		rb.disabled = away or not live_connected
+		var cap_rpid := int(sel_p.get("id", selected))
+		rb.pressed.connect(func() -> void:
+			if not _send_json_line({"type": "combat", "op": "reload",
+					"pawn_id": cap_rpid}):
+				_show_toast("未連線：補箭指令未送出", true)
+			else:
+				_show_toast("已下令補箭")
+			weapon_sig = ""
+			hud_dirty = true)
+		weapon_box.add_child(rb)
 	var wids: Array = candidates.keys()
 	wids.sort()
 	if wids.is_empty() and current == "":
@@ -7100,6 +7194,9 @@ func _refresh_cell_inspector() -> void:
 			lines.append("噴灌半徑：%s 格" % _fmt_num(sst["radius"]))
 		elif o.get("broken", null) != null and bool(o.get("broken", false)):
 			lines.append("狀態：🔧 損壞（待維修）")
+		var net_txt := _object_network_text(o)
+		if net_txt != "":
+			lines.append(net_txt)
 		var regrow = o.get("regrow_in", null)
 		if regrow != null and int(regrow) > 0:
 			lines.append("再生倒數：%d tick" % int(regrow))
@@ -7121,6 +7218,16 @@ func _refresh_cell_inspector() -> void:
 			b.pressed.connect(func() -> void: _toggle_modal(research_win))
 			cell_actions_box.add_child(b)
 
+	var wires_v = snap.get("wires", [])
+	if wires_v is Array:
+		for wv in wires_v:
+			if wv is Dictionary and int(wv.get("x", -999)) == inspect_cell.x 					and int(wv.get("y", -999)) == inspect_cell.y:
+				if not obj_map.has(inspect_cell):
+					title_txt = "🔌 電線"
+				lines.append("🔌 電線：電網 #%s，%s（物件下層）" % [
+					str(wv.get("network_id", "—")),
+					"⚠ 未供電" if not bool(wv.get("powered", true)) else "供電中"])
+				break
 	if zone_map.has(inspect_cell):
 		var zk := int(zone_map[inspect_cell])
 		lines.append("區域：%s" % I18n.zone_name(zk))
@@ -7168,9 +7275,34 @@ func _draw_resource(res_node: Dictionary) -> void:
 	var kind := str(res_node.get("kind", "scrap"))
 	var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
 	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
-	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.30), TILE * 0.34, 0.28)
-	draw_circle(c, TILE * 0.30, col)
-	draw_arc(c, TILE * 0.30, 0.0, TAU, 14, col.darkened(0.35), 1.5)
+	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
+	# Rock cluster (was a small flat circle, easy to miss): three
+	# faceted boulders, kind colour on the main face + nugget dots.
+	var rh := _tile_hash(int(rx), int(ry))
+	var rock := Color(0.52, 0.50, 0.48)
+	var rock_d := rock.darkened(0.30)
+	var rock_l := rock.lightened(0.18)
+	for b in [[-0.30, 0.16, 0.30], [0.28, 0.20, 0.26], [0.0, -0.08, 0.42]]:
+		var bc := c + Vector2(float(b[0]) * TILE, float(b[1]) * TILE)
+		var br := float(b[2]) * TILE
+		var pts := PackedVector2Array()
+		for i in range(7):
+			var a := TAU * float(i) / 7.0 + rh * 0.8
+			var rr := br * (0.78 + 0.30 * _tile_hash(
+				int(rx) * 7 + i, int(ry) * 7 + i))
+			pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
+		draw_colored_polygon(pts, rock)
+		draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
+		draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
+			bc + Vector2(br * 0.15, -br * 0.55), rock_l, 2.2)
+	# Kind-colour nuggets so iron/gold/parts read at a glance.
+	for i in range(4):
+		var nh := _tile_hash(int(rx) + i * 13, int(ry) + i * 29)
+		var np := c + Vector2((nh - 0.5) * TILE * 0.85,
+			(fmod(nh * 5.0, 1.0) - 0.62) * TILE * 0.55)
+		draw_circle(np, TILE * 0.085, col)
+		draw_circle(np + Vector2(-1.2, -1.2), TILE * 0.035,
+			Color(1, 1, 1, 0.75))
 	# Mineral sparkle: 3 staggered four-point glints, ~2.8s cycle,
 	# brief flash, phase from node coords. Client-only; core stays
 	# deterministic. Same logic as web mineralGlints().
@@ -7643,6 +7775,9 @@ func _draw() -> void:
 						Vector2(zx * TILE + 3, zy * TILE + 13), "💧",
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
+	# Layer 2b: Wires (under objects/blueprints)
+	_draw_wires(x0, y0, x1, y1)
+
 	# Layer 4a: Blueprints
 	var has_missing_alert := false
 	var ma = snap.get("material_alerts", [])
@@ -7805,19 +7940,18 @@ func _draw() -> void:
 			var pf := _find_prefab(tool_prefab)
 			if not pf.is_empty():
 				var pw := int(pf.get("w", 1)); var ph := int(pf.get("h", 1))
-				var origin := _prefab_origin(hover_cell, pf, tool_prefab_rot)
 				var cells = pf.get("cells", [])
 				if cells is Array:
 					for cl in cells:
 						if not (cl is Dictionary): continue
 						var rdx := int(cl.get("dx", 0)); var rdy := int(cl.get("dy", 0))
-						var rot := posmod(tool_prefab_rot, 4)
+						var rot := tool_prefab_rot % 4
 						var rx := rdx; var ry := rdy
 						if rot == 1: rx = ph - 1 - rdy; ry = rdx
 						elif rot == 2: rx = pw - 1 - rdx; ry = ph - 1 - rdy
 						elif rot == 3: rx = rdy; ry = pw - 1 - rdx
-						var tx := origin.x + rx
-						var ty := origin.y + ry
+						var tx := hover_cell.x + rx - int((pw if (rot % 2 == 0) else ph) / 2)
+						var ty := hover_cell.y + ry - int((ph if (rot % 2 == 0) else pw) / 2)
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.32, 0.88, 0.44, 0.45))
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.55, 1.0, 0.65, 0.9), false, 1.2)
 		else:
@@ -7832,14 +7966,6 @@ func _find_prefab(pf_id: String) -> Dictionary:
 			if pf is Dictionary and str(pf.get("id", "")) == pf_id:
 				return pf
 	return {}
-
-func _prefab_origin(center_cell: Vector2i, pf: Dictionary, rot: int) -> Vector2i:
-	var pw := int(pf.get("w", 1))
-	var ph := int(pf.get("h", 1))
-	var r := posmod(rot, 4)
-	var rw := pw if (r % 2 == 0) else ph
-	var rh := ph if (r % 2 == 0) else pw
-	return Vector2i(center_cell.x - (rw >> 1), center_cell.y - (rh >> 1))
 
 func _draw_speech_overlay() -> void:
 	if snap.is_empty() or not cam or not ui_font:
@@ -7944,13 +8070,52 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 	if kind not in [2, 5, 8]:
 		_draw_ellipse_shadow(c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
 	match kind:
-		1: # Tree (canopy sways in the wind, trunk base pinned)
-			var sway := sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
+		1: # Tree: ~2 tiles tall (web parity 2.6), trunk + layered
+			# canopy, hash variants (pine / round). Was a 0.8-tile dark
+			# circle that read as a dot on grass (Hu 2026-12-29).
+			var th := _tile_hash(ox, oy)
+			var sway := sin(elapsed_total / 0.95 + th * TAU) \
 				* 2.2 * _wind_amt()
-			draw_rect(Rect2(c.x - 2.5, c.y + 1, 5, 9), Color(0.36, 0.24, 0.14))
-			draw_circle(c + Vector2(sway, -2), TILE * 0.40, Color(0.14, 0.38, 0.16))
-			draw_circle(c + Vector2(-3 + sway * 1.3, -5), TILE * 0.24, Color(0.22, 0.48, 0.22))
-			draw_circle(c + Vector2(4 + sway * 1.15, -4), TILE * 0.20, Color(0.18, 0.44, 0.20))
+			var base := Vector2(c.x, r.position.y + TILE * 0.92)
+			var ts := 0.88 + th * 0.30  # per-tree size variation
+			# Trunk (visible below canopy)
+			draw_rect(Rect2(base.x - 3.0, base.y - TILE * 0.55,
+				6.0, TILE * 0.55), Color(0.36, 0.24, 0.14))
+			draw_line(base + Vector2(0, -TILE * 0.30),
+				base + Vector2(-TILE * 0.22, -TILE * 0.62),
+				Color(0.36, 0.24, 0.14), 3.0)
+			draw_line(base + Vector2(0, -TILE * 0.38),
+				base + Vector2(TILE * 0.20, -TILE * 0.70),
+				Color(0.36, 0.24, 0.14), 3.0)
+			var dark := Color(0.10, 0.30, 0.12)
+			var mid := Color(0.16, 0.44, 0.18)
+			var lite := Color(0.30, 0.60, 0.26)
+			if th < 0.45:  # Pine: stacked triangles
+				for i in range(3):
+					var fi := float(i)
+					var hw := TILE * (0.62 - fi * 0.16) * ts
+					var yb := base.y - TILE * (0.42 + fi * 0.42) * ts
+					var yt := yb - TILE * 0.78 * ts
+					var cx := base.x + sway * (0.4 + fi * 0.35)
+					draw_colored_polygon(PackedVector2Array([
+						Vector2(cx - hw, yb), Vector2(cx + hw, yb),
+						Vector2(cx, yt)]), dark if i == 0 else mid)
+					draw_line(Vector2(cx, yt),
+						Vector2(cx + hw * 0.55, yb - TILE * 0.06),
+						lite, 2.0)
+			else:  # Round canopy: big layered circles + outline
+				var cc := base + Vector2(sway, -TILE * 1.05 * ts)
+				draw_circle(cc + Vector2(0, TILE * 0.18),
+					TILE * 0.72 * ts, dark)
+				draw_circle(cc, TILE * 0.66 * ts, mid)
+				draw_circle(cc + Vector2(-TILE * 0.30, TILE * 0.10),
+					TILE * 0.40 * ts, mid)
+				draw_circle(cc + Vector2(TILE * 0.32, TILE * 0.08),
+					TILE * 0.38 * ts, mid)
+				draw_circle(cc + Vector2(-TILE * 0.18, -TILE * 0.22),
+					TILE * 0.34 * ts, lite)
+				draw_arc(cc, TILE * 0.66 * ts, PI * 0.9, PI * 1.9,
+					18, dark, 2.0)
 		2: # Wall (material + simple N/E/S/W autotile)
 			var mat := str(obj.get("material", "wood"))
 			var wcol := Color(0.52, 0.38, 0.24)
@@ -8066,13 +8231,14 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 				_draw_sparks(c.x, c.y, _tile_hash(ox, oy))
 		17: # BerryBush (gentle sway)
 			var qty := int(obj.get("quantity", 1))
-			var rad := TILE * (0.28 if qty > 0 else 0.18)
+			var rad := TILE * (0.46 if qty > 0 else 0.30)
 			var bsway := sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
 				* 1.1 * _wind_amt()
-			draw_circle(c + Vector2(bsway, 0), rad, Color(0.18, 0.42, 0.20) if qty > 0 else Color(0.24, 0.32, 0.18))
+			draw_circle(c + Vector2(bsway, 2), rad, Color(0.13, 0.34, 0.15) if qty > 0 else Color(0.24, 0.32, 0.18))
+			draw_circle(c + Vector2(bsway - 3, -3), rad * 0.72, Color(0.20, 0.48, 0.22) if qty > 0 else Color(0.28, 0.36, 0.20))
 			if qty > 0:
-				for off in [Vector2(-4, -3), Vector2(4, -2), Vector2(0, 3), Vector2(-2, 4)]:
-					draw_circle(c + off + Vector2(bsway, 0), 2.3, Color(0.88, 0.24, 0.34))
+				for off in [Vector2(-7, -4), Vector2(6, -6), Vector2(0, 2), Vector2(-4, 6), Vector2(8, 4), Vector2(-9, 3)]:
+					draw_circle(c + off + Vector2(bsway, 0), 3.0, Color(0.90, 0.22, 0.32))
 		18: # Well
 			draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
 			draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
@@ -8156,10 +8322,7 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			# Spec 7.2: quit confirm -> topmost window -> tool/inspect -> pause.
-			if quit_confirm_overlay and quit_confirm_overlay.visible:
-				_cancel_quit_prompt()
-				return
+			# Spec 7.2: topmost window first, then tool/inspect, then pause.
 			if _close_top_modal(): return
 			if build_bar_panel and build_bar_panel.visible:
 				_set_build_bar_visible(false)
@@ -8237,9 +8400,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					"blueprint":
 						_send_json_line({"type": "blueprint", "structure": tool_structure, "x": gx, "y": gy})
 					"prefab":
-						var pf := _find_prefab(tool_prefab)
-						var origin := _prefab_origin(Vector2i(gx, gy), pf, tool_prefab_rot) if not pf.is_empty() else Vector2i(gx, gy)
-						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": origin.x, "y": origin.y, "rotation": tool_prefab_rot})
+						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": gx, "y": gy, "rotation": tool_prefab_rot})
 					"erase":
 						_send_json_line({"type": "erase", "x": gx, "y": gy, "x2": gx, "y2": gy})
 					"designate":
