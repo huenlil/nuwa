@@ -83,7 +83,17 @@ func update_from_snapshot(snap: Dictionary, view_rect_tiles: Rect2) -> void:
 			var ok := int(o.get("kind", 0))
 			var oc := Color(0.14, 0.42, 0.16)
 			match ok:
-				1: oc = Color(0.11, 0.30, 0.12)   # Tree
+				1: # Tree species colours; big tree darkest
+					if int(o.get("footprint", 1)) >= 2:
+						oc = Color(0.07, 0.22, 0.09)
+					elif str(o.get("species", "")) == "bamboo":
+						oc = Color(0.44, 0.64, 0.29)
+					elif str(o.get("species", "")) == "dead":
+						oc = Color(0.54, 0.51, 0.47)
+					elif str(o.get("species", "")) == "cedar":
+						oc = Color(0.14, 0.31, 0.23)
+					else:
+						oc = Color(0.11, 0.30, 0.12)
 				2: oc = Color(0.68, 0.62, 0.56)   # Wall
 				6: oc = Color(0.28, 0.88, 0.94)   # Terminal
 				17: oc = Color(0.62, 0.24, 0.30)  # BerryBush

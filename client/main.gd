@@ -6587,7 +6587,8 @@ func _refresh_tile_info() -> void:
 			+ _zone_moisture_text(hover_cell))
 	if obj_map.has(hover_cell):
 		var o: Dictionary = obj_map[hover_cell]
-		var oname := I18n.object_name(int(o.get("kind", 0)))
+		var oname := _tree_name(o) if int(o.get("kind", 0)) == 1 \
+			else I18n.object_name(int(o.get("kind", 0)))
 		var dur = o.get("durability", null)
 		var mdur = o.get("max_durability", null)
 		if dur != null and mdur != null:
@@ -7172,7 +7173,14 @@ func _refresh_cell_inspector() -> void:
 	if obj_map.has(inspect_cell):
 		var o: Dictionary = obj_map[inspect_cell]
 		var ok := int(o.get("kind", 0))
-		title_txt = I18n.object_name(ok)
+		title_txt = _tree_name(o) if ok == 1 else I18n.object_name(ok)
+		if ok == 1:
+			if int(o.get("footprint", 1)) >= 2:
+				lines.append("佔地 2×2：不可通行，砍伐工時與產量加倍（木材 ×6）")
+			elif str(o.get("species", "")) == "bamboo":
+				lines.append("竹叢：多格成叢，移動成本 ×2.0；砍伐先產木材 ×3")
+			else:
+				lines.append("砍伐產量：木材 ×3（樹不產食物）")
 		var mat := str(o.get("material", ""))
 		if mat != "" and mat != "<null>":
 			lines.append("材質：%s" % I18n.material_name(mat))
@@ -7858,7 +7866,10 @@ func _draw() -> void:
 			var ox := int(obj.get("x", 0)); var oy := int(obj.get("y", 0))
 			if ox < x0 - 1 or ox > x1 + 1 or oy < y0 - 1 or oy > y1 + 1: continue
 			var okind := int(obj.get("kind", 0))
-			var sy := float(oy + 1) * TILE
+			# big-tree member: anchor draws the whole 2x2 entity
+			if okind == 1 and obj.get("anchor", null) is Array:
+				continue
+			var sy := float(oy + (2 if int(obj.get("footprint", 1)) >= 2 else 1)) * TILE
 			if okind == 8: sy = float(oy) * TILE            # door: flat
 			elif okind in [3, 9, 10, 11, 19]: sy = float(oy) * TILE + 4.0  # low furniture
 			drawables.append({"sort_y": sy, "type": "obj", "x": ox, "y": oy, "data": obj})
@@ -8063,59 +8074,156 @@ func _sprinkler_state(obj: Dictionary) -> Dictionary:
 	return {"radius": radius, "powered": powered,
 		"broken": broken, "active": active and powered and not broken}
 
+# Tree species names (Hu 2026-12-29): pine/cedar/bamboo/
+# broadleaf/dead from core snapshot; footprint 2 = big tree.
+func _tree_name(obj: Dictionary) -> String:
+	var names := {"pine": "松樹", "cedar": "杉木", "bamboo": "竹叢",
+		"broadleaf": "闊葉樹", "dead": "枯樹"}
+	var nm := str(names.get(str(obj.get("species", "")), "樹"))
+	if int(obj.get("footprint", 1)) >= 2:
+		return "大" + nm + "（2×2）"
+	return nm
+
 func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 	var kind := int(obj.get("kind", 0))
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
 	var c := r.position + r.size * 0.5
 	if kind not in [2, 5, 8]:
-		_draw_ellipse_shadow(c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
+		if kind == 1 and int(obj.get("footprint", 1)) >= 2:
+			_draw_ellipse_shadow(Vector2((ox + 1) * TILE,
+				(oy + 2) * TILE - TILE * 0.12), TILE * 0.9, 0.30)
+		else:
+			_draw_ellipse_shadow(c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
 	match kind:
-		1: # Tree: ~2 tiles tall (web parity 2.6), trunk + layered
-			# canopy, hash variants (pine / round). Was a 0.8-tile dark
-			# circle that read as a dot on grass (Hu 2026-12-29).
+		1: # Tree species (Hu 2026-12-29): pine 松 / cedar 杉 /
+			# bamboo 竹叢 (multi-cell grove, per-cell culm cluster) /
+			# broadleaf 闊葉 / dead 枯樹. Big tree footprint=2 is
+			# drawn once at the anchor spanning the 2x2 block
+			# (members skipped in the drawables loop).
 			var th := _tile_hash(ox, oy)
+			var species := str(obj.get("species", ""))
+			if species == "":
+				species = ["pine", "cedar", "broadleaf", "dead"][
+					(ox * 31 + oy * 17) % 4]
+			var big := int(obj.get("footprint", 1)) >= 2
 			var sway := sin(elapsed_total / 0.95 + th * TAU) \
-				* 2.2 * _wind_amt()
-			var base := Vector2(c.x, r.position.y + TILE * 0.92)
-			var ts := 0.88 + th * 0.30  # per-tree size variation
-			# Trunk (visible below canopy)
-			draw_rect(Rect2(base.x - 3.0, base.y - TILE * 0.55,
-				6.0, TILE * 0.55), Color(0.36, 0.24, 0.14))
-			draw_line(base + Vector2(0, -TILE * 0.30),
-				base + Vector2(-TILE * 0.22, -TILE * 0.62),
-				Color(0.36, 0.24, 0.14), 3.0)
-			draw_line(base + Vector2(0, -TILE * 0.38),
-				base + Vector2(TILE * 0.20, -TILE * 0.70),
-				Color(0.36, 0.24, 0.14), 3.0)
+				* 2.2 * _wind_amt() \
+				* (1.5 if species == "bamboo" \
+					else 0.3 if species == "dead" else 1.0)
+			var base := Vector2((ox + 1) * TILE, (oy + 2) * TILE) \
+				if big else Vector2(c.x, r.position.y + TILE * 0.92)
+			var ts := (0.88 + th * 0.30) * (1.8 if big else 1.0)
 			var dark := Color(0.10, 0.30, 0.12)
 			var mid := Color(0.16, 0.44, 0.18)
 			var lite := Color(0.30, 0.60, 0.26)
-			if th < 0.45:  # Pine: stacked triangles
-				for i in range(3):
+			if species == "bamboo":
+				# segmented culms + leaf sprays; neighbours merge
+				for i in range(6):
+					var hh := _tile_hash(ox * 7 + i, oy * 3)
+					var ox2 := base.x + (hh - 0.5) * TILE * 0.85
+					var top := base.y - TILE * (1.7 \
+						+ _tile_hash(ox + i, oy * 11) * 0.9)
+					var lean := sway * (0.5 + hh)
+					draw_line(Vector2(ox2, base.y),
+						Vector2(ox2 + lean, top),
+						Color(0.37, 0.56, 0.24) if i % 2 == 0 \
+							else Color(0.44, 0.64, 0.29),
+						maxf(2.0, TILE * 0.07))
+					for seg in range(1, 5):
+						var sy2 := lerpf(base.y, top, float(seg) / 5.0)
+						var sx2 := ox2 + lean * float(seg) / 5.0
+						draw_line(Vector2(sx2 - TILE * 0.05, sy2),
+							Vector2(sx2 + TILE * 0.05, sy2),
+							Color(0.18, 0.29, 0.13, 0.85), 1.2)
+					for lf in range(4):
+						var ly := lerpf(base.y, top,
+							0.62 + float(lf) * 0.1)
+						var lx := ox2 + lean * (0.62 + float(lf) * 0.1)
+						var dir := 1.0 if lf % 2 == 0 else -1.0
+						draw_line(Vector2(lx, ly),
+							Vector2(lx + dir * TILE * 0.34,
+								ly + TILE * 0.03),
+							Color(0.50, 0.71, 0.35), 1.6)
+			elif species == "dead":
+				var grey := Color(0.48, 0.45, 0.41)
+				draw_line(base, base + Vector2(sway * 0.3,
+					-TILE * 1.7 * ts), grey, maxf(2.5, TILE * 0.11 * ts))
+				for br in [[0.0, -1.1, -0.55, -1.55],
+						[0.0, -1.35, 0.5, -1.8],
+						[-0.03, -1.6, -0.35, -2.05],
+						[0.0, -0.8, 0.42, -1.15]]:
+					draw_line(base + Vector2(br[0] * TILE * ts,
+							br[1] * TILE * ts),
+						base + Vector2(br[2] * TILE * ts + sway * 0.4,
+							br[3] * TILE * ts),
+						grey, maxf(1.6, TILE * 0.06 * ts))
+			elif species == "cedar":
+				# 杉木: tall narrow, drooping layered fronds
+				draw_rect(Rect2(base.x - TILE * 0.05 * ts,
+					base.y - TILE * 1.15 * ts, TILE * 0.1 * ts,
+					TILE * 1.15 * ts), Color(0.42, 0.29, 0.20))
+				for i in range(5):
 					var fi := float(i)
-					var hw := TILE * (0.62 - fi * 0.16) * ts
-					var yb := base.y - TILE * (0.42 + fi * 0.42) * ts
-					var yt := yb - TILE * 0.78 * ts
-					var cx := base.x + sway * (0.4 + fi * 0.35)
+					var fy := base.y - TILE * (0.55 + fi * 0.42) * ts
+					var hw := TILE * (0.62 - fi * 0.1) * ts
+					var cx2 := base.x + sway * (0.3 + fi * 0.18)
 					draw_colored_polygon(PackedVector2Array([
-						Vector2(cx - hw, yb), Vector2(cx + hw, yb),
-						Vector2(cx, yt)]), dark if i == 0 else mid)
-					draw_line(Vector2(cx, yt),
-						Vector2(cx + hw * 0.55, yb - TILE * 0.06),
-						lite, 2.0)
-			else:  # Round canopy: big layered circles + outline
-				var cc := base + Vector2(sway, -TILE * 1.05 * ts)
-				draw_circle(cc + Vector2(0, TILE * 0.18),
-					TILE * 0.72 * ts, dark)
-				draw_circle(cc, TILE * 0.66 * ts, mid)
-				draw_circle(cc + Vector2(-TILE * 0.30, TILE * 0.10),
-					TILE * 0.40 * ts, mid)
-				draw_circle(cc + Vector2(TILE * 0.32, TILE * 0.08),
-					TILE * 0.38 * ts, mid)
-				draw_circle(cc + Vector2(-TILE * 0.18, -TILE * 0.22),
-					TILE * 0.34 * ts, lite)
-				draw_arc(cc, TILE * 0.66 * ts, PI * 0.9, PI * 1.9,
-					18, dark, 2.0)
+						Vector2(cx2 - hw, fy),
+						Vector2(cx2, fy + TILE * 0.34 * ts),
+						Vector2(cx2 + hw, fy),
+						Vector2(cx2, fy - TILE * 0.3 * ts)]),
+						Color(0.14, 0.29, 0.18) if i % 2 == 0 \
+							else Color(0.18, 0.36, 0.23))
+				draw_colored_polygon(PackedVector2Array([
+					base + Vector2(-TILE * 0.16 * ts + sway,
+						-TILE * 2.35 * ts),
+					base + Vector2(TILE * 0.16 * ts + sway,
+						-TILE * 2.35 * ts),
+					base + Vector2(sway, -TILE * 2.95 * ts)]),
+					Color(0.21, 0.42, 0.26))
+			else:
+				# pine (stacked triangles) / broadleaf (round canopy)
+				draw_rect(Rect2(base.x - 3.0 * ts,
+					base.y - TILE * 0.55 * ts, 6.0 * ts,
+					TILE * 0.55 * ts), Color(0.36, 0.24, 0.14))
+				draw_line(base + Vector2(0, -TILE * 0.30 * ts),
+					base + Vector2(-TILE * 0.22 * ts,
+						-TILE * 0.62 * ts), Color(0.36, 0.24, 0.14), 3.0)
+				draw_line(base + Vector2(0, -TILE * 0.38 * ts),
+					base + Vector2(TILE * 0.20 * ts,
+						-TILE * 0.70 * ts), Color(0.36, 0.24, 0.14), 3.0)
+				if species == "pine":
+					for i in range(3):
+						var fi := float(i)
+						var hw := TILE * (0.62 - fi * 0.16) * ts
+						var yb := base.y - TILE * (0.42 + fi * 0.42) * ts
+						var yt := yb - TILE * 0.78 * ts
+						var cx3 := base.x + sway * (0.4 + fi * 0.35)
+						draw_colored_polygon(PackedVector2Array([
+							Vector2(cx3 - hw, yb),
+							Vector2(cx3 + hw, yb),
+							Vector2(cx3, yt)]),
+							dark if i == 0 else mid)
+						draw_line(Vector2(cx3, yt),
+							Vector2(cx3 + hw * 0.55,
+								yb - TILE * 0.06), lite, 2.0)
+				else:  # broadleaf round canopy
+					var cc := base + Vector2(sway, -TILE * 1.05 * ts)
+					draw_circle(cc + Vector2(0, TILE * 0.18 * ts),
+						TILE * 0.72 * ts, dark)
+					draw_circle(cc, TILE * 0.66 * ts, mid)
+					draw_circle(cc + Vector2(-TILE * 0.30 * ts,
+						TILE * 0.10 * ts), TILE * 0.40 * ts, mid)
+					draw_circle(cc + Vector2(TILE * 0.32 * ts,
+						TILE * 0.08 * ts), TILE * 0.38 * ts, mid)
+					draw_circle(cc + Vector2(-TILE * 0.18 * ts,
+						-TILE * 0.22 * ts), TILE * 0.34 * ts, lite)
+					draw_arc(cc, TILE * 0.66 * ts, PI * 0.9, PI * 1.9,
+						18, dark, 2.0)
+			if big:
+				draw_rect(Rect2(ox * TILE + 1, oy * TILE + 1,
+					TILE * 2 - 2, TILE * 2 - 2),
+					Color(0.35, 0.29, 0.23, 0.35), false, 1.5)
 		2: # Wall (material + simple N/E/S/W autotile)
 			var mat := str(obj.get("material", "wood"))
 			var wcol := Color(0.52, 0.38, 0.24)

@@ -71,7 +71,9 @@
     "berry_charges": 3,
     "berry_regrow_ticks": 1800,
     "mineral_quantity": 5,
-    "stone_node_quantity": 8
+    "stone_node_quantity": 8,
+    "big_tree_max": 36,
+    "bamboo_move_factor": 2.0
   },
   "terrain": {
     "grass": 1.0,
@@ -187,7 +189,9 @@
     "wood_per_tick": 0.0016666666666666668,
     "relay_radius": 40,
     "use_interval_ticks": 300,
-    "sprinkler_use": 2
+    "sprinkler_use": 2,
+    "wire_scrap_cost": 1,
+    "wire_work": 20
   },
   "weather": {
     "change_interval_min_ticks": 600,
@@ -261,7 +265,8 @@
       "prosthetic_leg": 2.5,
       "neural_implant": 0.3,
       "club": 1.2,
-      "bow": 1.0
+      "bow": 1.0,
+      "arrow": 0.05
     }
   },
   "skills": {
@@ -331,7 +336,22 @@
     "explore_ticks": 1800,
     "max_members": 3,
     "food_per_member": 2,
-    "water_per_member": 2
+    "water_per_member": 2,
+    "move_interval_ticks": 20,
+    "gather_work": 30,
+    "carry_capacity": 5,
+    "node_quantity": 6,
+    "node_count": 20,
+    "hunger_decay": 0.03,
+    "sleep_decay": 0.035,
+    "eat_threshold": 35,
+    "eat_recovery": 55,
+    "sleep_threshold": 25,
+    "wake_sleep": 80,
+    "rest_per_tick": 0.5,
+    "drink_interval_ticks": 1200,
+    "social_interval_ticks": 300,
+    "log_cap": 30
   },
   "combat": {
     "club_range": 1,
@@ -363,6 +383,19 @@
     "wolf_meat_drop": 2,
     "wolf_leather_drop": 1,
     "raider_battery_drop": 2,
-    "raider_club_drop": 1
+    "raider_club_drop": 1,
+    "bow_quiver": 20,
+    "bow_hit_chance": 0.72,
+    "club_hit_chance": 0.85,
+    "unarmed_hit_chance": 0.8,
+    "hostile_hit_chance": 0.85,
+    "skill_hit_per_level": 0.015,
+    "bow_distance_falloff": 0.02,
+    "cover_wall": 0.6,
+    "cover_tree": 0.4,
+    "cover_furniture": 0.35,
+    "cover_berry": 0.25,
+    "min_hit_chance": 0.05,
+    "max_hit_chance": 0.97
   }
 }

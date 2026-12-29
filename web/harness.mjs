@@ -383,10 +383,23 @@ const systemsUi = vm.runInContext(`
   for(const k of ['iron','gold','coal','scrap','wreck','parts','stone'])
     drawResource({k,x:44,y:44});
   const doorOpenAmt=DOOR_OPEN['50,50'];
+  // Tree species / big tree / bamboo grove (2026-12-29): draw
+  // every species + a 2x2 anchor; snapshot carries core species.
+  for(const sp of ['pine','cedar','bamboo','broadleaf','dead'])
+    drawTree({x:44,y:44,kind:1,species:sp,footprint:1});
+  drawTree({x:44,y:44,kind:1,species:'cedar',footprint:2});
+  const treeSpeciesOk=['pine','cedar','bamboo','broadleaf','dead']
+    .every(sp=>treeSpecies({x:1,y:1,species:sp})===sp)
+    && TREE_ZH.cedar==='杉木' && TREE_ZH.bamboo==='竹叢';
+  const snapTrees=(snap.objects||[]).filter(o=>o.kind===1);
+  const snapSpecies=new Set(snapTrees.map(o=>o.species));
+  const snapBig=snapTrees.filter(o=>(o.footprint||1)>=2).length;
+  const snapMembers=snapTrees.filter(o=>o.anchor).length;
   ({wildHtml,animalsHtml,tradeHtml,factionHtml,
     animals:snap.animals,trade:snap.trade,factions:snap.factions,
     animalFramesOk,walkFrame,eatFrame,sleepFrame,doorOpenAmt,
     goldGlint,coalGlint,stoneGlint,
+    treeSpeciesOk,snapSpecies:[...snapSpecies],snapBig,snapMembers,
     workGroups:snap.work_groups,
     skills:snap.pawns[0].skills,
     health:snap.pawns[0].health,
@@ -711,6 +724,125 @@ if (!htmlPath.includes('pages')) {
   combatSurvHtml = els.get('survival')?.innerHTML || '';
 }
 
+// Wires/power networks + bow ammo/cover + expedition per-tick
+// detail (2026-12-29): core emits these in parallel, so inject the
+// contract shapes, capture the reload payload, then delete the
+// fields and re-render to prove graceful degradation.
+const batch4Ui = await vm.runInContext(`(async()=>{
+  const p0=snap.pawns[0],p1=snap.pawns[1];
+  p0.away=false;p0.job=null;p0.weapon='bow';p0.drafted=true;
+  p0.ammo=3;p0.weapon_detail={ammo:3,quiver:12};
+  p0.combat={ammo:3,quiver:12,cover:0.4};
+  snap.stock={...(snap.stock||{}),arrow:20,wire:5,steel:9,
+    food:20,clean_water:20};
+  snap.wires=[{x:20,y:20,network_id:1,powered:true},
+    {x:21,y:20,network_id:1,powered:true},
+    {x:21,y:21,network_id:1,powered:true},
+    {x:25,y:25,network_id:2,powered:false}];
+  snap.power={...(snap.power||{}),stored:120,cap:400,gen:30,use:18,
+    outage:false,wire_count:4,networks:[
+     {id:1,gen:30,use:10,stored:120,cap:200,outage:false,
+      wire_cells:3,devices:4,consumers:2},
+     {id:2,gen:0,use:8,stored:0,cap:200,outage:true,
+      wire_cells:1,devices:2,consumers:1}]};
+  snap.objects.push({x:22,y:21,kind:11,durability:50,
+    max_durability:50,quantity:1,bed_owner:null,indoor:false,
+    uses:0,uses_since_maintenance:0,fault_risk:0,burning:false,
+    broken:false,powered:true,power_use:1,network_id:1},
+   {x:26,y:25,kind:11,durability:50,max_durability:50,quantity:1,
+    bed_owner:null,indoor:false,uses:0,uses_since_maintenance:0,
+    fault_risk:0,burning:false,broken:false,powered:false,
+    power_use:1,network_id:2});
+  const wireDrawn=drawWires();
+  renderSurvival();
+  const survPower=document.getElementById('survival').innerHTML;
+  const powerText=powerSummaryText();
+  selObj={type:'object',x:26,y:25,kind:11};
+  renderObjInfo();renderObjActs();
+  const lampInfo=document.getElementById('info').innerHTML;
+  selObj={type:'terrain',x:25,y:25,kind:0};
+  renderObjInfo();
+  const wireCellInfo=document.getElementById('info').innerHTML;
+  selObj=null;
+  snap.blueprint_defs=[...(snap.blueprint_defs||[]).filter(
+      d=>d.structure!=='wire'),
+    {structure:'wire',category:'power',needs:{steel:1},
+     durability:20,unlocked:true}];
+  archTab='build';archCat='power';archBuilt=false;buildArchMenu();
+  const collect=el=>[el.textContent||'',
+    ...(el.children||[]).flatMap(collect)].join(' ');
+  const archPower=collect(document.getElementById('archbtns'));
+  sel=p0.id;selSet=new Set([p0.id]);selHostile=null;renderActs();
+  const bowActs=document.getElementById('acts').innerHTML;
+  const weaponText=weaponDetailText(p0);
+  snap.hostiles=[{id:21,kind:'raider',x:52,y:48,hp:30,max_hp:50,
+    cover:0.25}];
+  renderHostileInfo(snap.hostiles[0]);
+  const hostileCoverInfo=document.getElementById('info').innerHTML;
+  selHostile=null;
+  p1.away=true;p1.expedition_id=8;
+  snap.expeditions=[{id:8,name:'東丘採集遠征',seed:777,
+    biome:'forest',destination:'東丘',member_ids:[p1.id,p0.id],
+    supplies:{food:6,clean_water:4},depart_tick:snap.tick-100,
+    eta_tick:snap.tick+500,status:'exploring',phase:'gathering',
+    progress:0.5,findings:[],
+    party_members:[
+     {pawn_id:p1.id,name:p1.name,x:5,y:6,action:'gather',
+      target_x:7,target_y:6,carrying:'food',hunger:70,sleep:80},
+     {pawn_id:p0.id,name:p0.name,x:8,y:9,action:'haul',
+      target_x:5,target_y:6,carrying:null,hunger:60,sleep:90}],
+    nodes:[{id:1,kind:'iron_ore',x:7,y:6,quantity:4},
+     {id:2,kind:'wood',x:10,y:10,quantity:0}],
+    loot:{iron_ore:3,food:2},
+    log:[{tick:snap.tick-5,pawn_id:p1.id,action:'gather',
+          text:'採到鐵礦石'},
+         {tick:snap.tick-2,pawn_id:p0.id,action:'haul',
+          text:'搬運回營地點'}],
+    map_preview:{w:40,h:40,
+      terrain:Array(1600).fill(0),
+      resources:[{x:7,y:6,kind:'iron_ore',quantity:4}],
+      party:{x:6.5,y:7.5},
+      members:[{pawn_id:p1.id,name:p1.name,x:5,y:6,
+                action:'gather'}]}}];
+  openExpeditions();
+  const expList4=document.getElementById('explist').innerHTML;
+  const counts4={fillRect:0,arc:0,fillText:0};
+  const fakeCtx4=new Proxy({},{get:(t,k)=>k in t?t[k]
+    :(...a)=>{if(k in counts4)counts4[k]++;},
+    set:(t,k,v)=>{t[k]=v;return true;}});
+  const drawn4=drawExpPreview(
+    {width:180,height:140,getContext:()=>fakeCtx4},
+    snap.expeditions[0].map_preview,snap.expeditions[0]);
+  window._sent=[];
+  postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
+  await reloadWeapon(p0.id);
+  const sent4=window._sent;
+  // graceful: fields absent
+  const savedWires=snap.wires,savedPower=snap.power;
+  delete snap.wires;delete snap.power;
+  delete p0.ammo;delete p0.weapon_detail;delete p0.combat;
+  delete snap.hostiles[0].cover;
+  const graceful4={wires:drawWires(),
+    power:powerSummaryText(),
+    weapon:weaponDetailText(p0),
+    obj:objectNetworkHtml({x:1,y:1}),
+    exp:expDetailHtml({id:99}),
+    members:expPartyMembers({}).length,
+    nodes:expNodes({}).length};
+  renderSurvival();renderActs();
+  graceful4.surv=document.getElementById('survival').innerHTML;
+  graceful4.acts=document.getElementById('acts').innerHTML;
+  snap.wires=savedWires;snap.power=savedPower;
+  p0.ammo=3;p0.weapon_detail={ammo:3,quiver:12};
+  p0.combat={ammo:3,quiver:12,cover:0.4};
+  return {wireDrawn,survPower,powerText,lampInfo,wireCellInfo,
+    archPower,bowActs,weaponText,hostileCoverInfo,expList4,
+    drawn4,counts4,sent4,graceful4,p0id:p0.id,
+    p1name:p1.name.split('（')[0],p0name:p0.name.split('（')[0],
+    i18n:{wire:itemZh('wire'),arrow:itemZh('arrow')}};
+})()`, sandbox);
+
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -895,6 +1027,12 @@ const checks = [
     && systemsUi.stoneGlint>0.05 && systemsUi.stoneGlint<0.45
     && html.includes('drawMineralSparkle')
     && html.includes('mineralGlints')],
+  ['tree species pine/cedar/bamboo/broadleaf/dead + big 2x2',
+    systemsUi.treeSpeciesOk
+    && ['pine','cedar','bamboo','broadleaf','dead'].every(sp=>
+      systemsUi.snapSpecies.includes(sp))
+    && systemsUi.snapBig>=8 && systemsUi.snapMembers>=24
+    && html.includes('drawTree') && html.includes('treeSpecies')],
   ['trade caravan tab battery settlement UI',
     systemsUi.tradeHtml.includes('標準電池')
     && systemsUi.tradeHtml.includes('買價')
@@ -1189,6 +1327,67 @@ const checks = [
            < combatEvHtml.indexOf('接受難民')
         && combatSurvHtml.includes('⚔️ 敵對')
         && combatSurvHtml.includes('🌱 種子')],
+  ['wires draw + power networks topbar/outage summary',
+    batch4Ui.wireDrawn === 4
+    && batch4Ui.survPower.includes('停電')
+    && batch4Ui.survPower.includes('電網2')
+    && batch4Ui.survPower.includes('電線4')
+    && batch4Ui.powerText.includes('電網 2 個')
+    && batch4Ui.powerText.includes('停電電網 #2')
+    && html.includes('drawWires()')
+    && html.includes('snap.wires')],
+  ['object card network_id + powered state, wire cell card',
+    batch4Ui.lampInfo.includes('電網：#2')
+    && batch4Ui.lampInfo.includes('未供電')
+    && batch4Ui.lampInfo.includes('停電')
+    && batch4Ui.wireCellInfo.includes('電線：電網 #2')
+    && html.includes('objectNetworkHtml')],
+  ['wire blueprint auto in power category with label/cost + i18n',
+    batch4Ui.archPower.includes('電線')
+    && batch4Ui.archPower.includes('鋼材×1')
+    && batch4Ui.i18n.wire === '電線'
+    && batch4Ui.i18n.arrow === '箭矢'
+    && html.includes("wire:'電線'") && html.includes("arrow:'箭矢'")],
+  ['bow inspector ammo/quiver/cover + reload button/payload',
+    batch4Ui.weaponText.includes('箭矢 3')
+    && batch4Ui.weaponText.includes('箭袋 12')
+    && batch4Ui.weaponText.includes('掩體 40%')
+    && batch4Ui.bowActs.includes('補箭')
+    && batch4Ui.bowActs.includes('reloadWeapon(' + batch4Ui.p0id + ')')
+    && JSON.stringify(batch4Ui.sent4[0]) === JSON.stringify(
+      ['/combat',{op:'reload',pawn_id:batch4Ui.p0id}])
+    && html.includes("op:'reload'")],
+  ['hostile card cover %',
+    batch4Ui.hostileCoverInfo.includes('掩體 25%')
+    && html.includes('coverPct(h.cover)')],
+  ['expedition party members/actions/nodes/loot/log/phase',
+    batch4Ui.expList4.includes('採集中')
+    && batch4Ui.expList4.includes(batch4Ui.p1name)
+    && batch4Ui.expList4.includes('採集')
+    && batch4Ui.expList4.includes(batch4Ui.p0name)
+    && batch4Ui.expList4.includes('搬運')
+    && batch4Ui.expList4.includes('鐵礦石')
+    && batch4Ui.expList4.includes('剩 4')
+    && batch4Ui.expList4.includes('戰利品')
+    && batch4Ui.expList4.includes('鐵礦石×3')
+    && batch4Ui.expList4.includes('最近紀錄')
+    && batch4Ui.expList4.includes('採到鐵礦石')
+    && batch4Ui.drawn4.members === 2
+    && batch4Ui.drawn4.nodes === 2
+    && batch4Ui.drawn4.party === true
+    && batch4Ui.counts4.arc >= 4
+    && html.includes('expDetailHtml(e)')
+    && html.includes('party_members')],
+  ['wires/ammo/cover/expedition graceful when fields absent',
+    batch4Ui.graceful4.wires === 0
+    && batch4Ui.graceful4.power === ''
+    && batch4Ui.graceful4.weapon === ''
+    && batch4Ui.graceful4.obj === ''
+    && batch4Ui.graceful4.members === 0
+    && batch4Ui.graceful4.nodes === 0
+    && batch4Ui.graceful4.exp.includes('戰利品')
+    && batch4Ui.graceful4.surv.includes('人口')
+    && batch4Ui.graceful4.acts.includes('武器：')],
   ['pages routes combat/seed/tutorial',
     !htmlPath.includes('pages')
     || (html.includes("'/combat':'combat'")

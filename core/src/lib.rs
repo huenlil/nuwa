@@ -267,6 +267,9 @@ pub struct Pawn {
     #[serde(default)] pub attack_target: Option<u32>,
     /// Tick at which this pawn may attack again (weapon cooldown).
     #[serde(default)] pub next_attack_tick: u64,
+    /// Arrows carried in the quiver (combat depth): filled from
+    /// stock on equip bow / reload, returned on unequip/swap.
+    #[serde(default)] pub ammo: i64,
 }
 
 /// One stored medical condition. kind: injury | burn | illness.
@@ -447,6 +450,42 @@ pub struct MapSite {
     /// home | unexplored | explored
     pub status: String,
 }
+/// One expedition party member simulated on the 40x40
+/// destination map (live expedition map, Hu next batch):
+/// position, current action/target, carried loot and needs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExpeditionMember {
+    pub pawn_id: u32,
+    pub x: i32, pub y: i32,
+    /// travelling | to_node | gathering | returning_camp |
+    /// resting | socializing | returning | idle
+    #[serde(default)] pub action: String,
+    #[serde(default)] pub target_x: i32,
+    #[serde(default)] pub target_y: i32,
+    #[serde(default)] pub work_left: u32,
+    #[serde(default)] pub carrying: BTreeMap<String, i64>,
+    #[serde(default = "default_member_need")] pub hunger: f32,
+    #[serde(default = "default_member_need")] pub sleep: f32,
+}
+fn default_member_need() -> f32 { 80.0 }
+/// One gatherable resource node on the destination map,
+/// generated deterministically from the expedition seed at
+/// launch (same stream as map_preview resources).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExpeditionNode {
+    pub id: u32,
+    pub kind: String,
+    pub x: i32, pub y: i32,
+    #[serde(default)] pub quantity: i64,
+}
+/// One expedition log line (capped, newest kept).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExpeditionLogEntry {
+    pub tick: u64,
+    pub pawn_id: u32,
+    pub action: String,
+    pub text: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Expedition {
     pub id: u32,
@@ -467,6 +506,15 @@ pub struct Expedition {
     /// from where it actually was instead of jumping.
     #[serde(default)] pub recall_tick: Option<u64>,
     #[serde(default)] pub recall_progress: f32,
+    /// Live destination-map simulation (serde-default so old
+    /// saves load; load_json rebuilds party/nodes when empty).
+    #[serde(default)] pub party: Vec<ExpeditionMember>,
+    #[serde(default)] pub nodes: Vec<ExpeditionNode>,
+    /// Loot already unloaded at the expedition camp.
+    #[serde(default)] pub loot: BTreeMap<String, i64>,
+    #[serde(default)] pub log: Vec<ExpeditionLogEntry>,
+    /// travelling | exploring | returning | completed
+    #[serde(default)] pub phase: String,
 }
 pub fn default_medical_policy() -> String { "herbal".into() }
 pub const MEDICAL_POLICIES: &[&str] = &["none", "herbal", "advanced"];
@@ -646,6 +694,23 @@ pub struct ObjectState {
     /// Wood-generator fuel buffer, in wood units. Auto-refuelled
     /// from colony wood stock; fractional burn is deterministic.
     #[serde(default)] pub fuel: f64,
+    /// Battery charge stored in THIS battery (power topology):
+    /// charge/discharge only inside its wire network; the
+    /// colony power_stored total is the sum over batteries.
+    #[serde(default)] pub charge: f64,
+    /// Tree species (Hu 2026-12-29): pine | cedar | bamboo |
+    /// broadleaf | dead. None for non-trees / old saves (clients
+    /// fall back to a position hash). Bamboo yield stays wood for
+    /// now -- visual first, bamboo material chain later.
+    #[serde(default)] pub species: Option<String>,
+    /// Footprint edge length: 1 = single cell, 2 = big tree
+    /// occupying a 2x2 block (all four cells hold ObjKind::Tree,
+    /// impassable, double chop work + double yield). 0 in old
+    /// saves reads as 1.
+    #[serde(default)] pub footprint: u8,
+    /// For footprint member cells: the anchor (top-left) cell.
+    /// The anchor itself has anchor == None.
+    #[serde(default)] pub anchor: Option<(i32, i32)>,
 }
 impl ObjectState {
     fn for_kind(k: ObjKind, berry_charges: i32) -> Self {
@@ -681,7 +746,8 @@ impl ObjectState {
             material: if k == ObjKind::Wall {
                 Some("wood".into()) } else { None },
             stored_item: None, stored_count: 0, uses: 0,
-            uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0 }
+            uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, charge: 0.0,
+            species: None, footprint: 1, anchor: None }
     }
 }
 
@@ -972,6 +1038,26 @@ fn roll_weather(rng: &mut Rng, season: &str, p: &WeatherParams,
 }
 
 // ---------- simulation ----------
+/// One wire-connected power network (電力拓撲): conductors are
+/// wire cells + power devices, 4-connected components are
+/// independent networks with their own gen/use/stored/outage.
+#[derive(Clone, Debug)]
+pub struct PowerNetwork {
+    pub id: usize,
+    pub gen: f64,
+    pub use_: f64,
+    pub stored: f64,
+    pub cap: f64,
+    pub outage: bool,
+    pub wire_cells: usize,
+    pub devices: usize,
+    pub consumers: usize,
+    pub solar: f64,
+    pub wind: f64,
+    pub wood: f64,
+    pub cells: Vec<(i32, i32)>,
+}
+
 pub struct Sim {
     pub w: i32, pub h: i32,
     pub terrain: Vec<Terrain>,
@@ -1086,6 +1172,10 @@ pub struct Sim {
     pub world_seed: u64,
     /// Live hostiles (wolves / raiders from raid incidents).
     pub hostiles: Vec<Hostile>,
+    /// Power wires (電力電線拓撲): a wire layer under objects;
+    /// conductors = wires + power devices, 4-connected
+    /// components are independent power networks.
+    pub wires: std::collections::BTreeSet<(i32, i32)>,
     pub next_hostile_id: u32,
     pub next_raid_tick: u64,
     pub raid_seq: u32,
@@ -1202,7 +1292,7 @@ impl Sim {
             event_seq: 0, last_leader_assignment_tick: 0,
             leader_assignment_history: vec![],
             world_seed: seed,
-            hostiles: vec![], next_hostile_id: 0,
+            hostiles: vec![], wires: Default::default(), next_hostile_id: 0,
             next_raid_tick: 1050 + Params::default().combat
                 .raid_interval_ticks.max(1),
             raid_seq: 0,
@@ -1232,6 +1322,10 @@ impl Sim {
         // research gates building MORE, not using these.
         sim.set_object(53, 48, Some(ObjKind::SolarPanel));
         sim.set_object(53, 50, Some(ObjKind::Battery));
+        // pre-laid wire connects solar <-> battery at start, and
+        // the salvaged battery starts half... (50 charge, the
+        // old colony power_stored) so opening power works.
+        sim.wires.insert((53, 49));
         // starting tool kit (equipment, not consumable resources):
         // production bills check for these; missing tool = cannot start.
         sim.spawn_item("saw", 1, 50, 50);
@@ -1244,6 +1338,9 @@ impl Sim {
                 sim.object_state.insert(format!("{x},{y}"), st);
             }
         }}
+        if let Some(st) = sim.object_state.get_mut("53,50") {
+            st.charge = 50.0;
+        }
         // Mineral/scrap/stone nodes (deterministic; separate stream).
         // Stone is weighted heavily and four stone nodes are
         // guaranteed near camp: Hu could not find any stone source
@@ -1298,13 +1395,14 @@ impl Sim {
                 }
             }
         }
+        sim.grow_forest(seed);
         sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1343,6 +1441,21 @@ impl Sim {
         let base = self.terrain_at(x, y).base_cost(&self.params.terrain);
         match self.object_at(x, y) {
             None => Some(base),
+            // Big tree (2x2 footprint): every footprint cell is
+            // impassable -- the trunk block is real collision,
+            // unlike a single tree you push through slowly.
+            // Bamboo grove cells are dense (slower), dead trees
+            // are sparse (faster).
+            Some(ObjKind::Tree) => {
+                let st = self.object_state_at(x, y);
+                if st.map_or(false, |s| s.footprint >= 2) { return None; }
+                let f = match st.and_then(|s| s.species.as_deref()) {
+                    Some("bamboo") => self.params.objects.bamboo_move_factor,
+                    Some("dead") => 1.2,
+                    _ => 1.5,
+                };
+                Some(base * f)
+            }
             Some(k) => k.move_factor().map(|f| base * f),
         }
     }
@@ -1387,6 +1500,13 @@ impl Sim {
     }
     pub fn set_object(&mut self, x: i32, y: i32, k: Option<ObjKind>) {
         if !self.in_bounds(x, y) { return; }
+        // Big-tree footprint integrity: removing or replacing any
+        // member cell removes the whole 2x2 entity first, so no
+        // orphan impassable member can survive its anchor.
+        if self.is_big_tree(x, y) && k != Some(ObjKind::Tree) {
+            self.clear_tree(x, y);
+            if k.is_none() { return; }
+        }
         let i = self.idx(x, y);
         if self.objects[i] != k {
             // Collision: a blocking object (wall/furniture) must never
@@ -1547,6 +1667,217 @@ impl Sim {
     pub fn object_state_at(&self, x: i32, y: i32) -> Option<&ObjectState> {
         self.object_state.get(&format!("{x},{y}"))
     }
+    // ---------- tree species / big trees / bamboo groves ----------
+    /// Anchor (top-left) cell of the tree at (x, y): itself for a
+    /// single tree or a big-tree anchor, the stored anchor for a
+    /// 2x2 footprint member. Chop/designate/click on any member
+    /// resolves here so the whole big tree is one entity.
+    pub fn tree_anchor(&self, x: i32, y: i32) -> (i32, i32) {
+        self.object_state_at(x, y)
+            .and_then(|st| st.anchor).unwrap_or((x, y))
+    }
+    pub fn is_big_tree(&self, x: i32, y: i32) -> bool {
+        self.object_at(x, y) == Some(ObjKind::Tree)
+            && self.object_state_at(x, y)
+                .map_or(false, |st| st.footprint >= 2)
+    }
+    /// All cells of the tree entity at (x, y) (1 or 4 cells).
+    pub fn tree_cells(&self, x: i32, y: i32) -> Vec<(i32, i32)> {
+        let (ax, ay) = self.tree_anchor(x, y);
+        if self.is_big_tree(ax, ay) {
+            vec![(ax, ay), (ax + 1, ay), (ax, ay + 1), (ax + 1, ay + 1)]
+        } else { vec![(x, y)] }
+    }
+    pub fn tree_species_at(&self, x: i32, y: i32) -> Option<&str> {
+        self.object_state_at(x, y)
+            .and_then(|st| st.species.as_deref())
+    }
+    /// Remove a whole tree entity (all footprint cells).
+    pub fn clear_tree(&mut self, x: i32, y: i32) {
+        for (cx, cy) in self.tree_cells(x, y) {
+            if self.in_bounds(cx, cy) {
+                let i = self.idx(cx, cy);
+                if self.objects[i] == Some(ObjKind::Tree) {
+                    self.objects[i] = None;
+                    self.object_state.remove(&format!("{cx},{cy}"));
+                    self.mark_dirty(cx, cy);
+                }
+            }
+        }
+        self.rooms_dirty = true;
+    }
+    /// Place a big 2x2 tree with anchor at (x, y). The other three
+    /// cells must be empty or plain single trees on dry land.
+    /// Double durability / yield; chop work doubles at job issue.
+    pub fn place_big_tree(&mut self, x: i32, y: i32,
+                          species: &str) -> bool {
+        let cells = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+        for &(cx, cy) in &cells {
+            if !self.in_bounds(cx, cy) { return false; }
+            if matches!(self.terrain_at(cx, cy),
+                        Terrain::DeepWater | Terrain::ShallowWater
+                        | Terrain::Floor | Terrain::Road) {
+                return false;
+            }
+            if self.zone_at(cx, cy).is_some() { return false; }
+            match self.object_at(cx, cy) {
+                None => {}
+                Some(ObjKind::Tree) if !self.is_big_tree(cx, cy) => {}
+                _ => return false,
+            }
+            if self.resources.iter().any(|r|
+                r.x.floor() as i32 == cx && r.y.floor() as i32 == cy) {
+                return false;
+            }
+        }
+        for &(cx, cy) in &cells {
+            let i = self.idx(cx, cy);
+            self.objects[i] = Some(ObjKind::Tree);
+            let mut st = ObjectState::for_kind(ObjKind::Tree,
+                self.params.objects.berry_charges);
+            st.species = Some(species.to_string());
+            st.footprint = 2;
+            if (cx, cy) == (x, y) {
+                st.durability = 200; st.max_durability = 200;
+                st.yield_count = 6; // double the single-tree 3
+                st.anchor = None;
+            } else {
+                st.yield_count = 0;
+                st.anchor = Some((x, y));
+            }
+            self.object_state.insert(format!("{cx},{cy}"), st);
+            self.mark_dirty(cx, cy);
+        }
+        true
+    }
+    /// Deterministic species for a tree cell: 6x6 region hash
+    /// (stands/groves cluster) with per-cell jitter.
+    fn tree_species_for(seed: u64, x: i32, y: i32) -> &'static str {
+        fn hash(mut v: u64) -> u64 {
+            v ^= v >> 33; v = v.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            v ^= v >> 33; v = v.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+            v ^ (v >> 33)
+        }
+        fn pick(r: u64) -> &'static str {
+            match r % 100 {
+                0..=31 => "pine", 32..=53 => "cedar",
+                54..=85 => "broadleaf", 86..=91 => "bamboo",
+                _ => "dead",
+            }
+        }
+        let region = hash(seed ^ ((x / 6) as u64) << 32
+                          ^ (y / 6) as u64);
+        let cell = hash(seed ^ 0x7EEE_5EED ^ ((x as u64) << 32)
+                        ^ y as u64);
+        // 72% follow the region (groves/stands), else jitter
+        if cell % 100 < 72 { pick(region) } else { pick(cell >> 8) }
+    }
+    /// Map-gen pass (end of Sim::new): assign species to every
+    /// tree, expand bamboo into multi-cell groves, and promote
+    /// spaced candidates to big 2x2 trees. Deterministic in seed;
+    /// never touches camp, water, zones or resource nodes.
+    fn grow_forest(&mut self, seed: u64) {
+        let cells: Vec<(i32, i32)> = (0..self.h)
+            .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.object_at(x, y) == Some(ObjKind::Tree))
+            .collect();
+        for (x, y) in &cells {
+            let sp = Self::tree_species_for(seed, *x, *y);
+            let st = self.object_state
+                .entry(format!("{x},{y}"))
+                .or_insert_with(|| ObjectState::for_kind(
+                    ObjKind::Tree, self.params.objects.berry_charges));
+            st.species = Some(sp.to_string());
+            st.footprint = 1;
+            st.anchor = None;
+        }
+        // Bamboo groves: a bamboo cell converts/claims neighbours
+        // so groves are multi-tile, never a lone stalk. Empty dry
+        // grass/dirt/sand neighbours become bamboo; neighbouring
+        // plain trees convert. Camp ring stays clear.
+        let bamboo: Vec<(i32, i32)> = cells.iter().cloned()
+            .filter(|&(x, y)| self.tree_species_at(x, y) == Some("bamboo"))
+            .collect();
+        for (x, y) in bamboo {
+            // cap expansion at 2 cells per original stalk so
+            // groves stay groves instead of eating the forest
+            let mut added = 0;
+            for (dx, dy) in [(1, 0), (0, 1), (1, 1), (-1, 1)] {
+                if added >= 2 { break; }
+                let (nx, ny) = (x + dx, y + dy);
+                if !self.in_bounds(nx, ny) { continue; }
+                if (nx - 50).abs() + (ny - 50).abs() <= 5 { continue; }
+                if matches!(self.terrain_at(nx, ny),
+                            Terrain::DeepWater | Terrain::ShallowWater
+                            | Terrain::Floor | Terrain::Road) {
+                    continue;
+                }
+                if self.zone_at(nx, ny).is_some() { continue; }
+                if self.resources.iter().any(|r|
+                    r.x.floor() as i32 == nx
+                    && r.y.floor() as i32 == ny) { continue; }
+                match self.object_at(nx, ny) {
+                    None => {
+                        let i = self.idx(nx, ny);
+                        self.objects[i] = Some(ObjKind::Tree);
+                        let mut st = ObjectState::for_kind(
+                            ObjKind::Tree,
+                            self.params.objects.berry_charges);
+                        st.species = Some("bamboo".into());
+                        self.object_state
+                            .insert(format!("{nx},{ny}"), st);
+                        self.mark_dirty(nx, ny);
+                        added += 1;
+                    }
+                    Some(ObjKind::Tree) => {
+                        if let Some(st) = self.object_state
+                            .get_mut(&format!("{nx},{ny}")) {
+                            if st.species.as_deref() != Some("bamboo") {
+                                added += 1;
+                            }
+                            st.species = Some("bamboo".into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Big trees: spaced candidates in hash order, species
+        // pine/cedar/broadleaf only (no giant bamboo/dead).
+        let mut cands: Vec<(u64, i32, i32)> = cells.iter()
+            .filter(|&&(x, y)| matches!(self.tree_species_at(x, y),
+                Some("pine" | "cedar" | "broadleaf"))
+                && (x - 50).abs() + (y - 50).abs() > 10)
+            .map(|&(x, y)| {
+                let mut v = seed ^ 0xB16_7EEE ^ ((x as u64) << 32)
+                    ^ y as u64;
+                v ^= v >> 33;
+                v = v.wrapping_mul(0xff51_afd7_ed55_8ccd);
+                (v ^ (v >> 33), x, y)
+            }).collect();
+        cands.sort();
+        let mut placed: Vec<(i32, i32)> = vec![];
+        for (_, x, y) in cands {
+            if placed.len() >= self.params.objects.big_tree_max {
+                break;
+            }
+            if placed.iter().any(|&(px, py)|
+                (px - x).abs() < 7 && (py - y).abs() < 7) { continue; }
+            // footprint must not swallow bamboo/dead/berry etc:
+            // place_big_tree already rejects non-tree objects;
+            // also keep bamboo groves intact
+            let cells2 = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+            if cells2.iter().any(|&(cx, cy)|
+                matches!(self.tree_species_at(cx, cy),
+                         Some("bamboo" | "dead"))) { continue; }
+            let sp = self.tree_species_at(x, y)
+                .unwrap_or("pine").to_string();
+            if self.place_big_tree(x, y, &sp) {
+                placed.push((x, y));
+            }
+        }
+    }
+
     /// Generic reservation (RimWorld-style): an exclusive job target --
     /// tree/bed/workbench/wall station, blueprint construction/delivery,
     /// wall building -- is claimed by at most one pawn. Others must pick
@@ -1773,6 +2104,11 @@ impl Sim {
                 },
             };
             if station != "stockpile" && self.target_claimed(x, y, pawn_id) { continue; }
+            // big tree: only the anchor is the chop target; member
+            // cells are the same entity (and impassable)
+            if station == "tree" && self.tree_anchor(x, y) != (x, y) {
+                continue;
+            }
             // assigned beds are reserved for their owner (Assign panel)
             if station == "bed" && self.pawns.iter().any(|q|
                 q.alive && q.id != pawn_id && q.bed == Some((x, y))) {
@@ -1790,6 +2126,15 @@ impl Sim {
         best.map(|(_, _, x, y)| (x, y))
     }
 
+    /// Demolishable cell: a built object (not tree/berry), or
+    /// a bare wire with no object over it (wire under an
+    /// object is demolished only after the object is gone).
+    pub fn demolishable_at(&self, x: i32, y: i32) -> bool {
+        match self.object_at(x, y) {
+            Some(k) => k != ObjKind::Tree && k != ObjKind::BerryBush,
+            None => self.wires.contains(&(x, y)),
+        }
+    }
     /// Validate an intent against the registry and world state, then queue it
     /// as a job. This is the only door through which L3/player intent acts.
     pub fn submit_intent(&mut self, intent: Intent) -> Result<(), String> {
@@ -1862,8 +2207,7 @@ impl Sim {
             let ok = match intent.action_id.as_str() {
                 // demolish: any built object except trees (chop those);
                 // untargeted demolish stays wall-only via find_station
-                "core:demolish" => matches!(self.object_at(x, y),
-                    Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush),
+                "core:demolish" => self.demolishable_at(x, y),
                 "core:chop" => self.object_at(x, y) == Some(ObjKind::Tree),
                 "core:gather" =>
                     self.object_at(x, y) == Some(ObjKind::BerryBush)
@@ -1885,6 +2229,9 @@ impl Sim {
                 _ => true,
             };
             if !ok { return Err(format!("invalid target for {}", intent.action_id)); }
+            // chop aimed at a big-tree member targets the anchor
+            let (x, y) = if intent.action_id == "core:chop" {
+                self.tree_anchor(x, y) } else { (x, y) };
             if def.station != "stockpile"
                 && self.target_claimed(x, y, intent.pawn_id) {
                 return Err("target already claimed by another pawn".into());
@@ -1918,7 +2265,10 @@ impl Sim {
         if let Some(item) = &eat_item { self.deduct(item, 1); }
         else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
         let work_ticks = if def.id == "core:fetch_water" {
-            self.params.water.fetch_work } else { def.work_ticks };
+            self.params.water.fetch_work
+        } else if def.id == "core:chop" && self.is_big_tree(tx, ty) {
+            def.work_ticks * 2 // big tree: double felling work
+        } else { def.work_ticks };
         self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
@@ -2766,8 +3116,7 @@ impl Sim {
         // different objects in parallel; stale orders drop out
         let orders = self.demolish_orders.clone();
         self.demolish_orders = orders.into_iter()
-            .filter(|&(x, y)| matches!(self.object_at(x, y),
-                Some(k) if k != ObjKind::Tree)).collect();
+            .filter(|&(x, y)| self.demolishable_at(x, y)).collect();
         for &(x, y) in &self.demolish_orders.clone() {
             if self.target_claimed(x, y, u32::MAX) { continue; }
             let Some(pi) = self.idle_worker_for_target(
@@ -2910,6 +3259,7 @@ impl Sim {
             }
         }
     }
+
     // ---------- physical power (Hu 2026-12-29) ----------
     pub fn object_operational(&self, x: i32, y: i32) -> bool {
         self.object_state_at(x, y)
@@ -2965,13 +3315,198 @@ impl Sim {
             _ => 0.0,
         }
     }
-    pub fn object_powered(&self, x: i32, y: i32) -> bool {
-        self.object_operational(x, y) && !self.power_outage
+    /// Power devices that conduct electricity: generators,
+    /// batteries and consumers. A device cell conducts even
+    /// without a wire under it, so adjacent devices connect.
+    pub fn is_power_device(kind: ObjKind) -> bool {
+        matches!(kind, ObjKind::SolarPanel | ObjKind::WindTurbine
+            | ObjKind::WoodGenerator | ObjKind::Battery
+            | ObjKind::Terminal | ObjKind::Relay
+            | ObjKind::Lamp | ObjKind::Heater
+            | ObjKind::Sprinkler)
     }
-    /// Recompute generation/use/capacity from actual entities.
-    /// With advance=true one tick of battery charge/discharge and
-    /// wood-generator fuel burn/refuel is applied. No wiring grid:
-    /// one colony pool (basic model); outage disables consumers.
+    pub fn is_conductor(&self, x: i32, y: i32) -> bool {
+        self.wires.contains(&(x, y))
+            || self.object_at(x, y)
+                .map_or(false, Self::is_power_device)
+    }
+    /// All power networks: 4-connected conductor components in
+    /// scan order (deterministic ids). Robot power use is
+    /// charged to the first network with generation/storage
+    /// (robots charge from the colony grid; no network = the
+    /// use is unmet and counts toward the colony total only
+    /// via recompute_power's robot term when no network can
+    /// carry it -- see there).
+    fn robot_count(&self) -> f64 {
+        self.pawns.iter().filter(|p| p.alive
+            && p.attr.as_ref().map(|a|
+                a.species == Species::Robot).unwrap_or(false))
+            .count() as f64
+    }
+    /// Earliest (scan order) supply device cell: a generator
+    /// currently outputting or an operational battery. Robot
+    /// power use is charged to that device's network.
+    fn earliest_supply_device(&self) -> Option<(i32, i32)> {
+        for (i, o) in self.objects.iter().enumerate() {
+            let Some(kind) = o else { continue };
+            let (x, y) = ((i as i32) % self.w,
+                          (i as i32) / self.w);
+            let supply = match kind {
+                ObjKind::Battery =>
+                    self.object_operational(x, y),
+                ObjKind::SolarPanel | ObjKind::WindTurbine
+                | ObjKind::WoodGenerator =>
+                    self.object_power_output(x, y) > 0.0,
+                _ => false,
+            };
+            if supply { return Some((x, y)); }
+        }
+        None
+    }
+    fn network_from_cells(&self, id: usize,
+                          cells: Vec<(i32, i32)>,
+                          robot_use: f64) -> PowerNetwork {
+        let mut net = PowerNetwork {
+            id, gen: 0.0, use_: 0.0, stored: 0.0, cap: 0.0,
+            outage: false, wire_cells: 0, devices: 0,
+            consumers: 0, solar: 0.0, wind: 0.0, wood: 0.0,
+            cells };
+        for &(cx, cy) in &net.cells.clone() {
+            if self.wires.contains(&(cx, cy)) {
+                net.wire_cells += 1;
+            }
+            let Some(kind) = self.object_at(cx, cy) else {
+                continue };
+            if !Self::is_power_device(kind) { continue; }
+            net.devices += 1;
+            match kind {
+                ObjKind::SolarPanel =>
+                    net.solar += self.object_power_output(cx, cy),
+                ObjKind::WindTurbine =>
+                    net.wind += self.object_power_output(cx, cy),
+                ObjKind::WoodGenerator =>
+                    net.wood += self.object_power_output(cx, cy),
+                ObjKind::Battery => {
+                    if self.object_operational(cx, cy) {
+                        net.cap += self.params.power
+                            .battery_capacity;
+                        net.stored += self.object_state_at(cx, cy)
+                            .map(|st| st.charge).unwrap_or(0.0)
+                            .clamp(0.0, self.params.power
+                                .battery_capacity);
+                    }
+                }
+                _ => {}
+            }
+            let u = self.object_power_use(cx, cy);
+            if u > 0.0 { net.consumers += 1; }
+            net.use_ += u;
+        }
+        net.gen = net.solar + net.wind + net.wood;
+        if robot_use > 0.0 {
+            net.use_ += robot_use;
+            net.consumers += (robot_use
+                / self.params.power.robot_use.max(0.001))
+                .round() as usize;
+        }
+        net.outage = net.use_ > 0.0 && net.gen < net.use_
+            && net.stored <= 0.0;
+        net
+    }
+    pub fn power_networks(&self) -> Vec<PowerNetwork> {
+        // conductor set built once: wires + power devices
+        let mut conductors: std::collections::BTreeSet<(i32, i32)>
+            = self.wires.clone();
+        for (i, o) in self.objects.iter().enumerate() {
+            if let Some(kind) = o {
+                if Self::is_power_device(*kind) {
+                    conductors.insert(((i as i32) % self.w,
+                                       (i as i32) / self.w));
+                }
+            }
+        }
+        let mut scan: Vec<(i32, i32)> =
+            conductors.iter().copied().collect();
+        scan.sort_by_key(|&(x, y)| (y, x));
+        let robot_cell = self.earliest_supply_device();
+        let robot_use = self.robot_count()
+            * self.params.power.robot_use;
+        let mut seen: std::collections::BTreeSet<(i32, i32)> =
+            Default::default();
+        let mut networks = vec![];
+        for (x, y) in scan {
+            if seen.contains(&(x, y)) { continue; }
+            let mut cells = vec![];
+            let mut stack = vec![(x, y)];
+            seen.insert((x, y));
+            while let Some((cx, cy)) = stack.pop() {
+                cells.push((cx, cy));
+                for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                    let n = (cx + dx, cy + dy);
+                    if conductors.contains(&n)
+                        && seen.insert(n) {
+                        stack.push(n);
+                    }
+                }
+            }
+            cells.sort();
+            let ru = if robot_cell.map_or(false, |c|
+                cells.contains(&c)) { robot_use } else { 0.0 };
+            let id = networks.len();
+            networks.push(self.network_from_cells(id, cells, ru));
+        }
+        networks
+    }
+    /// The network containing a conductor cell, if any.
+    /// Component BFS only -- no whole-grid scan.
+    pub fn power_network_at(&self, x: i32, y: i32)
+        -> Option<PowerNetwork> {
+        if !self.is_conductor(x, y) { return None; }
+        let mut seen: std::collections::BTreeSet<(i32, i32)> =
+            Default::default();
+        let mut cells = vec![];
+        let mut stack = vec![(x, y)];
+        seen.insert((x, y));
+        while let Some((cx, cy)) = stack.pop() {
+            cells.push((cx, cy));
+            for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                let n = (cx + dx, cy + dy);
+                if self.in_bounds(n.0, n.1)
+                    && !seen.contains(&n)
+                    && self.is_conductor(n.0, n.1) {
+                    seen.insert(n);
+                    stack.push(n);
+                }
+            }
+        }
+        cells.sort();
+        let robot_use = if self.earliest_supply_device()
+            .map_or(false, |c| cells.contains(&c)) {
+            self.robot_count() * self.params.power.robot_use
+        } else { 0.0 };
+        Some(self.network_from_cells(0, cells, robot_use))
+    }
+    pub fn object_powered(&self, x: i32, y: i32) -> bool {
+        if !self.object_operational(x, y) { return false; }
+        match self.object_at(x, y) {
+            Some(kind) if Self::is_power_device(kind) => {
+                match self.power_network_at(x, y) {
+                    Some(net) => !net.outage
+                        && (net.gen > 0.0 || net.stored > 0.0
+                            || net.use_ <= 0.0),
+                    None => false,
+                }
+            }
+            // non-power objects: legacy colony-wide readout
+            _ => !self.power_outage,
+        }
+    }
+    /// Recompute generation/use/capacity from actual entities,
+    /// per wire network. With advance=true one tick of battery
+    /// charge/discharge (inside each network only) and
+    /// wood-generator fuel burn/refuel is applied. Colony
+    /// totals are the sums over networks; outage = any
+    /// network with consumers in outage.
     pub fn recompute_power(&mut self, advance: bool) {
         // refuel wood generators from real wood stock first
         if advance {
@@ -2993,39 +3528,99 @@ impl Sim {
                 }
             }
         }
-        let (mut solar, mut wind, mut wood_gen, mut use_) =
-            (0.0, 0.0, 0.0, 0.0);
-        for y in 0..self.h { for x in 0..self.w {
-            match self.object_at(x, y) {
-                Some(ObjKind::SolarPanel) =>
-                    solar += self.object_power_output(x, y),
-                Some(ObjKind::WindTurbine) =>
-                    wind += self.object_power_output(x, y),
-                Some(ObjKind::WoodGenerator) =>
-                    wood_gen += self.object_power_output(x, y),
-                _ => {}
+        // Legacy sync: power_stored set externally (old saves /
+        // tests) while charge sum disagrees -> distribute it
+        // over operational batteries proportional to capacity.
+        if !advance {
+            let batteries: Vec<(i32, i32)> = (0..self.h)
+                .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::Battery)
+                    && self.object_operational(x, y))
+                .collect();
+            let cap_each = self.params.power.battery_capacity;
+            let charge_sum: f64 = batteries.iter().map(|&(x, y)|
+                self.object_state_at(x, y)
+                    .map(|st| st.charge).unwrap_or(0.0)
+                    .clamp(0.0, cap_each)).sum();
+            if (self.power_stored - charge_sum).abs() > 1e-6 {
+                let total_cap = cap_each * batteries.len() as f64;
+                let want = self.power_stored.clamp(0.0, total_cap);
+                for &(x, y) in &batteries {
+                    if let Some(st) = self.object_state
+                        .get_mut(&format!("{x},{y}")) {
+                        st.charge = if total_cap > 0.0 {
+                            want * cap_each / total_cap
+                        } else { 0.0 };
+                    }
+                }
             }
-            use_ += self.object_power_use(x, y);
-        }}
-        let robots = self.pawns.iter().filter(|p| p.alive
-            && p.attr.as_ref().map(|a|
-                a.species == Species::Robot).unwrap_or(false))
-            .count() as f64;
-        use_ += robots * self.params.power.robot_use;
-        self.power_solar = solar;
-        self.power_wind = wind;
-        self.power_wood = wood_gen;
-        self.power_gen = solar + wind + wood_gen;
-        self.power_use = use_;
-        self.power_cap = self.power_capacity();
+        }
+        let networks = self.power_networks();
+        self.power_solar = networks.iter().map(|n| n.solar).sum();
+        self.power_wind = networks.iter().map(|n| n.wind).sum();
+        self.power_wood = networks.iter().map(|n| n.wood).sum();
+        self.power_gen = networks.iter().map(|n| n.gen).sum();
+        self.power_use = networks.iter().map(|n| n.use_).sum();
+        // robots with no supply network anywhere: their use is
+        // unmet demand in the colony total
+        let robot_unmet = self.robot_count() > 0.0
+            && self.earliest_supply_device().is_none();
+        if robot_unmet {
+            self.power_use += self.robot_count()
+                * self.params.power.robot_use;
+        }
+        self.power_cap = networks.iter().map(|n| n.cap).sum();
         if advance {
-            let net = self.power_gen - self.power_use;
-            // stored energy covers a deficit for this tick only
-            // if there is enough of it; otherwise outage
-            self.power_outage = net < 0.0
-                && self.power_stored + net * 0.01 < 0.0;
-            self.power_stored = (self.power_stored + net * 0.01)
-                .clamp(0.0, self.power_cap);
+            let mut any_outage = false;
+            for net in &networks {
+                let delta = (net.gen - net.use_) * 0.01;
+                if net.use_ > 0.0 && net.gen < net.use_
+                    && net.stored + delta < 0.0 {
+                    any_outage = true;
+                }
+                if delta == 0.0 { continue; }
+                let batteries: Vec<(i32, i32)> = net.cells.iter()
+                    .copied().filter(|&(x, y)|
+                        self.object_at(x, y)
+                            == Some(ObjKind::Battery)
+                        && self.object_operational(x, y))
+                    .collect();
+                if batteries.is_empty() { continue; }
+                let cap_each = self.params.power.battery_capacity;
+                if delta > 0.0 {
+                    let headroom: f64 = batteries.iter()
+                        .map(|&(x, y)| (cap_each
+                            - self.object_state_at(x, y)
+                                .map(|st| st.charge)
+                                .unwrap_or(0.0)).max(0.0)).sum();
+                    if headroom <= 0.0 { continue; }
+                    let add = delta.min(headroom);
+                    for &(x, y) in &batteries {
+                        let room = (cap_each
+                            - self.object_state_at(x, y)
+                                .map(|st| st.charge)
+                                .unwrap_or(0.0)).max(0.0);
+                        if let Some(st) = self.object_state
+                            .get_mut(&format!("{x},{y}")) {
+                            st.charge = (st.charge
+                                + add * room / headroom)
+                                .clamp(0.0, cap_each);
+                        }
+                    }
+                } else if net.stored > 0.0 {
+                    let frac = ((net.stored + delta).max(0.0))
+                        / net.stored;
+                    for &(x, y) in &batteries {
+                        if let Some(st) = self.object_state
+                            .get_mut(&format!("{x},{y}")) {
+                            st.charge = (st.charge * frac)
+                                .clamp(0.0, cap_each);
+                        }
+                    }
+                }
+            }
+            self.power_outage = any_outage || robot_unmet;
             // burn generator fuel while actually generating
             let burn = self.params.power.wood_per_tick;
             if burn > 0.0 {
@@ -3043,25 +3638,38 @@ impl Sim {
                 }
             }
         } else {
-            self.power_stored = self.power_stored
-                .clamp(0.0, self.power_cap);
-            self.power_outage = self.power_gen < self.power_use
-                && self.power_stored <= 0.0;
+            self.power_outage = robot_unmet
+                || networks.iter().any(|n| n.outage);
         }
+        // stored after this tick's charge/discharge, computed
+        // from the networks already in hand (no rescan)
+        self.power_stored = if advance {
+            networks.iter().map(|n| {
+                let delta = (n.gen - n.use_) * 0.01;
+                if delta > 0.0 {
+                    (n.stored + delta).min(n.cap)
+                } else {
+                    (n.stored + delta).max(0.0)
+                }
+            }).sum()
+        } else {
+            networks.iter().map(|n| n.stored).sum()
+        };
     }
     pub fn comm_device_at(&self, x: i32, y: i32)
         -> Option<&'static str> {
-        if self.power_outage { return None; }
         let mut relay = false;
         for yy in 0..self.h { for xx in 0..self.w {
             if !self.object_operational(xx, yy) { continue; }
             let d = (x - xx).abs() + (y - yy).abs();
             match self.object_at(xx, yy) {
                 Some(ObjKind::Terminal)
-                    if d <= self.params.knowledge.terminal_radius =>
+                    if d <= self.params.knowledge.terminal_radius
+                    && self.object_powered(xx, yy) =>
                     return Some("terminal"),
                 Some(ObjKind::Relay)
-                    if d <= self.params.power.relay_radius =>
+                    if d <= self.params.power.relay_radius
+                    && self.object_powered(xx, yy) =>
                     relay = true,
                 _ => {}
             }
@@ -3087,7 +3695,7 @@ impl Sim {
                         ObjKind::Heater | ObjKind::Lamp
                         | ObjKind::Terminal | ObjKind::Relay
                         | ObjKind::Sprinkler =>
-                            !self.power_outage,
+                            self.object_powered(x, y),
                         ObjKind::SolarPanel =>
                             self.daylight() > 0.0,
                         ObjKind::WindTurbine | ObjKind::Battery =>
@@ -3748,13 +4356,19 @@ impl Sim {
             // species move_speed) scale cell steps via an
             // accumulator; clear weather + human speed = the old
             // one-cell-per-tick exactly. Work itself is not gated.
-            let needs_move = dist > 1
+            // big tree: standing next to ANY footprint cell is
+            // arrival (anchor may be 2 cells away from the south/
+            // east side); otherwise pawns circle the trunk block
+            let at_tree = job.action_id == "core:chop"
+                && self.tree_cells(job.tx, job.ty).iter().any(|&(cx, cy)|
+                    (cx - px).abs() + (cy - py).abs() <= 1);
+            let needs_move = !at_tree && (dist > 1
                 || (dist == 1 && self.walkable_at(job.tx, job.ty)
                     && (job.action_id == "core:goto"
                         || (job.action_id == "core:sleep"
                             && matches!(self.object_at(job.tx, job.ty),
                                 Some(ObjKind::Bed)
-                                | Some(ObjKind::SleepingBag)))));
+                                | Some(ObjKind::SleepingBag))))));
             if needs_move {
                 let speed = self.weather_move_factor_at(px, py)
                     * self.pawns[i].attr.as_ref()
@@ -3782,7 +4396,7 @@ impl Sim {
                             | Some(ObjKind::SleepingBag))));
             if onto_target {
                 self.pawns[i].x = job.tx; self.pawns[i].y = job.ty;
-            } else if dist > 1 {
+            } else if dist > 1 && !at_tree {
                 if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty)
                     .filter(|&(nx, ny)| self.walkable_at(nx, ny)) {
                     self.pawns[i].x = nx; self.pawns[i].y = ny;
@@ -4129,6 +4743,9 @@ impl Sim {
                 // a tree on a prefab cell is cleared by construction
                 "terminal" => { self.set_object(bx, by, Some(ObjKind::Terminal));
                     self.has_terminal = true; self.terminals.push((bx, by)); }
+                // wire layer: joins the wire set, object cell
+                // above it is untouched
+                "wire" => { self.wires.insert((bx, by)); }
                 st => if let Some(mat) = wall_material(st) {
                         self.set_wall(bx, by, mat);
                     } else {
@@ -4202,6 +4819,13 @@ impl Sim {
             // so leaving it would monopolise a pawn forever)
             self.designations.retain(|d| !(d.kind == "fetch_water"
                 && d.x == job.tx && d.y == job.ty));
+        } else if job.action_id == "core:chop" {
+            // yield from the tree entity: single 3, big tree 6
+            // (anchor yield_count), bamboo still wood (visual first)
+            let n = self.object_state_at(job.tx, job.ty)
+                .map(|st| st.yield_count).filter(|n| *n > 0)
+                .unwrap_or(3);
+            self.spawn_item("wood", n, px, py);
         } else {
             for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
         }
@@ -4222,7 +4846,8 @@ impl Sim {
                     self.set_object(job.tx, job.ty, None);
                 }
             }
-            "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
+            // whole entity goes: big tree clears all 4 cells
+            "core:chop" => self.clear_tree(job.tx, job.ty),
             "core:sow" => {
                 if self.zone_at(job.tx, job.ty) == Some(ZoneKind::Growing)
                     && self.crop_at(job.tx, job.ty).is_none()
@@ -4291,6 +4916,15 @@ impl Sim {
             }
             "core:demolish" => { // object goes, floor underneath stays;
                 self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
+                if self.object_at(job.tx, job.ty).is_none()
+                    && self.wires.remove(&(job.tx, job.ty)) {
+                    // bare wire demolished (scrap cost 1, half
+                    // refund rounds to 0); network splits here
+                    self.emit("wire_demolished",
+                        Some(self.pawns[pi].id),
+                        &[("x", job.tx.to_string()),
+                          ("y", job.ty.to_string())]);
+                }
                 // refund roughly half the build cost
                 if let Some(kind) = self.object_at(job.tx, job.ty) {
                     if kind != ObjKind::Tree && kind != ObjKind::BerryBush {
@@ -4918,6 +5552,7 @@ impl Sim {
                 for b in t.to_le_bytes() { mix(b); }
             }
             for b in p.next_attack_tick.to_le_bytes() { mix(b); }
+            for b in p.ammo.to_le_bytes() { mix(b); }
         }
         for b in self.weather.kind.bytes() { mix(b); }
         for b in ((self.weather.precipitation * 1000.0) as i64)
@@ -4961,6 +5596,7 @@ impl Sim {
             for b in st.uses.to_le_bytes() { mix(b); }
             for b in st.uses_since_maintenance.to_le_bytes() { mix(b); }
             for b in ((st.fuel * 1000.0) as i64).to_le_bytes() { mix(b); }
+            for b in ((st.charge * 1000.0) as i64).to_le_bytes() { mix(b); }
             mix(st.burning as u8); mix(st.broken as u8);
         }}
         for inc in &self.incidents {
@@ -5120,6 +5756,52 @@ impl Sim {
             for id in &e.member_ids {
                 for b in id.to_le_bytes() { mix(b); }
             }
+            for b in e.phase.bytes() { mix(b); }
+            for (k, v) in &e.supplies {
+                for b in k.bytes() { mix(b); }
+                for b in v.to_le_bytes() { mix(b); }
+            }
+            for m in &e.party {
+                for b in m.pawn_id.to_le_bytes() { mix(b); }
+                for b in m.x.to_le_bytes() { mix(b); }
+                for b in m.y.to_le_bytes() { mix(b); }
+                for b in m.action.bytes() { mix(b); }
+                for b in m.target_x.to_le_bytes() { mix(b); }
+                for b in m.target_y.to_le_bytes() { mix(b); }
+                for b in m.work_left.to_le_bytes() { mix(b); }
+                for (k, v) in &m.carrying {
+                    for b in k.bytes() { mix(b); }
+                    for b in v.to_le_bytes() { mix(b); }
+                }
+                for b in ((m.hunger * 100.0) as i64)
+                    .to_le_bytes() { mix(b); }
+                for b in ((m.sleep * 100.0) as i64)
+                    .to_le_bytes() { mix(b); }
+            }
+            for n in &e.nodes {
+                for b in n.id.to_le_bytes() { mix(b); }
+                for b in n.kind.bytes() { mix(b); }
+                for b in n.x.to_le_bytes() { mix(b); }
+                for b in n.y.to_le_bytes() { mix(b); }
+                for b in n.quantity.to_le_bytes() { mix(b); }
+            }
+            for (k, v) in &e.loot {
+                for b in k.bytes() { mix(b); }
+                for b in v.to_le_bytes() { mix(b); }
+            }
+            for l in &e.log {
+                for b in l.tick.to_le_bytes() { mix(b); }
+                for b in l.pawn_id.to_le_bytes() { mix(b); }
+                for b in l.action.bytes() { mix(b); }
+                for b in l.text.bytes() { mix(b); }
+            }
+            for f in &e.findings {
+                for b in f.bytes() { mix(b); }
+            }
+        }
+        for &(x, y) in &self.wires {
+            for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); }
         }
         for m in &self.maps {
             for b in m.id.to_le_bytes() { mix(b); }
@@ -6220,13 +6902,18 @@ impl Sim {
     /// Comms for remote ordering: a powered terminal or relay
     /// anywhere in the colony (relay = faster/cheaper delivery).
     pub fn remote_comm_kind(&self) -> Option<&'static str> {
-        if self.power_outage { return None; }
+        // the terminal/relay itself must be powered by its
+        // own wire network (電力拓撲)
         let mut terminal = false;
         for y in 0..self.h { for x in 0..self.w {
             if !self.object_operational(x, y) { continue; }
             match self.object_at(x, y) {
-                Some(ObjKind::Relay) => return Some("relay"),
-                Some(ObjKind::Terminal) => terminal = true,
+                Some(ObjKind::Relay)
+                    if self.object_powered(x, y) =>
+                    return Some("relay"),
+                Some(ObjKind::Terminal)
+                    if self.object_powered(x, y) =>
+                    terminal = true,
                 _ => {}
             }
         }}
@@ -6803,6 +7490,8 @@ impl Sim {
         serde_json::json!({
             "clothing": p.clothing,
             "weapon": p.weapon,
+            "ammo": p.ammo,
+            "quiver": self.params.combat.bow_quiver,
             "carrying": carrying,
             "carrying_count": count,
             "load_kg": load,
@@ -6860,13 +7549,30 @@ impl Sim {
                 "job_queue": p.job_queue,
                 "drafted": p.drafted,
                 "weapon": p.weapon,
+                "ammo": p.ammo,
+                "combat": {
+                    "ammo": p.ammo,
+                    "quiver": self.params.combat.bow_quiver,
+                    // cover vs nearest hostile, else best
+                    // adjacent cover
+                    "cover": self.hostiles.iter()
+                        .min_by_key(|h| ((h.x - p.x).abs()
+                            + (h.y - p.y).abs(), h.id))
+                        .map(|h| self.cover_value(
+                            p.x, p.y, h.x, h.y))
+                        .unwrap_or_else(||
+                            self.cover_at_best(p.x, p.y)),
+                },
                 "weapon_detail": p.weapon.as_ref().map(|w| {
                     let (range, damage, cooldown, skill) =
                         self.weapon_stats(Some(w));
                     serde_json::json!({"id": w, "range": range,
                         "damage": damage,
                         "cooldown_ticks": cooldown,
-                        "skill": skill}) }),
+                        "skill": skill,
+                        "ammo": p.ammo,
+                        "quiver": self.params.combat
+                            .bow_quiver}) }),
                 "attack_target": p.attack_target,
                 "downed": self.pawn_downed(p),
                 "clothing": p.clothing,
@@ -6916,6 +7622,26 @@ impl Sim {
 
     /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
     pub fn snapshot(&self) -> serde_json::Value {
+        // power topology once per snapshot: cell -> network
+        let networks = self.power_networks();
+        let mut cell_network: BTreeMap<(i32, i32), usize> =
+            BTreeMap::new();
+        for n in &networks {
+            for cell in &n.cells {
+                cell_network.insert(*cell, n.id);
+            }
+        }
+        let wires_snapshot: Vec<serde_json::Value> = self.wires
+            .iter().map(|&(x, y)| {
+                let nid = cell_network.get(&(x, y)).copied();
+                let powered = nid.and_then(|id|
+                    networks.iter().find(|n| n.id == id))
+                    .map(|n| !n.outage
+                        && (n.gen > 0.0 || n.stored > 0.0))
+                    .unwrap_or(false);
+                serde_json::json!({"x": x, "y": y,
+                    "network_id": nid, "powered": powered})
+            }).collect();
         let save_block = serde_json::json!({
             "mode": self.save_settings.mode,
             "autosave": self.save_settings.autosave,
@@ -6957,6 +7683,10 @@ impl Sim {
                         "yield_item": st.and_then(|s| s.yield_item.clone()),
                         "yield_count": st.map(|s| s.yield_count),
                         "material": st.and_then(|s| s.material.clone()),
+                        "species": st.and_then(|s| s.species.clone()),
+                        "footprint": st.map(|s| s.footprint.max(1)),
+                        "anchor": st.and_then(|s| s.anchor)
+                            .map(|(ax, ay)| vec![ax, ay]),
                         "stored_item": st.and_then(|s| s.stored_item.clone()),
                         "stored_count": st.map(|s| s.stored_count),
                         "tank_capacity": if k == ObjKind::WaterTank {
@@ -6970,7 +7700,26 @@ impl Sim {
                         "fault_risk": self.fault_probability(x, y),
                         "burning": st.map(|s| s.burning),
                         "broken": st.map(|s| s.broken),
-                        "powered": self.object_powered(x, y),
+                        "powered": match cell_network
+                            .get(&(x, y)) {
+                            Some(id) if Self::is_power_device(k) =>
+                                networks.iter()
+                                    .find(|n| n.id == *id)
+                                    .map(|n| self
+                                        .object_operational(x, y)
+                                        && !n.outage
+                                        && (n.gen > 0.0
+                                            || n.stored > 0.0
+                                            || n.use_ <= 0.0))
+                                    .unwrap_or(false),
+                            _ => self.object_powered(x, y),
+                        },
+                        "network_id": cell_network
+                            .get(&(x, y)).copied(),
+                        "charge": if k == ObjKind::Battery {
+                            Some(st.map(|s| s.charge)
+                                .unwrap_or(0.0))
+                        } else { None },
                         "power_output": self.object_power_output(x, y),
                         "power_use": self.object_power_use(x, y),
                         "fuel": st.map(|s| s.fuel),
@@ -7007,7 +7756,8 @@ impl Sim {
             "stock": self.stock_map(),
             "pawns": self.pawns_snapshot(),
             "research": self.research_snapshot(),
-            "power": self.power_snapshot(),
+            "power": self.power_snapshot_with(&networks),
+            "wires": wires_snapshot,
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
             "items": self.items, "blueprints": self.blueprints,
@@ -7206,6 +7956,19 @@ mod tests {
     use super::*;
     const WORKSHOP: &str = include_str!("../../mods/survival-workshop/actions.json");
 
+    /// Lay an L-shaped wire path between two cells (test
+    /// wiring for the power topology).
+    fn wire_path(sim: &mut Sim, from: (i32, i32), to: (i32, i32)) {
+        let (mut x, mut y) = from;
+        while x != to.0 {
+            x += (to.0 - x).signum();
+            if (x, y) != to { sim.wires.insert((x, y)); }
+        }
+        while y != to.1 {
+            y += (to.1 - y).signum();
+            if (x, y) != to { sim.wires.insert((x, y)); }
+        }
+    }
     fn seed_stock(sim: &mut Sim) { sim.spawn_item("food", 12, 50, 50); sim.spawn_item("wood", 6, 50, 50); sim.spawn_item("raw_water", 10, 50, 50); sim.spawn_item("clean_water", 12, 50, 50); sim.spawn_item("parts", 5, 50, 50); }
     #[test]
     fn colony_survives_and_uses_mod_action() {
@@ -7753,6 +8516,106 @@ mod tests {
     }
 
     #[test]
+    fn tree_species_big_tree_and_bamboo_grove() {
+        // Hu 2026-12-29: 松/杉/竹/闊葉/枯樹, big trees 2x2 with
+        // collision + double chop/yield, bamboo in multi-cell groves
+        let sim = Sim::new(42);
+        let mut counts = std::collections::BTreeMap::new();
+        let mut big_anchors = vec![];
+        let mut bamboo = vec![];
+        for y in 0..sim.h { for x in 0..sim.w {
+            if sim.object_at(x, y) == Some(ObjKind::Tree) {
+                let sp = sim.tree_species_at(x, y)
+                    .expect("every generated tree has a species");
+                *counts.entry(sp.to_string()).or_insert(0usize) += 1;
+                if sim.is_big_tree(x, y)
+                    && sim.tree_anchor(x, y) == (x, y) {
+                    big_anchors.push((x, y));
+                }
+                if sp == "bamboo" { bamboo.push((x, y)); }
+            }
+        }}
+        for sp in ["pine", "cedar", "bamboo", "broadleaf", "dead"] {
+            assert!(counts.get(sp).copied().unwrap_or(0) > 10,
+                "species {sp} present: {counts:?}");
+        }
+        assert!(big_anchors.len() >= 8,
+            "big trees placed: {}", big_anchors.len());
+        for &(ax, ay) in &big_anchors {
+            for (cx, cy) in sim.tree_cells(ax, ay) {
+                assert_eq!(sim.object_at(cx, cy), Some(ObjKind::Tree));
+                assert!(!sim.walkable_at(cx, cy),
+                    "big-tree footprint impassable at {cx},{cy}");
+                assert_eq!(sim.tree_anchor(cx, cy), (ax, ay));
+            }
+            assert_eq!(sim.object_state_at(ax, ay).unwrap()
+                .yield_count, 6, "big tree double yield");
+        }
+        // bamboo grove: most bamboo cells touch another bamboo
+        let grove = bamboo.iter().filter(|&&(x, y)|
+            [(1,0),(-1,0),(0,1),(0,-1)].iter().any(|&(dx, dy)|
+                sim.tree_species_at(x + dx, y + dy) == Some("bamboo")))
+            .count();
+        assert!(grove * 2 >= bamboo.len(),
+            "bamboo multi-cell groves: {grove}/{}", bamboo.len());
+        let (bx, by) = bamboo[0];
+        assert!(sim.move_cost_at(bx, by).unwrap()
+            > sim.terrain_at(bx, by).base_cost(&sim.params.terrain),
+            "bamboo dense move cost");
+        // snapshot carries species/footprint/anchor for clients
+        let snap = sim.snapshot();
+        assert!(snap["objects"].as_array().unwrap().iter().any(|o|
+            o["kind"] == 1 && o["footprint"] == 2
+            && o["species"].is_string()));
+        assert!(snap["objects"].as_array().unwrap().iter().any(|o|
+            o["kind"] == 1 && o["anchor"].is_array()));
+        // save/load preserves species + footprint + yield
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(999);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.state_hash(), sim.state_hash());
+        let (ax, ay) = big_anchors[0];
+        assert!(sim2.is_big_tree(ax, ay));
+        assert_eq!(sim2.object_state_at(ax, ay).unwrap()
+            .yield_count, 6);
+
+        // chop aimed at a member cell fells the whole entity,
+        // double work, double wood, footprint freed
+        let mut sim = Sim::new(42);
+        for y in 60..64 { for x in 60..64 {
+            sim.set_object(x, y, None);
+        }}
+        assert!(sim.place_big_tree(61, 61, "cedar"));
+        assert!(!sim.walkable_at(62, 62));
+        sim.designate("chop", 62, 62).unwrap();
+        assert!(sim.designations.iter().any(|d|
+            d.kind == "chop" && (d.x, d.y) == (61, 61)),
+            "member designation resolves to anchor");
+        sim.cancel_designation(Some("chop"), 62, 61);
+        assert!(sim.designations.iter().all(|d| d.kind != "chop"));
+        sim.pawns[0].x = 63; sim.pawns[0].y = 62; // east side
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:chop".into(),
+            params: serde_json::json!({"x": 62, "y": 62}),
+            source: "player".into() }).unwrap();
+        let job = sim.pawns[0].job.as_ref().unwrap();
+        assert_eq!((job.tx, job.ty), (61, 61));
+        assert_eq!(job.work_left, 40, "big tree double chop work");
+        let wood_before: i64 = sim.items.iter()
+            .filter(|i| i.item == "wood").map(|i| i.count).sum();
+        sim.run(80);
+        for (cx, cy) in [(61,61),(62,61),(61,62),(62,62)] {
+            assert_eq!(sim.object_at(cx, cy), None,
+                "footprint cell {cx},{cy} cleared");
+            assert!(sim.walkable_at(cx, cy));
+        }
+        let wood_after: i64 = sim.items.iter()
+            .filter(|i| i.item == "wood").map(|i| i.count).sum();
+        assert!(wood_after >= wood_before + 6,
+            "double yield: {wood_before} -> {wood_after}");
+    }
+
+    #[test]
     fn chop_haul_to_stockpile_loop() {
         let mut sim = Sim::new(42);
         let before: i64 = sim.items.iter()
@@ -7808,7 +8671,8 @@ mod tests {
         // snapshot carries durability/quantity/yield for objects + minerals
         let snap = sim.snapshot();
         let tree = snap["objects"].as_array().unwrap().iter()
-            .find(|o| o["kind"] == 1).unwrap().clone();
+            .find(|o| o["kind"] == 1 && o["footprint"] == 1)
+            .unwrap().clone();
         assert_eq!(tree["yield_item"], "wood", "trees yield no food");
         assert_eq!(tree["yield_count"], 3);
         let berry = snap["objects"].as_array().unwrap().iter()
@@ -9755,6 +10619,8 @@ mod tests {
         assert!(sim.send_player_message(2, "你好").is_err());
         sim.set_object(6, 5, Some(ObjKind::Terminal));
         sim.terminals.push((6, 5)); sim.has_terminal = true;
+        wire_path(&mut sim, (6, 5), (53, 50));
+        sim.recompute_power(false);
         assert_eq!(sim.comm_coverage(&sim.pawns[2]), "terminal");
         let aff_before = sim.pawns[2].player_affection;
         let r = sim.send_player_message(2, "辛苦了，謝謝你").unwrap();
@@ -9890,6 +10756,11 @@ mod tests {
             sim.set_object(44, y, Some(ObjKind::Wall));
         }
         sim.set_object(42, 42, Some(ObjKind::Heater));
+        // wire topology: consumers wired to the battery cell
+        // (53,50); with no supply yet the network is in outage
+        for target in [(50, 46), (54, 46), (49, 46), (42, 42)] {
+            wire_path(&mut sim, target, (53, 50));
+        }
         sim.rooms_dirty = true;
         sim.ensure_rooms();
         sim.recompute_power(false);
@@ -10719,7 +11590,8 @@ mod tests {
             {"op": "order", "item": "medicine", "amount": 2}))
             .is_err(), "remote order requires communications");
         sim.set_object(55, 55, Some(ObjKind::Terminal));
-        sim.power_outage = false;
+        wire_path(&mut sim, (55, 55), (53, 50));
+        sim.recompute_power(false);
         let before = sim.stock_of("standard_battery");
         let r = sim.apply_trade_cmd(&serde_json::json!(
             {"op": "order", "item": "medicine", "amount": 2}))
@@ -10847,6 +11719,8 @@ mod tests {
         assert!(bid > 0 || bid == 0);
         // force-build for the irrigation assertion
         sim.set_object(46, 45, Some(ObjKind::Sprinkler));
+        wire_path(&mut sim, (46, 45), (53, 50));
+        sim.recompute_power(false);
         assert!(sim.sprinkler_active(46, 45),
             "powered sprinkler with water + dry crop is active");
         let water_before = sim.stock_of("clean_water");
@@ -11269,6 +12143,387 @@ mod tests {
     }
 
     #[test]
+    fn expedition_live_map_party_gathers_loot_and_save() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        sim.params.expedition.travel_ticks = 200;
+        sim.params.expedition.explore_ticks = 600;
+        sim.params.expedition.move_interval_ticks = 1;
+        sim.params.expedition.gather_work = 3;
+        sim.params.expedition.carry_capacity = 3;
+        sim.params.expedition.node_quantity = 4;
+        sim.pawns[0].hunger = 36.0; // will eat supplies
+        sim.pawns[1].sleep = 30.0; // will rest at camp
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [0, 1],
+             "destination": "舊車站", "seed": 7,
+             "food": 4, "clean_water": 4})).unwrap();
+        let id = r["id"].as_u64().unwrap() as u32;
+        let snap = sim.snapshot();
+        let ex = &snap["expeditions"][0];
+        assert_eq!(ex["phase"], "travelling");
+        assert_eq!(ex["party_members"].as_array().unwrap().len(), 2);
+        assert_eq!(ex["party_members"][0]["x"], 0,
+            "party starts at the west edge");
+        assert!(ex["party_members"][0]["name"].is_string());
+        assert_eq!(ex["nodes"].as_array().unwrap().len(), 20);
+        assert_eq!(ex["nodes"][0]["quantity"], 4);
+        assert_eq!(ex["map_preview"]["party"]["x"], 0);
+        assert_eq!(ex["map_preview"]["members"]
+            .as_array().unwrap().len(), 2);
+        assert_eq!(ex["map_preview"]["resources"][0]
+            ["quantity"], 4);
+        let nodes_before: i64 = sim.expeditions[0].nodes.iter()
+            .map(|n| n.quantity).sum();
+        // travelling -> exploring at travel/2, party moves east
+        sim.run(101);
+        assert_eq!(sim.expeditions[0].phase, "exploring");
+        assert!(sim.expeditions[0].party.iter()
+            .all(|m| m.x > 20), "party reached camp area: {:?}",
+            sim.expeditions[0].party.iter()
+                .map(|m| (m.x, m.y)).collect::<Vec<_>>());
+        // exploring: gather -> carry -> unload loot at camp;
+        // watch for resting along the way
+        let mut saw_resting = false;
+        for _ in 0..30 {
+            sim.run(10);
+            if sim.expeditions[0].party.iter()
+                .any(|m| m.action == "resting") {
+                saw_resting = true;
+            }
+        }
+        let gathered: i64 = sim.expeditions[0].loot.values()
+            .sum::<i64>()
+            + sim.expeditions[0].party.iter()
+                .flat_map(|m| m.carrying.values()).sum::<i64>();
+        assert!(gathered > 0,
+            "real loot gathered: loot {:?} party {:?}",
+            sim.expeditions[0].loot, sim.expeditions[0].party);
+        let nodes_after: i64 = sim.expeditions[0].nodes.iter()
+            .map(|n| n.quantity).sum();
+        assert_eq!(nodes_before - nodes_after, gathered,
+            "loot comes from node quantity, never conjured");
+        assert!(saw_resting
+            || sim.expeditions[0].log.iter()
+                .any(|l| l.action == "resting"),
+            "tired member rested at camp");
+        assert!(sim.expeditions[0].log.len() <= 30);
+        assert!(sim.expeditions[0].supplies["food"] < 4
+            || sim.expeditions[0].log.iter()
+                .any(|l| l.action == "eating"),
+            "hunger consumed food supplies: {:?}",
+            sim.expeditions[0].supplies);
+        // save/load mid-expedition keeps party/nodes/hash
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let party_before: Vec<(i32, i32)> =
+            sim.expeditions[0].party.iter()
+                .map(|m| (m.x, m.y)).collect();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.expeditions[0].party.iter()
+            .map(|m| (m.x, m.y)).collect::<Vec<_>>(),
+            party_before);
+        // old save without party/nodes: rebuilt on load
+        let mut v: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        for k in ["party", "nodes", "loot", "log", "phase"] {
+            v["expeditions"][0].as_object_mut().unwrap()
+                .remove(k);
+        }
+        let mut old = Sim::new(1);
+        old.load_json(&v.to_string()).unwrap();
+        assert_eq!(old.expeditions[0].party.len(), 2,
+            "old-save party rebuilt");
+        assert_eq!(old.expeditions[0].nodes.len(), 20,
+            "old-save nodes regenerated");
+        assert!(!old.expeditions[0].phase.is_empty());
+        // nodes exhausted -> socialise at camp
+        for n in &mut sim.expeditions[0].nodes {
+            n.quantity = 0;
+        }
+        sim.run(150);
+        assert!(sim.expeditions[0].party.iter()
+            .any(|m| m.action == "socializing")
+            || sim.expeditions[0].log.iter()
+                .any(|l| l.action == "socializing"),
+            "no nodes: party socialises at camp: {:?}",
+            sim.expeditions[0].party.iter()
+                .map(|m| &m.action).collect::<Vec<_>>());
+        // return: loot + remaining supplies land at stockpile,
+        // findings are the actual loot plus a rumor
+        sim.run(400);
+        let e = sim.expeditions.iter()
+            .find(|e| e.id == id).unwrap();
+        assert_eq!(e.status, "completed");
+        assert_eq!(e.phase, "completed");
+        assert!(!sim.pawns[0].away && !sim.pawns[1].away);
+        let loot_total: i64 = e.loot.values().sum();
+        assert!(loot_total > 0, "loot brought home: {:?}", e.loot);
+        for (item, n) in &e.loot {
+            assert!(e.findings.contains(
+                &format!("{item}x{n}")),
+                "finding matches actual loot {item}x{n}: {:?}",
+                e.findings);
+            assert!(sim.stock_of(item) >= *n,
+                "loot in stockpile: {item}");
+        }
+        assert!(e.findings.iter()
+            .any(|f| f.starts_with("rumor:")));
+        assert!(e.supplies.is_empty(),
+            "remaining supplies returned home");
+    }
+
+    #[test]
+    fn combat_bow_arrows_los_cover_and_reload() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        // arrows recipe at the crafting bench
+        let arrows = recipe_def("make_arrows").unwrap();
+        assert_eq!(arrows.station, "crafting_bench");
+        assert!(arrows.consumes.contains(&("wood", 1)));
+        assert!(arrows.produces.contains(&("arrow", 10)));
+        assert!(sim.recipe_defs_snapshot().as_array().unwrap()
+            .iter().any(|r| r["id"] == "make_arrows"));
+        assert!(sim.item_kg("arrow") < 0.2);
+        sim.params.combat.wolf_move_interval_ticks = 100000;
+        sim.spawn_item("bow", 1, 50, 50);
+        sim.spawn_item("arrow", 50, 50, 50);
+        for x in 38..=48 { sim.set_object(x, 50, None); }
+        sim.pawns[0].x = 40; sim.pawns[0].y = 50;
+        sim.pawns[1].x = 90; sim.pawns[1].y = 90;
+        sim.pawns[2].x = 90; sim.pawns[2].y = 85;
+        sim.set_drafted(1, true).unwrap();
+        sim.set_drafted(2, true).unwrap();
+        // equip bow auto-fills the quiver from stock
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "equip", "pawn_id": 0, "weapon": "bow"}))
+            .unwrap();
+        assert_eq!(sim.pawns[0].ammo,
+            sim.params.combat.bow_quiver);
+        assert_eq!(sim.stock_of("arrow"), 30);
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["ammo"], 20);
+        assert_eq!(snap["pawns"][0]["combat"]["quiver"], 20);
+        assert_eq!(snap["pawns"][0]["weapon_detail"]["ammo"], 20);
+        // reload op tops up from stock
+        sim.pawns[0].ammo = 5;
+        let r = sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "reload", "pawn_id": 0})).unwrap();
+        assert_eq!(r["ammo"], 20);
+        assert_eq!(r["loaded"], 15);
+        assert_eq!(sim.stock_of("arrow"), 15);
+        assert!(sim.has_event("reloaded", None));
+        // LOS: wall blocks, door does not
+        sim.set_object(43, 50, Some(ObjKind::Wall));
+        assert!(!sim.los_clear(40, 50, 46, 50),
+            "wall blocks line of sight");
+        sim.set_object(43, 50, Some(ObjKind::Door));
+        assert!(sim.los_clear(40, 50, 46, 50),
+            "door does not block line of sight");
+        sim.set_object(43, 50, Some(ObjKind::Wall));
+        // cover: wall adjacent to target on attacker's side
+        sim.set_object(45, 50, Some(ObjKind::Wall));
+        let cover = sim.cover_value(46, 50, 40, 50);
+        assert!((cover - sim.params.combat.cover_wall).abs()
+            < 0.001, "wall cover {cover}");
+        assert!(sim.hit_chance(Some("bow"), 0, 6, cover)
+            < sim.hit_chance(Some("bow"), 0, 6, 0.0),
+            "cover lowers hit chance");
+        assert!(sim.hit_chance(Some("bow"), 0, 12, 0.0)
+            < sim.hit_chance(Some("bow"), 0, 2, 0.0),
+            "distance lowers bow hit chance");
+        // drafted auto-fire holds when LOS is blocked
+        sim.set_drafted(0, true).unwrap();
+        let wolf = sim.spawn_hostile("wolf", 46, 50, None);
+        let snap = sim.snapshot();
+        assert!((snap["hostiles"][0]["cover"].as_f64().unwrap()
+            - 0.6).abs() < 0.01,
+            "hostile cover snapshot: {}", snap["hostiles"][0]);
+        sim.run(5);
+        assert_eq!(sim.pawns[0].ammo, 20,
+            "no shot without line of sight");
+        assert_eq!(sim.hostiles[0].health,
+            sim.hostiles[0].max_health);
+        // clear the walls: the bow shoots and consumes an arrow
+        sim.set_object(43, 50, None);
+        sim.set_object(45, 50, None);
+        for _ in 0..200 {
+            if sim.pawns[0].ammo < 20 { break; }
+            sim.step();
+        }
+        assert_eq!(sim.pawns[0].ammo, 19,
+            "one arrow consumed per shot");
+        assert!(sim.has_event("hostile_hit", None)
+            || sim.has_event("shot_missed", None));
+        // out of arrows: drafted pawn walks to the stockpile
+        // and auto-reloads
+        sim.hostiles.clear();
+        sim.pawns[0].attack_target = None;
+        sim.pawns[0].ammo = 0;
+        for _ in 0..200 {
+            if sim.pawns[0].ammo > 0 { break; }
+            sim.step();
+        }
+        assert_eq!(sim.pawns[0].ammo, 15,
+            "refilled from remaining arrow stock");
+        assert_eq!(sim.stock_of("arrow"), 0);
+        // unequip returns quiver arrows as items
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "unequip", "pawn_id": 0})).unwrap();
+        assert_eq!(sim.pawns[0].ammo, 0);
+        assert_eq!(sim.stock_of("arrow"), 15);
+        // no arrows anywhere: ammo_empty, no shot
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "equip", "pawn_id": 0, "weapon": "bow"}))
+            .unwrap();
+        assert_eq!(sim.pawns[0].ammo, 15);
+        sim.pawns[0].ammo = 0;
+        sim.deduct("arrow", sim.stock_of("arrow"));
+        sim.pawns[0].x = 40; sim.pawns[0].y = 50;
+        sim.pawns[0].next_attack_tick = 0;
+        let _wolf2 = sim.spawn_hostile("wolf", 46, 50, None);
+        let _ = wolf;
+        sim.run(5);
+        assert!(sim.has_event("ammo_empty", None),
+            "dry bow reports ammo_empty");
+        assert_eq!(sim.hostiles[0].health,
+            sim.hostiles[0].max_health,
+            "no arrow, no shot");
+    }
+
+    #[test]
+    fn power_wire_networks_connect_disconnect_and_blueprint() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        // opening: solar wired to battery, battery charged 50
+        assert!(sim.wires.contains(&(53, 49)));
+        assert_eq!(sim.object_state_at(53, 50).unwrap().charge,
+            50.0);
+        sim.recompute_power(false);
+        let snap = sim.snapshot();
+        assert!(snap["power"]["wire_count"].as_u64().unwrap()
+            >= 1);
+        assert!(!snap["power"]["networks"].as_array().unwrap()
+            .is_empty());
+        assert!(!snap["wires"].as_array().unwrap().is_empty());
+        let net_of = |snap: &serde_json::Value, x: i64, y: i64| {
+            snap["objects"].as_array().unwrap().iter()
+                .find(|o| o["x"] == x && o["y"] == y)
+                .map(|o| o["network_id"].clone())
+        };
+        assert_eq!(net_of(&snap, 53, 48), net_of(&snap, 53, 50),
+            "solar and battery share a network");
+        assert!(net_of(&snap, 53, 48).unwrap().is_number());
+        // isolated lamp: own network, outage, unpowered
+        sim.set_object(60, 60, None);
+        sim.set_object(60, 60, Some(ObjKind::Lamp));
+        sim.recompute_power(false);
+        assert!(!sim.object_powered(60, 60),
+            "isolated lamp has no supply");
+        let lamp_net = sim.power_network_at(60, 60).unwrap();
+        assert!(lamp_net.outage && lamp_net.consumers >= 1);
+        // wire blueprint def + placement rules
+        let defs = sim.blueprint_defs_snapshot();
+        let wire_def = defs.as_array().unwrap().iter()
+            .find(|d| d["structure"] == "wire").unwrap().clone();
+        assert_eq!(wire_def["category"], "power");
+        assert_eq!(wire_def["layer"], "wire");
+        assert_eq!(wire_def["needs"]["scrap_metal"], 1);
+        assert_eq!(wire_def["work"], 20);
+        assert!(BUILDABLE.contains(&"wire"));
+        sim.set_object(61, 60, Some(ObjKind::Wall));
+        assert!(sim.place_blueprint("wire", 61, 60).is_ok(),
+            "wire lays under a wall");
+        assert!(sim.place_blueprint("wire", 53, 49).is_err(),
+            "existing wire skips");
+        let deep = (0..sim.h).flat_map(|y| (0..sim.w)
+            .map(move |x| (x, y)))
+            .find(|&(x, y)| sim.terrain_at(x, y)
+                == Terrain::DeepWater).unwrap();
+        assert!(sim.place_blueprint("wire", deep.0, deep.1)
+            .is_err(), "no wire in deep water");
+        // connect the lamp: powered by the solar/battery net
+        wire_path(&mut sim, (60, 60), (53, 50));
+        sim.recompute_power(false);
+        assert!(sim.object_powered(60, 60),
+            "wired lamp is powered");
+        let snap = sim.snapshot();
+        assert_eq!(net_of(&snap, 60, 60), net_of(&snap, 53, 50));
+        // disconnect: two independent networks again
+        assert!(sim.wires.remove(&(53, 55)));
+        sim.recompute_power(false);
+        assert!(!sim.object_powered(60, 60),
+            "cut wire disconnects the lamp");
+        assert!(sim.power_network_at(60, 60).unwrap().outage);
+        assert!(!sim.power_network_at(53, 50).unwrap().outage,
+            "battery network stays up");
+        // demolish designation on a bare wire, worker removes it
+        assert!(sim.designate("demolish", 53, 54).is_ok());
+        assert!(sim.demolish_orders.contains(&(53, 54)));
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        for _ in 0..900 {
+            if !sim.wires.contains(&(53, 54)) { break; }
+            sim.step();
+        }
+        assert!(!sim.wires.contains(&(53, 54)),
+            "bare wire demolished");
+        // isolated battery+lamp discharge independently
+        sim.set_object(70, 70, None);
+        sim.set_object(71, 70, None);
+        sim.set_object(70, 70, Some(ObjKind::Battery));
+        sim.set_object(71, 70, Some(ObjKind::Lamp));
+        if let Some(st) = sim.object_state.get_mut("70,70") {
+            st.charge = 100.0;
+        }
+        sim.recompute_power(false);
+        assert!(sim.object_powered(71, 70),
+            "lamp runs off its own battery");
+        let main_before = sim.object_state_at(53, 50)
+            .unwrap().charge;
+        for _ in 0..100 { sim.recompute_power(true); }
+        assert!(sim.object_state_at(70, 70).unwrap().charge
+            < 100.0, "isolated battery discharged: {}",
+            sim.object_state_at(70, 70).unwrap().charge);
+        assert!(sim.object_state_at(53, 50).unwrap().charge
+            >= main_before - 0.001,
+            "main battery not drained by isolated lamp");
+        // save/load keeps wires + charge + hash
+        sim.recompute_power(false);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(9);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.wires, sim.wires);
+        assert_eq!(loaded.state_hash(), hash);
+        // old save: no wires field, no charge -> migration
+        // reconnects devices and distributes stored charge
+        let mut v: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        v.as_object_mut().unwrap().remove("wires");
+        v["power"]["stored"] = serde_json::json!(80.0);
+        if let Some(states) = v["object_state"].as_object_mut() {
+            for (_, st) in states.iter_mut() {
+                if let Some(o) = st.as_object_mut() {
+                    o.remove("charge");
+                }
+            }
+        }
+        let mut old = Sim::new(3);
+        old.load_json(&v.to_string()).unwrap();
+        assert!(!old.wires.is_empty(),
+            "migration laid connecting wires");
+        assert!(old.object_powered(60, 60),
+            "old colony lamp powered after migration");
+        let charge_sum: f64 = [(53, 50), (70, 70)].iter()
+            .map(|&(x, y)| old.object_state_at(x, y)
+                .map(|st| st.charge).unwrap_or(0.0)).sum();
+        assert!((charge_sum - 80.0).abs() < 1.0,
+            "stored distributed to batteries: {charge_sum}");
+    }
+
+    #[test]
     fn seed_share_code_roundtrip_import_and_old_save() {
         let code = seed_share_code(42);
         assert!(code.starts_with("NUWA1-42-"), "{code}");
@@ -11679,7 +12934,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -11979,6 +13234,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "battery" => m(&[("parts", 2), ("steel", 1)]),
             "relay" => m(&[("parts", 2), ("steel", 1)]),
             "sprinkler" => m(&[("parts", 2), ("plank", 2)]),
+            "wire" => m(&[("scrap_metal", 1)]),
             "stockpile" => m(&[]),
             _ => m(&[("plank", 2)]),
         };
@@ -12009,6 +13265,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "battery" => m(&[("parts", 2), ("steel", 1)]),
         "relay" => m(&[("parts", 2), ("steel", 1)]),
         "sprinkler" => m(&[("parts", 2), ("plank", 2)]),
+        "wire" => m(&[("scrap_metal", 1)]),
         "stockpile" | "growing" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
@@ -12023,6 +13280,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "sleeping_bag" => 30, "heater" => 80, "water_tank" => 80, "stove" => 80,
         "well" => 120,
+        "wire" => 20,
         "solar_panel" | "battery" | "relay" | "sprinkler" => 100,
         "wind_turbine" | "wood_generator" => 140,
         _ => 120,
@@ -12032,6 +13290,7 @@ fn blueprint_layer(structure: &str) -> &'static str {
     match structure {
         "floor" | "road" => "terrain",
         "stockpile" | "growing" => "zone",
+        "wire" => "wire",
         _ => "object",
     }
 }
@@ -12040,7 +13299,7 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
     "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
-    "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler",
+    "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler", "wire",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
@@ -12111,7 +13370,7 @@ pub fn blueprint_category(structure: &str) -> &'static str {
         | "water_tank" | "well" | "sprinkler" => "production",
         "lamp" | "heater" | "terminal" | "solar_panel"
         | "wind_turbine" | "wood_generator" | "battery"
-        | "relay" => "power",
+        | "relay" | "wire" => "power",
         "stockpile" | "growing" => "zone",
         _ => "structure",
     }
@@ -12256,6 +13515,11 @@ impl Sim {
         if self.terrain_at(x, y) == Terrain::DeepWater {
             return Err("cannot build on deep water".into());
         }
+        if structure == "wire" {
+            // wire layer: lays under objects/walls/trees,
+            // existing wire skips (no double charge)
+            return Ok(!self.wires.contains(&(x, y)));
+        }
         if structure == "well"
             && self.terrain_at(x, y) == Terrain::ShallowWater {
             return Err("well must be dug on land, not in shallow water"
@@ -12289,10 +13553,19 @@ impl Sim {
     fn push_blueprint(&mut self, structure: &str, x: i32, y: i32,
                       group_id: Option<u32>, prefab: Option<String>) -> u32 {
         let id = self.blueprints.len() as u32;
+        // wire cost/work are params.power tunable
+        let (needs, work) = if structure == "wire" {
+            (BTreeMap::from([("scrap_metal".to_string(),
+                self.params.power.wire_scrap_cost.max(0))]),
+             self.params.power.wire_work)
+        } else {
+            (blueprint_cost(structure, prefab.is_some()),
+             blueprint_work(structure))
+        };
         self.blueprints.push(Blueprint { id, x, y, structure: structure.into(),
-            needs: blueprint_cost(structure, prefab.is_some()),
-            delivered: BTreeMap::new(), work_left: blueprint_work(structure),
-            work_total: blueprint_work(structure),
+            needs,
+            delivered: BTreeMap::new(), work_left: work,
+            work_total: work,
             done: false, cancelled: false, move_from: None, group_id, prefab });
         id
     }
@@ -12328,6 +13601,11 @@ impl Sim {
     /// or loose items? (Delivered blueprint materials are in the
     /// blueprint record, not loose stacks, so they never block.)
     pub fn blueprint_cell_blocked(&self, x: i32, y: i32) -> bool {
+        // wire blueprints lay under anything: never blocked
+        let needs_clear = self.blueprints.iter().any(|b| !b.done
+            && b.x == x && b.y == y && b.structure != "wire"
+            && blueprint_layer(&b.structure) != "zone");
+        if !needs_clear { return false; }
         matches!(self.object_at(x, y),
             Some(ObjKind::Tree) | Some(ObjKind::BerryBush))
             || self.resources.iter().any(|r| r.quantity > 0
@@ -12355,13 +13633,17 @@ impl Sim {
             // overlap / already built: earlier blueprint wins,
             // return it instead of charging again
             if let Some(b) = self.blueprints.iter()
-                .find(|b| !b.done && b.x == x && b.y == y) {
+                .find(|b| !b.done && b.x == x && b.y == y
+                    && blueprint_layer(&b.structure)
+                        == blueprint_layer(structure)) {
                 return Ok(b.id);
             }
             return Err("already there".into());
         }
         let id = self.push_blueprint(structure, x, y, None, None);
-        self.designate_clearing(x, y);
+        if structure != "wire" {
+            self.designate_clearing(x, y);
+        }
         self.emit("blueprint_placed", None, &[("structure", structure.into())]);
         Ok(id)
     }
@@ -13000,8 +14282,7 @@ impl Sim {
         let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
         let mut n = 0;
         for y in ya..=yb { for x in xa..=xb {
-            if matches!(self.object_at(x, y),
-                Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush)
+            if self.demolishable_at(x, y)
                 && !self.demolish_orders.contains(&(x, y)) {
                 self.demolish_orders.push((x, y)); n += 1;
             }
@@ -13042,8 +14323,7 @@ impl Sim {
             "haul" => self.items.iter().any(|st| st.x == x && st.y == y
                 && st.count > 0
                 && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
-            "demolish" => matches!(self.object_at(x, y),
-                Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush),
+            "demolish" => self.demolishable_at(x, y),
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
             "fetch_water" => self.is_water_source(x, y),
@@ -13067,6 +14347,9 @@ impl Sim {
         if !self.designation_target_ok(kind, x, y) {
             return Err(format!("nothing to {kind} at {x},{y}"));
         }
+        // chop on any big-tree footprint cell designates the anchor
+        let (x, y) = if kind == "chop" {
+            self.tree_anchor(x, y) } else { (x, y) };
         match kind {
             "demolish" => {
                 if !self.demolish_orders.contains(&(x, y)) {
@@ -13110,6 +14393,8 @@ impl Sim {
     /// every designation kind on the cell. Returns count removed.
     pub fn cancel_designation(&mut self, kind: Option<&str>,
                               x: i32, y: i32) -> usize {
+        let (x, y) = if kind == Some("chop") || kind.is_none() {
+            self.tree_anchor(x, y) } else { (x, y) };
         let mut n = 0;
         let before = self.designations.len();
         self.designations.retain(|d| !(d.x == x && d.y == y
@@ -13147,7 +14432,9 @@ impl Sim {
             carrying: None, carrying_object: None, carrying_state: None,
             phase: 0, work_acc: 0.0, target_id: None };
         match d.kind.as_str() {
-            "chop" => Some(base("core:chop", d.x, d.y, work("core:chop"))),
+            "chop" => Some(base("core:chop", d.x, d.y,
+                work("core:chop")
+                    * if self.is_big_tree(d.x, d.y) { 2 } else { 1 })),
             "gather" => Some(base("core:gather", d.x, d.y,
                                   work("core:gather"))),
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
@@ -13843,6 +15130,7 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         // both at the crafting bench; equip via combat command
         "make_club" => r("make_club", "crafting_bench", 60, None, vec![("wood", 2)], vec![("club", 1)]),
         "make_bow" => r("make_bow", "crafting_bench", 90, Some("saw"), vec![("plank", 2), ("wood", 1)], vec![("bow", 1)]),
+        "make_arrows" => r("make_arrows", "crafting_bench", 40, None, vec![("wood", 1)], vec![("arrow", 10)]),
         _ => return None,
     })
 }
@@ -13855,7 +15143,7 @@ pub fn recipe_defs() -> serde_json::Value {
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
          "make_prosthetic_leg", "make_neural_implant",
-         "make_club", "make_bow"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+         "make_club", "make_bow", "make_arrows"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -15826,7 +17114,7 @@ impl Sim {
                     move_acc: 0.0, conditions: vec![],
                     clothing: None, prosthetics: vec![],
                     away: false, expedition_id: None,
-                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0 });
+                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0 });
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
@@ -15859,7 +17147,7 @@ impl Sim {
             op => Err(format!("unknown incident op {op}")),
         }
     }
-    // ----- multi-map expedition skeleton -----
+    // ----- multi-map expedition (live destination map) -----
     pub fn apply_expedition_cmd(&mut self, v: &serde_json::Value)
         -> Result<serde_json::Value, String> {
         let op = v["op"].as_str()
@@ -15935,7 +17223,7 @@ impl Sim {
                 self.maps.push(MapSite { id: map_id,
                     name: destination.clone(), seed,
                     biome: biome.clone(),
-                    known_resources: known,
+                    known_resources: known.clone(),
                     status: "unexplored".into() });
                 let id = self.next_expedition_id;
                 self.next_expedition_id += 1;
@@ -15945,6 +17233,21 @@ impl Sim {
                 let mut supplies = BTreeMap::new();
                 supplies.insert("food".into(), food);
                 supplies.insert("clean_water".into(), water);
+                // live destination map: nodes from the seed
+                // (same stream as map_preview resources) and a
+                // party starting at the west edge
+                let nodes = self.expedition_generated_nodes(
+                    seed, &known);
+                let party = self.build_expedition_party(
+                    &members, seed);
+                let mut log = vec![];
+                for m in &party {
+                    log.push(ExpeditionLogEntry {
+                        tick: self.tick, pawn_id: m.pawn_id,
+                        action: "travelling".into(),
+                        text: format!(
+                            "entered the destination map,                              heading for camp") });
+                }
                 self.expeditions.push(Expedition { id,
                     name: format!("expedition-{id}"),
                     map_id, destination: destination.clone(),
@@ -15952,7 +17255,9 @@ impl Sim {
                     supplies, depart_tick: self.tick,
                     eta_tick: eta, status: "travelling".into(),
                     findings: vec![], recall_tick: None,
-                    recall_progress: 0.0 });
+                    recall_progress: 0.0,
+                    party, nodes, loot: BTreeMap::new(), log,
+                    phase: "travelling".into() });
                 for pid in &members {
                     if self.pawns.iter().any(|q| q.id == *pid) {
                         self.release_job_holds(
@@ -15982,13 +17287,33 @@ impl Sim {
                     .map(|e| self.expedition_party_progress(e))
                     .ok_or_else(|| format!(
                         "expedition {id} not active"))?;
+                let tick = self.tick;
+                let camp_y = self.expeditions.iter()
+                    .find(|e| e.id == id)
+                    .map(|e| Self::expedition_camp(e.seed).1)
+                    .unwrap_or(20);
                 let e = self.expeditions.iter_mut()
                     .find(|e| e.id == id).unwrap();
                 e.status = "returning".into();
-                e.recall_tick = Some(self.tick);
+                e.phase = "returning".into();
+                e.recall_tick = Some(tick);
                 e.recall_progress = anchor;
-                e.eta_tick = self.tick + self.params.expedition
+                e.eta_tick = tick + self.params.expedition
                     .travel_ticks / 2;
+                for m in &mut e.party {
+                    m.action = "returning".into();
+                    m.target_x = 0;
+                    m.target_y = camp_y;
+                    m.work_left = 0;
+                }
+                if let Some(first) = e.party.first() {
+                    let pid = first.pawn_id;
+                    e.log.push(ExpeditionLogEntry {
+                        tick, pawn_id: pid,
+                        action: "returning".into(),
+                        text: "recalled; heading back west"
+                            .into() });
+                }
                 let eta = e.eta_tick;
                 self.emit("expedition_recalled", None,
                     &[("expedition", id.to_string())]);
@@ -15998,60 +17323,448 @@ impl Sim {
             op => Err(format!("unknown expedition op {op}")),
         }
     }
-    fn tick_expeditions(&mut self) {
-        let done: Vec<u32> = self.expeditions.iter()
-            .filter(|e| matches!(e.status.as_str(),
-                        "travelling" | "exploring" | "returning")
-                    && self.tick >= e.eta_tick)
-            .map(|e| e.id).collect();
-        for id in done {
-            let Some(e) = self.expeditions.iter()
-                .find(|e| e.id == id).cloned() else { continue };
-            // findings from destination biome, deterministic
-            let loot: Vec<(&str, i64)> = match e.biome.as_str() {
-                "forest" => vec![("wood", 6), ("herb", 3)],
-                "riverlands" => vec![("food", 6),
-                                     ("clean_water", 4)],
-                "ruins" => vec![("parts", 4),
-                                ("scrap_metal", 4)],
-                "highlands" => vec![("stone", 6),
-                                    ("iron_ore", 3)],
-                _ => vec![("herb", 4), ("food", 4)],
-            };
-            let recalled = e.status == "returning";
-            let (sx, sy) = self.nearest_stockpile((50, 50))
-                .unwrap_or((50, 50));
-            let mut findings = vec![];
-            for (item, n) in loot {
-                let n = if recalled { (n / 2).max(1) } else { n };
-                self.spawn_item(item, n, sx, sy);
-                findings.push(format!("{item}x{n}"));
+    /// Destination-map path row for a column (seed sine, the
+    /// same path map_preview draws west -> east).
+    pub fn expedition_path_y(seed: u64, x: i32) -> i32 {
+        let phase = (seed % 628) as f32 / 100.0;
+        (20.0 + 4.0 * ((x as f32) * 0.22 + phase).sin())
+            .round() as i32
+    }
+    /// Expedition camp on the 40x40 destination map.
+    pub fn expedition_camp(seed: u64) -> (i32, i32) {
+        (35, Self::expedition_path_y(seed, 35).clamp(0, 39))
+    }
+    /// Phase from elapsed time: first travel/2 travelling,
+    /// then explore_ticks exploring, final travel/2 returning.
+    /// Total eta (travel + explore) is unchanged. Recall forces
+    /// returning immediately.
+    pub fn expedition_phase_at(&self, e: &Expedition) -> String {
+        if e.status == "completed" {
+            return "completed".into();
+        }
+        if e.recall_tick.is_some() || e.status == "returning" {
+            return "returning".into();
+        }
+        let elapsed = self.tick.saturating_sub(e.depart_tick);
+        let half = self.params.expedition.travel_ticks / 2;
+        if elapsed < half {
+            "travelling".into()
+        } else if elapsed < half
+            + self.params.expedition.explore_ticks {
+            "exploring".into()
+        } else {
+            "returning".into()
+        }
+    }
+    /// Party starting at the west edge, needs copied from the
+    /// home pawns.
+    pub fn build_expedition_party(&self, member_ids: &[u32],
+                                  seed: u64)
+        -> Vec<ExpeditionMember> {
+        let camp = Self::expedition_camp(seed);
+        member_ids.iter().enumerate().map(|(i, pid)| {
+            let pawn = self.pawns.iter().find(|q| q.id == *pid);
+            ExpeditionMember {
+                pawn_id: *pid, x: 0,
+                y: (camp.1 + i as i32
+                    - (member_ids.len() as i32 - 1) / 2)
+                    .clamp(0, 39),
+                action: "travelling".into(),
+                target_x: camp.0, target_y: camp.1,
+                work_left: 0, carrying: BTreeMap::new(),
+                hunger: pawn.map(|q| q.hunger).unwrap_or(80.0),
+                sleep: pawn.map(|q| q.sleep).unwrap_or(80.0),
             }
-            findings.push(format!("rumor:{}", e.biome));
-            for pid in &e.member_ids {
-                if let Some(p) = self.pawns.iter_mut()
-                    .find(|q| q.id == *pid) {
-                    p.away = false; p.expedition_id = None;
-                    p.x = 54; p.y = 54;
-                    p.hunger = (p.hunger - 10.0).max(20.0);
-                    p.knowledge.insert(
-                        format!("expedition.{}", e.biome));
+        }).collect()
+    }
+    fn expedition_log_push(e: &mut Expedition, tick: u64,
+                           pawn_id: u32, action: &str,
+                           text: String, cap: usize) {
+        e.log.push(ExpeditionLogEntry { tick, pawn_id,
+            action: action.into(), text });
+        let cap = cap.max(1);
+        if e.log.len() > cap {
+            let drop = e.log.len() - cap;
+            e.log.drain(0..drop);
+        }
+    }
+    fn expedition_step_toward(m: &mut ExpeditionMember,
+                              tx: i32, ty: i32,
+                              interval: u64, tick: u64) {
+        m.target_x = tx; m.target_y = ty;
+        if m.x == tx && m.y == ty { return; }
+        let interval = interval.max(1);
+        // staggered per member so the party does not move in
+        // lockstep; interval 1 = every tick
+        if (tick + (m.pawn_id as u64) * 7) % interval != 0 {
+            return;
+        }
+        if (tx - m.x).abs() >= (ty - m.y).abs() && m.x != tx {
+            m.x += (tx - m.x).signum();
+        } else if m.y != ty {
+            m.y += (ty - m.y).signum();
+        } else if m.x != tx {
+            m.x += (tx - m.x).signum();
+        }
+        m.x = m.x.clamp(0, 39);
+        m.y = m.y.clamp(0, 39);
+    }
+    /// One tick of the live destination map for one expedition.
+    fn tick_one_expedition(&mut self, idx: usize) {
+        let params = self.params.expedition.clone();
+        let tick = self.tick;
+        let names: BTreeMap<u32, String> = self.pawns.iter()
+            .map(|p| (p.id, p.name.clone())).collect();
+        let e = &mut self.expeditions[idx];
+        if e.party.is_empty() { return; }
+        let phase = {
+            // phase from elapsed/recall (see expedition_phase_at)
+            if e.recall_tick.is_some()
+                || e.status == "returning" {
+                "returning".to_string()
+            } else {
+                let elapsed = tick.saturating_sub(e.depart_tick);
+                let half = params.travel_ticks / 2;
+                if elapsed < half { "travelling".to_string() }
+                else if elapsed < half + params.explore_ticks {
+                    "exploring".to_string()
+                } else { "returning".to_string() }
+            }
+        };
+        e.phase = phase.clone();
+        e.status = phase.clone();
+        let camp = Self::expedition_camp(e.seed);
+        let elapsed = tick.saturating_sub(e.depart_tick);
+        for mi in 0..e.party.len() {
+            // needs + supplies (hunger eats, thirst drinks)
+            {
+                let m = &mut e.party[mi];
+                m.hunger = (m.hunger - params.hunger_decay)
+                    .clamp(0.0, 100.0);
+                if m.action != "resting" {
+                    m.sleep = (m.sleep - params.sleep_decay)
+                        .clamp(0.0, 100.0);
                 }
             }
-            if let Some(m) = self.maps.iter_mut()
-                .find(|m| m.id == e.map_id) {
-                m.status = "explored".into();
+            let pid = e.party[mi].pawn_id;
+            if e.party[mi].hunger < params.eat_threshold {
+                let food = e.supplies.get("food").copied()
+                    .unwrap_or(0);
+                if food > 0 {
+                    e.supplies.insert("food".into(), food - 1);
+                    e.party[mi].hunger = (e.party[mi].hunger
+                        + params.eat_recovery).min(100.0);
+                    Self::expedition_log_push(e, tick, pid,
+                        "eating",
+                        "ate expedition food supplies".into(),
+                        params.log_cap);
+                }
             }
-            if let Some(ex) = self.expeditions.iter_mut()
-                .find(|x| x.id == id) {
-                ex.status = "completed".into();
-                ex.findings = findings;
+            if params.drink_interval_ticks > 0
+                && elapsed >= params.drink_interval_ticks
+                && elapsed % params.drink_interval_ticks
+                    == (pid as u64 * 397)
+                        % params.drink_interval_ticks {
+                let water = e.supplies.get("clean_water")
+                    .copied().unwrap_or(0);
+                if water > 0 {
+                    e.supplies.insert("clean_water".into(),
+                        water - 1);
+                    Self::expedition_log_push(e, tick, pid,
+                        "drinking",
+                        "drank expedition water supplies"
+                            .into(), params.log_cap);
+                }
             }
-            self.emit("expedition_returned", None,
-                &[("expedition", id.to_string()),
-                  ("destination", e.destination.clone()),
-                  ("x", sx.to_string()), ("y", sy.to_string())]);
+            let carrying_total: i64 = e.party[mi].carrying
+                .values().sum();
+            match phase.as_str() {
+                "travelling" => {
+                    let m = &mut e.party[mi];
+                    if (m.x, m.y) == camp {
+                        m.action = "idle".into();
+                        m.target_x = camp.0; m.target_y = camp.1;
+                    } else {
+                        m.action = "travelling".into();
+                        Self::expedition_step_toward(m,
+                            camp.0, camp.1,
+                            params.move_interval_ticks, tick);
+                    }
+                }
+                "returning" => {
+                    let m = &mut e.party[mi];
+                    m.action = "returning".into();
+                    m.work_left = 0;
+                    Self::expedition_step_toward(m, 0, camp.1,
+                        params.move_interval_ticks, tick);
+                }
+                _ => { // exploring
+                    // rest at camp when sleep is low
+                    if e.party[mi].action == "resting"
+                        || e.party[mi].sleep
+                            < params.sleep_threshold {
+                        if e.party[mi].action != "resting" {
+                            Self::expedition_log_push(e, tick,
+                                pid, "resting",
+                                "exhausted; resting at camp"
+                                    .into(), params.log_cap);
+                        }
+                        let m = &mut e.party[mi];
+                        m.action = "resting".into();
+                        if (m.x, m.y) == camp {
+                            m.sleep = (m.sleep
+                                + params.rest_per_tick).min(100.0);
+                            if m.sleep >= params.wake_sleep {
+                                m.action = "idle".into();
+                            }
+                        } else {
+                            Self::expedition_step_toward(m,
+                                camp.0, camp.1,
+                                params.move_interval_ticks, tick);
+                        }
+                        continue;
+                    }
+                    // full pack -> unload at camp
+                    if carrying_total >= params.carry_capacity
+                        .max(1) {
+                        if (e.party[mi].x, e.party[mi].y) == camp {
+                            let carried = std::mem::take(
+                                &mut e.party[mi].carrying);
+                            let summary: Vec<String> = carried
+                                .iter().map(|(k, v)|
+                                    format!("{k}x{v}")).collect();
+                            for (k, v) in carried {
+                                *e.loot.entry(k).or_insert(0) += v;
+                            }
+                            e.party[mi].action = "idle".into();
+                            Self::expedition_log_push(e, tick,
+                                pid, "unloading",
+                                format!("unloaded {} at camp",
+                                    summary.join(",")),
+                                params.log_cap);
+                        } else {
+                            let m = &mut e.party[mi];
+                            m.action = "returning_camp".into();
+                            Self::expedition_step_toward(m,
+                                camp.0, camp.1,
+                                params.move_interval_ticks, tick);
+                        }
+                        continue;
+                    }
+                    // pick a node: keep current target if it
+                    // still has quantity, else nearest node not
+                    // claimed by another member
+                    let (mx, my) = (e.party[mi].x, e.party[mi].y);
+                    let claimed: Vec<(i32, i32)> = e.party.iter()
+                        .enumerate()
+                        .filter(|(j, m)| *j != mi
+                            && matches!(m.action.as_str(),
+                                "to_node" | "gathering"))
+                        .map(|(_, m)| (m.target_x, m.target_y))
+                        .collect();
+                    let current = (e.party[mi].target_x,
+                                   e.party[mi].target_y);
+                    let node_idx = e.nodes.iter().position(|n|
+                        n.quantity > 0
+                        && (n.x, n.y) == current
+                        && matches!(e.party[mi].action.as_str(),
+                            "to_node" | "gathering"))
+                        .or_else(|| e.nodes.iter().enumerate()
+                            .filter(|(_, n)| n.quantity > 0
+                                && !claimed.contains(&(n.x, n.y)))
+                            .min_by_key(|(_, n)|
+                                ((n.x - mx).abs()
+                                    + (n.y - my).abs(), n.id))
+                            .map(|(i, _)| i));
+                    let Some(ni) = node_idx else {
+                        // no nodes left: unload, then socialise
+                        // at camp
+                        if carrying_total > 0 {
+                            if (mx, my) == camp {
+                                let carried = std::mem::take(
+                                    &mut e.party[mi].carrying);
+                                for (k, v) in carried {
+                                    *e.loot.entry(k)
+                                        .or_insert(0) += v;
+                                }
+                                e.party[mi].action =
+                                    "socializing".into();
+                            } else {
+                                let m = &mut e.party[mi];
+                                m.action = "returning_camp".into();
+                                Self::expedition_step_toward(m,
+                                    camp.0, camp.1,
+                                    params.move_interval_ticks,
+                                    tick);
+                            }
+                        } else if (mx, my) == camp {
+                            e.party[mi].action =
+                                "socializing".into();
+                            e.party[mi].target_x = camp.0;
+                            e.party[mi].target_y = camp.1;
+                            let interval = params
+                                .social_interval_ticks.max(1);
+                            if elapsed % interval
+                                == (pid as u64 * 131) % interval {
+                                let other = e.party.iter()
+                                    .find(|m| m.pawn_id != pid)
+                                    .map(|m| names.get(
+                                        &m.pawn_id).cloned()
+                                        .unwrap_or_else(||
+                                            format!("pawn{}",
+                                                m.pawn_id)));
+                                let text = match other {
+                                    Some(name) => format!(
+                                        "chatting with {name} \
+                                         at camp"),
+                                    None => "keeping watch \
+                                             at camp".into(),
+                                };
+                                Self::expedition_log_push(e,
+                                    tick, pid, "socializing",
+                                    text, params.log_cap);
+                            }
+                        } else {
+                            let m = &mut e.party[mi];
+                            m.action = "returning_camp".into();
+                            Self::expedition_step_toward(m,
+                                camp.0, camp.1,
+                                params.move_interval_ticks, tick);
+                        }
+                        continue;
+                    };
+                    let (nx, ny, kind) = {
+                        let n = &e.nodes[ni];
+                        (n.x, n.y, n.kind.clone())
+                    };
+                    if (mx, my) != (nx, ny) {
+                        let m = &mut e.party[mi];
+                        m.action = "to_node".into();
+                        m.work_left = 0;
+                        Self::expedition_step_toward(m, nx, ny,
+                            params.move_interval_ticks, tick);
+                    } else {
+                        // gathering: work ticks per unit
+                        let m = &mut e.party[mi];
+                        m.action = "gathering".into();
+                        m.target_x = nx; m.target_y = ny;
+                        if m.work_left == 0 {
+                            m.work_left = params.gather_work
+                                .max(1);
+                        }
+                        m.work_left -= 1;
+                        if m.work_left == 0
+                            && e.nodes[ni].quantity > 0 {
+                            e.nodes[ni].quantity -= 1;
+                            *e.party[mi].carrying
+                                .entry(kind.clone())
+                                .or_insert(0) += 1;
+                            Self::expedition_log_push(e, tick,
+                                pid, "gathering",
+                                format!("gathered {kind} x1"),
+                                params.log_cap);
+                        }
+                    }
+                }
+            }
         }
+    }
+    fn tick_expeditions(&mut self) {
+        let active: Vec<usize> = self.expeditions.iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e.status.as_str(),
+                "travelling" | "exploring" | "returning"))
+            .map(|(i, _)| i).collect();
+        for idx in active {
+            if self.tick >= self.expeditions[idx].eta_tick {
+                self.complete_expedition(idx);
+            } else {
+                self.tick_one_expedition(idx);
+            }
+        }
+    }
+    /// Expedition returns: actual gathered loot (camp loot +
+    /// carried) and remaining supplies land at the stockpile;
+    /// findings are the real loot plus a rumor (rumor alone
+    /// when nothing was gathered -- never conjured loot).
+    fn complete_expedition(&mut self, idx: usize) {
+        let e = self.expeditions[idx].clone();
+        let (sx, sy) = self.nearest_stockpile((50, 50))
+            .unwrap_or((50, 50));
+        let mut loot_total = e.loot.clone();
+        for m in &e.party {
+            for (k, v) in &m.carrying {
+                *loot_total.entry(k.clone()).or_insert(0) += v;
+            }
+        }
+        let mut findings = vec![];
+        for (item, n) in &loot_total {
+            if *n > 0 {
+                self.spawn_item(item, *n, sx, sy);
+                findings.push(format!("{item}x{n}"));
+            }
+        }
+        findings.push(format!("rumor:{}", e.biome));
+        // remaining supplies come home too
+        for (item, n) in &e.supplies {
+            if *n > 0 {
+                self.spawn_item(item, *n, sx, sy);
+            }
+        }
+        for pid in &e.member_ids {
+            let member = e.party.iter()
+                .find(|m| m.pawn_id == *pid);
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|q| q.id == *pid) {
+                p.away = false; p.expedition_id = None;
+                p.x = 54; p.y = 54;
+                if let Some(m) = member {
+                    p.hunger = m.hunger.clamp(0.0, 100.0);
+                    p.sleep = m.sleep.clamp(0.0, 100.0);
+                }
+                p.knowledge.insert(
+                    format!("expedition.{}", e.biome));
+            }
+        }
+        if let Some(m) = self.maps.iter_mut()
+            .find(|m| m.id == e.map_id) {
+            m.status = "explored".into();
+        }
+        let cap = self.params.expedition.log_cap;
+        let ex = &mut self.expeditions[idx];
+        ex.status = "completed".into();
+        ex.phase = "completed".into();
+        ex.findings = findings;
+        ex.loot = loot_total;
+        ex.supplies.clear();
+        for m in &mut ex.party {
+            m.carrying.clear();
+            m.action = "idle".into();
+            m.work_left = 0;
+        }
+        if let Some(first) = ex.party.first() {
+            let pid = first.pawn_id;
+            Self::expedition_log_push(ex, self.tick, pid,
+                "returned", "returned home".into(), cap);
+        }
+        self.emit("expedition_returned", None,
+            &[("expedition", e.id.to_string()),
+              ("destination", e.destination.clone()),
+              ("x", sx.to_string()), ("y", sy.to_string())]);
+    }
+    pub fn expedition_party_snapshot(&self, e: &Expedition)
+        -> Vec<serde_json::Value> {
+        e.party.iter().map(|m| serde_json::json!({
+            "pawn_id": m.pawn_id,
+            "name": self.pawns.iter()
+                .find(|q| q.id == m.pawn_id)
+                .map(|q| q.name.clone()),
+            "x": m.x, "y": m.y, "action": m.action,
+            "target_x": m.target_x, "target_y": m.target_y,
+            "work_left": m.work_left,
+            "carrying": m.carrying,
+            "hunger": m.hunger, "sleep": m.sleep,
+        })).collect()
     }
     pub fn expeditions_snapshot(&self) -> serde_json::Value {
         serde_json::json!(self.expeditions.iter().map(|e| {
@@ -16066,6 +17779,20 @@ impl Sim {
                 "supplies": e.supplies,
                 "depart_tick": e.depart_tick,
                 "eta_tick": e.eta_tick, "status": e.status,
+                "phase": if e.phase.is_empty() {
+                    self.expedition_phase_at(e)
+                } else { e.phase.clone() },
+                "party_members":
+                    self.expedition_party_snapshot(e),
+                "nodes": e.nodes.iter().map(|n| serde_json::json!({
+                    "id": n.id, "kind": n.kind,
+                    "x": n.x, "y": n.y,
+                    "quantity": n.quantity })).collect::<Vec<_>>(),
+                "loot": e.loot,
+                "log": e.log.iter().map(|l| serde_json::json!({
+                    "tick": l.tick, "pawn_id": l.pawn_id,
+                    "action": l.action, "text": l.text }))
+                    .collect::<Vec<_>>(),
                 "progress": if e.status == "completed" { 1.0 }
                     else { progress },
                 "map_preview": self.expedition_map_preview(e),
@@ -16545,6 +18272,7 @@ impl Sim {
             "next_raid_tick": self.next_raid_tick,
             "raid_seq": self.raid_seq,
             "tutorial": tutorial_save,
+            "wires": self.wires,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -16658,13 +18386,26 @@ impl Sim {
             }
         }} }
         self.object_state = serde_json::from_value(v["object_state"].clone()).unwrap_or_default();
+        // Tree species/footprint (Hu 2026-12-29): old saves have
+        // no species -> assign deterministically from the world
+        // seed (visual variety; no footprint is invented in an
+        // old map). Big-tree yield must survive load: anchor 6,
+        // members 0, single trees 3.
+        let load_seed = v["world_seed"].as_u64().unwrap_or(42);
         for y in 0..self.h { for x in 0..self.w {
             if self.object_at(x, y) == Some(ObjKind::Tree) {
                 if let Some(st) = self.object_state
                     .get_mut(&format!("{x},{y}")) {
                     st.yield_item = Some("wood".into());
-                    st.yield_count = 3;
+                    st.yield_count = if st.footprint >= 2 {
+                        if st.anchor.is_some() { 0 } else { 6 }
+                    } else { 3 };
                     st.regrow_at = None;
+                    if st.species.is_none() {
+                        st.species = Some(Self::tree_species_for(
+                            load_seed, x, y).to_string());
+                    }
+                    if st.footprint == 0 { st.footprint = 1; }
                     if st.max_durability < 100 {
                         st.durability = 100; st.max_durability = 100;
                         st.quantity = 1;
@@ -16872,6 +18613,132 @@ impl Sim {
                 }
             }
         }
+        // Power wires (電力拓撲): new saves carry the wire
+        // set (possibly empty). Old saves have no wires field:
+        // migration auto-connects existing power devices with
+        // L-shaped wire paths to the first device so the old
+        // colony stays powered, and distributes the old
+        // colony power_stored into battery charge.
+        if let Some(w) = v.get("wires") {
+            self.wires = serde_json::from_value(w.clone())
+                .unwrap_or_default();
+            let (mw, mh) = (self.w, self.h);
+            let deep: Vec<(i32, i32)> = self.wires.iter()
+                .copied().filter(|&(x, y)|
+                    x < 0 || y < 0 || x >= mw || y >= mh
+                    || self.terrain_at(x, y)
+                        == Terrain::DeepWater).collect();
+            for cell in deep { self.wires.remove(&cell); }
+        } else {
+            self.wires = Default::default();
+            let devices: Vec<(i32, i32)> = (0..self.h)
+                .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    .map_or(false, Self::is_power_device))
+                .collect();
+            if let Some(&(hx, hy)) = devices.first() {
+                for &(dx, dy) in &devices[1..] {
+                    // L path: horizontal then vertical,
+                    // endpoints are devices (conductors
+                    // already), intermediates become wire
+                    let mut x = dx;
+                    while x != hx {
+                        x += (hx - x).signum();
+                        if (x, dy) != (hx, hy) {
+                            self.wires.insert((x, dy));
+                        }
+                    }
+                    let mut y = dy;
+                    while y != hy {
+                        y += (hy - y).signum();
+                        if (hx, y) != (hx, hy) {
+                            self.wires.insert((hx, y));
+                        }
+                    }
+                }
+            }
+            // old colony stored -> battery charge, proportional
+            let batteries: Vec<(i32, i32)> = (0..self.h)
+                .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::Battery)
+                    && self.object_operational(x, y))
+                .collect();
+            let cap_each = self.params.power.battery_capacity;
+            let total_cap = cap_each * batteries.len() as f64;
+            let want = self.power_stored.clamp(0.0, total_cap);
+            for &(x, y) in &batteries {
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{x},{y}")) {
+                    st.charge = if total_cap > 0.0 {
+                        want * cap_each / total_cap
+                    } else { 0.0 };
+                }
+            }
+            self.recompute_power(false);
+        }
+        // Expeditions from old saves have no party/nodes:
+        // rebuild them (party positioned by phase, nodes
+        // regenerated from the seed) so the live map resumes.
+        for ei in 0..self.expeditions.len() {
+            let e = self.expeditions[ei].clone();
+            if e.nodes.is_empty() {
+                let kinds = self.maps.iter()
+                    .find(|m| m.id == e.map_id)
+                    .map(|m| m.known_resources.clone())
+                    .unwrap_or_default();
+                self.expeditions[ei].nodes =
+                    self.expedition_generated_nodes(e.seed,
+                        &kinds);
+            }
+            if e.party.is_empty() && !e.member_ids.is_empty() {
+                let mut party = self.build_expedition_party(
+                    &e.member_ids, e.seed);
+                let camp = Self::expedition_camp(e.seed);
+                let phase = self.expedition_phase_at(&e);
+                for m in &mut party {
+                    match phase.as_str() {
+                        "exploring" => {
+                            m.x = camp.0; m.y = camp.1;
+                            m.action = "idle".into();
+                        }
+                        "returning" => {
+                            let half = (self.params.expedition
+                                .travel_ticks / 2).max(1) as f32;
+                            let frac = (e.eta_tick
+                                .saturating_sub(self.tick)
+                                as f32 / half).clamp(0.0, 1.0);
+                            m.x = (camp.0 as f32 * frac)
+                                .round() as i32;
+                            m.y = camp.1;
+                            m.action = "returning".into();
+                            m.target_x = 0;
+                            m.target_y = camp.1;
+                        }
+                        "completed" => {
+                            m.x = 0; m.y = camp.1;
+                            m.action = "idle".into();
+                        }
+                        _ => {
+                            let half = (self.params.expedition
+                                .travel_ticks / 2).max(1) as f32;
+                            let frac = (self.tick
+                                .saturating_sub(e.depart_tick)
+                                as f32 / half).clamp(0.0, 1.0);
+                            m.x = (camp.0 as f32 * frac)
+                                .round() as i32;
+                            m.y = camp.1;
+                        }
+                    }
+                }
+                self.expeditions[ei].party = party;
+            }
+            if self.expeditions[ei].phase.is_empty() {
+                let e2 = self.expeditions[ei].clone();
+                self.expeditions[ei].phase =
+                    self.expedition_phase_at(&e2);
+            }
+        }
         self.rooms_dirty = true;
         self.autosave_due = false;
         self.ai_requests.clear();
@@ -17009,8 +18876,11 @@ impl Sim {
             return Err(format!("pawn {pawn_id} not available"));
         }
         if self.pawns[pi].weapon.as_deref() == Some(weapon) {
+            // re-equipping a bow tops the quiver up from stock
+            if weapon == "bow" { let _ = self.reload_ammo(pawn_id); }
             return Ok(serde_json::json!({"pawn_id": pawn_id,
-                "weapon": weapon, "already_equipped": true}));
+                "weapon": weapon, "already_equipped": true,
+                "ammo": self.pawns[pi].ammo}));
         }
         if self.stock_of(weapon) <= 0 {
             return Err(format!("insufficient {weapon}"));
@@ -17019,12 +18889,23 @@ impl Sim {
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         if let Some(old) = self.pawns[pi].weapon.take() {
             self.spawn_item(&old, 1, px, py);
+            if old == "bow" && self.pawns[pi].ammo > 0 {
+                // quiver arrows return as real items
+                let arrows = self.pawns[pi].ammo;
+                self.pawns[pi].ammo = 0;
+                self.spawn_item("arrow", arrows, px, py);
+            }
         }
         self.pawns[pi].weapon = Some(weapon.to_string());
         self.emit("weapon_equipped", Some(pawn_id),
             &[("item", weapon.to_string())]);
+        if weapon == "bow" {
+            // auto-fill the quiver from arrow stock
+            let _ = self.reload_ammo(pawn_id);
+        }
         Ok(serde_json::json!({"pawn_id": pawn_id,
-            "weapon": weapon}))
+            "weapon": weapon, "ammo": self.pawns[pi].ammo,
+            "quiver": self.params.combat.bow_quiver}))
     }
     pub fn unequip_weapon(&mut self, pawn_id: u32)
         -> Result<serde_json::Value, String> {
@@ -17033,11 +18914,132 @@ impl Sim {
             return Err("no weapon equipped".into()) };
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         self.spawn_item(&old, 1, px, py);
+        let mut arrows_returned = 0;
+        if old == "bow" && self.pawns[pi].ammo > 0 {
+            arrows_returned = self.pawns[pi].ammo;
+            self.pawns[pi].ammo = 0;
+            self.spawn_item("arrow", arrows_returned, px, py);
+        }
         self.emit("weapon_unequipped", Some(pawn_id),
             &[("item", old.clone())]);
         Ok(serde_json::json!({"pawn_id": pawn_id,
             "weapon": serde_json::Value::Null,
-            "unequipped": old}))
+            "unequipped": old, "ammo": 0,
+            "arrows_returned": arrows_returned}))
+    }
+    /// Fill a bow pawn's quiver from arrow stock (combat op
+    /// reload; also auto on equip and near a stockpile).
+    pub fn reload_ammo(&mut self, pawn_id: u32)
+        -> Result<serde_json::Value, String> {
+        let pi = self.pawn_index(pawn_id)?;
+        if self.pawns[pi].weapon.as_deref() != Some("bow") {
+            return Err("no bow equipped".into());
+        }
+        let quiver = self.params.combat.bow_quiver.max(0);
+        let want = (quiver - self.pawns[pi].ammo).max(0);
+        let take = want.min(self.stock_of("arrow").max(0));
+        if take > 0 {
+            self.deduct("arrow", take);
+            self.pawns[pi].ammo += take;
+            self.emit("reloaded", Some(pawn_id),
+                &[("item", "arrow".to_string()),
+                  ("count", take.to_string()),
+                  ("ammo", self.pawns[pi].ammo.to_string())]);
+        }
+        Ok(serde_json::json!({"pawn_id": pawn_id,
+            "ammo": self.pawns[pi].ammo, "quiver": quiver,
+            "loaded": take}))
+    }
+    /// Line of sight (Bresenham): walls block, doors do not.
+    /// Endpoints never block (adjacent targets always visible).
+    pub fn los_clear(&self, ax: i32, ay: i32, bx: i32, by: i32)
+        -> bool {
+        let (mut x, mut y) = (ax, ay);
+        let dx = (bx - ax).abs();
+        let sx = if ax < bx { 1 } else { -1 };
+        let dy = -(by - ay).abs();
+        let sy = if ay < by { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            if (x, y) != (ax, ay) && (x, y) != (bx, by)
+                && self.object_at(x, y) == Some(ObjKind::Wall) {
+                return false;
+            }
+            if x == bx && y == by { return true; }
+            let e2 = 2 * err;
+            if e2 >= dy { err += dy; x += sx; }
+            if e2 <= dx { err += dx; y += sy; }
+        }
+    }
+    fn cover_of_kind(&self, kind: ObjKind) -> f32 {
+        let c = &self.params.combat;
+        match kind {
+            ObjKind::Wall => c.cover_wall,
+            ObjKind::Tree => c.cover_tree,
+            ObjKind::BerryBush => c.cover_berry,
+            ObjKind::Table | ObjKind::Chair | ObjKind::Bed
+            | ObjKind::SleepingBag | ObjKind::Workbench
+            | ObjKind::ResearchBench | ObjKind::Stove
+            | ObjKind::CraftingBench | ObjKind::Terminal
+            | ObjKind::Lamp | ObjKind::Heater
+            | ObjKind::WaterTank | ObjKind::Well
+            | ObjKind::SolarPanel | ObjKind::WindTurbine
+            | ObjKind::WoodGenerator | ObjKind::Battery
+            | ObjKind::Relay | ObjKind::Sprinkler
+            | ObjKind::Door => c.cover_furniture,
+        }
+    }
+    /// Cover protecting a target at (tx,ty) from an attacker at
+    /// (ax,ay): the best cover object adjacent to the target on
+    /// the attacker's side (straight + diagonal cells, never
+    /// the attacker's own cell). 0 = no cover.
+    pub fn cover_value(&self, tx: i32, ty: i32,
+                       ax: i32, ay: i32) -> f32 {
+        let dx = (ax - tx).signum();
+        let dy = (ay - ty).signum();
+        if dx == 0 && dy == 0 { return 0.0; }
+        let mut best = 0.0f32;
+        for (cx, cy) in [(tx + dx, ty), (tx, ty + dy),
+                         (tx + dx, ty + dy)] {
+            if (cx, cy) == (tx, ty) || (cx, cy) == (ax, ay) {
+                continue;
+            }
+            if let Some(kind) = self.object_at(cx, cy) {
+                best = best.max(self.cover_of_kind(kind));
+            }
+        }
+        best.clamp(0.0, 0.95)
+    }
+    /// Best adjacent cover in any direction (snapshot readout
+    /// when no opponent is near).
+    pub fn cover_at_best(&self, x: i32, y: i32) -> f32 {
+        [(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+            .iter().filter_map(|(dx, dy)|
+                self.object_at(x + dx, y + dy))
+            .map(|k| self.cover_of_kind(k))
+            .fold(0.0f32, f32::max).clamp(0.0, 0.95)
+    }
+    /// Hit chance: base (params) + skill bonus - bow distance
+    /// falloff, then cover multiplies it down; clamped.
+    pub fn hit_chance(&self, weapon: Option<&str>,
+                      skill_level: u8, dist: i32,
+                      cover: f32) -> f32 {
+        let c = &self.params.combat;
+        let base = match weapon {
+            Some("bow") => c.bow_hit_chance
+                - c.bow_distance_falloff
+                    * (dist - 1).max(0) as f32,
+            Some("club") => c.club_hit_chance,
+            _ => c.unarmed_hit_chance,
+        };
+        let chance = (base + skill_level as f32
+            * c.skill_hit_per_level) * (1.0 - cover);
+        chance.clamp(c.min_hit_chance, c.max_hit_chance)
+    }
+    pub fn hostile_hit_chance(&self, cover: f32) -> f32 {
+        let c = &self.params.combat;
+        (c.hostile_hit_chance * (1.0 - cover))
+            .clamp(c.min_hit_chance, c.max_hit_chance)
     }
     /// Explicit player attack order: drafts the pawn (combat is
     /// player-controlled), clears its job, and chases the target
@@ -17080,6 +19082,7 @@ impl Sim {
                 self.equip_weapon(pawn_id, weapon)
             }
             "unequip" => self.unequip_weapon(pawn_id),
+            "reload" => self.reload_ammo(pawn_id),
             "attack" => {
                 let hid = v["hostile_id"].as_u64()
                     .or_else(|| v["target_id"].as_u64())
@@ -17265,14 +19268,51 @@ impl Sim {
         }
     }
     fn pawn_attack(&mut self, pi: usize, hostile_id: u32) {
+        let weapon = self.pawns[pi].weapon.clone();
         let (_range, base_damage, cooldown, skill) =
-            self.weapon_stats(self.pawns[pi].weapon.as_deref());
-        let level = self.pawns[pi].skill_level(skill) as f32;
-        let damage = base_damage * (1.0 + level
-            * self.params.combat.skill_damage_per_level);
+            self.weapon_stats(weapon.as_deref());
         let pid = self.pawns[pi].id;
+        let Some(h) = self.hostiles.iter()
+            .find(|h| h.id == hostile_id).cloned() else { return };
+        // bow consumes one arrow per shot; no arrows = no shot
+        if weapon.as_deref() == Some("bow") {
+            if self.pawns[pi].ammo <= 0 {
+                self.pawns[pi].next_attack_tick =
+                    self.tick + cooldown;
+                self.emit("ammo_empty", Some(pid),
+                    &[("hostile", h.id.to_string()),
+                      ("kind", h.kind.clone()),
+                      ("x", h.x.to_string()),
+                      ("y", h.y.to_string())]);
+                return;
+            }
+            self.pawns[pi].ammo -= 1;
+        }
         self.pawns[pi].next_attack_tick = self.tick + cooldown;
         self.gain_skill_xp(pi, skill, 10);
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        let dist = (h.x - px).abs() + (h.y - py).abs();
+        let cover = self.cover_value(h.x, h.y, px, py);
+        let level = self.pawns[pi].skill_level(skill);
+        let chance = self.hit_chance(weapon.as_deref(), level,
+            dist, cover);
+        let roll = Self::det_frac(0xC0B47, pid as u64,
+            self.tick ^ ((h.id as u64) << 32));
+        if roll >= chance {
+            // missed: arrow/cooldown/XP still spent
+            self.emit("shot_missed", Some(pid),
+                &[("hostile", h.id.to_string()),
+                  ("kind", h.kind.clone()),
+                  ("weapon", weapon.clone()
+                      .unwrap_or_else(|| "unarmed".into())),
+                  ("cover", format!("{cover:.2}")),
+                  ("hit_chance", format!("{chance:.2}")),
+                  ("x", h.x.to_string()),
+                  ("y", h.y.to_string())]);
+            return;
+        }
+        let damage = base_damage * (1.0 + level as f32
+            * self.params.combat.skill_damage_per_level);
         self.damage_hostile(hostile_id, damage, Some(pid));
     }
     fn tick_combat(&mut self) {
@@ -17283,7 +19323,6 @@ impl Sim {
         }
         if self.hostiles.is_empty() {
             for p in &mut self.pawns { p.attack_target = None; }
-            return;
         }
         // settlers: explicit target chases; drafted auto-fire
         for pi in 0..self.pawns.len() {
@@ -17296,16 +19335,54 @@ impl Sim {
                     self.pawns[pi].attack_target = None;
                 }
             }
+            let weapon = self.pawns[pi].weapon.clone();
+            let is_bow = weapon.as_deref() == Some("bow");
+            let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+            // bow ammo logistics: near a stockpile auto-reload;
+            // drafted / ordered pawn out of arrows walks to the
+            // stockpile to refill instead of dry-firing
+            if is_bow && self.pawns[pi].ammo
+                    < self.params.combat.bow_quiver {
+                if let Some((sx, sy)) =
+                        self.nearest_stockpile((px, py)) {
+                    let near = (sx - px).abs() + (sy - py).abs()
+                        <= 1;
+                    if near && self.stock_of("arrow") > 0
+                        && (self.pawns[pi].ammo <= 0
+                            || self.pawns[pi].drafted
+                            || self.pawns[pi].attack_target
+                                .is_some()) {
+                        let pid = self.pawns[pi].id;
+                        let _ = self.reload_ammo(pid);
+                    } else if self.pawns[pi].ammo <= 0
+                        && self.stock_of("arrow") > 0
+                        && (self.pawns[pi].drafted
+                            || self.pawns[pi].attack_target
+                                .is_some()) {
+                        if let Some((nx, ny)) =
+                                self.next_step(px, py, sx, sy)
+                                .filter(|&(nx, ny)|
+                                    self.walkable_at(nx, ny)) {
+                            self.pawns[pi].x = nx;
+                            self.pawns[pi].y = ny;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if self.hostiles.is_empty() { continue; }
             let (range, ..) = self.weapon_stats(
-                self.pawns[pi].weapon.as_deref());
+                weapon.as_deref());
             let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
             let dist = |h: &Hostile|
                 (h.x - px).abs() + (h.y - py).abs();
             let target = match self.pawns[pi].attack_target {
                 Some(tid) => self.hostiles.iter()
                     .find(|h| h.id == tid).map(|h| h.id),
+                // drafted auto-fire: in range AND line of sight
                 None if self.pawns[pi].drafted => self.hostiles
-                    .iter().filter(|h| dist(h) <= range)
+                    .iter().filter(|h| dist(h) <= range
+                        && self.los_clear(px, py, h.x, h.y))
                     .min_by_key(|h| (dist(h), h.id))
                     .map(|h| h.id),
                 None => None,
@@ -17313,9 +19390,12 @@ impl Sim {
             let Some(tid) = target else { continue };
             let h = self.hostiles.iter()
                 .find(|h| h.id == tid).unwrap().clone();
-            if dist(&h) > range {
-                // chase only on an explicit attack order;
-                // drafted auto-fire holds position
+            let can_shoot = dist(&h) <= range
+                && (!is_bow || self.los_clear(px, py, h.x, h.y));
+            if !can_shoot {
+                // chase only on an explicit attack order
+                // (out of range or no LOS); drafted auto-fire
+                // holds position
                 if self.pawns[pi].attack_target == Some(tid) {
                     if let Some((nx, ny)) =
                         self.next_step(px, py, h.x, h.y)
@@ -17350,8 +19430,26 @@ impl Sim {
                 if self.tick >= h.next_attack_tick {
                     self.hostiles[hi].next_attack_tick =
                         self.tick + cooldown;
-                    self.damage_pawn_combat(pid, damage,
-                        &h.kind.clone(), h.id);
+                    // hostile melee also rolls hit + cover
+                    let cover = self.cover_value(tx, ty, h.x, h.y);
+                    let chance = self.hostile_hit_chance(cover);
+                    let roll = Self::det_frac(0x4057E,
+                        h.id as u64,
+                        self.tick ^ ((pid as u64) << 32));
+                    if roll >= chance {
+                        self.emit("shot_missed", Some(pid),
+                            &[("hostile", h.id.to_string()),
+                              ("kind", h.kind.clone()),
+                              ("weapon", h.kind.clone()),
+                              ("cover", format!("{cover:.2}")),
+                              ("hit_chance",
+                               format!("{chance:.2}")),
+                              ("x", tx.to_string()),
+                              ("y", ty.to_string())]);
+                    } else {
+                        self.damage_pawn_combat(pid, damage,
+                            &h.kind.clone(), h.id);
+                    }
                 }
             } else if self.tick.saturating_sub(h.last_move_tick)
                     >= move_interval {
@@ -17383,6 +19481,14 @@ impl Sim {
                     serde_json::json!("club")
                 } else { serde_json::Value::Null },
                 "damage": damage, "range": range,
+                "cover": self.pawns.iter()
+                    .filter(|p| p.alive && !p.away)
+                    .min_by_key(|p| ((p.x - h.x).abs()
+                        + (p.y - h.y).abs(), p.id))
+                    .map(|p| self.cover_value(
+                        h.x, h.y, p.x, p.y))
+                    .unwrap_or_else(||
+                        self.cover_at_best(h.x, h.y)),
                 "raid_id": h.raid_id,
                 "target_pawn_id": h.target_pawn_id })
         }).collect::<Vec<_>>())
@@ -17529,9 +19635,11 @@ impl Sim {
         }
     }
 
-    // ----- expedition live map preview (skeleton) -----
+    // ----- expedition live map preview -----
     /// Party progress 0..1 across the whole expedition; while
-    /// returning it walks back from the recall anchor.
+    /// returning it walks back from the recall anchor. Kept
+    /// for the recall anchor / old expeditions without a
+    /// party; the live party position is the real members.
     pub fn expedition_party_progress(&self, e: &Expedition)
         -> f32 {
         if e.status == "completed" {
@@ -17551,16 +19659,12 @@ impl Sim {
         ((self.tick.saturating_sub(e.depart_tick)) as f32 / total)
             .clamp(0.0, 1.0)
     }
-    /// Deterministic 40x40 destination preview from the
-    /// expedition seed: terrain codes (same scheme as the home
-    /// map), resource markers, and the party position advanced
-    /// by expedition progress along a seed-derived path.
-    /// Derived, not stored: seed + depart/eta/status in the
-    /// save reproduce it exactly after load.
-    pub fn expedition_map_preview(&self, e: &Expedition)
-        -> serde_json::Value {
+    /// Deterministic 40x40 destination terrain + the RNG
+    /// stream position after terrain generation, so node
+    /// generation and map_preview resources share one stream.
+    fn expedition_terrain(seed: u64) -> (Vec<Terrain>, Rng) {
         let (w, h) = (40i32, 40i32);
-        let mut rng = Rng::new(e.seed ^ 0xE9E0_5EED);
+        let mut rng = Rng::new(seed ^ 0xE9E0_5EED);
         let mut terrain = vec![Terrain::Grass; (w * h) as usize];
         let blob = |terrain: &mut Vec<Terrain>, rng: &mut Rng,
                     kind: Terrain, n: usize| {
@@ -17580,29 +19684,28 @@ impl Sim {
         blob(&mut terrain, &mut rng, Terrain::Sand, 3);
         blob(&mut terrain, &mut rng, Terrain::ShallowWater, 3);
         blob(&mut terrain, &mut rng, Terrain::DeepWater, 1);
-        // party path: west edge -> east edge, seed phase sine
-        let phase = (e.seed % 628) as f32 / 100.0;
-        let path_y = |x: i32| -> i32 {
-            (20.0 + 4.0 * ((x as f32) * 0.22 + phase).sin())
-                .round() as i32
-        };
         for x in 0..w {
-            let y = path_y(x).clamp(0, h - 1);
+            let y = Self::expedition_path_y(seed, x).clamp(0, h - 1);
             terrain[(y * w + x) as usize] = Terrain::Dirt;
         }
-        let kinds: Vec<String> = {
-            let map_kinds = self.maps.iter()
-                .find(|m| m.id == e.map_id)
-                .map(|m| m.known_resources.clone())
-                .unwrap_or_default();
-            if map_kinds.is_empty() {
-                vec!["wood".into(), "food".into(),
-                     "stone".into(), "herb".into()]
-            } else { map_kinds }
-        };
-        let mut resources = vec![];
+        (terrain, rng)
+    }
+    /// Resource nodes for a destination seed: exactly the
+    /// markers map_preview has always drawn (same stream),
+    /// now with quantity and gathered for real.
+    pub fn expedition_generated_nodes(&self, seed: u64,
+                                      kinds: &[String])
+        -> Vec<ExpeditionNode> {
+        let (w, h) = (40i32, 40i32);
+        let (terrain, mut rng) = Self::expedition_terrain(seed);
+        let kinds: Vec<String> = if kinds.is_empty() {
+            vec!["wood".into(), "food".into(),
+                 "stone".into(), "herb".into()]
+        } else { kinds.to_vec() };
+        let want = self.params.expedition.node_count;
+        let mut nodes = vec![];
         let mut guard = 0;
-        while resources.len() < 20 && guard < 400 {
+        while nodes.len() < want && guard < 400 {
             guard += 1;
             let x = rng.below(w as u64) as i32;
             let y = rng.below(h as u64) as i32;
@@ -17610,21 +19713,58 @@ impl Sim {
                 == Terrain::DeepWater { continue; }
             let kind = kinds[(rng.below(kinds.len() as u64))
                 as usize].clone();
-            resources.push(serde_json::json!({
-                "x": x, "y": y, "kind": kind }));
+            nodes.push(ExpeditionNode {
+                id: nodes.len() as u32, kind, x, y,
+                quantity: self.params.expedition.node_quantity,
+            });
         }
+        nodes
+    }
+    /// Deterministic 40x40 destination map: terrain from the
+    /// seed, resources = the live nodes (with quantity), party
+    /// = average of the real member positions, plus members.
+    pub fn expedition_map_preview(&self, e: &Expedition)
+        -> serde_json::Value {
+        let (w, h) = (40i32, 40i32);
+        let (terrain, _rng) = Self::expedition_terrain(e.seed);
+        let nodes = if e.nodes.is_empty() {
+            let kinds = self.maps.iter()
+                .find(|m| m.id == e.map_id)
+                .map(|m| m.known_resources.clone())
+                .unwrap_or_default();
+            self.expedition_generated_nodes(e.seed, &kinds)
+        } else { e.nodes.clone() };
+        let resources: Vec<serde_json::Value> = nodes.iter()
+            .map(|n| serde_json::json!({
+                "id": n.id, "x": n.x, "y": n.y,
+                "kind": n.kind, "quantity": n.quantity }))
+            .collect();
         let progress = self.expedition_party_progress(e);
-        let party_x = (progress * (w - 1) as f32).round() as i32;
+        let (party_x, party_y) = if e.party.is_empty() {
+            let px = (progress * (w - 1) as f32).round() as i32;
+            (px, Self::expedition_path_y(e.seed, px)
+                .clamp(0, h - 1))
+        } else {
+            let n = e.party.len() as i32;
+            (e.party.iter().map(|m| m.x).sum::<i32>() / n,
+             e.party.iter().map(|m| m.y).sum::<i32>() / n)
+        };
+        let camp = Self::expedition_camp(e.seed);
         serde_json::json!({
             "w": w, "h": h,
             "terrain": terrain.iter().map(|t| t.code())
                 .collect::<Vec<_>>(),
             "resources": resources,
-            "party": {"x": party_x,
-                      "y": path_y(party_x).clamp(0, h - 1)},
+            "party": {"x": party_x, "y": party_y},
+            "members": self.expedition_party_snapshot(e),
+            "camp": {"x": camp.0, "y": camp.1},
             "destination": {"x": w - 1,
-                            "y": path_y(w - 1).clamp(0, h - 1)},
+                "y": Self::expedition_path_y(e.seed, w - 1)
+                    .clamp(0, h - 1)},
             "biome": e.biome, "seed": e.seed,
+            "phase": if e.phase.is_empty() {
+                self.expedition_phase_at(e)
+            } else { e.phase.clone() },
             "progress": progress })
     }
 }
@@ -18176,6 +20316,26 @@ pub struct CombatParams {
     pub downed_severity: f32,
     pub wolf_meat_drop: i64, pub wolf_leather_drop: i64,
     pub raider_battery_drop: i64, pub raider_club_drop: i64,
+    /// Arrows a bow pawn carries (quiver capacity).
+    pub bow_quiver: i64,
+    /// Base hit chances (before skill / distance / cover).
+    pub bow_hit_chance: f32,
+    pub club_hit_chance: f32,
+    pub unarmed_hit_chance: f32,
+    pub hostile_hit_chance: f32,
+    /// Hit-chance bonus per weapon skill level.
+    pub skill_hit_per_level: f32,
+    /// Bow hit-chance loss per tile of distance beyond 1.
+    pub bow_distance_falloff: f32,
+    /// Cover values: hit chance *= 1 - cover. The cover object
+    /// must sit adjacent to the target on the attacker's side.
+    pub cover_wall: f32,
+    pub cover_tree: f32,
+    pub cover_furniture: f32,
+    pub cover_berry: f32,
+    /// Hit chance clamp so cover/skill never make 0% or 100%.
+    pub min_hit_chance: f32,
+    pub max_hit_chance: f32,
 }
 impl Default for CombatParams { fn default() -> Self { CombatParams {
     club_range: 1, club_damage: 14.0, club_cooldown_ticks: 45,
@@ -18192,7 +20352,14 @@ impl Default for CombatParams { fn default() -> Self { CombatParams {
     severity_per_damage: 0.01, bleeding_per_severity: 0.6,
     downed_severity: 0.65,
     wolf_meat_drop: 2, wolf_leather_drop: 1,
-    raider_battery_drop: 2, raider_club_drop: 1 } } }
+    raider_battery_drop: 2, raider_club_drop: 1,
+    bow_quiver: 20,
+    bow_hit_chance: 0.72, club_hit_chance: 0.85,
+    unarmed_hit_chance: 0.80, hostile_hit_chance: 0.85,
+    skill_hit_per_level: 0.015, bow_distance_falloff: 0.02,
+    cover_wall: 0.6, cover_tree: 0.4,
+    cover_furniture: 0.35, cover_berry: 0.25,
+    min_hit_chance: 0.05, max_hit_chance: 0.97 } } }
 /// Expeditions (params.json "expedition"): multi-map skeleton
 /// travel time / supplies / findings. Destination maps are
 /// generated sites, not live simulations yet.
@@ -18203,10 +20370,44 @@ pub struct ExpeditionParams {
     pub max_members: usize,
     pub food_per_member: i64,
     pub water_per_member: i64,
+    /// Live destination map: ticks per cell step.
+    pub move_interval_ticks: u64,
+    /// Work ticks to gather one unit from a node.
+    pub gather_work: u32,
+    /// Units a member carries before returning to camp.
+    pub carry_capacity: i64,
+    /// Quantity per generated resource node.
+    pub node_quantity: i64,
+    /// Resource nodes generated on the destination map.
+    pub node_count: usize,
+    /// Party need decay per tick on the destination map.
+    pub hunger_decay: f32,
+    pub sleep_decay: f32,
+    /// Eat one food supply below this hunger; rest at camp
+    /// below this sleep until wake_sleep.
+    pub eat_threshold: f32,
+    pub eat_recovery: f32,
+    pub sleep_threshold: f32,
+    pub wake_sleep: f32,
+    pub rest_per_tick: f32,
+    /// Drink one clean_water supply every this many ticks
+    /// (staggered per member); 0 disables thirst.
+    pub drink_interval_ticks: u64,
+    /// Social log cadence when no nodes remain.
+    pub social_interval_ticks: u64,
+    /// Expedition log cap (newest kept).
+    pub log_cap: usize,
 }
 impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
     travel_ticks: 1800, explore_ticks: 1800, max_members: 3,
-    food_per_member: 2, water_per_member: 2 } } }
+    food_per_member: 2, water_per_member: 2,
+    move_interval_ticks: 20, gather_work: 30,
+    carry_capacity: 5, node_quantity: 6, node_count: 20,
+    hunger_decay: 0.03, sleep_decay: 0.035,
+    eat_threshold: 35.0, eat_recovery: 55.0,
+    sleep_threshold: 25.0, wake_sleep: 80.0,
+    rest_per_tick: 0.5, drink_interval_ticks: 1200,
+    social_interval_ticks: 300, log_cap: 30 } } }
 /// Skill XP (params.json "skills"): XP per work tick by passion,
 /// level threshold curve, daily XP decay (no de-levelling).
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
@@ -18400,6 +20601,7 @@ fn default_item_kg() -> BTreeMap<String, f32> {
      ("cheese", 0.4), ("meat", 0.6), ("leather", 0.8),
      ("cloth", 0.4), ("clothing", 1.0),
      ("leather_clothing", 1.2), ("club", 1.2), ("bow", 1.0),
+     ("arrow", 0.05),
      ("prosthetic_arm", 2.0), ("prosthetic_leg", 2.5),
      ("neural_implant", 0.3)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect()
@@ -18427,7 +20629,14 @@ pub struct PowerParams {
     pub use_interval_ticks: u64,
     #[serde(default = "default_sprinkler_use")]
     pub sprinkler_use: f64,
+    /// Wire blueprint: scrap_metal cost + build work per cell.
+    #[serde(default = "default_wire_cost")]
+    pub wire_scrap_cost: i64,
+    #[serde(default = "default_wire_work")]
+    pub wire_work: u32,
 }
+fn default_wire_cost() -> i64 { 1 }
+fn default_wire_work() -> u32 { 20 }
 fn default_sprinkler_use() -> f64 { 2.0 }
 impl Default for PowerParams { fn default() -> Self { PowerParams {
     solar_output: 30.0, wind_output: 18.0,
@@ -18435,7 +20644,8 @@ impl Default for PowerParams { fn default() -> Self { PowerParams {
     terminal_use: 5.0, relay_use: 3.0, lamp_use: 1.0,
     heater_use: 3.0, robot_use: 3.0,
     wood_per_tick: 1.0 / 600.0, relay_radius: 40,
-    use_interval_ticks: 300, sprinkler_use: 2.0 } } }
+    use_interval_ticks: 300, sprinkler_use: 2.0,
+    wire_scrap_cost: 1, wire_work: 20 } } }
 /// Mood sources beyond needs (RW thoughts): sleeping outdoors,
 /// no dedicated bed, sleeping bag, room purpose, resource crisis.
 /// All tunable (params.json "mood").
@@ -18706,7 +20916,13 @@ pub struct ObjectParams {
     #[serde(default)] pub tree_charges: i32,
     #[serde(default)] pub tree_regrow_ticks: u64,
     pub berry_charges: i32, pub berry_regrow_ticks: u64,
-    pub mineral_quantity: i64, pub stone_node_quantity: i64 }
+    pub mineral_quantity: i64, pub stone_node_quantity: i64,
+    /// Big 2x2 trees per map (cap) and bamboo grove expansion.
+    #[serde(default = "default_big_tree_max")] pub big_tree_max: usize,
+    #[serde(default = "default_bamboo_move_factor")]
+    pub bamboo_move_factor: f32 }
+fn default_big_tree_max() -> usize { 36 }
+fn default_bamboo_move_factor() -> f32 { 2.0 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct KnowledgeParams { pub stock_query_requires_terminal: bool,
     pub witness_radius_multiplier: i32, pub terminal_radius: i32,
@@ -18721,7 +20937,8 @@ impl Default for KnowledgeParams { fn default() -> Self { KnowledgeParams {
 impl Default for ObjectParams { fn default() -> Self { ObjectParams {
     tree_charges: 3, tree_regrow_ticks: 1800,
     berry_charges: 3, berry_regrow_ticks: 1800,
-    mineral_quantity: 5, stone_node_quantity: 8 } } }
+    mineral_quantity: 5, stone_node_quantity: 8,
+    big_tree_max: 36, bamboo_move_factor: 2.0 } } }
 impl Default for SocialParams { fn default() -> Self { SocialParams {
     commitment_fulfill_trust: 10, commitment_breach_trust: -25,
     commitment_breach_affection: -10, focus_cooldown_ticks: 300,
@@ -18888,8 +21105,25 @@ impl Sim {
         })
     }
     pub fn power_snapshot(&self) -> serde_json::Value {
+        let networks = self.power_networks();
+        self.power_snapshot_with(&networks)
+    }
+    fn power_snapshot_with(&self, networks: &[PowerNetwork])
+        -> serde_json::Value {
         let (solar, wind, wood, batteries) = self.power_counts();
         serde_json::json!({
+            "networks": networks.iter().map(|n| serde_json::json!({
+                "id": n.id, "gen": n.gen, "use": n.use_,
+                "stored": n.stored, "cap": n.cap,
+                "outage": n.outage,
+                "powered": !n.outage
+                    && (n.gen > 0.0 || n.stored > 0.0
+                        || n.use_ <= 0.0),
+                "wire_cells": n.wire_cells,
+                "devices": n.devices,
+                "consumers": n.consumers,
+            })).collect::<Vec<_>>(),
+            "wire_count": self.wires.len(),
             "stored": self.power_stored,
             "gen": self.power_gen,
             "use": self.power_use,
@@ -18914,8 +21148,13 @@ impl Sim {
                 "category": blueprint_category(st),
                 "material": wall_material(st),
                 "durability": wall_material(st).map(wall_durability),
-                "needs": blueprint_cost(st, false),
-                "work": blueprint_work(st),
+                "needs": if *st == "wire" {
+                    BTreeMap::from([("scrap_metal".to_string(),
+                        self.params.power.wire_scrap_cost)])
+                } else { blueprint_cost(st, false) },
+                "work": if *st == "wire" {
+                    self.params.power.wire_work
+                } else { blueprint_work(st) },
                 "required_tech": required,
                 "unlocked": required.map_or(true, |t|
                     self.unlocked_tech.contains(t)),
@@ -18932,7 +21171,7 @@ impl Sim {
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
          "make_prosthetic_leg", "make_neural_implant",
-         "make_club", "make_bow"].iter()
+         "make_club", "make_bow", "make_arrows"].iter()
             .filter_map(|id| recipe_def(id)).map(|r| {
                 let required =
                     self.required_tech_for_recipe(r.id);
