@@ -75,14 +75,14 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 <div class="hud" id="survivalbar"><span class="brand">Nuwa（女媧）</span> <span id="ver" style="opacity:.6;font-size:12px"></span><span id="survival"></span></div>
 <div class="hud" id="topbar"><b>其他庫存</b><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;max-height:88vh;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
-<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物）、加工台（鋸木板／工具／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
+<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物／煮馬鈴薯餐／煮米飯餐）、加工台（鋸木板／工具／義肢／神經植入體／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw;z-index:15"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">通訊覆蓋：無終端時只能聯絡營地附近（儲物區 12 格內）；終端半徑 25 格、中繼半徑 40 格，停電/故障失效。AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
 <div class="hud" id="events"><div id="matalert" style="color:var(--warn-ink);font-weight:bold"></div><pre id="ev"></pre></div>
 <div class="hud" id="terraininfo">（指向地圖看地形）</div>
 <div class="hud" id="clockbar"><div id="tick"></div><button data-speed="0" onclick="setSpeed(0)">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)">▶</button><button data-speed="3" onclick="setSpeed(3)">⏩</button><button data-speed="6" onclick="setSpeed(6)">⏭</button></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <div id="ctxmenu"></div>
-<div class="hud" id="bottombar"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals')" data-menu="animals">Animals</button><button onclick="openSystems('wildlife')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="openMissions()" data-menu="mission">Missions</button><button onclick="openSystems('trade')" data-menu="world">World</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="openSystems('factions')" data-menu="factions">Factions</button><button onclick="toggleWin('aiwin',renderAi)" data-menu="ai">AI</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="openSave()" data-menu="save">Save</button><button onclick="toggleWin('menuwin',renderMenuSettings)" data-menu="menu">Menu</button></div>
+<div class="hud" id="bottombar"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals')" data-menu="animals">Animals</button><button onclick="openSystems('wildlife')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="openMissions()" data-menu="mission">Missions</button><button onclick="openSystems('trade')" data-menu="world">World</button><button onclick="openExpeditions()" data-menu="expedition">Expedition</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="openSystems('factions')" data-menu="factions">Factions</button><button onclick="toggleWin('aiwin',renderAi)" data-menu="ai">AI</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="openSave()" data-menu="save">Save</button><button onclick="toggleWin('menuwin',renderMenuSettings)" data-menu="menu">Menu</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;max-height:88vh;overflow:auto;z-index:16"><h3 style="margin:4px 0">指揮官任務</h3>
 <div style="font-size:12px;opacity:.85;line-height:1.6">發布目標 → 系統解析成藍圖/工作分解 → 小人施工 → 進度追蹤/完成判定。獎勵只有社會面：指揮官信任/好感/心情/地位/影響力，不給實體物資、不無中生有。戰役/劇情任務是分開的系統。</div>
 <div style="display:flex;gap:6px;margin:8px 0"><input id="missioninput" placeholder="例：建造可住4人的房子／建造四個工作間的工作室" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')createMissionUI()"><button onclick="createMissionUI()">發布任務</button></div>
@@ -93,6 +93,20 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button onclick="openSystems('animals')">動物</button><button onclick="openSystems('wildlife')">野生</button><button onclick="openSystems('trade')">貿易商隊</button><button onclick="openSystems('factions')">派系訴求</button></div>
 <div id="sysmsg" style="font-size:12px;min-height:16px"></div><div id="sysbody"></div>
 <button onclick="document.getElementById('syswin').style.display='none'">關閉</button></div>
+<div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;max-height:88vh;overflow:auto;z-index:16"><h3 style="margin:4px 0">🧭 遠征（多地圖）</h3>
+<div style="font-size:12px;opacity:.85;line-height:1.6">選 1–3 名閒置小人，帶食物／淨水前往種子生成的目的地地圖；遠征中不在營地（暫停派工／需求／社交），到期帶發現返回，也可召回。目的地種子相同＝同一張地圖，可分享種子。</div>
+<h4 style="margin:10px 0 4px">地圖</h4><div id="expmaps"></div>
+<h4 style="margin:10px 0 4px">組隊出發</h4>
+<div id="expmembers"></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
+<label>目的地 <input id="expdest" placeholder="例：北境廢墟" style="width:130px"></label>
+<label>種子 <input id="expseed" placeholder="數字（空＝隨機）" style="width:130px"></label>
+<label>🍖 食物 <input id="expfood" type="number" value="6" min="0" style="width:56px"></label>
+<label>💧 淨水 <input id="expwater" type="number" value="4" min="0" style="width:56px"></label>
+<button onclick="launchExpedition()">🧭 發射遠征</button></div>
+<div id="expmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div>
+<h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
+<button onclick="document.getElementById('expeditionwin').style.display='none'">關閉</button></div>
 <div class="hud" id="savewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw;z-index:16"><h3 style="margin:4px 0">存檔</h3>
 <div style="font-size:13px;line-height:2">模式 <select id="savemode"><option value="free">自由（多槽位、隨時讀檔）</option><option value="ironman">鐵人（承諾：單槽、自動存檔覆寫）</option></select>
 自動存檔 <select id="saveautosave"><option value="off">關閉</option><option value="daily">每日</option><option value="half_daily">半日</option><option value="event">事件（建成／科技／死亡）</option></select>
@@ -250,13 +264,13 @@ skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
 action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養','core:hunt':'狩獵','core:slaughter':'屠宰','core:rescue':'救援','core:irrigate':'灌溉'},
-item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物'},
+item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
 tech:{basic_electricity:'基礎電力',comms_terminal:'通訊終端',basic_medicine:'基礎醫療',basic_agriculture:'基礎農業',batteries:'電池',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交',medical:'醫療',animals:'動物'},
-crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'貿易',history:'歷史',factions:'派系',debug:'除錯',ai:'AI',save:'存檔',mission:'任務',menu:'選單'}};
+crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'貿易',history:'歷史',factions:'派系',debug:'除錯',ai:'AI',save:'存檔',mission:'任務',expedition:'遠征',menu:'選單'}};
 document.querySelectorAll('[data-menu]').forEach(b=>b.textContent=I18N.menu[b.dataset.menu]||b.textContent);
 const SKILL_ZH=I18N.skill;
 const TRAIT_ZH=I18N.trait;
@@ -266,6 +280,15 @@ function itemZh(k){return ITEM_ZH[k]||k}
 function sourceZh(k){return I18N.source[k]||k}
 function techZh(k){return I18N.tech[k]||k}
 function jobZh(a){return JOB_ZH[a]||(a||'').split(':').pop()}
+const ITEM_EN={prosthetic_arm:'Prosthetic arm',prosthetic_leg:'Prosthetic leg',neural_implant:'Neural implant',meal:'Meal',potato:'Potato',rice:'Rice',clean_water:'Clean water',steel:'Steel',parts:'Parts',standard_battery:'Standard battery'};
+function itemLabel(k){return itemZh(k)+(ITEM_EN[k]?' ('+ITEM_EN[k]+')':'')}
+function pawnNameById(id){const q=snap&&(snap.pawns||[]).find(p=>p.id===id);return q?q.name.split('（')[0]:'#'+id}
+function prostheticLabel(x){const k=typeof x==='string'?x:((x&&(x.item||x.kind||x.id))||'');return itemLabel(k)}
+const ASSIGN_STATUS_ZH={pending:'待接受',accepted:'已接受',active:'進行中',refused:'已拒絕',completed:'已完成',done:'已完成',expired:'已逾期'};
+function leaderAssignmentText(a){if(!a)return'';return '👑 組長分工：'+jobZh(a.action_id)+'（'+(ASSIGN_STATUS_ZH[a.status]||a.status||'')+'）'+(a.reason?'，理由：'+a.reason:'')+'，組長 '+pawnNameById(a.leader_id)+'，分工 tick '+(a.assigned_tick??'—')+'，到期 tick '+(a.expires_tick??'—');}
+const INCIDENT_ZH={fire:'🔥 火災',tank_leak:'💧 水缸破損漏水',equipment_failure:'⚠ 設備故障',equipment_break:'⚠ 設備故障',caravan_ambush:'⚔️ 商隊遇襲',refugee:'🧳 難民求助'};
+async function incidentCmd(op,id){const r=await postJson('/incident',{op,id});if(r&&r.ok===false)alert('處理失敗：'+(r.error||'未知錯誤'));}
+async function installProsthetic(pawnId,item){const r=await postJson('/pawn',{op:'install_prosthetic',pawn_id:pawnId,item});if(r&&r.ok===false)alert('安裝失敗：'+(r.error||'未知錯誤'));renderActs();}
 // expected-action text, e.g. 前往 (52,46) 砍樹 → 回儲物區
 function expectedText(p){
  const jt=p.job_target; if(!jt)return '閒置（依方向/需求決定下一步）';
@@ -315,7 +338,7 @@ function setSpeed(v){curSpeed=v;if(v>0)lastSpeed=v;speed(v);
 function setSel(id,add){if(add){selSet.has(id)?selSet.delete(id):selSet.add(id);
   sel=selSet.size?[...selSet][selSet.size-1]:null;}
  else{selSet=new Set([id]);sel=id;} follow=sel; selObj=null; selObjs=[]; renderActs();}
-function selectedPawns(){return snap?snap.pawns.filter(p=>p.alive&&selSet.has(p.id)):[];}
+function selectedPawns(){return snap?snap.pawns.filter(p=>p.alive&&!p.away&&selSet.has(p.id)):[];}
 function designate(kind,x,y,x2,y2){post('/designate',
   x2===undefined?{kind,x,y}:{kind,x,y,x2,y2});}
 function prioritize(kind,x,y,queue,action){const p=selectedPawns()[0];if(!p)return;
@@ -394,7 +417,8 @@ async function post(p,b){
 async function postJson(p,b){
  const type={'/trade':'trade','/animal':'animal',
   '/faction':'faction','/leader':'leader',
-  '/rescue':'rescue'}[p];
+  '/rescue':'rescue','/expedition':'expedition',
+  '/incident':'incident','/pawn':'pawn'}[p];
  if(!type)return {ok:false,error:'unsupported '+p};
  cmd({type,...b});
  const ptr=W.nuwa_out_ptr(),len=W.nuwa_out_len();
@@ -494,7 +518,7 @@ cv.addEventListener('mouseup',e=>{
           xb=Math.max(wx(selBox.x),wx(selBox.x2)),
           ya=Math.min(wy(selBox.y),wy(selBox.y2)),
           yb=Math.max(wy(selBox.y),wy(selBox.y2));
-    const hit=snap.pawns.filter(p=>p.alive
+    const hit=snap.pawns.filter(p=>p.alive&&!p.away
       &&p.x+0.5>=xa&&p.x+0.5<=xb&&p.y+0.5>=ya&&p.y+0.5<=yb);
     if(hit.length){if(!selBox.shift)selSet=new Set();
       hit.forEach(p=>selSet.add(p.id));
@@ -511,7 +535,7 @@ cv.addEventListener('mousemove',e=>{
   const el=document.getElementById('terraininfo');
   if(x<0||y<0||x>=snap.w||y>=snap.h){el.textContent='（地圖外）';return}
   const kind=(snap.objects||[]).find(o=>o.x===x&&o.y===y);
-  const objName={1:'樹',2:'牆',3:'床',4:'工作台',6:'終端',8:'門',9:'桌子',10:'椅子',11:'燈',12:'暖爐',13:'水缸',14:'研究台',15:'爐灶',16:'加工台',17:'漿果叢',18:'井',19:'睡袋'}[kind?kind.kind:0]||'無';
+  const objName={1:'樹',2:'牆',3:'床',4:'工作台',6:'終端',8:'門',9:'桌子',10:'椅子',11:'燈',12:'暖爐',13:'水缸',14:'研究台',15:'爐灶',16:'加工台',17:'漿果叢',18:'井',19:'睡袋',20:'太陽能板',21:'風車',22:'燃木發電機',23:'電池',24:'通訊中繼',25:'灑水器'}[kind?kind.kind:0]||'無';
   const terrName=TERRAIN_INFO[(snap.terrain||[])[y*snap.w+x]||0].name;
   const zone=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
   const zoneName=zone?({5:'儲物區',7:'種植區'}[zone.kind]||'區域'):'無';
@@ -539,7 +563,7 @@ cv.onclick=e=>{
   if(!snap)return;
   const fx=camX+(sx-cv.width/2)/T, fy=camY+(sy-cv.height/2)/T;
   // pawn priority: nearest pawn within reach wins over objects
-  const p=snap.pawns.filter(p=>Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-0.85&&fy<=p.y+1.05)
+  const p=snap.pawns.filter(p=>!p.away&&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-0.85&&fy<=p.y+1.05)
     .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
   if(p){setSel(p.id,e.shiftKey);return}
   if(x<0||y<0||x>=snap.w||y>=snap.h)return;
@@ -555,9 +579,9 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
   const x=Math.floor(fx),y=Math.floor(fy);
   const inView=(ox,oy)=>Math.abs(ox+0.5-camX)<=cv.width/2/T
     &&Math.abs(oy+0.5-camY)<=cv.height/2/T;
-  const p=snap.pawns.filter(p=>p.alive&&Math.abs(p.x+0.5-fx)<=0.85
+  const p=snap.pawns.filter(p=>p.alive&&!p.away&&Math.abs(p.x+0.5-fx)<=0.85
     &&fy>=p.y-0.85&&fy<=p.y+1.05)[0];
-  if(p){const same=snap.pawns.filter(q=>q.alive
+  if(p){const same=snap.pawns.filter(q=>q.alive&&!q.away
       &&q.species===p.species&&inView(q.x,q.y));
     selSet=new Set(same.map(q=>q.id));sel=p.id;follow=null;
     selObj=null;selObjs=[];renderActs();return;}
@@ -569,7 +593,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
-const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',raw_water:'🪣 生水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',medicine:'💊 藥品',advanced_medicine:'💊 進階藥品',meal:'🍲 熟食',cheese:'🧀 起司',meat:'🥩 肉',leather:'皮革',cloth:'🧵 布料',clothing:'👕 衣物'};
+const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',raw_water:'🪣 生水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',medicine:'💊 藥品',advanced_medicine:'💊 進階藥品',meal:'🍲 熟食',cheese:'🧀 起司',meat:'🥩 肉',leather:'皮革',cloth:'🧵 布料',clothing:'👕 衣物',prosthetic_arm:'🦾 義肢手臂',prosthetic_leg:'🦿 義肢腿',neural_implant:'🧠 神經植入體'};
 
 // Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
 // including at zero. Root cause of "no drinking water in the table":
@@ -596,7 +620,8 @@ function renderSurvival(){
   h+=chip(pw.outage?'⚡ 停電':'⚡ 電力',Math.floor(pw.stored)+'/'+Math.floor(pw.cap),
    pw.outage?'crit':net<0?'warn':'',
    '發電 '+pw.gen.toFixed(0)+'（太陽能 '+(pw.solar_gen||0).toFixed(0)+'／風車 '+(pw.wind_gen||0).toFixed(0)+'／燃木 '+(pw.wood_gen||0).toFixed(0)+'）／耗電 '+pw.use.toFixed(0)+'；太陽能板 '+(pw.solar_panels||0)+'、風車 '+(pw.wind_turbines||0)+'、燃木發電機 '+(pw.wood_generators||0)+'、電池 '+(pw.batteries||0)+(pw.outage?'；停電：終端/中繼/燈/暖爐失效':''));}
- h+=chip('👥 人口',pop,'','存活小人數');
+ const awayN=(snap.pawns||[]).filter(p=>p.away).length;
+  h+=chip('👥 人口',pop+(awayN?'（🧭遠征 '+awayN+'）':''),'','存活小人數'+(awayN?'，其中 '+awayN+' 人遠征中不在營地':''));
  if(snap.season)h+=chip('🗓 '+(I18N.season[snap.season.name]||snap.season.name)+'季',
   '第'+snap.season.day+'天','','第 '+(Math.floor(snap.tick/3600)+1)+' 天');
  document.getElementById('survival').innerHTML=h;
@@ -628,7 +653,8 @@ const OBJ_INFO={
  21:{name:'風車',desc:'風力發電（最高 18，隨風況波動）。需研究「基礎電力」。故障時停發電，需維修。',move:'不可穿越'},
  22:{name:'燃木發電機',desc:'燃燒木材發電 25；會自動從庫存補木材，沒木材就停機。需研究「基礎電力」。使用累積故障/起火風險，定期維修。',move:'不可穿越'},
  23:{name:'電池',desc:'儲電容量 200／顆。開局舊電池可直接用；新建需研究「電池」。無電池容量為 0，夜間容易停電。',move:'不可穿越'},
- 24:{name:'通訊中繼',desc:'通訊覆蓋半徑 40（耗電 3）。需研究「中繼網路」；停電或故障時失效。',move:'不可穿越'}};
+ 24:{name:'通訊中繼',desc:'通訊覆蓋半徑 40（耗電 3）。需研究「中繼網路」；停電或故障時失效。',move:'不可穿越'},
+ 25:{name:'灑水器',desc:'自動灌溉：供電且未故障時週期性灑水，提升半徑內種植區土壤濕度（耗電、耗淨水）。成本零件×2＋木板×2；使用累積故障風險，定期維修保養。指向或選取時顯示灌溉半徑圈。',move:'不可穿越'}};
 const TREE_ZH={pine:'松樹',oak:'橡樹',birch:'樺樹',dead:'枯樹'};
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
@@ -710,7 +736,7 @@ function renderObjActs(){
   else if(selObj.kind===6)h='<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
   else if(selObj.kind===18)h=desBtn('取水','fetch_water');
   if(selObj.kind!==1&&selObj.kind!==17){
-   const mv={3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1}[selObj.kind];
+   const mv={3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1,25:1}[selObj.kind];
    if(pendingMove(selObj.x,selObj.y))
     h+=`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`;
    else if(mv)h+=`<button onclick="moveMode={x:${selObj.x},y:${selObj.y}}">搬移位置（點新位置）</button>`;
@@ -768,7 +794,7 @@ function renderObjInfo(){
  }else if(o.type==='object'&&o.kind===14){
   extra=`<div>研究點：${snap.research?Math.floor(snap.research.points):0}　目前研究：${(snap.research&&snap.research.current?techZh(snap.research.current):'無')}<br>已解鎖：${((snap.research&&snap.research.unlocked)||[]).map(techZh).join('、')||'無'}</div>`;
  }else if(o.type==='object'&&(o.kind===15||o.kind===16)){
-  extra=`<div>${o.kind===15?'配方：淨水／保存食物':'配方：鋸木板／製作工具／維修機器'}（生產佇列下單，同一工作站 1 人）</div>`;
+  extra=`<div>${o.kind===15?'配方：淨水／保存食物／煮馬鈴薯餐（馬鈴薯×3→熟食×2）／煮米飯餐（稻米×2＋淨水×1→熟食×3）':'配方：鋸木板／製作工具／義肢手臂・義肢腿／神經植入體／維修機器'}（生產佇列下單，同一工作站 1 人）</div>`;
  }else if(o.type==='object'&&o.kind===4){
   extra='<div>通用生產站（專屬站優先）；研究請用研究台。</div>';
  }else if(o.type==='object'&&(o.kind===3||o.kind===19)){
@@ -799,6 +825,12 @@ function renderObjInfo(){
      +`<span style="display:inline-block;width:120px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${ob.stored_item==='raw_water'?'#8a9a5b':'#4db8e8'}"></span></span>`
      +`<br>全聚落水缸：${(snap.water&&snap.water.tanks)||0} 缸，總容量 ${(snap.water&&snap.water.tank_capacity_total)||0}（缸內淨水 ${(snap.water&&snap.water.tank_clean)||0}／生水 ${(snap.water&&snap.water.tank_raw)||0}）`
      +'<br>單缸一種水（分缸）；取水／淨水優先入缸，缸滿溢出儲物區；拆除退還存水。</div>';}
+    else if(o.kind===25){const rad=ob.sprinkler_radius??3;
+     const active=ob.sprinkler_active!=null?!!ob.sprinkler_active:(ob.powered!==false&&!ob.broken);
+     extra+=`<div>狀態：${ob.broken?'⚠ 故障停機，需維修':active?'💧 灑水運作中':'⏸ 未運作（未供電或缺水）'}<br>`
+      +`電力：${ob.powered===false?'未供電':'供電中'}${(ob.power_use||0)>0?'（耗電 '+ob.power_use.toFixed(1)+'）':''}<br>`
+      +`灌溉半徑：${rad} 格（指向／選取顯示半徑圈）<br>`
+      +`故障風險：每次使用 ${(100*(ob.fault_risk||0)).toFixed(2)}%（使用累積，維修重置）</div>`;}
    else extra+=`<div>數量：${ob.quantity}</div>`;
    if([6,11,12,20,21,22,23,24].includes(o.kind)){
     extra+=`<div>${ob.broken?'⚠ <b style="color:var(--warn-ink)">故障停機，需維修</b><br>':''}`
@@ -910,15 +942,22 @@ addEventListener('keydown',e=>{
   renderObjActs();
   document.getElementById('info').textContent='點角色看方向與決策；點物件看基本資訊。';}});
 function renderActs(){
-  const p=snap&&snap.pawns.find(q=>q.id===sel);
-  const n=selSet.size, q=p&&p.job_queue?p.job_queue.length:0;
-  document.getElementById('acts').innerHTML=
-   `<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`
-   +`<button ${p&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
-   +`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`
-   +`<button ${p?'':'disabled'} onclick="aiManualBtn(false)">AI 更新方向</button>`
-   +`<button ${p?'':'disabled'} onclick="openDialogue(${sel})">📡 指揮官對話</button>`;
-}
+   const p=snap&&snap.pawns.find(q=>q.id===sel);
+   const n=selSet.size, q=p&&p.job_queue?p.job_queue.length:0;
+   const stock=(snap&&snap.stock)||{};
+   const installed=(p&&p.prosthetics)||[];
+   const installBtns=p&&!p.away?['prosthetic_arm','prosthetic_leg','neural_implant']
+    .filter(k=>(stock[k]||0)>0&&!installed.includes(k))
+    .map(k=>`<button onclick="installProsthetic(${p.id},'${k}')">🦾 安裝${itemLabel(k)}（庫存 ${stock[k]}）</button>`).join(''):'';
+   document.getElementById('acts').innerHTML=
+    `<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`
+    +(p&&p.away?'<div style="color:var(--warn-ink);font-size:12px">🧭 遠征中：不在營地，無法下命令；返回後恢復（遠征面板可召回）。</div>':'')
+    +`<button ${p&&!p.away&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
+    +`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`
+    +`<button ${p&&!p.away?'':'disabled'} onclick="aiManualBtn(false)">AI 更新方向</button>`
+    +`<button ${p&&!p.away?'':'disabled'} onclick="openDialogue(${sel})">📡 指揮官對話</button>`
+    +installBtns;
+ }
 
 
 // ---- player-as-commander dialogue (Hu 2026-12-29) ----
@@ -1201,6 +1240,39 @@ function drawRelay(x,y,o){const px=x*T+T/2,py=y*T;
  ctx.fillStyle=on?'#7fd4ff':'#666';ctx.beginPath();ctx.arc(px,py+T*0.26,T*0.08,0,7);ctx.fill();
  if(on){ctx.strokeStyle='rgba(127,212,255,0.7)';ctx.lineWidth=2;
   for(const r of [0.18,0.3]){ctx.beginPath();ctx.arc(px,py+T*0.26,T*r,-2.4,-0.7);ctx.stroke();}}}
+function drawSprinkler(x,y,o){const px=x*T+T/2,py=y*T+T/2;
+ const active=o?(o.sprinkler_active!=null?!!o.sprinkler_active:(o.powered!==false&&!o.broken)):true;
+ const radius=(o&&o.sprinkler_radius!=null)?o.sprinkler_radius:3;
+ const showRadius=(hoverCell&&hoverCell.x===x&&hoverCell.y===y)
+  ||(selObj&&selObj.type==='object'&&selObj.x===x&&selObj.y===y);
+ if(showRadius&&radius>0){ctx.save();
+  ctx.fillStyle='rgba(90,170,220,0.13)';
+  ctx.strokeStyle='rgba(70,150,210,0.85)';ctx.lineWidth=1.5;
+  ctx.setLineDash([6,4]);ctx.beginPath();ctx.arc(px,py,radius*T,0,7);
+  ctx.fill();ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#2c6e9e';ctx.font='bold '+Math.max(10,T*0.42)+'px sans-serif';
+  ctx.textAlign='center';
+  ctx.fillText('💧 半徑 '+radius+' 格',px,py-radius*T-4);ctx.restore();}
+ ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();
+ ctx.ellipse(px,py+T*0.34,T*0.36,T*0.12,0,0,7);ctx.fill();
+ ctx.fillStyle='#5a4632';rr(px-T*0.24,py+T*0.14,T*0.48,T*0.24,T*0.05);ctx.fill();
+ ctx.strokeStyle='#7a8a94';ctx.lineWidth=Math.max(2,T*0.09);
+ ctx.beginPath();ctx.moveTo(px,py+T*0.16);ctx.lineTo(px,py-T*0.18);ctx.stroke();
+ if(active){const ph=performance.now()/650;
+  ctx.strokeStyle='rgba(90,180,240,0.75)';ctx.lineWidth=Math.max(1,T*0.05);
+  for(let i=0;i<6;i++){const a=ph+i*Math.PI/3;
+   const ex=px+Math.cos(a)*T*Math.max(1,radius*0.78);
+   const ey=py-T*0.18+Math.sin(a)*T*Math.max(0.7,radius*0.55);
+   ctx.beginPath();ctx.moveTo(px,py-T*0.2);
+   ctx.quadraticCurveTo(px+Math.cos(a)*T*radius*0.4,py-T*0.55,ex,ey);
+   ctx.stroke();
+   ctx.fillStyle='rgba(120,200,250,0.9)';ctx.beginPath();
+   ctx.arc(ex,ey,Math.max(1.2,T*0.05),0,7);ctx.fill();}}
+ ctx.fillStyle=o&&o.broken?'#777':active?'#3f7fbf':'#9aa3ab';
+ ctx.beginPath();ctx.arc(px,py-T*0.2,T*0.13,0,7);ctx.fill();
+ ctx.strokeStyle='rgba(40,28,16,0.6)';ctx.lineWidth=1;ctx.stroke();
+ if(o&&o.broken){ctx.font=Math.max(10,T*0.45)+'px sans-serif';
+  ctx.textAlign='center';ctx.fillText('⚠',px+T*0.3,py-T*0.3);}}
 function drawWaterTank(x,y,o){const px=x*T,py=y*T;
  ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();
  ctx.ellipse(px+T*0.5,py+T*0.82,T*0.36,T*0.12,0,0,7);ctx.fill();
@@ -1241,7 +1313,7 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
 // ---- prefab preview + room labels + production queue UI ----
 const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣'};
-const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
 function bpLayer(st){return st==='floor'||st==='road'?'terrain':st==='stockpile'?'zone':'object'}
 function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
@@ -1287,7 +1359,9 @@ function drawRooms(){
   ctx.fillRect((r.cx+0.5)*T-tw/2,(r.cy+0.5)*T-11,tw,22);
   ctx.fillStyle='#ffe9a8';ctx.textAlign='center';
   ctx.fillText(label,(r.cx+0.5)*T,(r.cy+0.5)*T+5);}}
-const RECIPE_ZH={make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）'};
+const RECIPE_ZH={make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
+const RECIPE_EN={cook_potato_meal:'Cook potato meal',cook_rice_meal:'Cook rice meal',make_prosthetic_arm:'Make prosthetic arm',make_prosthetic_leg:'Make prosthetic leg',make_neural_implant:'Make neural implant',make_plank:'Saw planks',purify_water:'Purify water',preserve_food:'Preserve food',make_medicine:'Make medicine',make_advanced_medicine:'Make advanced medicine'};
+function recipeZh(id){return (RECIPE_ZH[id]||id)+(RECIPE_EN[id]?' · '+RECIPE_EN[id]:'')}
 function blockedZh(b){if(!b)return'';
  if(b==='suspended')return'已暫停'; if(b==='stock_reached')return'庫存已達標';
  if(b==='no_workbench')return'無工作台';
@@ -1310,7 +1384,7 @@ function renderBills(){
  const sig=snap.recipes?snap.recipes.map(r=>r.id+':'+(r.unlocked?1:0)).join('|'):'';
  if(sel&&snap.recipes&&sel.dataset.sig!==sig){sel.dataset.sig=sig;
   const cur=sel.value;
-  sel.innerHTML=snap.recipes.map(r=>`<option value="${r.id}" ${r.unlocked===false?'disabled':''}>${RECIPE_ZH[r.id]||r.id}［${BP_ZH[r.station]||r.station||''}］${r.tool?'（需'+(ITEM_ZH[r.tool]||r.tool)+'）':''}${r.unlocked===false?'（🔒 需研究 '+techZh(r.required_tech)+'）':''}</option>`).join('');
+  sel.innerHTML=snap.recipes.map(r=>`<option value="${r.id}" ${r.unlocked===false?'disabled':''}>${recipeZh(r.id)}［${BP_ZH[r.station]||r.station||''}］${r.tool?'（需'+(ITEM_ZH[r.tool]||r.tool)+'）':''}${r.unlocked===false?'（🔒 需研究 '+techZh(r.required_tech)+'）':''}</option>`).join('');
   if(cur&&[...sel.options].some(o=>o.value===cur&&!o.disabled))sel.value=cur;}
  const el=document.getElementById('billlist'); if(!el)return;
  const bills=snap.bills||[];
@@ -1319,7 +1393,7 @@ function renderBills(){
    :b.mode==='until'?`做到庫存 ${b.amount}`:'無限';
   const st=b.active?'▶ 執行中':blockedZh(b.blocked)||'等待';
   return `<div style="display:flex;gap:4px;align-items:center;margin:3px 0">
-   <span style="flex:1">${i+1}. ${RECIPE_ZH[b.recipe_id]||b.recipe_id}（${mode}，已做 ${b.done_count}）<br><small style="opacity:.8">${st}</small></span>
+   <span style="flex:1">${i+1}. ${recipeZh(b.recipe_id)}（${mode}，已做 ${b.done_count}）<br><small style="opacity:.8">${st}</small></span>
    <button onclick="billOp('up',${b.id})">↑</button>
    <button onclick="billOp('down',${b.id})">↓</button>
    <button onclick="billOp('${b.suspended?'resume':'suspend'}',${b.id})">${b.suspended?'繼續':'暫停'}</button>
@@ -1575,7 +1649,7 @@ async function loopOnce(){
       g.fillRect(x,y,1.6,3);}
     window._terrain=tc;
   }
-  if(follow!==null){const fp=snap.pawns.find(p=>p.id===follow); if(fp){camX=fp.x;camY=fp.y;}}
+  if(follow!==null){const fp=snap.pawns.find(p=>p.id===follow); if(fp&&!fp.away){camX=fp.x;camY=fp.y;}}
   ctx.save();
   ctx.translate(cv.width/2-camX*T, cv.height/2-camY*T);
   ctx.drawImage(window._terrain,0,0,snap.w*T,snap.h*T);
@@ -1621,7 +1695,7 @@ async function loopOnce(){
     // sort bands: door=flat, bed/table/chair/lamp=low furniture
     // (pawn on/over them), berry=mid, wall/tree/stations=tall
     drawables.push({y:y+(t===8?0.2:[3,19,9,10,11].includes(t)?0.45
-      :t===17?0.65:1),fn:()=>{
+      :t===25?0.45:t===17?0.65:1),fn:()=>{
       if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
       if(t===19){drawSleepingBag(x,y);return;}
@@ -1641,6 +1715,7 @@ async function loopOnce(){
       if(t===22){drawWoodGenerator(x,y,o);return;}
       if(t===23){drawBattery(x,y,o);return;}
       if(t===24){drawRelay(x,y,o);return;}
+      if(t===25){drawSprinkler(x,y,o);return;}
       ctx.fillStyle='rgba(0,0,0,0.25)';
       ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.85,T*0.55,T*0.22,0,0,7);ctx.fill();
       if(ti&&ti.complete){
@@ -1708,8 +1783,20 @@ async function loopOnce(){
       ctx.font='bold '+Math.max(10,T*0.42)+'px sans-serif';
       ctx.fillStyle=THEME.ink;
       ctx.fillText('商隊',c.x*T+T/2,c.y*T-T*0.15);}});}
-  for(const p of snap.pawns){
-    const cur=pawnPos[p.id]||(pawnPos[p.id]={x:p.x,y:p.y,face:1});
+   for(const p of snap.pawns){
+     if(p.away){ // off home map: translucent ghost + compass only
+       drawables.push({y:p.y+0.9,fn:()=>{
+        const img=pawnSprite(p),ph=T*1.5,ar=spriteAspect(img),pw=ph*ar;
+        const cx=p.x*T+T/2,baseY=p.y*T+T*0.8;
+        ctx.save();ctx.globalAlpha=0.32;
+        if(img)ctx.drawImage(img,cx-pw/2,baseY-ph,pw,ph);
+        else{ctx.fillStyle='#f2f2f2';ctx.beginPath();
+         ctx.arc(cx,baseY-T*0.4,T*0.28,0,7);ctx.fill();}
+        ctx.restore();
+        ctx.font=Math.max(12,T*0.7)+'px sans-serif';ctx.textAlign='center';
+        ctx.fillText('🧭',cx,baseY-ph-2);}});
+       continue;}
+     const cur=pawnPos[p.id]||(pawnPos[p.id]={x:p.x,y:p.y,face:1});
     { // waypoint interpolation: BFS over walkable cells from the
       // visual position to the core cell, so a lagging snapshot can
       // never cut through the wall beside a door (Hu door bug).
@@ -1717,7 +1804,7 @@ async function loopOnce(){
       const key=p.id, curCell=[Math.round(cur.x),Math.round(cur.y)];
       if(!pawnPath[key]||pawnPath[key].tx!==p.x||pawnPath[key].ty!==p.y){
         const blocked=new Set((snap.objects||[])
-          .filter(o=>[2,4,6,9,12,13,14,15,16,18,20,21,22,23,24].includes(o.kind))
+          .filter(o=>[2,4,6,9,12,13,14,15,16,18,20,21,22,23,24,25].includes(o.kind))
           .map(o=>o.x+','+o.y));
         (snap.terrain||[]).forEach((tc,i)=>{ // deep water blocks visual path too
           if(tc===6)blocked.add((i%snap.w)+','+Math.floor(i/snap.w));});
@@ -1852,7 +1939,7 @@ async function loopOnce(){
   const mmZone=new Set((snap.zones||[]).map(z=>z.x+','+z.y));
   for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
     const tc=(snap.terrain||[])[y*snap.w+x]||0, ok=mmObj.get(x+','+y);
-    ctx.fillStyle=ok===18?'#7fd4ff':ok===17?'#c04a7a':ok===1?'#2c4a2c':ok===2?'#d8cfc0':ok?'#c8b070'
+    ctx.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1?'#2c4a2c':ok===2?'#d8cfc0':ok?'#c8b070'
       :mmZone.has(x+','+y)?'#d6b25e'
       :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
       :tc===1?'#6a5638':'#55663f';
@@ -1860,7 +1947,7 @@ async function loopOnce(){
   for(const r of (snap.resources||[])){ // stone/mineral dots
     ctx.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
     ctx.fillRect(mx+r.x*ms-1,my+r.y*ms-1,2.5,2.5);}
-  for(const p of snap.pawns){ctx.fillStyle=THEME.moss;
+  for(const p of snap.pawns){if(p.away)continue;ctx.fillStyle=THEME.moss;
     ctx.fillRect(mx+p.x*ms-2,my+p.y*ms-2,4,4);
     ctx.strokeStyle=THEME.inkOnDark;ctx.lineWidth=1;
     ctx.strokeRect(mx+p.x*ms-2,my+p.y*ms-2,4,4);}
@@ -1879,7 +1966,7 @@ async function loopOnce(){
    ctx.font='15px sans-serif';ctx.textAlign='center';
    ctx.fillText(di.phase==='night'?'🌙':di.phase==='day'?'☀️':di.phase==='dawn'?'🌅':'🌇',sx,ty-5);}
   document.getElementById('pawnbar').innerHTML=snap.pawns.map(p=>
-    `<button class="${selSet.has(p.id)?'sel':''}" title="${esc(p.name+'｜'+(p.job?jobZh(p.job):'閒置')+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${esc(p.name.split('（')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc((p.job?jobZh(p.job):'閒置')+(p.direction&&p.direction.focus?' 🧭'+jobZh(p.direction.focus):''))}</small></button>`).join('');
+    `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?'🧭 遠征中':(p.job?jobZh(p.job):'閒置'))+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?'🧭 ':''}${esc(p.name.split('（')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':(p.job?jobZh(p.job):'閒置')+(p.direction&&p.direction.focus?' 🧭'+jobZh(p.direction.focus):''))}</small></button>`).join('');
   if(selObj){renderObjInfo();renderObjActs();}else if(sel!==null)renderActs();
   const p=snap.pawns.find(p=>p.id===sel);
   if(p&&!selObj){
@@ -1923,8 +2010,10 @@ async function loopOnce(){
       rawBullets?`<li>AI 原始回應：<ul style="margin:2px 0 2px 16px;padding:0">${rawBullets}</ul></li>`:'',
     ].join('');
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id).slice(0,4);
+     const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
+     const expName=expObj?(expObj.name||expObj.destination||''):'';
     document.getElementById('info').innerHTML=
-     `<b>${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
+     `<b>${p.away?'🧭 ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
      sec('狀態',
        bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
        bar('歸屬',p.belonging)+bar('娛樂',p.entertainment)+
@@ -1933,6 +2022,9 @@ async function loopOnce(){
          `<div style="font-size:12px;color:var(--vermillion-ink)">🩺 ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b>🆘 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
        `<div style="font-size:12px">👕 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
+         (p.away?`<div style="color:var(--warn-ink)"><b>🧭 遠征中</b>${p.expedition_id!=null?'（遠征 #'+p.expedition_id+(expName?'：'+esc(expName):'')+'）':''}：不在營地地圖上，暫停派工／需求／社交；遠征面板可召回。</div>`:'')+
+         `<div style="font-size:12px">🦾 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`+
+         (p.leader_assignment?`<div style="font-size:12px">${esc(leaderAssignmentText(p.leader_assignment))}</div>`:'')+
        (p.speech?`<div>${p.speech.source==='ai'?'🤖':'💬'}「${esc(p.speech.text)}」</div>`:'')+
        `<div style="font-size:12px">${p.indoor?'🏠 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):'🌳 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
        ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+
@@ -1954,7 +2046,7 @@ async function loopOnce(){
     snap.events=window._ev;snap.decisions=window._dec;}
   else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
   renderResearch();
-  const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|建成|藍圖|tech_unlocked|解鎖/;
+  const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|建成|藍圖|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|refugee|ambush/;
   document.getElementById('matalert').textContent=[
    ...(snap.zone_alerts||[]).map(a=>'⚠ 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
    ...(snap.material_alerts||[]).map(a=>
@@ -1963,8 +2055,14 @@ async function loopOnce(){
      :a.kind==='bill_station'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
      :'⚠ 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+'（'+({cabin2:'小木屋',workshop:'工作間'}[a.label]||BP_ZH[a.label]||a.label)+'）')
   ].join('\n');
-  const inc=(snap.incidents||[]).map(i=>
-   `<a href="#" onclick="focusCamera(${i.x},${i.y});return false" style="color:var(--vermillion-ink);font-weight:bold">${i.kind==='fire'?'🔥 火災':i.kind==='equipment_break'?'⚠ 設備故障':'💧 水缸破損漏水'} (${i.x},${i.y}) 點此跳轉</a>`);
+  const inc=(snap.incidents||[]).filter(i=>i.status!=='resolved').map(i=>{
+     const label=INCIDENT_ZH[i.kind]||('⚠ '+i.kind);
+     const jump=i.x!=null?`<a href="#" onclick="focusCamera(${i.x},${i.y});return false" style="color:var(--vermillion-ink);font-weight:bold">${label}${i.name?'：'+esc(i.name):''} (${i.x},${i.y}) 點此跳轉</a>`
+      :`<span style="color:var(--vermillion-ink);font-weight:bold">${label}${i.name?'：'+esc(i.name):''}</span>`;
+     const extra=(i.detail?` <span style="font-size:11px;opacity:.85">${esc(i.detail)}</span>`:'')
+      +(i.kind==='refugee'&&i.status==='pending'
+       ?` <span style="font-size:11px">期限 tick ${i.expires_tick??'—'}${i.expires_tick!=null?'（剩 '+Math.max(0,i.expires_tick-snap.tick)+' tick）':''}</span> <button onclick="incidentCmd('accept_refugee',${i.id})">接受難民</button><button onclick="incidentCmd('refuse_refugee',${i.id})">拒絕</button>`:'');
+     return jump+extra;});
   const evHtml=(snap.event_details||[]).filter(e=>important.test(e.text)
     ||e.kind.startsWith('incident')).slice(0,8).map(e=>
     e.x!=null?`<a href="#" onclick="focusCamera(${e.x},${e.y});return false" style="color:var(--ink);text-decoration:none">${esc(e.text)}</a>`
@@ -1986,6 +2084,7 @@ async function loopOnce(){
      &&!window._sysBusy)renderSystems();
   if(document.getElementById('schedwin').style.display==='block')renderSchedule();
   if(document.getElementById('assignwin').style.display==='block')renderAssign();
+   if(document.getElementById('expeditionwin').style.display==='block')renderExpeditions();
   feedDebug(snap); processAiQueue(snap);
 }
 
@@ -2113,8 +2212,8 @@ document.addEventListener('click',e=>{
  if(m&&m.style.display==='block'&&!m.contains(e.target))hideCtx();});
 function commandPawn(x,y){ // selected pawn, else nearest alive (labelled)
  if(!snap)return null;
- const s=snap.pawns.find(p=>p.id===sel&&p.alive); if(s)return s;
- return snap.pawns.filter(p=>p.alive)
+ const s=snap.pawns.find(p=>p.id===sel&&p.alive&&!p.away); if(s)return s;
+ return snap.pawns.filter(p=>p.alive&&!p.away)
   .sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0]||null;}
 function targeted(pawn,action,x,y){post('/intent',
  {pawn_id:pawn.id,action_id:action,params:{x,y}});}
@@ -2133,7 +2232,7 @@ cv.addEventListener('contextmenu',e=>{
    +(queue?'・佇列':'')+'）':'';
  // right-click a pawn: info/follow/cancel only (no direct work orders;
  // work is designated, or prioritized by right-clicking the target)
- const p=snap.pawns.filter(p=>p.alive&&Math.abs(p.x+0.5-fx)<=0.85
+ const p=snap.pawns.filter(p=>p.alive&&!p.away&&Math.abs(p.x+0.5-fx)<=0.85
    &&fy>=p.y-0.85&&fy<=p.y+1.05)
   .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
  if(p){showCtx(p.name+'（'+(p.job?jobZh(p.job):'閒置')+'）',[
@@ -2191,7 +2290,7 @@ cv.addEventListener('contextmenu',e=>{
    fn:()=>document.getElementById('research').style.display='block'});
   if(pendingMove(o.x,o.y))
    items.push({label:'取消搬移',fn:()=>cancelMove(o.x,o.y)});
-  else if({3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1}[o.kind])
+  else if({3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1,25:1}[o.kind])
    items.push({label:'搬移位置…',fn:()=>{selObj=o;moveMode={x:o.x,y:o.y};
      renderObjActs();renderObjInfo();}});
   if(o.kind!==1&&o.kind!==17){
@@ -2636,7 +2735,18 @@ function leaderHtml(){
   +(snap.pawns||[]).filter(p=>p.alive!==false).map(p=>
     `<span>${esc(p.name.split('（')[0])} <button onclick="sysCmd('/leader',{op:'appoint',pawn_id:${p.id}})">指定組長</button></span>`).join('')
   +`<button onclick="sysCmd('/leader',{op:'clear_appointment'})">恢復推選</button>`
-  +`<button onclick="sysCmd('/leader',{op:'elect'})">立即推選</button></div></div>`;
+  +`<button onclick="sysCmd('/leader',{op:'elect'})">立即推選</button></div>`;
+  const assigns=(L&&L.assignments)||(snap.pawns||[])
+   .filter(p=>p.leader_assignment)
+   .map(p=>({pawn_id:p.id,...p.leader_assignment}));
+  const lastTick=(L&&L.last_assignment_tick!=null)?L.last_assignment_tick
+   :(snap.last_leader_assignment_tick!=null?snap.last_leader_assignment_tick:null);
+  h+=`<div style="font-size:12px;margin-top:6px"><b>目前分工表</b>`
+   +(lastTick!=null?'（最近分工 tick '+lastTick+'）':'')
+   +(assigns.length?assigns.map(a=>
+     `<div>${esc(pawnNameById(a.pawn_id??a.member_id))}：${esc(jobZh(a.action_id))}（${ASSIGN_STATUS_ZH[a.status]||a.status||''}）${a.reason?'，'+esc(a.reason):''}，組長 ${esc(pawnNameById(a.leader_id))}，到期 tick ${a.expires_tick??'—'}</div>`).join('')
+    :'<div style="opacity:.8">（尚無分工：組長會依短缺主動分工）</div>')
+   +'</div></div>';
  return h;}
 function renderSystems(){if(!snap)return;
  const el=document.getElementById('sysbody');
@@ -2773,6 +2883,100 @@ function renderMissions(){
    ${m.status==='active'?`<button onclick="cancelMissionUI(${m.id})">取消任務</button>`:''}
   </div>`).join(''):'<div style="opacity:.8">（尚無任務）</div>');}
 
+// ---- expeditions / multi-map (遠征面板) ----
+// snapshot.expeditions [{id,name,seed,biome,destination,member_ids,
+// supplies:{food,clean_water},depart_tick,eta_tick,status,progress,
+// findings}] + snapshot.maps [{id,name,seed,biome,known_resources,
+// status}] (home + destinations). All fields defensive: core may
+// emit supplies as a map and omit progress (derived from ticks).
+let expSelected=new Set();
+const BIOME_ZH={temperate:'溫帶',forest:'森林',desert:'沙漠',tundra:'苔原',swamp:'沼澤',mountain:'山地',coast:'海岸',plains:'平原',jungle:'叢林',volcanic:'火山',ruins:'廢墟',home:'營地'};
+const MAP_STATUS_ZH={home:'🏠 本營地',unexplored:'未探索',explored:'已探索',known:'已知',active:'遠征中'};
+const EXP_STATUS_ZH={travelling:'🧭 前往中',traveling:'🧭 前往中',exploring:'🔭 探索中',returning:'↩️ 返回中',completed:'✅ 已完成',recalled:'↩️ 已召回',cancelled:'已取消',pending:'待出發',active:'進行中'};
+function openExpeditions(){document.getElementById('expeditionwin').style.display='block';renderExpeditions();}
+function expMsg(t){const el=document.getElementById('expmsg');if(el)el.textContent=t;}
+function toggleExpMember(id,checked){
+ if(checked){if(expSelected.size>=3){expMsg('最多選 3 名小人');renderExpeditions();return;}
+  expSelected.add(id);}
+ else expSelected.delete(id);
+ expMsg('已選 '+expSelected.size+'／3 名');}
+function expProgress(e){
+ if(e.progress!=null)return Math.max(0,Math.min(100,e.progress<=1?e.progress*100:e.progress));
+ if(e.eta_tick>e.depart_tick&&snap)
+  return Math.max(0,Math.min(100,(snap.tick-e.depart_tick)/(e.eta_tick-e.depart_tick)*100));
+ return 0;}
+function pickExpMap(name,seed){
+ document.getElementById('expdest').value=name||'';
+ if(seed!=null)document.getElementById('expseed').value=seed;
+ expMsg('已選目的地：'+name+'（種子 '+seed+'）');}
+async function launchExpedition(){
+ const member_ids=[...expSelected];
+ const destination=document.getElementById('expdest').value.trim();
+ const seedRaw=document.getElementById('expseed').value.trim();
+ const food=Math.max(0,parseInt(document.getElementById('expfood').value)||0);
+ const clean_water=Math.max(0,parseInt(document.getElementById('expwater').value)||0);
+ if(member_ids.length<1||member_ids.length>3){expMsg('請選 1–3 名閒置小人');return;}
+ if(!destination){expMsg('請輸入目的地名稱（或點地圖「選為目的地」）');return;}
+ if(seedRaw&&!/^\d+$/.test(seedRaw)){expMsg('種子要是數字（空＝隨機）');return;}
+ const seed=seedRaw?parseInt(seedRaw):Math.floor(Math.random()*1000000000);
+ const stock=(snap&&snap.stock)||{};
+ if(food>(stock.food||0)){expMsg('食物庫存不足：需要 '+food+'，庫存 '+(stock.food||0));return;}
+ if(clean_water>(stock.clean_water||0)){expMsg('淨水庫存不足：需要 '+clean_water+'，庫存 '+(stock.clean_water||0));return;}
+ const busy=member_ids.map(id=>(snap.pawns||[]).find(p=>p.id===id))
+  .filter(p=>!p||p.away||p.job);
+ if(busy.length){expMsg('所選小人已非閒置，請重新選');renderExpeditions();return;}
+ const r=await postJson('/expedition',
+  {op:'launch',member_ids,destination,seed,food,clean_water});
+ if(r&&r.ok===false){expMsg('發射失敗：'+(r.error||'未知錯誤'));return;}
+ expSelected=new Set();
+ expMsg('🧭 遠征已出發：'+destination+'（種子 '+seed+'）');
+ renderExpeditions();}
+async function recallExpedition(id){
+ const r=await postJson('/expedition',{op:'recall',id});
+ expMsg(r&&r.ok===false?'召回失敗：'+(r.error||'未知錯誤'):'↩️ 已召回遠征 #'+id);
+ renderExpeditions();}
+function renderExpeditions(){
+ if(!snap)return;
+ const mapsEl=document.getElementById('expmaps');
+ const memEl=document.getElementById('expmembers');
+ const listEl=document.getElementById('explist');
+ if(!mapsEl||!memEl||!listEl)return;
+ const maps=snap.maps||[];
+ mapsEl.innerHTML=maps.length?maps.map(m=>{
+   const res=Array.isArray(m.known_resources)
+    ?m.known_resources.map(k=>itemZh(k)).join('、')
+    :Object.entries(m.known_resources||{}).map(([k,v])=>itemZh(k)+'×'+v).join('、');
+   return `<div style="display:flex;gap:6px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:4px 0;font-size:13px">`
+    +`<span style="flex:1"><b>${esc(m.name||('#'+m.id))}</b>　${BIOME_ZH[m.biome]||esc(m.biome||'')}　種子 ${m.seed??'—'}　${MAP_STATUS_ZH[m.status]||esc(m.status||'')}${res?'　已知資源：'+esc(res):''}</span>`
+    +(m.status==='home'?'':`<button onclick="pickExpMap('${esc(String(m.name||'').replace(/'/g,''))}',${m.seed??'null'})">選為目的地</button>`)
+    +'</div>';}).join('')
+  :'<div style="font-size:12px;opacity:.8">（尚無地圖清單：輸入目的地名稱＋種子即可出發，核心會生成目的地地圖）</div>';
+ const idle=p=>p.alive!==false&&!p.away&&!p.job;
+ expSelected=new Set([...expSelected].filter(id=>{
+   const p=(snap.pawns||[]).find(q=>q.id===id);return p&&idle(p);}));
+ memEl.innerHTML=(snap.pawns||[]).map(p=>{
+   const why=p.away?'🧭 遠征中':p.job?jobZh(p.job):'閒置';
+   return `<label style="display:inline-block;margin:2px 8px 2px 0;font-size:13px;${idle(p)?'':'opacity:.55'}">`
+    +`<input type="checkbox" ${expSelected.has(p.id)?'checked':''} ${idle(p)?'':'disabled'} onchange="toggleExpMember(${p.id},this.checked)"> `
+    +`${esc(p.name.split('（')[0])}（${esc(why)}）</label>`;}).join('')
+  +'<div style="font-size:12px;opacity:.8">只能選閒置小人，最多 3 名；庫存 食物 '+((snap.stock||{}).food||0)+'／淨水 '+((snap.stock||{}).clean_water||0)+'</div>';
+ const exps=snap.expeditions||[];
+ listEl.innerHTML=exps.length?exps.map(e=>{
+   const pct=Math.round(expProgress(e));
+   const sup=e.supplies||{};
+   const findings=(e.findings||[]).map(f=>esc(typeof f==='string'?f:(f.text||f.kind||JSON.stringify(f)))).join('；');
+   const canRecall=['travelling','traveling','exploring','returning','active','pending'].includes(e.status);
+   return `<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0;background:var(--washi-bright);font-size:13px">`
+    +`<b>🧭 ${esc(e.name||e.destination||('遠征 #'+e.id))}</b>　${EXP_STATUS_ZH[e.status]||esc(e.status||'')}`
+    +`　目的地 ${esc(e.destination||'')}（${BIOME_ZH[e.biome]||esc(e.biome||'')}，種子 ${e.seed??'—'}）`
+    +`<div style="height:8px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:8px;border-radius:4px;background:var(--moss);width:${pct}%"></div></div>`
+    +`<div style="font-size:12px">進度 ${pct}%　成員 ${(e.member_ids||[]).map(pawnNameById).join('、')||'—'}`
+    +`　補給 🍖${sup.food??0} 💧${sup.clean_water??0}`
+    +`　出發 tick ${e.depart_tick??'—'}　ETA tick ${e.eta_tick??'—'}${e.eta_tick!=null?'（約剩 '+Math.max(0,e.eta_tick-snap.tick)+' tick）':''}</div>`
+    +(findings?`<div style="font-size:12px">發現：${findings}</div>`:'')
+    +(canRecall?`<button onclick="recallExpedition(${e.id})">召回</button>`:'')
+    +'</div>';}).join('')
+  :'<div style="opacity:.8">（尚無遠征）</div>';}
 let missionRenderTimer=setInterval(()=>{const w=document.getElementById('missionwin');if(w&&w.style.display==='block')renderMissions();},1000);
 // ---- save system UI (Hu 2026-12-29): slots / autosave / ironman ----
 // Core owns rules (mode, cadence, due flag, meta); storage is host:

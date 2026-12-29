@@ -408,16 +408,138 @@ const batchUi = vm.runInContext(`
 // in loop(), so stub fetch to return the mutated snap; the pages
 // client reads its WASM snapshot (cannot inject), so there the
 // checks assert the wiring strings instead.
-let inspectorHtml = '';
+let inspectorHtml = '', inspectorActs = '', evHtml2 = '', pawnbar2 = '';
 if (!htmlPath.includes('pages')) {
   await vm.runInContext(`
     snap.pawns[0].clothing='clothing';
     snap.pawns[0].needs_rescue=true;
+    snap.pawns[0].prosthetics=['prosthetic_leg'];
+    snap.pawns[0].leader_assignment={leader_id:snap.pawns[1].id,
+      action_id:'core:gather',reason:'食物短缺',assigned_tick:100,
+      expires_tick:1900,status:'accepted'};
+    snap.pawns[1].away=true; snap.pawns[1].expedition_id=7;
+    snap.stock={...(snap.stock||{}),prosthetic_arm:1};
+    snap.expeditions=[{id:7,name:'北境廢墟遠征',seed:12345,
+      biome:'ruins',destination:'北境廢墟',
+      member_ids:[snap.pawns[1].id],supplies:{food:6,clean_water:4},
+      depart_tick:snap.tick-100,eta_tick:snap.tick+500,
+      status:'exploring',progress:0.4,findings:['發現零件堆']}];
+    snap.incidents=[
+      {id:3,kind:'refugee',x:51,y:50,status:'pending',name:'阿禾',
+       expires_tick:snap.tick+600},
+      {id:4,kind:'caravan_ambush',x:46,y:54,status:'active',
+       name:'商隊'},
+      {id:5,kind:'equipment_failure',x:52,y:52,status:'active',
+       name:'sprinkler'},
+      {id:6,kind:'tank_leak',x:47,y:52,status:'active'}];
     fetch=async()=>({json:async()=>snap});
     sel=snap.pawns[0].id; selObj=null;
     loop()`, sandbox);
   inspectorHtml = els.get('info')?.innerHTML || '';
+  inspectorActs = els.get('acts')?.innerHTML || '';
+  evHtml2 = els.get('ev')?.innerHTML || '';
+  pawnbar2 = els.get('pawnbar')?.innerHTML || '';
 }
+
+// Recipes/sprinkler/away/expeditions/incidents/leader assignments/
+// prosthetic install (2026-12-29 batch): core schema syncing
+// separately, so inject synthetic snapshot fields and capture the
+// exact postJson payloads (Pages routes asserted as wiring below).
+const batch2Ui = await vm.runInContext(`(async()=>{
+  snap.stock={...(snap.stock||{}),prosthetic_arm:1,
+    neural_implant:1,food:20,clean_water:20};
+  snap.recipes=[...(snap.recipes||[]),
+    {id:'cook_potato_meal',station:'stove',tool:'pot',unlocked:true},
+    {id:'cook_rice_meal',station:'stove',tool:'pot',unlocked:true},
+    {id:'make_prosthetic_arm',station:'crafting_bench',
+     tool:'wrench',unlocked:true},
+    {id:'make_prosthetic_leg',station:'crafting_bench',
+     tool:'wrench',unlocked:true},
+    {id:'make_neural_implant',station:'crafting_bench',
+     tool:'wrench',unlocked:true}];
+  document.getElementById('billrecipe').dataset.sig='';
+  renderBills();
+  const recipeHtml=document.getElementById('billrecipe').innerHTML;
+  const i18n2={arm:itemZh('prosthetic_arm'),
+    leg:itemZh('prosthetic_leg'),implant:itemZh('neural_implant'),
+    armEn:itemLabel('prosthetic_arm'),
+    cook:recipeZh('cook_potato_meal'),
+    rice:recipeZh('cook_rice_meal')};
+  // sprinkler: production blueprint + card + draw variants
+  snap.objects.push({x:52,y:52,kind:25,durability:90,
+    max_durability:100,quantity:1,bed_owner:null,indoor:false,
+    uses:5,uses_since_maintenance:5,fault_risk:0.012,burning:false,
+    broken:false,powered:true,power_use:2,sprinkler_radius:3,
+    sprinkler_active:true});
+  snap.blueprint_defs=[...(snap.blueprint_defs||[]),
+    {structure:'sprinkler',category:'production',
+     needs:{parts:2,plank:2},durability:100,unlocked:true}];
+  archCat='production';archBuilt=false;buildArchMenu();
+  const collect=el=>[el.textContent||'',
+    ...(el.children||[]).flatMap(collect)].join(' ');
+  const archProd=collect(document.getElementById('archbtns'));
+  selObj={type:'object',x:52,y:52,kind:25};hoverCell={x:52,y:52};
+  renderObjInfo();renderObjActs();
+  const sprinklerObj=snap.objects[snap.objects.length-1];
+  drawSprinkler(52,52,sprinklerObj);
+  drawSprinkler(53,52,{...sprinklerObj,broken:true,
+    sprinkler_active:false});
+  drawSprinkler(54,52,{...sprinklerObj,powered:false,
+    sprinkler_active:false});
+  const sprinklerInfo=document.getElementById('info').innerHTML;
+  const sprinklerActs=document.getElementById('acts').innerHTML;
+  // pawn away / prosthetics / leader assignment (both clients:
+  // pages snap is the WASM snapshot object, still mutable here)
+  const p0=snap.pawns[0],p1=snap.pawns[1];
+  p0.prosthetics=['prosthetic_leg'];p0.job=null;p0.away=false;
+  p0.leader_assignment={leader_id:p1.id,action_id:'core:gather',
+    reason:'食物短缺',assigned_tick:100,expires_tick:1900,
+    status:'accepted'};
+  p1.away=true;p1.expedition_id=7;p1.job=null;
+  snap.expeditions=[{id:7,name:'北境廢墟遠征',seed:12345,
+    biome:'ruins',destination:'北境廢墟',member_ids:[p1.id],
+    supplies:{food:6,clean_water:4},depart_tick:snap.tick-100,
+    eta_tick:snap.tick+500,status:'exploring',progress:0.4,
+    findings:['發現零件堆','地圖標記：舊水塔']}];
+  snap.maps=[{id:0,name:'本營地',seed:42,biome:'temperate',
+      known_resources:['wood'],status:'home'},
+    {id:7,name:'北境廢墟',seed:12345,biome:'ruins',
+      known_resources:['parts','steel'],status:'explored'}];
+  snap.leader={...(snap.leader||{}),id:p1.id,name:p1.name,
+    mode:'elected',votes:[],last_assignment_tick:100,
+    assignments:[{pawn_id:p0.id,leader_id:p1.id,
+      action_id:'core:gather',reason:'食物短缺',assigned_tick:100,
+      expires_tick:1900,status:'accepted'}]};
+  openSystems('factions');
+  const leaderAssignHtml=document.getElementById('sysbody').innerHTML;
+  openExpeditions();
+  const expMaps=document.getElementById('expmaps').innerHTML;
+  const expMembers=document.getElementById('expmembers').innerHTML;
+  const expList=document.getElementById('explist').innerHTML;
+  // install button (stock + not yet installed) in inspector acts
+  sel=p0.id;selObj=null;renderActs();
+  const installActs=document.getElementById('acts').innerHTML;
+  // capture payloads
+  window._sent=[];
+  postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
+  document.getElementById('expdest').value='北境廢墟';
+  document.getElementById('expseed').value='12345';
+  document.getElementById('expfood').value='6';
+  document.getElementById('expwater').value='4';
+  expSelected=new Set([p0.id]);
+  await launchExpedition();
+  const expMsgAfter=document.getElementById('expmsg').textContent;
+  await recallExpedition(7);
+  await incidentCmd('accept_refugee',3);
+  await incidentCmd('refuse_refugee',3);
+  await installProsthetic(p0.id,'prosthetic_arm');
+  const incidentLabels=['fire','tank_leak','equipment_failure',
+    'caravan_ambush','refugee'].map(k=>INCIDENT_ZH[k]).join(' ');
+  return {recipeHtml,i18n2,archProd,sprinklerInfo,sprinklerActs,
+    leaderAssignHtml,expMaps,expMembers,expList,installActs,
+    expMsgAfter,incidentLabels,sent:window._sent,
+    p0id:p0.id,p1id:p1.id};
+})()`, sandbox);
 
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
@@ -668,6 +790,103 @@ const checks = [
         && inspectorHtml.includes('需救援')
         && inspectorHtml.includes('救援</button>')
         && inspectorHtml.includes("sysCmd('/rescue',{pawn_id:")],
+  ['new recipes zh/en labels in production select',
+    batch2Ui.recipeHtml.includes('煮馬鈴薯餐')
+    && batch2Ui.recipeHtml.includes('Cook potato meal')
+    && batch2Ui.recipeHtml.includes('煮米飯餐')
+    && batch2Ui.recipeHtml.includes('Cook rice meal')
+    && batch2Ui.recipeHtml.includes('製作義肢手臂')
+    && batch2Ui.recipeHtml.includes('Make prosthetic arm')
+    && batch2Ui.recipeHtml.includes('製作義肢腿')
+    && batch2Ui.recipeHtml.includes('製作神經植入體')
+    && batch2Ui.recipeHtml.includes('Make neural implant')
+    && batch2Ui.i18n2.arm === '義肢手臂'
+    && batch2Ui.i18n2.leg === '義肢腿'
+    && batch2Ui.i18n2.implant === '神經植入體'
+    && batch2Ui.i18n2.armEn.includes('Prosthetic arm')],
+  ['sprinkler production blueprint + card powered/radius/fault',
+    batch2Ui.archProd.includes('灑水器')
+    && batch2Ui.archProd.includes('零件×2')
+    && batch2Ui.sprinklerInfo.includes('灑水器')
+    && batch2Ui.sprinklerInfo.includes('灑水運作中')
+    && batch2Ui.sprinklerInfo.includes('供電中')
+    && batch2Ui.sprinklerInfo.includes('灌溉半徑：3 格')
+    && batch2Ui.sprinklerInfo.includes('故障風險')
+    && batch2Ui.sprinklerActs.includes('維修')
+    && html.includes('drawSprinkler')
+    && html.includes('sprinkler_radius')
+    && html.includes('sprinkler_active')
+    && html.includes("sprinkler:'灑水器'")],
+  ['inspector prosthetics + leader assignment + away',
+    htmlPath.includes('pages')
+      ? html.includes('p.prosthetics') && html.includes('p.away')
+        && html.includes('leader_assignment')
+        && html.includes('義肢／植入') && html.includes('遠征中')
+      : inspectorHtml.includes('義肢／植入：義肢腿')
+        && inspectorHtml.includes('組長分工')
+        && inspectorHtml.includes('食物短缺')
+        && inspectorActs.includes('安裝義肢手臂')
+        && pawnbar2.includes('🧭') && pawnbar2.includes('遠征中')],
+  ['expedition panel maps/members/list render',
+    batch2Ui.expMaps.includes('本營地')
+    && batch2Ui.expMaps.includes('北境廢墟')
+    && batch2Ui.expMaps.includes('種子 12345')
+    && batch2Ui.expMaps.includes('選為目的地')
+    && batch2Ui.expMembers.includes('閒置')
+    && batch2Ui.expMembers.includes('遠征中')
+    && batch2Ui.expList.includes('北境廢墟遠征')
+    && batch2Ui.expList.includes('探索中')
+    && batch2Ui.expList.includes('進度 40%')
+    && batch2Ui.expList.includes('發現零件堆')
+    && batch2Ui.expList.includes('召回')
+    && html.includes('expeditionwin') && html.includes('openExpeditions')
+    && html.includes('data-menu="expedition"')],
+  ['expedition launch/recall payloads',
+    JSON.stringify(batch2Ui.sent[0]) === JSON.stringify(
+      ['/expedition',{op:'launch',member_ids:[batch2Ui.p0id],
+       destination:'北境廢墟',seed:12345,food:6,clean_water:4}])
+    && JSON.stringify(batch2Ui.sent[1]) === JSON.stringify(
+      ['/expedition',{op:'recall',id:7}])
+    && batch2Ui.expMsgAfter.includes('遠征已出發')],
+  ['incidents refugee/ambush/equipment labels + buttons',
+    batch2Ui.incidentLabels.includes('難民求助')
+    && batch2Ui.incidentLabels.includes('商隊遇襲')
+    && batch2Ui.incidentLabels.includes('設備故障')
+    && (htmlPath.includes('pages')
+      ? html.includes("incidentCmd('accept_refugee'")
+        && html.includes("incidentCmd('refuse_refugee'")
+        && html.includes('caravan_ambush')
+        && html.includes('equipment_failure')
+      : evHtml2.includes('難民求助') && evHtml2.includes('阿禾')
+        && evHtml2.includes('接受難民') && evHtml2.includes('拒絕')
+        && evHtml2.includes('商隊遇襲')
+        && evHtml2.includes('設備故障')
+        && evHtml2.includes('水缸破損漏水')
+        && evHtml2.includes('focusCamera(51,50)'))],
+  ['incident accept/refuse payloads',
+    JSON.stringify(batch2Ui.sent[2]) === JSON.stringify(
+      ['/incident',{op:'accept_refugee',id:3}])
+    && JSON.stringify(batch2Ui.sent[3]) === JSON.stringify(
+      ['/incident',{op:'refuse_refugee',id:3}])],
+  ['leader assignments table in factions panel',
+    batch2Ui.leaderAssignHtml.includes('目前分工表')
+    && batch2Ui.leaderAssignHtml.includes('最近分工 tick 100')
+    && batch2Ui.leaderAssignHtml.includes('食物短缺')
+    && batch2Ui.leaderAssignHtml.includes('到期 tick 1900')
+    && html.includes('last_assignment_tick')],
+  ['install prosthetic button + payload',
+    batch2Ui.installActs.includes('安裝義肢手臂')
+    && batch2Ui.installActs.includes('Prosthetic arm')
+    && batch2Ui.installActs.includes('安裝神經植入體')
+    && !batch2Ui.installActs.includes('安裝義肢腿')
+    && JSON.stringify(batch2Ui.sent[4]) === JSON.stringify(
+      ['/pawn',{op:'install_prosthetic',pawn_id:batch2Ui.p0id,
+       item:'prosthetic_arm'}])],
+  ['pages routes expedition/incident/pawn',
+    !htmlPath.includes('pages')
+    || (html.includes("'/expedition':'expedition'")
+      && html.includes("'/incident':'incident'")
+      && html.includes("'/pawn':'pawn'"))],
   ['pages sysCmd routes animal/trade/leader/rescue',
     !htmlPath.includes('pages')
     || (html.includes("'/animal':'animal'")

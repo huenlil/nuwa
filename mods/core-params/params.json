@@ -57,7 +57,9 @@
     "focus_expiry_ticks": 1200,
     "leader_work_bonus": 0.08,
     "leader_radius": 12,
-    "leader_appoint_jealousy": 6
+    "leader_appoint_jealousy": 6,
+    "leader_assignment_interval_ticks": 600,
+    "leader_assignment_duration_ticks": 1800
   },
   "knowledge": {
     "stock_query_requires_terminal": true,
@@ -103,7 +105,10 @@
     "moisture_decay_per_day": 0.55,
     "irrigation_growth_bonus": 0.6,
     "dry_growth_factor": 0.55,
-    "irrigation_reserve_clean_water": 4
+    "irrigation_reserve_clean_water": 4,
+    "sprinkler_radius": 3,
+    "sprinkler_interval_ticks": 300,
+    "sprinkler_water_cost": 1
   },
   "ai": {
     "direction_target_multiplier": 4,
@@ -164,7 +169,10 @@
     "fire_spread_interval": 40,
     "tank_leak_interval": 60,
     "extinguish_work": 30,
-    "repair_work": 50
+    "repair_work": 50,
+    "story_interval_ticks": 7200,
+    "refugee_deadline_ticks": 3600,
+    "caravan_ambush_chance": 0.35
   },
   "power": {
     "solar_output": 30,
@@ -178,7 +186,8 @@
     "robot_use": 3,
     "wood_per_tick": 0.0016666666666666668,
     "relay_radius": 40,
-    "use_interval_ticks": 300
+    "use_interval_ticks": 300,
+    "sprinkler_use": 2
   },
   "weather": {
     "change_interval_min_ticks": 600,
@@ -247,7 +256,10 @@
       "leather": 0.8,
       "cloth": 0.4,
       "clothing": 1.0,
-      "leather_clothing": 1.2
+      "leather_clothing": 1.2,
+      "prosthetic_arm": 2.0,
+      "prosthetic_leg": 2.5,
+      "neural_implant": 0.3
     }
   },
   "skills": {
@@ -273,7 +285,11 @@
     "medicine_quality_bonus": 0.22,
     "advanced_quality_bonus": 0.38,
     "pain_mood_per_severity": 18,
-    "rescue_work": 20
+    "rescue_work": 20,
+    "install_work": 90,
+    "prosthetic_work_bonus": 0.15,
+    "prosthetic_move_bonus": 0.15,
+    "implant_research_bonus": 0.25
   },
   "trade": {
     "first_arrival_ticks": 1800,
@@ -307,5 +323,12 @@
     "fulfilled_trust": 8,
     "refused_trust": -8,
     "expired_trust": -6
+  },
+  "expedition": {
+    "travel_ticks": 1800,
+    "explore_ticks": 1800,
+    "max_members": 3,
+    "food_per_member": 2,
+    "water_per_member": 2
   }
 }

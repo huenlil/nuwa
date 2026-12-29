@@ -366,7 +366,7 @@ fn main() {
                             );
                             reply_cmd(&writer_r, "goto", r);
                         }
-                        "trade" | "animal" | "faction" | "leader" | "rescue" => {
+                        "trade" | "animal" | "faction" | "leader" | "rescue" | "expedition" | "incident" | "pawn" => {
                             let mut g = sim_r.lock().unwrap();
                             let r = match msg_type {
                                 "trade" => g.apply_trade_cmd(&v),
@@ -376,6 +376,9 @@ fn main() {
                                     &serde_json::json!({"type": "rescue",
                                         "pawn_id": v["pawn_id"],
                                         "rescuer_id": v["rescuer_id"]})),
+                                "expedition" => g.apply_expedition_cmd(&v),
+                                "incident" => g.apply_incident_cmd(&v),
+                                "pawn" => g.apply_pawn_cmd(&v),
                                 _ => g.apply_faction_cmd(&v),
                             };
                             let reply = match r {

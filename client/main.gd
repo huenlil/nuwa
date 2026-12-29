@@ -358,6 +358,12 @@ var force_weather := ""      # --force-weather=rain|snow|wind|clear (display onl
 var force_precip := -1.0     # --force-precip=0..1 (display only)
 var force_drafted := false   # --force-drafted (display only, selected pawn)
 var open_warehouse_on_start := false
+var open_sys_mode := ""  # --open-systems=production|expedition|... (screenshots)
+var exp_selected_members: Dictionary = {}  # pawn_id -> true (expedition picker)
+var exp_selected_map_id: Variant = null  # map id as core sent it (int or String)
+var lbl_prosthetics: Label
+var prosthetics_box: VBoxContainer
+var prosthetics_sig := ""
 var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
 var warehouse_win: PanelContainer
 var warehouse_box: VBoxContainer
@@ -447,6 +453,8 @@ func _ready() -> void:
 		_set_pause_visible(true)
 	elif open_warehouse_on_start:
 		_toggle_modal(warehouse_win)
+	elif open_sys_mode != "":
+		_open_systems(open_sys_mode)
 	elif open_settings_tab != "":
 		_open_settings(open_settings_tab)
 	elif open_ai_on_start:
@@ -819,6 +827,9 @@ func _parse_user_args() -> void:
 			force_precip = clampf(float(arg.substr(15)), 0.0, 1.0)
 		elif arg == "--force-drafted":
 			force_drafted = true
+			skip_main_menu = true
+		elif arg.begins_with("--open-systems="):
+			open_sys_mode = arg.substr(15).strip_edges().to_lower()
 			skip_main_menu = true
 		elif arg == "--open-warehouse":
 			open_warehouse_on_start = true
@@ -1808,6 +1819,13 @@ func _setup_hud() -> void:
 	lbl_load = Label.new()
 	lbl_load.text = "負重 —"
 	load_row.add_child(lbl_load)
+	lbl_prosthetics = Label.new()
+	lbl_prosthetics.text = "義肢／植入體：—"
+	lbl_prosthetics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_pawn_box.add_child(lbl_prosthetics)
+	prosthetics_box = VBoxContainer.new()
+	prosthetics_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(prosthetics_box)
 
 	insp_pawn_box.add_child(HSeparator.new())
 
@@ -2091,6 +2109,8 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 		"wildlife": _open_systems("wildlife")
 		"world": _open_systems("trade")
 		"factions": _open_systems("factions")
+		"production": _open_systems("production")
+		"expedition": _open_systems("expedition")
 		"research": _toggle_modal(research_win)
 		"ai": _open_settings("gameplay")
 		"debug": _toggle_modal(debug_win)
@@ -2270,7 +2290,8 @@ func _setup_systems_window(root: Control) -> void:
 	var tabs := HBoxContainer.new()
 	v.add_child(tabs)
 	for tab in [["animals", "動物"], ["wildlife", "野生"],
-			["trade", "貿易"], ["factions", "派系訴求"]]:
+			["production", "生產"], ["trade", "貿易"],
+			["factions", "派系訴求"], ["expedition", "遠征"]]:
 		var tb := Button.new()
 		tb.text = tab[1]
 		tb.focus_mode = Control.FOCUS_NONE
@@ -2313,6 +2334,78 @@ func _sys_row(text: String, buttons: Array) -> void:
 		row.add_child(b)
 	sys_box.add_child(row)
 
+# ---- Shared defensive formatters (new core fields may be absent) ----
+func _item_map_text(d: Variant) -> String:
+	if not (d is Dictionary) or (d as Dictionary).is_empty():
+		return "—"
+	var parts: Array[String] = []
+	var keys: Array = (d as Dictionary).keys()
+	keys.sort()
+	for k in keys:
+		parts.append("%s×%s" % [I18n.item_name(str(k)),
+			_fmt_num((d as Dictionary)[k])])
+	return "、".join(parts)
+
+func _blocked_text(b: Variant) -> String:
+	var txt := str(b) if b != null else ""
+	if txt in ["", "<null>", "none"]:
+		return ""
+	if txt == "suspended": return "已暫停"
+	if txt == "done": return "已完成"
+	if txt == "stock_reached": return "庫存已達標"
+	if txt.begins_with("locked:"):
+		return "需研究「%s」" % I18n.tech_name(txt.substr(7))
+	if txt.begins_with("missing_tool:"):
+		return "缺工具 %s" % I18n.item_name(txt.substr(13))
+	if txt.begins_with("missing_input:"):
+		return "缺材料 %s" % I18n.item_name(txt.substr(14))
+	if txt.begins_with("no_"):
+		return "缺工作站 %s" % I18n.structure_name(txt.substr(3))
+	return txt
+
+# pawn.prosthetics may be ["prosthetic_arm", ...],
+# [{item/kind: ...}, ...] or {arm: true, leg: ..., implant: ...}.
+func _prosthetics_list(pawn: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var v = pawn.get("prosthetics", null)
+	if v is Array:
+		for e in v:
+			if e is Dictionary:
+				for k in ["item", "kind", "id", "type", "name"]:
+					if str(e.get(k, "")) not in ["", "<null>"]:
+						out.append(str(e.get(k, "")))
+						break
+			elif str(e) not in ["", "<null>"]:
+				out.append(str(e))
+	elif v is Dictionary:
+		var alias := {"arm": "prosthetic_arm", "leg": "prosthetic_leg",
+			"implant": "neural_implant", "neural": "neural_implant"}
+		for k in v.keys():
+			var val = v[k]
+			if val == null or val == false:
+				continue
+			if val is String and str(val) not in ["", "<null>"]:
+				out.append(str(val))
+			else:
+				out.append(str(alias.get(str(k), str(k))))
+	return out
+
+# leader_assignment / assignments entry may be a string or a dict.
+func _assignment_text(v: Variant) -> String:
+	if v == null:
+		return ""
+	if v is Dictionary:
+		var parts: Array[String] = []
+		for k in ["task", "assignment", "group", "role", "kind", "name"]:
+			if str(v.get(k, "")) not in ["", "<null>"]:
+				parts.append(I18n.work_group_name(str(v.get(k, ""))))
+				break
+		if str(v.get("detail", "")) not in ["", "<null>"]:
+			parts.append(str(v.get("detail", "")))
+		return " ".join(parts)
+	var txt := str(v)
+	return "" if txt in ["", "<null>"] else I18n.work_group_name(txt)
+
 func _rebuild_systems_window(force: bool = false) -> void:
 	if not sys_box:
 		return
@@ -2324,7 +2417,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		ch.queue_free()
 	sys_title.text = {"animals": "動物（已馴養）",
 		"wildlife": "野生動物", "trade": "貿易（商隊／遠端訂購・標準電池結算）",
-		"factions": "派系訴求"}.get(sys_mode, "系統")
+		"production": "生產（配方／訂單佇列）",
+		"expedition": "遠征（多地圖）",
+		"factions": "派系訴求／組長分工"}.get(sys_mode, "系統")
 	var pawn_name := func(pid: int) -> String:
 		var q := _find_pawn(pid)
 		return str(q.get("name", "#" + str(pid))) \
@@ -2404,6 +2499,202 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		if not any:
 			_sys_row("（無）", [])
 		_sys_row("雞產蛋、山羊產奶、兔子產羊毛；兔/狐為寵物跟隨主人。野生可指定獵殺，已馴養可指定屠宰（產出肉/皮）。", [])
+		return
+	if sys_mode == "production":
+		# Recipes (snap.recipes) + bill queue (snap.bills). New recipes
+		# cook_potato_meal / cook_rice_meal / make_prosthetic_* /
+		# make_neural_implant arrive through the same list; names via i18n.
+		var stock_p: Dictionary = snap.get("stock", {}) \
+			if snap.get("stock") is Dictionary else {}
+		_sys_row("— 訂單佇列 —", [])
+		var bills: Array = snap.get("bills", []) \
+			if snap.get("bills") is Array else []
+		if bills.is_empty():
+			_sys_row("（無訂單）從下方配方下單。", [])
+		for b in bills:
+			if not (b is Dictionary):
+				continue
+			var bid := int(b.get("id", -1))
+			var mode_zh := str({"count": "做 N 個", "until": "做到庫存",
+				"forever": "持續生產"}.get(str(b.get("mode", "")), str(b.get("mode", ""))))
+			var btxt := "#%d %s（%s %s）完成 %d" % [bid,
+				I18n.recipe_name(str(b.get("recipe_id", ""))), mode_zh,
+				_fmt_num(b.get("amount", null)),
+				int(b.get("done_count", 0))]
+			if str(b.get("mode", "")) == "count":
+				btxt += "　剩 %d" % int(b.get("remaining", 0))
+			if bool(b.get("auto", false)):
+				btxt += "【自動】"
+			var blocked := _blocked_text(b.get("blocked", null))
+			btxt += "　▶ 執行中" if bool(b.get("active", false)) \
+				else ("　⚠ " + blocked if blocked != "" else "　等待")
+			_sys_row(btxt,
+				[["↑", {"type": "bill", "op": "up", "id": bid}],
+				 ["↓", {"type": "bill", "op": "down", "id": bid}],
+				 ["繼續" if bool(b.get("suspended", false)) else "暫停",
+					{"type": "bill", "id": bid,
+						"op": "resume" if bool(b.get("suspended", false)) else "suspend"}],
+				 ["刪除", {"type": "bill", "op": "delete", "id": bid}]])
+		_sys_row("— 配方 —（工作站／材料→產出）", [])
+		var recipes: Array = snap.get("recipes", []) \
+			if snap.get("recipes") is Array else []
+		if recipes.is_empty():
+			_sys_row("（core 未提供配方清單）", [])
+		for r in recipes:
+			if not (r is Dictionary):
+				continue
+			var rid := str(r.get("id", ""))
+			if rid == "":
+				continue
+			var unlocked := bool(r.get("unlocked", true))
+			var rtxt := "%s　[%s] %s → %s" % [I18n.recipe_name(rid),
+				I18n.structure_name(str(r.get("station", ""))),
+				_item_map_text(r.get("consumes", {})),
+				_item_map_text(r.get("produces", {}))]
+			if str(r.get("tool", "")) not in ["", "<null>"]:
+				rtxt += "　工具 %s（庫存 %d）" % [
+					I18n.item_name(str(r.get("tool", ""))),
+					int(stock_p.get(str(r.get("tool", "")), 0))]
+			if not unlocked:
+				rtxt += "　🔒 需研究「%s」" % I18n.tech_name(
+					str(r.get("required_tech", "")))
+			_sys_row(rtxt,
+				[["做1", {"type": "bill", "op": "add", "recipe_id": rid,
+					"mode": "count", "amount": 1}, not unlocked, "尚未解鎖"],
+				 ["做5", {"type": "bill", "op": "add", "recipe_id": rid,
+					"mode": "count", "amount": 5}, not unlocked, "尚未解鎖"],
+				 ["持續", {"type": "bill", "op": "add", "recipe_id": rid,
+					"mode": "forever", "amount": 0}, not unlocked, "尚未解鎖"]])
+		_sys_row("義肢／神經植入體製作後，在小人資訊卡按「安裝」；馬鈴薯／米飯餐在爐灶烹煮。", [])
+		return
+	if sys_mode == "expedition":
+		# snap.expeditions / snap.maps; pawn.away marks members off-map.
+		var maps: Array = snap.get("maps", []) \
+			if snap.get("maps") is Array else []
+		var exps: Array = snap.get("expeditions", []) \
+			if snap.get("expeditions") is Array else []
+		_sys_row("— 目的地地圖 —（點選）", [])
+		if maps.is_empty():
+			_sys_row("（core 未提供地圖清單）", [])
+		for m in maps:
+			if not (m is Dictionary):
+				continue
+			var mid = m.get("id", m.get("map_id", null))
+			if mid == null:
+				continue
+			var mname := str(m.get("name", ""))
+			if mname in ["", "<null>"]:
+				mname = "地圖 #%s" % str(mid)
+			var mtxt := "%s%s" % ["▶ " if str(exp_selected_map_id) == str(mid) else "　", mname]
+			var mkind := str(m.get("kind", m.get("type", "")))
+			if mkind not in ["", "<null>", "home", "main"]:
+				mtxt += "（%s）" % mkind
+			if m.get("distance", null) != null:
+				mtxt += "　距離 %s" % _fmt_num(m.get("distance"))
+			if m.get("seed", null) != null:
+				mtxt += "　種子 %s" % str(m.get("seed"))
+			if str(m.get("detail", "")) not in ["", "<null>"]:
+				mtxt += "　" + str(m.get("detail", ""))
+			var cap_mid = mid
+			var mrow := HBoxContainer.new()
+			mrow.add_theme_constant_override("separation", 6)
+			var mlbl := Label.new()
+			mlbl.text = mtxt
+			mlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mrow.add_child(mlbl)
+			var mb := Button.new()
+			mb.text = "已選" if str(exp_selected_map_id) == str(mid) else "選擇"
+			mb.focus_mode = Control.FOCUS_NONE
+			mb.disabled = str(exp_selected_map_id) == str(mid)
+			mb.pressed.connect(func() -> void:
+				exp_selected_map_id = cap_mid
+				sys_built_sig = "")
+			mrow.add_child(mb)
+			sys_box.add_child(mrow)
+		_sys_row("— 選成員 —（遠征中／死亡者不可選）", [])
+		var any_member := false
+		for p in snap.get("pawns", []):
+			if not (p is Dictionary) or not bool(p.get("alive", true)):
+				continue
+			any_member = true
+			var pid := int(p.get("id", -1))
+			var away := bool(p.get("away", false))
+			var picked := bool(exp_selected_members.get(pid, false)) and not away
+			var ptxt := "%s %s" % ["☑" if picked else "☐",
+				str(p.get("name", "?"))]
+			if away:
+				ptxt += "　🧭 遠征中（#%s）" % str(p.get("expedition_id", "?"))
+			var cap_pid := pid
+			var prow := HBoxContainer.new()
+			prow.add_theme_constant_override("separation", 6)
+			var plbl := Label.new()
+			plbl.text = ptxt
+			plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			prow.add_child(plbl)
+			var pb := Button.new()
+			pb.text = "取消" if picked else "加入"
+			pb.focus_mode = Control.FOCUS_NONE
+			pb.disabled = away
+			pb.pressed.connect(func() -> void:
+				if bool(exp_selected_members.get(cap_pid, false)):
+					exp_selected_members.erase(cap_pid)
+				else:
+					exp_selected_members[cap_pid] = true
+				sys_built_sig = "")
+			prow.add_child(pb)
+			sys_box.add_child(prow)
+		if not any_member:
+			_sys_row("（無可選成員）", [])
+		var member_ids: Array = []
+		for p in snap.get("pawns", []):
+			if p is Dictionary and bool(p.get("alive", true)) \
+					and not bool(p.get("away", false)) \
+					and bool(exp_selected_members.get(int(p.get("id", -1)), false)):
+				member_ids.append(int(p.get("id", -1)))
+		var can_launch := exp_selected_map_id != null and not member_ids.is_empty()
+		_sys_row("已選 %d 人 → %s" % [member_ids.size(),
+			"地圖 #%s" % str(exp_selected_map_id) if exp_selected_map_id != null else "（未選地圖）"],
+			[["🧭 發射遠征", {"type": "expedition", "op": "launch",
+				"map_id": exp_selected_map_id,
+				"destination": exp_selected_map_id,
+				"members": member_ids, "pawn_ids": member_ids},
+				not can_launch, "先選地圖與成員"]])
+		_sys_row("— 進行中遠征 —", [])
+		if exps.is_empty():
+			_sys_row("（無）", [])
+		for e in exps:
+			if not (e is Dictionary):
+				continue
+			var eid = e.get("id", e.get("expedition_id", -1))
+			var estatus := str(e.get("status", ""))
+			var estatus_zh := str({"traveling": "前往中", "travelling": "前往中",
+				"exploring": "探索中", "returning": "返程中",
+				"arrived": "已抵達", "completed": "已完成",
+				"done": "已完成", "recalled": "已召回",
+				"pending": "待出發", "active": "進行中"}.get(estatus, estatus))
+			var names: Array[String] = []
+			var emembers = e.get("members", e.get("pawn_ids", []))
+			if emembers is Array:
+				for mid2 in emembers:
+					names.append(pawn_name.call(int(mid2)) \
+						if mid2 is int or mid2 is float else str(mid2))
+			var etxt := "遠征 #%s　%s　成員：%s" % [str(eid), estatus_zh,
+				"、".join(names) if not names.is_empty() else "—"]
+			var emap = e.get("map_id", e.get("destination", null))
+			if emap != null:
+				etxt += "　目的地 #%s" % str(emap)
+			var eta = e.get("eta_tick", e.get("return_tick", null))
+			if eta != null:
+				etxt += "　預計 tick %s（剩 %d）" % [str(eta),
+					maxi(0, int(eta) - int(snap.get("tick", 0)))]
+			if str(e.get("detail", "")) not in ["", "<null>"]:
+				etxt += "　" + str(e.get("detail", ""))
+			var ebuttons: Array = []
+			if estatus not in ["completed", "done", "recalled"]:
+				ebuttons.append(["召回", {"type": "expedition",
+					"op": "recall", "expedition_id": eid, "id": eid}])
+			_sys_row(etxt, ebuttons)
 		return
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
@@ -2562,6 +2853,38 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			[["指定為組長", {"type": "leader", "op": "appoint",
 				"pawn_id": vpid}, vpid < 0 or vpid == appointed_id,
 				"已指定" if vpid == appointed_id else ""]])
+	# Leader work assignments (leader.assignments): dict pawn_id->task
+	# or array of {pawn_id, task/group/role}; pawn.leader_assignment is
+	# the per-pawn mirror shown in the inspector.
+	_sys_row("— 組長分工表 —", [])
+	var assignments = leader.get("assignments", null)
+	var assign_rows: Array = []  # [pawn_id, text]
+	if assignments is Dictionary:
+		for k in assignments.keys():
+			assign_rows.append([int(k), _assignment_text(assignments[k])])
+	elif assignments is Array:
+		for a in assignments:
+			if a is Dictionary:
+				assign_rows.append([int(a.get("pawn_id", a.get("id", -1))),
+					_assignment_text(a)])
+	if assign_rows.is_empty():
+		# Fall back to per-pawn leader_assignment fields.
+		for p in snap.get("pawns", []):
+			if p is Dictionary:
+				var at := _assignment_text(p.get("leader_assignment", null))
+				if at != "":
+					assign_rows.append([int(p.get("id", -1)), at])
+	if assign_rows.is_empty():
+		_sys_row("（尚無分工：組長產生後會依專長分派工作）", [])
+	assign_rows.sort_custom(func(a: Array, b: Array) -> bool:
+		return int(a[0]) < int(b[0]))
+	for ar in assign_rows:
+		var apid := int(ar[0])
+		var ap := _find_pawn(apid)
+		var amark := "★ " if apid >= 0 and apid == leader_id else ""
+		var aaway := "　🧭 遠征中" if bool(ap.get("away", false)) else ""
+		_sys_row("%s%s → %s%s" % [amark, pawn_name.call(apid),
+			str(ar[1]) if str(ar[1]) != "" else "—", aaway], [])
 	_sys_row("— 派系 —", [])
 	var factions: Dictionary = snap.get("factions", {}) \
 		if snap.get("factions") is Dictionary else {}
@@ -4656,10 +4979,49 @@ func _refresh_hud() -> void:
 		for inc in incidents:
 			if not (inc is Dictionary): continue
 			var ik := str(inc.get("kind", ""))
-			cards.append({"level": "critical",
-				"text": ("🔥 火災！點擊前往滅火" if ik == "fire"
-					else "💧 儲水倉破損漏水！點擊前往維修"),
-				"x": float(inc.get("x", -1)), "y": float(inc.get("y", -1))})
+			var istatus := str(inc.get("status", "active"))
+			if istatus in ["resolved", "expired", "refused", "accepted"]:
+				continue
+			var iid := int(inc.get("id", -1))
+			var iname := str(inc.get("name", ""))
+			var idetail := str(inc.get("detail", ""))
+			var suffix := ""
+			if iname not in ["", "<null>"]:
+				suffix += "「%s」" % iname
+			if idetail not in ["", "<null>"]:
+				suffix += " " + idetail
+			# Graded: fire / caravan ambush = critical (vermilion),
+			# tank leak / equipment failure / pending refugee = warning.
+			var ilevel := "warning"
+			var itext := ""
+			var iactions: Array = []
+			match ik:
+				"fire":
+					ilevel = "critical"
+					itext = "🔥 火災！點擊前往滅火"
+				"tank_leak":
+					itext = "💧 儲水倉破損漏水！點擊前往維修"
+				"refugee":
+					itext = "🧑‍🤝‍🧑 難民求援" + suffix
+					if inc.get("expires_tick", null) != null:
+						itext += "（期限 tick %d）" % int(inc.get("expires_tick", 0))
+					if istatus == "pending":
+						iactions = [
+							["接受", {"type": "incident", "op": "accept",
+								"incident_id": iid, "id": iid}],
+							["拒絕", {"type": "incident", "op": "refuse",
+								"incident_id": iid, "id": iid}]]
+				"caravan_ambush":
+					ilevel = "critical"
+					itext = "⚔ 商隊遇襲！" + suffix + " 點擊前往"
+				"equipment_failure":
+					itext = "🔧 設備故障" + suffix + " 點擊前往維修"
+				_:
+					itext = "⚠ " + I18n.incident_name(ik) + suffix
+			cards.append({"level": ilevel, "text": itext,
+				"actions": iactions,
+				"x": float(inc.get("x", -1)) if inc.get("x") != null else -1.0,
+				"y": float(inc.get("y", -1)) if inc.get("y") != null else -1.0})
 	var ma = snap.get("material_alerts", [])
 	if ma is Array:
 		for a in ma:
@@ -4710,7 +5072,8 @@ func _refresh_hud() -> void:
 			"text": tr_key("ui.hud.events_empty"), "x": -1.0, "y": -1.0})
 	var cards_sig := ""
 	for card in cards:
-		cards_sig += str(card["level"]) + ":" + str(card["text"]) + "\n"
+		cards_sig += str(card["level"]) + ":" + str(card["text"]) + ":" \
+			+ str((card.get("actions", []) as Array).size()) + "\n"
 	if cards_sig != alerts_sig and alerts_box:
 		alerts_sig = cards_sig
 		for ch in alerts_box.get_children():
@@ -4751,7 +5114,31 @@ func _refresh_hud() -> void:
 			else:
 				btn.disabled = true
 				btn.add_theme_color_override("font_disabled_color", COL_INK)
-			alerts_box.add_child(btn)
+			var cactions: Array = card.get("actions", []) \
+				if card.get("actions") is Array else []
+			if cactions.is_empty():
+				alerts_box.add_child(btn)
+			else:
+				var crow := HBoxContainer.new()
+				crow.add_theme_constant_override("separation", 4)
+				crow.add_child(btn)
+				for adef in cactions:
+					var ab := Button.new()
+					ab.text = str(adef[0])
+					ab.focus_mode = Control.FOCUS_NONE
+					ab.custom_minimum_size = Vector2(52, 36)
+					ab.add_theme_stylebox_override("normal",
+						_make_panel_style(Color(0.98, 0.93, 0.80, 0.96),
+							Color(0.85, 0.62, 0.20), 3))
+					ab.add_theme_color_override("font_color", COL_INK)
+					var acmd: Dictionary = adef[1]
+					ab.pressed.connect(func() -> void:
+						if not _send_json_line(acmd):
+							_show_toast("未連線：指令未送出", true)
+						alerts_sig = ""
+						hud_dirty = true)
+					crow.add_child(ab)
+				alerts_box.add_child(crow)
 	lbl_alerts.visible = false
 	lbl_events.visible = false
 
@@ -4894,11 +5281,12 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
 		var jzh := I18n.action_name(jraw)
 		var jicon := I18n.action_icon(jraw)
-		lname.text = ("🆘" if bool(p.get("needs_rescue", false)) else "") + ("🧭" if has_dir else "") + pname
-		ljob.text = "%s %s" % [jicon, jzh]
+		var p_away := bool(p.get("away", false))
+		lname.text = ("🆘" if bool(p.get("needs_rescue", false)) else "") + ("🧭" if has_dir or p_away else "") + pname
+		ljob.text = "🧭 遠征中" if p_away else "%s %s" % [jicon, jzh]
 		var mood := float(p.get("mood", 50.0))
 		mbar_c.value = mood
-		btn_c.tooltip_text = "%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", jzh, int(mood)]
+		btn_c.tooltip_text = "%s%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", "\n🧭 遠征中（#%s）" % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
 		if pid == selected and inspect_cell.x < 0:
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
 		else:
@@ -4930,6 +5318,11 @@ func _refresh_tile_info() -> void:
 			parts.append("%s (%d/%d)" % [oname, int(dur), int(mdur)])
 		else:
 			parts.append(oname)
+		if int(o.get("kind", 0)) == 25:
+			var hst := _sprinkler_state(o)
+			parts.append("💧 噴灌中 半徑%s" % _fmt_num(hst["radius"]) \
+				if bool(hst["active"]) else \
+				("🔧 損壞" if bool(hst["broken"]) else "未啟用"))
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			parts.append(str(p.get("name", "?")))
@@ -4952,7 +5345,8 @@ func _refresh_pawn_inspector() -> void:
 		lbl_sel_dir_meta.text = ""
 		return
 
-	lbl_sel_name.text = str(sel_p.get("name", "?"))
+	var sel_away := bool(sel_p.get("away", false))
+	lbl_sel_name.text = ("🧭 " if sel_away else "") + str(sel_p.get("name", "?"))
 	var sp_raw := str(sel_p.get("species", ""))
 	var bg_raw := str(sel_p.get("background", ""))
 	var pers_raw := str(sel_p.get("personality", ""))
@@ -4965,6 +5359,11 @@ func _refresh_pawn_inspector() -> void:
 	var jv = sel_p.get("job", null)
 	var jraw := "" if (jv == null or str(jv) == "") else str(jv)
 	lbl_sel_job.text = "%s %s" % [I18n.action_icon(jraw), tr_key("ui.hud.job").format({"job": I18n.action_name(jraw)})]
+	if sel_away:
+		lbl_sel_job.text = "🧭 遠征中（遠征 #%s）— 不在本圖" % str(sel_p.get("expedition_id", "?"))
+	var assign_txt := _assignment_text(sel_p.get("leader_assignment", null))
+	if assign_txt != "":
+		lbl_sel_job.text += "\n📌 組長分工：%s" % assign_txt
 
 	for nk in need_bars.keys():
 		var b: ProgressBar = need_bars[nk]
@@ -5283,6 +5682,56 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		bar_load.value = 0.0
 		lbl_load.text = "負重 —"
 		lbl_load.remove_theme_color_override("font_color")
+	_refresh_prosthetics(sel_p)
+
+# Installed prosthetics + install buttons (stock-gated). Command:
+# {"type":"pawn","op":"install_prosthetic","pawn_id":id,"item":item}
+func _refresh_prosthetics(sel_p: Dictionary) -> void:
+	if not lbl_prosthetics or not prosthetics_box:
+		return
+	var installed := _prosthetics_list(sel_p)
+	var stock: Dictionary = snap.get("stock", {}) \
+		if snap.get("stock") is Dictionary else {}
+	var away := bool(sel_p.get("away", false))
+	var sig := "%d|%s|%s|%d|%d|%d|%s" % [selected, ",".join(installed),
+		str(away), int(stock.get("prosthetic_arm", 0)),
+		int(stock.get("prosthetic_leg", 0)),
+		int(stock.get("neural_implant", 0)), str(live_connected)]
+	if sig == prosthetics_sig:
+		return
+	prosthetics_sig = sig
+	for ch in prosthetics_box.get_children():
+		ch.queue_free()
+	if sel_p.is_empty():
+		lbl_prosthetics.text = "義肢／植入體：—"
+		return
+	var names: Array[String] = []
+	for it in installed:
+		names.append(I18n.item_name(it))
+	lbl_prosthetics.text = "🦾 義肢／植入體：%s" % \
+		("、".join(names) if not names.is_empty() else "無")
+	for item in ["prosthetic_arm", "prosthetic_leg", "neural_implant"]:
+		var have := int(stock.get(item, 0))
+		if installed.has(item):
+			continue
+		var b := Button.new()
+		b.text = "安裝%s（庫存 %d）" % [I18n.item_name(item), have]
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = have <= 0 or away or not live_connected
+		b.tooltip_text = "遠征中不可安裝" if away else \
+			("庫存不足：先在「生產」製作" if have <= 0 else "安裝需醫療作業")
+		var cap_item: String = item
+		var cap_pid := int(sel_p.get("id", selected))
+		b.pressed.connect(func() -> void:
+			if not _send_json_line({"type": "pawn",
+					"op": "install_prosthetic", "pawn_id": cap_pid,
+					"item": cap_item}):
+				_show_toast("未連線：安裝指令未送出", true)
+			else:
+				_show_toast("已下令安裝%s" % I18n.item_name(cap_item))
+			prosthetics_sig = ""
+			hud_dirty = true)
+		prosthetics_box.add_child(b)
 
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
@@ -5330,6 +5779,17 @@ func _refresh_cell_inspector() -> void:
 		var qty = o.get("quantity", null)
 		if qty != null:
 			lines.append("剩餘數量：%d" % int(qty))
+		if ok == 25:
+			var sst := _sprinkler_state(o)
+			var sstate := "💧 運作中（噴灌）" if bool(sst["active"]) else \
+				("🔧 損壞（待維修）" if bool(sst["broken"]) else \
+				("🔌 未通電" if not bool(sst["powered"]) else "待機"))
+			lines.append("狀態：%s" % sstate)
+			lines.append("供電：%s" % ("有" if bool(sst["powered"]) else "無"))
+			lines.append("損壞：%s" % ("是" if bool(sst["broken"]) else "否"))
+			lines.append("噴灌半徑：%s 格" % _fmt_num(sst["radius"]))
+		elif o.get("broken", null) != null and bool(o.get("broken", false)):
+			lines.append("狀態：🔧 損壞（待維修）")
 		var regrow = o.get("regrow_in", null)
 		if regrow != null and int(regrow) > 0:
 			lines.append("再生倒數：%d tick" % int(regrow))
@@ -5409,10 +5869,11 @@ func _draw_resource(res_node: Dictionary) -> void:
 func _draw_pawn(p: Dictionary) -> void:
 	var pid := int(p.get("id", -1))
 	var alive := bool(p.get("alive", true))
+	var away := bool(p.get("away", false))  # on expedition: ghost + 🧭
 	var c := _pawn_world_pos(p)
 	var sp := str(p.get("species", "Human"))
 	var pcol: Color = SPECIES_COLORS.get(sp, Color(0.95, 0.85, 0.60)) if alive else Color(0.45, 0.45, 0.45)
-	_draw_ellipse_shadow(c + Vector2(0, 11), 12.0, 0.34)
+	_draw_ellipse_shadow(c + Vector2(0, 11), 12.0, 0.10 if away else 0.34)
 	if _is_drafted(p) and alive:
 		# Drafted ring (spec 8.2): vermilion outer + warm-gold inner
 		# ellipse at the feet, gentle pulse.
@@ -5450,7 +5911,8 @@ func _draw_pawn(p: Dictionary) -> void:
 			var period := 2.5 + float(abs(pid) % 5) * 0.25
 			breath = (sin(elapsed_total * TAU / period
 				+ float(pid) * 1.7) * 0.5 + 0.5) * 1.1
-		var modulate_col := Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9)
+		var modulate_col := Color(1, 1, 1, 0.32) if away else \
+			(Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
 		var base_y := c.y + TILE * 0.42
 		var split := 0.46  # upper slice fraction (head + shoulders)
 		var src_w := float(tex.get_width())
@@ -5473,16 +5935,16 @@ func _draw_pawn(p: Dictionary) -> void:
 		draw_texture_rect_region(tex, lower_dst, lower_src, modulate_col)
 		draw_texture_rect_region(tex, upper_dst, upper_src, modulate_col)
 	else:
-		draw_circle(c, 8.5, pcol)
-		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.23, 0.20, 0.16), 1.5)
+		draw_circle(c, 8.5, Color(pcol, 0.32) if away else pcol)
+		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.23, 0.20, 0.16, 0.4 if away else 1.0), 1.5)
 	var jv = p.get("job", null)
-	var jicon := I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+	var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
 	draw_string(ui_font, c + Vector2(10, -14), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 	var nm := str(p.get("name", "?"))
 	var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
 	var nm_pos := Vector2(c.x - nm_w * 0.5, c.y - TILE * 1.5 + 8.0)
 	draw_string_outline(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, 4, Color(0.16, 0.13, 0.10, 0.85))
-	draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, COL_PAPER_TEXT)
+	draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
 	var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
 	var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
 	draw_rect(Rect2(c.x - 10, c.y + 14, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
@@ -6062,6 +6524,21 @@ func _is_wall_connect(x: int, y: int) -> bool:
 		return k == 2 or k == 8
 	return false
 
+# Sprinkler (ObjKind 25): fields may be sprinkler_radius/active or
+# radius/active; active defaults to powered and not broken.
+func _sprinkler_state(obj: Dictionary) -> Dictionary:
+	var radius := float(obj.get("sprinkler_radius",
+		obj.get("radius", 3.0)))
+	if radius <= 0.0:
+		radius = 3.0
+	var powered := bool(obj.get("powered", true))
+	var broken := bool(obj.get("broken", false))
+	var active_v = obj.get("sprinkler_active", obj.get("active", null))
+	var active := bool(active_v) if active_v != null \
+		else (powered and not broken)
+	return {"radius": radius, "powered": powered,
+		"broken": broken, "active": active and powered and not broken}
+
 func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 	var kind := int(obj.get("kind", 0))
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
@@ -6162,6 +6639,39 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			draw_line(c + Vector2(0, 10), c + Vector2(0, -8), Color(0.45, 0.40, 0.34), 2.0)
 			draw_arc(c + Vector2(0, -8), 6.0, -2.4, -0.7, 10, COL_VERMILION, 1.6)
 			draw_circle(c + Vector2(0, -8), 2.0, COL_VERMILION)
+		25: # Sprinkler: pipe + rotating head; water arcs + radius when on
+			var st := _sprinkler_state(obj)
+			var srad := float(st["radius"]) * TILE
+			if bool(st["active"]):
+				draw_circle(c, srad, Color(0.36, 0.68, 0.92, 0.10))
+				draw_arc(c, srad, 0.0, TAU, 40,
+					Color(0.36, 0.68, 0.92, 0.45), 1.5)
+				# Rotating spray arms with droplet arcs.
+				for arm in range(3):
+					var base_a := elapsed_total * 1.4 \
+						+ float(arm) * TAU / 3.0 + _tile_hash(ox, oy) * TAU
+					for step_i in range(1, 7):
+						var frac := float(step_i) / 6.0
+						var da := base_a - frac * 0.55
+						var dp := c + Vector2(cos(da), sin(da)) \
+							* srad * frac + Vector2(0, -6.0 * sin(frac * PI))
+						draw_circle(dp, 2.0 - frac * 0.8,
+							Color(0.55, 0.82, 0.98, 0.75 - frac * 0.35))
+			draw_line(c + Vector2(0, 10), c + Vector2(0, -2),
+				Color(0.45, 0.50, 0.54), 3.0)
+			draw_rect(Rect2(c + Vector2(-6, 8), Vector2(12, 4)),
+				Color(0.36, 0.42, 0.46))
+			var head_col := Color(0.30, 0.62, 0.86) if bool(st["active"]) \
+				else Color(0.55, 0.55, 0.55)
+			draw_circle(c + Vector2(0, -4), 4.5, head_col)
+			draw_arc(c + Vector2(0, -4), 4.5, 0.0, TAU, 14,
+				head_col.darkened(0.4), 1.2)
+			if bool(st["broken"]):
+				draw_string(ui_font, c + Vector2(6, -8), "⚠",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_VERMILION)
+			elif not bool(st["powered"]):
+				draw_string(ui_font, c + Vector2(6, -8), "🔌",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 		_:
 			draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 

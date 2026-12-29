@@ -32,6 +32,13 @@ const OBJECTS_ZH := {
 	16: "加工台",
 	17: "漿果叢",
 	18: "水井",
+	19: "睡袋",
+	20: "太陽能板",
+	21: "風力發電機",
+	22: "燃木發電機",
+	23: "電池",
+	24: "中繼站",
+	25: "灑水器",
 }
 
 const ZONES_ZH := {
@@ -79,6 +86,10 @@ const ITEMS_ZH := {
 	"leather": "皮革",
 	"cloth": "布料",
 	"clothing": "衣物",
+	"leather_clothing": "皮衣",
+	"prosthetic_arm": "義肢（手臂）",
+	"prosthetic_leg": "義肢（腿）",
+	"neural_implant": "神經植入體",
 }
 
 const ACTIONS_ZH := {
@@ -217,6 +228,15 @@ const WORK_GROUPS_ZH := {
 	"social": "社交",
 	"medical": "醫療",
 	"animals": "動物",
+	"farming": "農耕",
+	"cooking": "烹飪",
+	"crafting": "製作",
+	"engineering": "工程",
+	"cleaning": "清潔",
+	"hunting": "狩獵",
+	"mining": "採礦",
+	"childcare": "育兒",
+	"art": "藝術",
 }
 
 const SEASONS_ZH := {
@@ -277,6 +297,12 @@ const STRUCTURES_ZH := {
 	"herb_crop": "草藥作物",
 	"rice_crop": "稻米作物",
 	"workshop": "工作間",
+	"sprinkler": "灑水器",
+	"cook_potato_meal": "烹煮馬鈴薯餐",
+	"cook_rice_meal": "烹煮米飯餐",
+	"make_prosthetic_arm": "製作義肢（手臂）",
+	"make_prosthetic_leg": "製作義肢（腿）",
+	"make_neural_implant": "製作神經植入體",
 }
 
 const CATEGORIES_ZH := {
@@ -321,6 +347,7 @@ const MENU_DEFS := [
 	{"id": "architect", "label": "建築", "impl": true},
 	{"id": "prefab", "label": "藍圖", "impl": true},
 	{"id": "work", "label": "工作", "impl": true},
+	{"id": "production", "label": "生產", "impl": true},
 	{"id": "schedule", "label": "作息", "impl": false},
 	{"id": "assign", "label": "指派", "impl": false},
 	{"id": "animals", "label": "動物", "impl": true},
@@ -329,10 +356,43 @@ const MENU_DEFS := [
 	{"id": "world", "label": "貿易", "impl": true},
 	{"id": "history", "label": "歷史", "impl": false},
 	{"id": "factions", "label": "派系", "impl": true},
+	{"id": "expedition", "label": "遠征", "impl": true},
 	{"id": "ai", "label": "AI", "impl": true},
 	{"id": "debug", "label": "除錯", "impl": true},
 	{"id": "menu", "label": "選單", "impl": true},
 ]
+
+const RECIPES_ZH := {
+	"make_plank": "鋸木板",
+	"purify_water": "淨水",
+	"preserve_food": "保存食物",
+	"repair_machine": "維修機器",
+	"make_saw": "製作鋸子",
+	"make_pot": "製作鍋具",
+	"cut_stone_block": "切石磚",
+	"smelt_steel": "冶煉鋼材",
+	"make_medicine": "製作藥品",
+	"make_advanced_medicine": "製作進階藥品",
+	"make_standard_battery": "製作標準電池",
+	"cook_meal": "烹煮餐點",
+	"cook_potato_meal": "烹煮馬鈴薯餐",
+	"cook_rice_meal": "烹煮米飯餐",
+	"make_cheese": "製作起司",
+	"weave_cloth": "織布",
+	"tailor_clothing": "縫製衣物",
+	"make_leather_clothing": "縫製皮衣",
+	"make_prosthetic_arm": "製作義肢（手臂）",
+	"make_prosthetic_leg": "製作義肢（腿）",
+	"make_neural_implant": "製作神經植入體",
+}
+
+const INCIDENTS_ZH := {
+	"fire": "火災",
+	"tank_leak": "儲水倉破損漏水",
+	"refugee": "難民求援",
+	"caravan_ambush": "商隊遇襲",
+	"equipment_failure": "設備故障",
+}
 
 const SOURCE_ZH := {
 	"l2_need": "L2需求",
@@ -394,6 +454,12 @@ static func material_name(id: String) -> String:
 
 static func tech_name(id: String) -> String:
 	return str(TECHS_ZH.get(id, id))
+
+static func recipe_name(id: String) -> String:
+	return str(RECIPES_ZH.get(id, STRUCTURES_ZH.get(id, id)))
+
+static func incident_name(id: String) -> String:
+	return str(INCIDENTS_ZH.get(id, id))
 
 static func source_name(id: String) -> String:
 	return str(SOURCE_ZH.get(id, id))

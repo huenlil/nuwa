@@ -470,7 +470,8 @@ fn main() {
                 }
                 ("POST", "/trade") | ("POST", "/animal")
                 | ("POST", "/faction") | ("POST", "/leader")
-                | ("POST", "/rescue") => {
+                | ("POST", "/rescue") | ("POST", "/expedition")
+                | ("POST", "/incident") | ("POST", "/pawn") => {
                     let v: serde_json::Value =
                         serde_json::from_str(body).unwrap_or_default();
                     let mut g = sim.lock().unwrap();
@@ -482,6 +483,9 @@ fn main() {
                             &serde_json::json!({"type": "rescue",
                                 "pawn_id": v["pawn_id"],
                                 "rescuer_id": v["rescuer_id"]})),
+                        "/expedition" => g.apply_expedition_cmd(&v),
+                        "/incident" => g.apply_incident_cmd(&v),
+                        "/pawn" => g.apply_pawn_cmd(&v),
                         _ => g.apply_faction_cmd(&v),
                     };
                     ("application/json", match r {
