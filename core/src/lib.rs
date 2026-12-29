@@ -31,22 +31,27 @@ impl Rng {
 // leaves the floor. Movement cost = terrain cost x object factor;
 // blocking objects make the cell impassable regardless of terrain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater }
+pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater }
 impl Terrain {
     pub fn code(self) -> u8 { match self { Terrain::Grass=>0, Terrain::Dirt=>1,
-        Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5 } }
+        Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5,
+        Terrain::DeepWater=>6 } }
     pub fn from_code(c: u64) -> Terrain { match c { 1=>Terrain::Dirt, 2=>Terrain::Floor,
-        3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater, _=>Terrain::Grass } }
+        3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater,
+        6=>Terrain::DeepWater, _=>Terrain::Grass } }
     /// Base move-cost multiplier (spec: distance/terrain; tunable via params).
     pub fn base_cost(self, p: &TerrainParams) -> f32 { match self {
         Terrain::Grass => p.grass, Terrain::Dirt => p.dirt, Terrain::Floor => p.floor,
         Terrain::Road => p.road, Terrain::Sand => p.sand,
-        Terrain::ShallowWater => p.shallow_water } }
+        Terrain::ShallowWater => p.shallow_water,
+        // deep water is impassable (move_cost_at returns None);
+        // cost is infinite so no path ever prefers it
+        Terrain::DeepWater => f32::INFINITY } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
-    ResearchBench, Stove, CraftingBench, BerryBush }
+    ResearchBench, Stove, CraftingBench, BerryBush, Well }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -55,14 +60,14 @@ impl ObjKind {
         ObjKind::Door=>8, ObjKind::Table=>9, ObjKind::Chair=>10,
         ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13,
         ObjKind::ResearchBench=>14, ObjKind::Stove=>15, ObjKind::CraftingBench=>16,
-        ObjKind::BerryBush=>17 } }
+        ObjKind::BerryBush=>17, ObjKind::Well=>18 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
         10=>Some(ObjKind::Chair), 11=>Some(ObjKind::Lamp), 12=>Some(ObjKind::Heater),
         13=>Some(ObjKind::WaterTank), 14=>Some(ObjKind::ResearchBench),
         15=>Some(ObjKind::Stove), 16=>Some(ObjKind::CraftingBench),
-        17=>Some(ObjKind::BerryBush), _=>None } }
+        17=>Some(ObjKind::BerryBush), 18=>Some(ObjKind::Well), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
@@ -72,7 +77,7 @@ impl ObjKind {
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
         | ObjKind::ResearchBench | ObjKind::Stove
-        | ObjKind::CraftingBench => None } }
+        | ObjKind::CraftingBench | ObjKind::Well => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -90,7 +95,7 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
         "research_bench" => Some(ObjKind::ResearchBench),
         "stove" => Some(ObjKind::Stove),
         "crafting_bench" => Some(ObjKind::CraftingBench),
-        "wall" => Some(ObjKind::Wall),
+        "wall" => Some(ObjKind::Wall), "well" => Some(ObjKind::Well),
         _ => None,
     }
 }
@@ -167,6 +172,11 @@ pub struct Pawn {
     #[serde(default)] pub last_speech: Option<Speech>,
     #[serde(default)] pub last_topic: String,
     #[serde(default)] pub last_chat_tick: u64,
+    /// Relationship with the player-as-commander (dialogue system):
+    /// requests/promises/direction through conversation move these;
+    /// acceptance of future requests depends on them.
+    #[serde(default)] pub player_affection: f32,
+    #[serde(default)] pub player_trust: f32,
 }
 
 /// One spoken line. source: "ai" | "template".
@@ -184,6 +194,25 @@ pub struct SocialLogEntry {
     #[serde(default)] pub listener_id: Option<u32>,
     pub topic: String, pub text: String, pub source: String,
     #[serde(default)] pub model: String,
+}
+/// Player-as-commander dialogue (Hu 2026-12-29): the player talks
+/// to a settler as a distant commander over comms. Core decides the
+/// outcome (accept/refuse, commitment, direction, relationship);
+/// L3 only words the reply when AI is enabled, template otherwise.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DialogueEntry {
+    pub id: u32, pub tick: u64, pub pawn_id: u32,
+    /// player | pawn
+    pub role: String, pub text: String,
+    /// player | template | ai
+    pub source: String,
+    #[serde(default)] pub accepted: Option<bool>,
+    #[serde(default)] pub effect: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlayerCommitment {
+    pub id: u32, pub pawn_id: u32, pub action_id: String,
+    pub deadline_tick: u64, pub status: CommitmentStatus,
 }
 pub fn default_policy() -> String { "anything".into() }
 pub const SCHEDULE_KINDS: &[&str] = &["sleep", "work", "recreation", "anything"];
@@ -231,7 +260,7 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         "core:build_blueprint" | "core:deliver" | "core:build_wall"
         | "core:demolish" | "core:move_object" => "construction",
         "core:haul" => "hauling",
-        "core:chop" | "core:gather" | "core:mine"
+        "core:chop" | "core:gather" | "core:mine" | "core:fetch_water"
         | "core:sow" | "core:harvest" => "gathering",
         "core:bill" => "production",
         "core:research" => "research",
@@ -319,6 +348,8 @@ impl ObjectState {
             ObjKind::ResearchBench => (100, 1, None, 0),
             ObjKind::Stove => (100, 1, None, 0),
             ObjKind::CraftingBench => (120, 1, None, 0),
+            // well: groundwater source, infinite raw water per fetch
+            ObjKind::Well => (150, 1, Some("raw_water".to_string()), 4),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
@@ -438,6 +469,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
         mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
         mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
+        mk("core:fetch_water", "Fetch raw water from a river bank or a well; hauled back, then purified at a stove.", 25, "water_source", &[], &[("raw_water", 4)]),
         mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[("clean_water", 1)], &[]),
     ]
 }
@@ -514,6 +546,9 @@ pub struct Sim {
     pub next_ai_request_id: u32,
     pub ai_last_trigger: BTreeMap<String, u64>,
     pub social_log: Vec<SocialLogEntry>,
+    pub player_dialogue: Vec<DialogueEntry>,
+    pub player_commitments: Vec<PlayerCommitment>,
+    pub next_dialogue_id: u32,
 }
 
 impl Sim {
@@ -541,6 +576,33 @@ impl Sim {
             blob(&mut terrain, &mut tr, Terrain::Sand, 7);
             blob(&mut terrain, &mut tr, Terrain::ShallowWater, 6);
         }
+        // River (Hu 2026-12-29): a meandering north-south band west
+        // of camp -- deep centre (impassable), shallow banks
+        // (wadeable, fetchable), sand shore. Centre stays x 36..40
+        // so the east bank is always ~8-12 tiles from the stockpile
+        // (50,50) and never floods camp, beds, stations or the
+        // guaranteed stone/berry ring. Shallow FORDS break the deep
+        // centre every ~16 rows (plus one by camp) so the river is
+        // crossable and never splits the map -- shallow banks alone
+        // do not connect across a continuous deep band.
+        {
+            let phase = (seed % 628) as f32 / 100.0;
+            for y in 0..h {
+                let cx = 38 + (2.5 * ((y as f32) * 0.11 + phase).sin())
+                    .round() as i32;
+                let ford = (48..=50).contains(&y)
+                    || (y + (seed % 16) as i32) % 16 < 2;
+                for (dx, kind) in [(-2, Terrain::Sand), (-1, Terrain::ShallowWater),
+                                   (0, if ford { Terrain::ShallowWater }
+                                       else { Terrain::DeepWater }),
+                                   (1, Terrain::ShallowWater), (2, Terrain::Sand)] {
+                    let x = cx + dx;
+                    if x >= 0 && x < w {
+                        terrain[(y * w + x) as usize] = kind;
+                    }
+                }
+            }
+        }
         let mut objects = vec![None; (w * h) as usize];
         for _ in 0..880 {
             let x = rng.below(w as u64) as i32;
@@ -567,10 +629,18 @@ impl Sim {
                 objects[(y * w + x) as usize] = Some(ObjKind::BerryBush);
             }
         }
+        // nothing stands in water: clear trees/bushes the random
+        // scatter dropped into the river or ponds
+        for i in 0..(w * h) as usize {
+            if matches!(terrain[i],
+                        Terrain::ShallowWater | Terrain::DeepWater) {
+                objects[i] = None;
+            }
+        }
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![],
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -643,6 +713,10 @@ impl Sim {
                     let x = 3 + rr.below(94) as i32;
                     let y = 3 + rr.below(94) as i32;
                     if (x - 50).abs() + (y - 50).abs() <= 5 { continue; }
+                    if matches!(sim.terrain_at(x, y),
+                        Terrain::ShallowWater | Terrain::DeepWater) {
+                        continue;
+                    }
                     if used.contains(&(x, y)) { continue; }
                     place(&mut sim, kind, yield_item, yield_count,
                           x, y, &mut used);
@@ -655,7 +729,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -690,6 +764,7 @@ impl Sim {
     /// None = impassable (blocking object or out of bounds).
     pub fn move_cost_at(&self, x: i32, y: i32) -> Option<f32> {
         if !self.in_bounds(x, y) { return None; }
+        if self.terrain_at(x, y) == Terrain::DeepWater { return None; }
         let base = self.terrain_at(x, y).base_cost(&self.params.terrain);
         match self.object_at(x, y) {
             None => Some(base),
@@ -898,13 +973,14 @@ impl Sim {
     fn job_is_exclusive(&self, j: &Job) -> bool {
         matches!(j.action_id.as_str(),
             "core:gather" | "core:chop" | "core:mine" | "core:sow" | "core:harvest"
+            | "core:fetch_water"
             | "core:sleep" | "core:demolish"
             | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
             | "core:move_object")
         || self.registry.get(&j.action_id)
             .map_or(false, |d| matches!(d.station.as_str(),
                 "tree" | "berry_bush" | "bed" | "workbench" | "research_bench"
-                | "stove" | "crafting_bench" | "wall"))
+                | "stove" | "crafting_bench" | "wall" | "water_source" | "well"))
     }
     fn target_claimed(&self, x: i32, y: i32, pawn_id: u32) -> bool {
         self.pawns.iter().any(|q| q.alive && q.id != pawn_id
@@ -928,6 +1004,33 @@ impl Sim {
         self.items.retain(|s| s.count > 0);
     }
 
+    /// A fetchable water source cell: a well (groundwater), or a
+    /// shallow/deep water cell with a walkable bank cell beside it
+    /// (the pawn stands on the bank, never in deep water).
+    pub fn is_water_source(&self, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) { return false; }
+        if self.object_at(x, y) == Some(ObjKind::Well) { return true; }
+        matches!(self.terrain_at(x, y),
+                 Terrain::ShallowWater | Terrain::DeepWater)
+            && [(1,0),(-1,0),(0,1),(0,-1)].iter().any(|(dx, dy)|
+                self.walkable_at(x + dx, y + dy))
+    }
+    /// Nearest unclaimed water source (river bank or well -- whichever
+    /// is closer to this pawn; Hu 2026-12-29: 來源二選一自動最近).
+    pub fn find_water_source(&self, from: (i32, i32), pawn_id: u32)
+        -> Option<(i32, i32)> {
+        let mut best: Option<(i32, i32, i32)> = None;
+        for y in 0..self.h { for x in 0..self.w {
+            if !self.is_water_source(x, y) { continue; }
+            if self.target_claimed(x, y, pawn_id) { continue; }
+            let d = (x - from.0).abs() + (y - from.1).abs();
+            if best.map_or(true, |(bd, _, _)| d < bd) {
+                best = Some((d, x, y));
+            }
+        }}
+        best.map(|(_, x, y)| (x, y))
+    }
+
     /// Nearest station cell. Exclusive targets already claimed by
     /// another pawn's job are skipped (generic reservation), so the
     /// whole colony does not pile onto one bush/bed/workbench/wall;
@@ -935,6 +1038,9 @@ impl Sim {
     /// choppable. Stockpile is a zone: shared, ring offsets spread pawns.
     fn find_station(&self, station: &str, from: (i32, i32),
                     pawn_id: u32, action_id: &str) -> Option<(i32, i32)> {
+        if station == "water_source" {
+            return self.find_water_source(from, pawn_id);
+        }
         // (rank, dist, x, y): dedicated station (rank 0) beats the
         // generic workbench fallback (rank 1) regardless of distance.
         let mut best: Option<(u8, i32, i32, i32)> = None;
@@ -1023,6 +1129,7 @@ impl Sim {
                     self.object_at(x, y) == Some(ObjKind::BerryBush)
                     && self.object_state_at(x, y)
                         .map_or(false, |st| st.quantity > 0),
+                "core:fetch_water" => self.is_water_source(x, y),
                 "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed)
                     && !self.pawns.iter().any(|q| q.alive
                         && q.id != intent.pawn_id && q.bed == Some((x, y))),
@@ -1063,7 +1170,9 @@ impl Sim {
         }
         if let Some(item) = &eat_item { self.deduct(item, 1); }
         else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+        let work_ticks = if def.id == "core:fetch_water" {
+            self.params.water.fetch_work } else { def.work_ticks };
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             "l2_direction" => "l2_direction",
@@ -1176,6 +1285,7 @@ impl Sim {
             Terrain::Road => a.fertility_road,
             Terrain::Sand => a.fertility_sand,
             Terrain::ShallowWater => a.fertility_shallow_water,
+            Terrain::DeepWater => a.fertility_deep_water,
         }
     }
     pub fn crop_at(&self, x: i32, y: i32) -> Option<&CropPlant> {
@@ -1217,11 +1327,180 @@ impl Sim {
         self.edible_items(p).iter().map(|k| self.stock_of(k)).sum()
     }
 
+    /// Direction work-chain expansion (Hu 2026-12-29): AI sets a
+    /// goal like "get clean water", but a single focus action does
+    /// not connect to daily work when its input is missing. L2
+    /// expands the focus into the chain step that is actually
+    /// doable now: purify -> fetch raw water first; food -> harvest
+    /// mature crops / gather; build -> chop for planks, saw (bill
+    /// dispatch), then construct. Hauling/production/construction
+    /// dispatch also prefers the directed pawn for chain groups
+    /// (see idle_worker_for_target), so the whole chain -- not just
+    /// one action -- follows the direction.
+    fn direction_chain(&self, p: &Pawn)
+        -> Option<(String, Option<(i32, i32)>)> {
+        let a = p.direction.as_ref()?.focus_action.clone()?;
+        let purify = self.registry.ids().into_iter()
+            .find(|id| id.contains("purify_water"));
+        let mature_crop = self.crops.iter()
+            .filter(|c| c.growth >= 1.0)
+            .min_by_key(|c| (c.x - p.x).abs() + (c.y - p.y).abs())
+            .map(|c| (c.x, c.y));
+        let empty_growing = (0..self.h).flat_map(|y| (0..self.w)
+            .map(move |x| (x, y)))
+            .filter(|&(x, y)| self.zone_at(x, y)
+                        == Some(ZoneKind::Growing)
+                    && self.crop_at(x, y).is_none()
+                    && self.object_at(x, y).is_none())
+            .min_by_key(|&(x, y)| (x - p.x).abs() + (y - p.y).abs());
+        let food_step = |sim: &Self| -> (String, Option<(i32, i32)>) {
+            if let Some(cell) = mature_crop {
+                ("core:harvest".into(), Some(cell))
+            } else { let _ = sim; ("core:gather".into(), None) }
+        };
+        // fetch bound: stock + trips underway already cover the
+        // clean-water gap -> this pawn does something else instead
+        // of the whole directed colony fetching at once
+        let fetch_bounded = {
+            let clean_gap = self.params.production.clean_water_target
+                - self.stock_of("clean_water");
+            let need = if clean_gap > 0 { clean_gap }
+                else { self.params.water.raw_water_target };
+            let fetching = self.pawns.iter().filter(|q| q.alive
+                && q.id != p.id && q.job.as_ref().map_or(false, |j|
+                    j.action_id == "core:fetch_water")).count() as i64;
+            self.stock_of("raw_water")
+                + fetching * self.params.water.fetch_yield.max(1)
+                >= need
+        };
+        if a.contains("purify_water") {
+            // 淨水方向: no raw water -> go fetch it first
+            if self.stock_of("raw_water") >= 2 {
+                return Some((a, None));
+            }
+            return if fetch_bounded { None }
+                else { Some(("core:fetch_water".into(), None)) };
+        }
+        if a == "core:fetch_water" {
+            // 取水方向: enough raw + clean still low -> purify next
+            if self.stock_of("raw_water") >= 2
+                && self.stock_of("clean_water")
+                    < self.params.production.clean_water_target {
+                if let Some(pu) = purify { return Some((pu, None)); }
+            }
+            return if fetch_bounded { None } else { Some((a, None)) };
+        }
+        if a.contains("preserve_food") {
+            return Some(if self.stock_of("food") >= 2 {
+                (a, None) } else { food_step(self) });
+        }
+        if a.contains("repair_machine") {
+            if self.stock_of("parts") >= 1 { return Some((a, None)); }
+            let node = self.resources.iter()
+                .filter(|r| r.quantity > 0 && r.yield_item == "parts")
+                .min_by_key(|r| (r.x as i32 - p.x).abs()
+                              + (r.y as i32 - p.y).abs())
+                .map(|r| (r.x.floor() as i32, r.y.floor() as i32));
+            return node.map(|cell| ("core:mine".into(), Some(cell)));
+        }
+        match a.as_str() {
+            // 食物方向: harvest what is ripe, else gather berries
+            // (sowing is dispatched by farming, directed pawn first)
+            "core:gather" => return Some(food_step(self)),
+            "core:harvest" => return Some(
+                if let Some(cell) = mature_crop {
+                    ("core:harvest".into(), Some(cell))
+                } else if let Some(cell) = empty_growing {
+                    ("core:sow".into(), Some(cell))
+                } else { ("core:gather".into(), None) }),
+            "core:sow" => return Some(
+                if let Some(cell) = empty_growing {
+                    ("core:sow".into(), Some(cell))
+                } else { food_step(self) }),
+            // 蓋房方向: chop for plank material, then construction;
+            // sawing itself is a bill (dispatch prefers this pawn)
+            "core:build_wall" | "core:build_blueprint" => {
+                let plank_need = self.blueprint_demand("plank");
+                if plank_need > self.stock_of("plank")
+                    && self.stock_of("wood") < plank_need / 3 + 2 {
+                    return Some(("core:chop".into(), None));
+                }
+                if let Some(bp) = self.blueprints.iter()
+                    .filter(|b| !b.done && b.move_from.is_none())
+                    .min_by_key(|b| (b.x - p.x).abs()
+                                  + (b.y - p.y).abs()) {
+                    return Some(("core:build_blueprint".into(),
+                                 Some((bp.x, bp.y))));
+                }
+                if self.stock_of("wood") < 2 {
+                    return Some(("core:chop".into(), None));
+                }
+                return Some((a, None));
+            }
+            _ => {}
+        }
+        // generic: missing input -> the action that produces it
+        if let Some(def) = self.registry.get(&a) {
+            for (k, v) in &def.consumes {
+                if self.stock_of(k) < *v {
+                    return match k.as_str() {
+                        "raw_water" =>
+                            Some(("core:fetch_water".into(), None)),
+                        "clean_water" => {
+                            if self.stock_of("raw_water") >= 2 {
+                                Some((purify?, None))
+                            } else if fetch_bounded { None }
+                            else {
+                                Some(("core:fetch_water".into(), None))
+                            } },
+                        "food" => Some(food_step(self)),
+                        "wood" => Some(("core:chop".into(), None)),
+                        _ => None,
+                    };
+                }
+            }
+        }
+        Some((a, None))
+    }
+    /// Work groups a direction's chain touches; dispatch prefers
+    /// the directed pawn for these, last for unrelated work.
+    fn direction_chain_groups(focus: &str) -> &'static [&'static str] {
+        if focus.contains("purify_water") || focus == "core:fetch_water" {
+            &["gathering", "production", "hauling"]
+        } else if matches!(focus, "core:gather" | "core:harvest"
+                           | "core:sow")
+            || focus.contains("preserve_food") {
+            &["gathering", "hauling", "production"]
+        } else if matches!(focus, "core:chop" | "core:build_wall"
+                           | "core:build_blueprint" | "core:demolish") {
+            &["gathering", "production", "construction", "hauling"]
+        } else if focus.contains("repair_machine") {
+            &["gathering", "production", "hauling"]
+        } else if focus == "core:research" {
+            &["research"]
+        } else { &[] }
+    }
+    fn direction_chain_steps(focus: &str) -> Vec<&'static str> {
+        if focus.contains("purify_water") || focus == "core:fetch_water" {
+            vec!["core:fetch_water", "purify_water", "core:haul"]
+        } else if matches!(focus, "core:gather" | "core:harvest"
+                           | "core:sow")
+            || focus.contains("preserve_food") {
+            vec!["core:sow", "core:harvest", "core:gather", "core:haul"]
+        } else if matches!(focus, "core:chop" | "core:build_wall"
+                           | "core:build_blueprint") {
+            vec!["core:chop", "make_plank", "core:deliver",
+                 "core:build_blueprint"]
+        } else { vec![] }
+    }
+
     /// Why a pawn's direction is / is not driving work right now.
     /// status: none | no_focus | active | satiated | disabled |
     /// missing_input | need_override. Inspector shows this so the
     /// player can see the direction actually doing something
     /// (Hu 2026-12-29: "方向是不是真的會影響小人不明確").
+    /// chain_step is the expanded step L2 will actually assign
+    /// (e.g. focus purify + no raw water -> chain_step fetch).
     pub fn direction_effect(&self, p: &Pawn) -> serde_json::Value {
         let Some(d) = &p.direction else {
             return serde_json::json!({"status": "none"}); };
@@ -1229,19 +1508,21 @@ impl Sim {
             return serde_json::json!({"status": "no_focus",
                 "goal": self.locale.tr(&d.goal_key)}); };
         let def = self.registry.get(a);
+        let chain = self.direction_chain(p);
         let (mut status, mut target, mut stock) = ("active", None, None);
+        let chain_group_disabled = chain.as_ref()
+            .and_then(|(step, _)| action_work_group(step))
+            .map_or(false, |g| p.work_priority(g) == 0);
         if action_work_group(a)
-            .map_or(false, |g| p.work_priority(g) == 0) {
+            .map_or(false, |g| p.work_priority(g) == 0)
+            || chain_group_disabled {
             status = "disabled"; // Work panel group switched off
         } else if p.sleep < self.sleep_threshold_for(p)
             || (p.hunger < self.params.thresholds.hunger_eat
                 && self.edible_stock(p) > 0) {
             status = "need_override"; // survival still first
         } else if let Some(def) = def {
-            if !def.consumes.iter()
-                .all(|(k, v)| self.stock_of(k) >= *v) {
-                status = "missing_input";
-            } else if !def.produces.is_empty() {
+            if !def.produces.is_empty() {
                 // Satiated only at target x multiplier: at the plain
                 // production target the direction died within minutes
                 // and looked like it did nothing.
@@ -1255,6 +1536,11 @@ impl Sim {
                             Some(self.params.production.clean_water_target),
                         "preserved_food" =>
                             Some(self.params.production.preserved_food_target),
+                        // raw water is a buffer: no multiplier,
+                        // else fetchers hoard 4x the buffer
+                        "raw_water" => Some(
+                            self.params.water.raw_water_target
+                                / mult.max(1)),
                         _ => None,
                     };
                     if let Some(t) = t {
@@ -1265,28 +1551,57 @@ impl Sim {
                 }
                 if all_full { status = "satiated"; }
             }
+            if status == "active" && chain.is_none()
+                && !def.consumes.iter()
+                    .all(|(k, v)| self.stock_of(k) >= *v) {
+                status = "missing_input";
+            }
         }
+        let chain_step = chain.as_ref().map(|(step, _)| step.clone());
         serde_json::json!({"status": status, "focus": a,
             "goal": self.locale.tr(&d.goal_key),
             "source": d.source, "target_stock": target, "stock": stock,
+            "chain": Self::direction_chain_steps(a),
+            "chain_step": chain_step,
             "driving": status == "active"
-                && p.job.as_ref().map_or(false, |j| &j.action_id == a)})
+                && p.job.as_ref().map_or(false, |j|
+                    &j.action_id == a
+                    || chain_step.as_deref()
+                        == Some(j.action_id.as_str())
+                    || j.action_id == "core:haul"
+                    || j.action_id == "core:bill"
+                    || j.action_id == "core:deliver")})
     }
-    fn direction_drives(&self, p: &Pawn) -> Option<String> {
+    fn direction_drives(&self, p: &Pawn)
+        -> Option<(String, Option<(i32, i32)>)> {
         let eff = self.direction_effect(p);
         if eff["status"] == "active" {
-            eff["focus"].as_str().map(|a| a.to_string())
+            self.direction_chain(p)
         } else { None }
     }
 
     /// L2 Utility AI: pick a job for an idle pawn from needs + stock.
     /// Returns (action, driven_by_direction) for the decision audit.
-    fn utility_choice_ex(&self, p: &Pawn) -> Option<(String, bool)> {
+    /// Survival crisis: no drinking water, no food, or this pawn
+    /// is hungry/exhausted. Not a chat ban: survival work
+    /// (fetch/purify/gather/eat/sleep, direction chains) outranks
+    /// socialising, relaxing is off the table, and conversation
+    /// that does happen is about the shortage and the counter-
+    /// measure (pick_social_topic), not leisure.
+    fn survival_critical(&self, p: &Pawn) -> bool {
+        p.hunger < self.params.thresholds.hunger_eat
+            || p.sleep < self.sleep_threshold_for(p)
+            || self.stock_of("clean_water") <= 0
+            || self.stock_of("food") + self.stock_of("preserved_food")
+                <= 0
+    }
+    fn utility_choice_ex(&self, p: &Pawn)
+        -> Option<(String, bool, Option<(i32, i32)>)> {
         if p.sleep < self.sleep_threshold_for(p) {
-            return Some(("core:sleep".into(), false)); }
+            return Some(("core:sleep".into(), false, None)); }
         if p.hunger < self.params.thresholds.hunger_eat
             && self.edible_stock(p) > 0 {
-            return Some(("core:eat".into(), false)); }
+            return Some(("core:eat".into(), false, None)); }
         // Direction focus outranks every other autonomous choice
         // (non-critical needs, recreation block, discretionary work);
         // only survival (above), player designations/orders (dispatch
@@ -1294,34 +1609,37 @@ impl Sim {
         // belonging/entertainment (<15) still breaks through so a
         // directed pawn does not socially collapse.
         if p.belonging >= 15.0 && p.entertainment >= 15.0 {
-            if let Some(a) = self.direction_drives(p) {
-                return Some((a, true));
+            if let Some((a, target)) = self.direction_drives(p) {
+                return Some((a, true, target));
             }
         }
         let sched = self.current_schedule(p).to_string();
+        let crisis = self.survival_critical(p);
         let social_floor = if sched == "work" { 15.0 }
             else { self.params.thresholds.belonging_socialize };
-        if p.belonging < social_floor
+        if !crisis && p.belonging < social_floor
             && p.work_priority("social") > 0 {
-            return Some(("core:socialize".into(), false)); }
+            return Some(("core:socialize".into(), false, None)); }
         if p.hygiene < self.params.thresholds.hygiene_wash
             && self.stock_of("clean_water") > 0 {
-            return Some(("core:wash".into(), false)); }
+            return Some(("core:wash".into(), false, None)); }
         let ent_threshold = self.params.thresholds.entertainment_relax
             - p.attr.as_ref().map(|a| a.personality.diligence as f32)
                 .unwrap_or(0.0) / 100.0
                 * self.params.personality.diligence_entertainment_threshold;
         let ent_floor = if sched == "work" { 15.0 } else { ent_threshold };
-        if p.entertainment < ent_floor && p.work_priority("social") > 0 {
-            return Some(("core:relax".into(), false)); }
-        if sched == "recreation" && p.work_priority("social") > 0 {
+        if !crisis && p.entertainment < ent_floor
+            && p.work_priority("social") > 0 {
+            return Some(("core:relax".into(), false, None)); }
+        if sched == "recreation" && p.work_priority("social") > 0
+            && !crisis {
             return Some((if (p.id as u64 + self.tick / 200) % 2 == 0 {
                 "core:relax".into() } else { "core:socialize".into() },
-                false));
+                false, None));
         }
         if p.mood < self.params.thresholds.mood_drink
             && self.stock_of("clean_water") > 0 {
-            return Some(("core:drink_water".into(), false)); }
+            return Some(("core:drink_water".into(), false, None)); }
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
@@ -1338,9 +1656,31 @@ impl Sim {
         }
         // mod actions discovered purely through the registry (production)
         if self.registry.get("example.survival_workshop:purify_water").is_some()
-            && self.stock_of("dirty_water") >= 2 && p.known_stock.get("clean_water").copied().unwrap_or(0) < self.params.production.clean_water_target {
+            && self.stock_of("raw_water") >= 2 && p.known_stock.get("clean_water").copied().unwrap_or(0) < self.params.production.clean_water_target {
             push_cand(p.work_priority("production"), 1,
                       "example.survival_workshop:purify_water", &mut cands);
+        }
+        // water chain: clean water low and not enough raw water to
+        // purify -> fetch from the nearest river bank / well
+        {
+            // only fetch while stock + trips already underway do
+            // not yet cover the raw water the clean-water gap needs
+            // (otherwise the whole colony fetches at once)
+            let clean_gap = self.params.production.clean_water_target
+                - self.stock_of("clean_water");
+            let fetching = self.pawns.iter().filter(|q| q.alive
+                && q.job.as_ref().map_or(false, |j|
+                    j.action_id == "core:fetch_water")).count() as i64;
+            if clean_gap > 0
+                && p.known_stock.get("clean_water").copied()
+                    .unwrap_or(0)
+                    < self.params.production.clean_water_target
+                && self.stock_of("raw_water")
+                    + fetching * self.params.water.fetch_yield.max(1)
+                    < clean_gap {
+                push_cand(p.work_priority("gathering"), 1,
+                          "core:fetch_water", &mut cands);
+            }
         }
         if self.registry.get("example.survival_workshop:preserve_food").is_some()
             && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.params.production.preserved_food_target {
@@ -1354,7 +1694,7 @@ impl Sim {
             push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
         }
         if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
-            return Some(("core:eat".into(), false));
+            return Some(("core:eat".into(), false, None));
         }
         let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
             && q.job.as_ref().map_or(false, |j| self.registry.get(&j.action_id)
@@ -1366,7 +1706,7 @@ impl Sim {
         }
         if !cands.is_empty() {
             cands.sort_by_key(|(prio, order, _)| (*prio, *order));
-            return Some((cands[0].2.clone(), false));
+            return Some((cands[0].2.clone(), false, None));
         }
         // idle default: socialize/relax/research rotation, never infinite
         // production; disabled groups are skipped in the rotation
@@ -1374,7 +1714,7 @@ impl Sim {
             // work block idle default: research if a bench is free,
             // else stay idle for logistics/designation dispatch
             if !bench_claimed && p.work_priority("research") > 0 {
-                return Some(("core:research".into(), false));
+                return Some(("core:research".into(), false, None));
             }
             return None;
         }
@@ -1384,15 +1724,18 @@ impl Sim {
             _ => vec!["core:research", "core:relax", "core:socialize"],
         };
         for a in rotation {
+            // crisis idle: talk (about the shortage) or research,
+            // never relax; survival candidates above already ran
+            if crisis && a == "core:relax" { continue; }
             if a == "core:research" && bench_claimed { continue; }
             if action_work_group(a).map_or(true, |g| p.work_priority(g) > 0) {
-                return Some((a.into(), false));
+                return Some((a.into(), false, None));
             }
         }
         None
     }
     fn utility_choice(&self, p: &Pawn) -> Option<String> {
-        self.utility_choice_ex(p).map(|(a, _)| a)
+        self.utility_choice_ex(p).map(|(a, _, _)| a)
     }
 
     /// Idle pawn available for logistics/production: survival needs
@@ -1426,12 +1769,19 @@ impl Sim {
                 && group.map_or(true, |g| p.work_priority(g) > 0)
                 && target.map_or(true, |(x, y)| p.in_allowed_area(x, y)))
             .min_by_key(|(_, p)| (
-                // A pawn whose direction focus is actively driving it
-                // is picked last for unrelated dispatch (designations
-                // still win when nobody else is free), so the
-                // direction visibly shapes its day.
-                if self.direction_drives(p).map_or(false, |a|
-                    action_work_group(&a) != group) { 1u8 } else { 0 },
+                // Direction chain: the directed pawn is picked FIRST
+                // for dispatch in its chain groups (fetch/purify/
+                // haul, sow/harvest, saw/deliver/build) and LAST for
+                // unrelated work, so the whole chain follows the
+                // direction instead of one isolated action.
+                match p.direction.as_ref()
+                    .and_then(|d| d.focus_action.as_deref()) {
+                    Some(f) if group.map_or(false, |g|
+                        Self::direction_chain_groups(f).contains(&g))
+                        => 0u8,
+                    Some(_) if self.direction_drives(p).is_some() => 2,
+                    _ => 1,
+                },
                 group.map_or(3, |g| p.work_priority(g)),
                 std::cmp::Reverse(p.skill_level(skill)), p.id))
             .map(|(i, _)| i)
@@ -1609,14 +1959,19 @@ impl Sim {
         self.assign_farming(); // sow / harvest growing zones
         self.assign_logistics(); // deterministic logistics: runs in replay too
         self.ensure_blueprint_material_bills();
+        self.ensure_water_chain(); // 缺淨水 -> 自動取水 + 淨化訂單
         self.assign_bills(); // production queue (bills) at workbenches
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
             let choice = self.utility_choice_ex(&self.pawns[pid as usize]);
-            if let Some((action_id, via_direction)) = choice {
+            if let Some((action_id, via_direction, target)) = choice {
+                let params = match target {
+                    Some((x, y)) => serde_json::json!({"x": x, "y": y}),
+                    None => serde_json::json!({}),
+                };
                 let _ = self.submit_intent(Intent {
-                    pawn_id: pid, action_id, params: serde_json::json!({}),
+                    pawn_id: pid, action_id, params,
                     source: if via_direction { "l2_direction".into() }
                         else { "l2".into() },
                 });
@@ -1707,6 +2062,11 @@ impl Sim {
                     && r.x.floor() as i32 == job.tx
                     && r.y.floor() as i32 == job.ty) {
                 self.pawns[i].job = None;
+                continue;
+            }
+            if job.action_id == "core:fetch_water"
+                && !self.is_water_source(job.tx, job.ty) {
+                self.pawns[i].job = None; // well demolished / source gone
                 continue;
             }
             if (job.action_id == "core:chop"
@@ -2064,8 +2424,21 @@ impl Sim {
             && (self.object_at(job.tx, job.ty) != Some(ObjKind::BerryBush)
                 || self.object_state_at(job.tx, job.ty)
                     .map_or(true, |st| st.quantity <= 0)) { return; }
+        if job.action_id == "core:fetch_water"
+            && !self.is_water_source(job.tx, job.ty) { return; }
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
-        for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
+        if job.action_id == "core:fetch_water" {
+            // yield is tunable (params.water.fetch_yield); the
+            // registry def carries the default for AI tool display
+            self.spawn_item("raw_water",
+                self.params.water.fetch_yield, px, py);
+            // a fetch designation is one trip (water never depletes,
+            // so leaving it would monopolise a pawn forever)
+            self.designations.retain(|d| !(d.kind == "fetch_water"
+                && d.x == job.tx && d.y == job.ty));
+        } else {
+            for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
+        }
         match job.action_id.as_str() {
             "core:gather" => {
                 let regrow = self.tick + self.params.objects.berry_regrow_ticks;
@@ -2154,6 +2527,10 @@ impl Sim {
                             self.terminals.retain(|t| *t != (job.tx, job.ty));
                             self.has_terminal = !self.terminals.is_empty();
                             self.spawn_item("parts", 1, px, py);
+                        } else if kind == ObjKind::Well {
+                            // half the stone blocks + a plank back
+                            self.spawn_item("stone_block", 2, px, py);
+                            self.spawn_item("plank", 1, px, py);
                         } else if kind == ObjKind::Wall {
                             // refund half the wall material (2 -> 1)
                             let mat = wall_mat
@@ -2246,6 +2623,14 @@ impl Sim {
 
     fn pick_social_topic(&mut self, pi: usize,
                          listener: Option<usize>) -> String {
+        // survival anxiety dominates conversation when it happens
+        if self.stock_of("clean_water") <= 0 {
+            return "topic.water_shortage".into();
+        }
+        if self.stock_of("food") + self.stock_of("preserved_food")
+            <= 0 {
+            return "topic.food_shortage".into();
+        }
         let p = &self.pawns[pi];
         let mut cands: Vec<(&str, u64)> = vec![("topic.old_world", 1),
             ("topic.work", 1), ("topic.season", 1)];
@@ -2262,7 +2647,7 @@ impl Sim {
         }
         if known("clean_water")
             < self.params.production.clean_water_target {
-            cands.push(("topic.water_shortage", 2));
+            cands.push(("topic.water_shortage", 5));
         }
         if p.sleep < 45.0 { cands.push(("topic.tired", 3)); }
         if p.belonging < 40.0 { cands.push(("topic.lonely", 2)); }
@@ -2329,8 +2714,9 @@ impl Sim {
             .map(|d| self.locale.tr(&d.goal_key)).unwrap_or_default();
         let variants: &[&str] = match (topic, zh) {
             ("topic.food_shortage", true) => &[
-                "食物不夠了，得多採些漿果。", "糧食見底，我有點擔心。",
-                "下一餐還沒著落呢。"],
+                "食物不夠了，得多採些漿果。",
+                "糧食見底——先採集，田裡也要種起來。",
+                "下一餐還沒著落，先去找吃的。"],
             ("topic.food_shortage", false) => &[
                 "Food is running low; we need more berries.",
                 "The stores worry me.", "Next meal is not sorted yet."],
@@ -2341,10 +2727,13 @@ impl Sim {
                 "We are short on wood.", "More trees need felling.",
                 "Building will stall without timber."],
             ("topic.water_shortage", true) => &[
-                "淨水不多了。", "該去淨化些水了。", "口渴的時候才知道水的重要。"],
+                "沒淨水了，得去河邊取生水回來淨化。",
+                "水不夠喝——我去取水，你顧爐灶淨化。",
+                "口渴不是辦法，先把水鏈接起來。"],
             ("topic.water_shortage", false) => &[
-                "Clean water is low.", "We should purify more water.",
-                "Thirst teaches the value of water."],
+                "No clean water; fetch raw water and purify it.",
+                "Water is short — I fetch, you run the stove.",
+                "Thirst is no plan; get the water chain going."],
             ("topic.tired", true) => &[
                 "我累壞了，想早點睡。", "眼皮好重……", "今天的工作量真大。"],
             ("topic.tired", false) => &[
@@ -2576,9 +2965,11 @@ impl Sim {
                 // expected-action target line (RimWorld-style): current leg + expected next leg
                 "job_target": p.job.as_ref().map(|j| serde_json::json!({
                     "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
-                    "via_direction": p.direction.as_ref()
+                    "via_direction": (p.direction.as_ref()
                         .and_then(|d| d.focus_action.as_ref())
                         .map_or(false, |a| a == &j.action_id)
+                        || self.direction_chain(p).map_or(false,
+                            |(step, _)| step == j.action_id))
                         && self.decisions.iter().rev()
                             .find(|d| d.pawn_id == p.id
                                 && d.action_id == j.action_id)
@@ -2614,6 +3005,9 @@ impl Sim {
                     serde_json::json!({"x1": x1, "y1": y1,
                         "x2": x2, "y2": y2})),
                 "job_queue": p.job_queue,
+                "player_affection": p.player_affection,
+                "player_trust": p.player_trust,
+                "comm_coverage": self.comm_coverage(p),
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
                     .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
                     .collect::<std::collections::BTreeMap<_, _>>()),
@@ -2659,6 +3053,16 @@ impl Sim {
                             .map(|t| t.saturating_sub(self.tick))})
                 }).collect::<Vec<_>>(),
             "resources": self.resources,
+            "water": {"raw": self.stock_of("raw_water"),
+                "clean": self.stock_of("clean_water"),
+                "clean_target":
+                    self.params.production.clean_water_target,
+                "fetch_yield": self.params.water.fetch_yield,
+                "river_cells": self.terrain.iter().filter(|t|
+                    matches!(t, Terrain::ShallowWater
+                             | Terrain::DeepWater)).count(),
+                "wells": self.objects.iter()
+                    .filter(|o| **o == Some(ObjKind::Well)).count()},
             "stock": self.stock_map(),
             "pawns": self.pawns_snapshot(),
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
@@ -2698,6 +3102,9 @@ impl Sim {
             "work_groups": WORK_GROUPS,
             "social_log": self.social_log.iter().rev().take(30)
                 .collect::<Vec<_>>(),
+            "player_dialogue": self.player_dialogue.iter().rev()
+                .take(60).collect::<Vec<_>>(),
+            "player_commitments": self.player_commitments,
             "ai": self.ai_snapshot(),
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
@@ -2789,6 +3196,9 @@ impl Sim {
                 .map(|k| self.locale.tr(k)).collect::<Vec<_>>(),
             "nearby_settlers": nearby,
             "my_commitments": commitments,
+            "player_commander": {"affection": p.player_affection,
+                "trust": p.player_trust,
+                "comm_coverage": self.comm_coverage(p)},
             "tools": self.registry.tools_for_ai(),
         })
     }
@@ -2817,7 +3227,7 @@ mod tests {
     use super::*;
     const WORKSHOP: &str = include_str!("../../mods/survival-workshop/actions.json");
 
-    fn seed_stock(sim: &mut Sim) { sim.spawn_item("food", 12, 50, 50); sim.spawn_item("wood", 6, 50, 50); sim.spawn_item("dirty_water", 10, 50, 50); sim.spawn_item("parts", 5, 50, 50); }
+    fn seed_stock(sim: &mut Sim) { sim.spawn_item("food", 12, 50, 50); sim.spawn_item("wood", 6, 50, 50); sim.spawn_item("raw_water", 10, 50, 50); sim.spawn_item("clean_water", 12, 50, 50); sim.spawn_item("parts", 5, 50, 50); }
     #[test]
     fn colony_survives_and_uses_mod_action() {
         let mut sim = Sim::new(42); seed_stock(&mut sim);
@@ -2960,6 +3370,9 @@ mod tests {
     #[test]
     fn blueprint_delivered_and_built() {
         let mut sim = Sim::new(9);
+        // isolate construction from the opening survival chain
+        sim.spawn_item("clean_water", 12, 50, 50);
+        sim.spawn_item("food", 18, 50, 50);
         sim.place_blueprint("wall", 20, 20).unwrap();
         sim.run(2000);
         assert!(sim.blueprints[0].done, "blueprint not built; events: {:?}",
@@ -3127,7 +3540,7 @@ mod tests {
         sim.set_direction(0, "direction.chop",
             Some("core:chop".into()), "l3").unwrap();
         // direction beats non-critical belonging need
-        let (action, via) = sim.utility_choice_ex(&sim.pawns[0].clone())
+        let (action, via, _) = sim.utility_choice_ex(&sim.pawns[0].clone())
             .unwrap();
         assert_eq!(action, "core:chop");
         assert!(via, "choice must be marked direction-driven");
@@ -3237,6 +3650,8 @@ mod tests {
     #[test]
     fn social_topics_are_diverse_and_never_repeat_back_to_back() {
         let mut sim = Sim::new(7);
+        sim.spawn_item("clean_water", 12, 50, 50);
+        sim.spawn_item("food", 18, 50, 50);
         sim.locale = Locale::new("zh-Hant");
         let mut topics = vec![];
         for i in 0..40 {
@@ -3288,6 +3703,8 @@ mod tests {
     #[test]
     fn tutorial_engine_advances_on_events() {
         let mut sim = Sim::new(7);
+        sim.spawn_item("clean_water", 12, 50, 50);
+        sim.spawn_item("food", 18, 50, 50);
         let mut tut = TutorialEngine::load(include_str!("../../mods/tutorial/tutorial.json")).unwrap();
         sim.place_blueprint("wall", 20, 20).unwrap();
         sim.run(3000);
@@ -3299,6 +3716,8 @@ mod tests {
     #[test]
     fn diff_only_sends_changed_tiles() {
         let mut sim = Sim::new(4);
+        sim.spawn_item("clean_water", 12, 50, 50);
+        sim.spawn_item("food", 18, 50, 50);
         sim.place_blueprint("wall", 20, 20).unwrap();
         sim.run(2000);
         let d = sim.snapshot_diff();
@@ -3879,7 +4298,7 @@ mod tests {
         let mut sim = Sim::new(3);
         sim.auto_l2 = false;
         sim.spawn_item("wood", 4, 50, 50);
-        sim.spawn_item("dirty_water", 4, 50, 50);
+        sim.spawn_item("raw_water", 4, 50, 50);
         sim.add_bill("make_plank", "count", 1).unwrap();
         sim.add_bill("purify_water", "count", 1).unwrap();
         sim.step();
@@ -4117,7 +4536,7 @@ mod tests {
         // group cancel refunds every pending cell of a prefab
         let mut sim = Sim::new(9);
         sim.auto_l2 = false;
-        let g = sim.place_prefab("cabin2", 30, 30, 0).unwrap();
+        let g = sim.place_prefab("cabin2", 56, 30, 0).unwrap();
         sim.blueprints[0].delivered.insert("plank".into(), 1);
         let n = sim.cancel_blueprint_group(g).unwrap();
         assert!(n > 10, "cabin cells cancelled: {n}");
@@ -4369,6 +4788,7 @@ mod tests {
         let mut sim = Sim::new(9);
         sim.auto_l2 = false;
         sim.spawn_item("food", 5, 50, 50);
+        sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("wood", 5, 50, 50);
         // cancel current command: consumed food refunded
         sim.set_direction(0, "direction.chop",
@@ -4635,6 +5055,386 @@ mod tests {
     }
 
     #[test]
+    fn river_near_camp_deep_impassable_bank_fetchable() {
+        for seed in [1u64, 7, 42, 99, 12345] {
+            let sim = Sim::new(seed);
+            let deep: Vec<(i32, i32)> = (0..100)
+                .flat_map(|y| (0..100).map(move |x| (x, y)))
+                .filter(|&(x, y)| sim.terrain_at(x, y)
+                    == Terrain::DeepWater).collect();
+            assert!(deep.len() >= 80,
+                "seed {seed}: river band present, deep={}", deep.len());
+            assert!(deep.iter().all(|&(x, y)| !sim.walkable_at(x, y)),
+                "deep water impassable");
+            // camp not flooded, bank reachable near stockpile
+            assert_eq!(sim.terrain_at(50, 50), Terrain::Floor);
+            let src = sim.find_water_source((50, 50), 0)
+                .expect("water source exists");
+            let d = (src.0 - 50).abs() + (src.1 - 50).abs();
+            assert!(d <= 16, "seed {seed}: nearest source {src:?} d={d}");
+            assert!(sim.is_water_source(src.0, src.1));
+            // path exists from camp to a bank cell beside the source
+            assert!(sim.next_step(50, 50, src.0, src.1).is_some(),
+                "seed {seed}: bank reachable");
+            assert!(sim.next_step(50, 50, 20, 20).is_some(),
+                "seed {seed}: ford crossing to west bank exists");
+            // nothing stands in water
+            assert!(!(0..100).any(|y| (0..100).any(|x|
+                matches!(sim.terrain_at(x, y),
+                    Terrain::ShallowWater | Terrain::DeepWater)
+                && sim.object_at(x, y).is_some())));
+            let snap = sim.snapshot();
+            assert!(snap["water"]["river_cells"].as_u64().unwrap() > 200);
+        }
+    }
+
+    #[test]
+    fn zero_stock_water_chain_fetches_and_purifies() {
+        // Opening chain from zero: auto fetch (river) + auto purify
+        // bill at the stove (pot in starting kit) -> clean water.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(
+            include_str!("../../mods/characters/characters.json"))
+            .unwrap();
+        assert_eq!(sim.stock_of("raw_water"), 0);
+        assert_eq!(sim.stock_of("clean_water"), 0);
+        sim.step();
+        let fetchers = sim.pawns.iter().filter(|p| p.job.as_ref()
+            .map_or(false, |j| j.action_id == "core:fetch_water"))
+            .count();
+        assert!(fetchers >= 1 && fetchers <= 3,
+            "fetch dispatch bounded, not whole colony: {fetchers}");
+        let mut saw_fetch = false;
+        let mut saw_bill = false;
+        for _ in 0..2400 {
+            sim.step();
+            saw_fetch |= sim.pawns.iter().any(|p| p.job.as_ref()
+                .map_or(false, |j| j.action_id == "core:fetch_water"));
+            saw_bill |= sim.bills.iter().any(|b|
+                b.recipe_id == "purify_water" && b.auto);
+            if sim.stock_of("clean_water") >= 4 { break; }
+        }
+        assert!(saw_fetch, "pawns dispatched to fetch raw water");
+        assert!(saw_bill, "auto purify bill created");
+        assert!(sim.stock_of("clean_water") >= 4,
+            "clean water produced from zero stock: stock={:?}",
+            sim.stock_map());
+        assert!(sim.has_event("action_completed",
+            Some(("action", "core:fetch_water"))));
+    }
+
+    #[test]
+    fn well_buildable_and_nearest_source_wins() {
+        let mut sim = Sim::new(42);
+        sim.auto_l2 = false;
+        // cost is stone blocks + planks (Hu 2026-12-29)
+        let cost = blueprint_cost("well", false);
+        assert_eq!(cost.get("stone_block"), Some(&4));
+        assert_eq!(cost.get("plank"), Some(&2));
+        assert!(BUILDABLE.contains(&"well"));
+        // cannot dig in the river
+        let (dx, dy) = (0..100).flat_map(|y| (0..100).map(move |x| (x, y)))
+            .find(|&(x, y)| sim.terrain_at(x, y) == Terrain::DeepWater)
+            .unwrap();
+        assert!(sim.place_blueprint("well", dx, dy).is_err());
+        // build a well beside camp: nearest source becomes the well
+        sim.spawn_item("stone_block", 4, 50, 50);
+        sim.spawn_item("plank", 2, 50, 50);
+        sim.set_object(47, 50, None);
+        let bid = sim.place_blueprint("well", 47, 50).unwrap();
+        sim.auto_l2 = true;
+        for _ in 0..3000 {
+            sim.step();
+            if sim.object_at(47, 50) == Some(ObjKind::Well) { break; }
+        }
+        assert_eq!(sim.object_at(47, 50), Some(ObjKind::Well),
+            "well built from blueprint {bid}");
+        assert!(!sim.walkable_at(47, 50), "well blocks its cell");
+        assert_eq!(sim.find_water_source((50, 50), 0), Some((47, 50)),
+            "nearest of river/well auto-selected");
+        // designate fetch at the well: one trip, raw water arrives
+        sim.designate("fetch_water", 47, 50).unwrap();
+        let before = sim.stock_of("raw_water");
+        for _ in 0..1200 {
+            sim.step();
+            if sim.stock_of("raw_water") > before
+                && !sim.designations.iter().any(|d|
+                    d.kind == "fetch_water") { break; }
+        }
+        assert!(sim.stock_of("raw_water") > before,
+            "raw water fetched from well");
+        assert!(!sim.designations.iter().any(|d|
+            d.kind == "fetch_water"),
+            "fetch designation completes after one trip");
+    }
+
+    #[test]
+    fn direction_purify_expands_to_fetch_then_purify() {
+        // Hu 2026-12-29: AI infers clean water is needed, but the
+        // direction must connect to real work. Focus=purify with no
+        // raw water must send the pawn fetching first, not stall on
+        // missing_input.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        for p in &mut sim.pawns {
+            p.schedule = schedule_preset("anything").unwrap();
+            p.hunger = 95.0; p.sleep = 95.0; p.belonging = 80.0;
+            p.entertainment = 80.0; p.hygiene = 80.0; p.safety = 80.0;
+        }
+        sim.spawn_item("food", 30, 50, 50);
+        sim.set_direction(0, "direction.purify",
+            Some("example.survival_workshop:purify_water".into()),
+            "l3").unwrap();
+        let eff = sim.direction_effect(&sim.pawns[0]);
+        assert_eq!(eff["status"], "active",
+            "not missing_input: {eff}");
+        assert_eq!(eff["chain_step"], "core:fetch_water");
+        let (action, via, _) =
+            sim.utility_choice_ex(&sim.pawns[0].clone()).unwrap();
+        assert_eq!(action, "core:fetch_water");
+        assert!(via, "fetch is direction-driven");
+        // integration: this pawn really fetches, then purifies
+        let mut fetched = false;
+        for _ in 0..3000 {
+            sim.step();
+            fetched |= sim.decisions.iter().any(|d| d.pawn_id == 0
+                && d.action_id == "core:fetch_water"
+                && d.direction_influence);
+            if sim.stock_of("clean_water") >= 2 { break; }
+        }
+        assert!(fetched,
+            "directed pawn fetched water: decisions={:?}",
+            sim.decisions.iter().filter(|d| d.pawn_id == 0)
+                .map(|d| (&d.action_id, &d.decided_by))
+                .collect::<Vec<_>>());
+        assert!(sim.stock_of("clean_water") >= 2,
+            "chain reached clean water: stock={:?}", sim.stock_map());
+    }
+
+    #[test]
+    fn direction_food_and_build_chains_expand() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        for p in &mut sim.pawns {
+            p.schedule = schedule_preset("anything").unwrap();
+            p.hunger = 95.0; p.sleep = 95.0; p.belonging = 80.0;
+            p.entertainment = 80.0; p.hygiene = 80.0; p.safety = 80.0;
+        }
+        // food direction + ripe crop -> harvest, not berry gather
+        sim.set_zone(45, 45, Some(ZoneKind::Growing));
+        sim.crops.push(CropPlant { x: 45, y: 45,
+            crop: "potato".into(), growth: 1.0, sown_tick: 0 });
+        sim.set_direction(0, "direction.stockpile_food",
+            Some("core:gather".into()), "l3").unwrap();
+        let (action, via, target) =
+            sim.utility_choice_ex(&sim.pawns[0].clone()).unwrap();
+        assert_eq!(action, "core:harvest");
+        assert_eq!(target, Some((45, 45)));
+        assert!(via);
+        // build direction + cabin blueprint, no wood/planks -> chop
+        sim.place_prefab("cabin2", 60, 60, 0).unwrap();
+        sim.set_direction(0, "direction.build",
+            Some("core:build_wall".into()), "l3").unwrap();
+        let eff = sim.direction_effect(&sim.pawns[0]);
+        assert_eq!(eff["chain_step"], "core:chop", "{eff}");
+        let (action, via, _) =
+            sim.utility_choice_ex(&sim.pawns[0].clone()).unwrap();
+        assert_eq!(action, "core:chop");
+        assert!(via);
+        // chain groups cover saw/deliver/build dispatch
+        let groups = Sim::direction_chain_groups("core:build_wall");
+        assert!(groups.contains(&"production")
+            && groups.contains(&"construction")
+            && groups.contains(&"hauling"));
+    }
+
+    #[test]
+    fn old_save_dirty_water_migrates_to_raw_water() {
+        let mut sim = Sim::new(42);
+        sim.spawn_item("raw_water", 6, 50, 50);
+        let saved = sim.save_json().replace("raw_water", "dirty_water");
+        let mut sim2 = Sim::new(42);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.stock_of("raw_water"), 6);
+        assert_eq!(sim2.stock_of("dirty_water"), 0);
+    }
+
+    #[test]
+    fn production_blockages_surface_in_material_alerts() {
+        // Hu 2026-12-29: purify bill blocked on missing raw water
+        // showed in the queue but not in the top-right alerts.
+        let mut sim = Sim::new(42);
+        sim.auto_l2 = false;
+        sim.add_bill("purify_water", "count", 3).unwrap();
+        let alerts = sim.material_alerts();
+        let a = alerts.as_array().unwrap().iter()
+            .find(|a| a["kind"] == "bill").expect("bill alert");
+        assert_eq!(a["item"], "raw_water");
+        assert_eq!(a["label"], "purify_water");
+        assert_eq!(a["missing"], 6); // 3 batches x 2 raw, stock 0
+        assert_eq!(a["blocked"], "missing_input:raw_water");
+        // missing tool
+        sim.spawn_item("raw_water", 10, 50, 50);
+        sim.deduct("pot", 1);
+        let alerts = sim.material_alerts();
+        assert!(alerts.as_array().unwrap().iter().any(|a|
+            a["kind"] == "bill_tool" && a["item"] == "pot"),
+            "tool alert: {alerts}");
+        // missing station
+        sim.spawn_item("pot", 1, 50, 50);
+        sim.set_object(51, 50, None); // stove gone, no workbench
+        let alerts = sim.material_alerts();
+        assert!(alerts.as_array().unwrap().iter().any(|a|
+            a["kind"] == "bill_station" && a["item"] == "stove"),
+            "station alert: {alerts}");
+        // suspended bill: player choice, no alert
+        let id = sim.bills[0].id;
+        sim.set_bill_suspended(id, true).unwrap();
+        assert!(!sim.material_alerts().as_array().unwrap().iter()
+            .any(|a| a["label"] == "purify_water"));
+        // snapshot carries the alerts for the top-right panel
+        sim.set_bill_suspended(id, false).unwrap();
+        assert!(sim.snapshot()["material_alerts"].as_array().unwrap()
+            .iter().any(|a| a["kind"] == "bill_station"));
+    }
+
+    #[test]
+    fn commander_dialogue_request_promise_refusal_and_coverage() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.locale = Locale::new("zh-Hant");
+        for p in &mut sim.pawns {
+            p.hunger = 90.0; p.sleep = 90.0; p.mood = 70.0;
+            p.belonging = 80.0; p.entertainment = 80.0;
+        }
+        // request: accepted, direction set (chain expands to fetch)
+        let r = sim.send_player_message(0, "請去取水補淨水").unwrap();
+        assert_eq!(r["accepted"], true, "{r}");
+        assert_eq!(r["kind"], "request");
+        assert_eq!(sim.pawns[0].direction.as_ref().unwrap()
+            .focus_action.as_deref(), Some("core:fetch_water"));
+        assert!(sim.pawns[0].player_trust > 0.0);
+        assert_eq!(sim.player_dialogue.len(), 2);
+        // promise: structured commitment to the commander
+        let r = sim.send_player_message(1,
+            "答應我今天把淨水補滿").unwrap();
+        assert_eq!(r["accepted"], true, "{r}");
+        assert_eq!(sim.player_commitments.len(), 1);
+        assert_eq!(sim.player_commitments[0].status,
+            CommitmentStatus::Pending);
+        // fulfilment moves commander trust
+        let trust_before = sim.pawns[1].player_trust;
+        sim.on_action_completed(1,
+            "example.survival_workshop:purify_water");
+        assert_eq!(sim.player_commitments[0].status,
+            CommitmentStatus::Fulfilled);
+        assert!(sim.pawns[1].player_trust >= trust_before + 10.0);
+        // refusal: starving/exhausted pawn refuses work request
+        sim.pawns[2].hunger = 5.0; sim.pawns[2].sleep = 5.0;
+        sim.pawns[2].mood = 10.0;
+        let dir_before = sim.pawns[2].direction.clone()
+            .map(|d| d.focus_action);
+        let r = sim.send_player_message(2, "請去砍樹").unwrap();
+        assert_eq!(r["accepted"], false, "{r}");
+        assert!(r["reply"].as_str().unwrap().contains("餓"));
+        assert_eq!(sim.pawns[2].direction.clone()
+            .map(|d| d.focus_action), dir_before,
+            "refusal must not change direction");
+        // coverage: far from camp, no terminal -> unreachable;
+        // terminal LAN extends reach
+        sim.pawns[2].x = 5; sim.pawns[2].y = 5;
+        sim.pawns[2].hunger = 90.0; sim.pawns[2].sleep = 90.0;
+        assert_eq!(sim.comm_coverage(&sim.pawns[2]), "none");
+        assert!(sim.send_player_message(2, "你好").is_err());
+        sim.set_object(6, 5, Some(ObjKind::Terminal));
+        sim.terminals.push((6, 5)); sim.has_terminal = true;
+        assert_eq!(sim.comm_coverage(&sim.pawns[2]), "terminal");
+        let aff_before = sim.pawns[2].player_affection;
+        let r = sim.send_player_message(2, "辛苦了，謝謝你").unwrap();
+        assert_eq!(r["kind"], "friendly");
+        assert!(sim.pawns[2].player_affection > aff_before);
+        // snapshot carries dialogue + coverage for the window
+        let snap = sim.snapshot();
+        assert!(!snap["player_dialogue"].as_array().unwrap().is_empty());
+        assert_eq!(snap["pawns"][2]["comm_coverage"], "terminal");
+        // save/load keeps dialogue + relationship
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(42);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.player_dialogue.len(),
+            sim.player_dialogue.len());
+        assert_eq!(sim2.pawns[0].player_trust,
+            sim.pawns[0].player_trust);
+    }
+
+    #[test]
+    fn survival_crisis_suppresses_idle_chat() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(
+            include_str!("../../mods/characters/characters.json"))
+            .unwrap();
+        // opening: no clean water, no food -> crisis
+        assert_eq!(sim.stock_of("clean_water"), 0);
+        for i in 0..sim.pawns.len() {
+            sim.pawns[i].belonging = 5.0;
+            sim.pawns[i].entertainment = 5.0;
+            sim.pawns[i].direction = None;
+            let choice = sim.utility_choice(&sim.pawns[i].clone());
+            assert!(choice.as_deref() != Some("core:relax"),
+                "no relaxing in crisis: {choice:?}");
+            assert!(choice.as_deref() != Some("core:socialize"),
+                "survival work outranks chat in crisis: {choice:?}");
+        }
+        assert_eq!(sim.pick_social_topic(0, Some(1)),
+                   "topic.water_shortage");
+        // stocks restored -> socialising allowed again
+        sim.spawn_item("clean_water", 6, 50, 50);
+        sim.spawn_item("food", 9, 50, 50);
+        sim.pawns[0].belonging = 5.0;
+        sim.pawns[0].entertainment = 80.0;
+        sim.pawns[0].hunger = 80.0;
+        sim.pawns[0].sleep = 80.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+                   Some("core:socialize"));
+    }
+
+    #[test]
+    fn commander_dialogue_ai_reply_keeps_decided_outcome() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.set_ai_config(AiConfig { enabled: true,
+            model: "mock-model".into(), ..Default::default() })
+            .unwrap();
+        sim.pawns[0].hunger = 90.0; sim.pawns[0].sleep = 90.0;
+        sim.pawns[0].mood = 70.0;
+        let r = sim.send_player_message(0, "請專注淨水").unwrap();
+        assert_eq!(r["ai_queued"], true);
+        assert_eq!(r["accepted"], true);
+        let req = sim.ai_requests.iter()
+            .find(|q| q.kind == "player_dialogue").unwrap().clone();
+        assert!(req.detail.contains("accepted=true"));
+        let payload = sim.ai_payload(&req);
+        assert_eq!(payload.kind, "player_dialogue");
+        let prompt = payload.messages[1]["content"].as_str().unwrap();
+        assert!(prompt.contains("請專注淨水"));
+        assert!(prompt.contains("accepted=true"));
+        sim.apply_ai_result(req.id,
+            Ok("收到，指揮官，淨水交給我。"), "mock-model").unwrap();
+        assert!(sim.player_dialogue.iter().any(|e|
+            e.source == "ai" && e.text.contains("淨水交給我")));
+        // AI failure: template reply stands
+        let r = sim.send_player_message(0, "你還好嗎").unwrap();
+        assert_eq!(r["kind"], "status");
+        let req = sim.ai_requests.iter()
+            .find(|q| q.kind == "player_dialogue").unwrap().clone();
+        sim.apply_ai_result(req.id, Err("timeout"), "mock").unwrap();
+        assert!(sim.ai_audit.iter().any(|a|
+            a.reason == "player_dialogue" && a.status == "fallback"));
+    }
+
+    #[test]
     fn mod_action_exposed_as_ai_tool() {
         let mut sim = Sim::new(1);
         assert!(!sim.registry.ids().iter().any(|i| i.contains("purify")));
@@ -4711,6 +5511,26 @@ impl Sim {
             }
             self.emit("commitment_fulfilled", Some(pawn_id), &[("commitment", cid.to_string()), ("promisee", promisee.to_string())]);
         }
+        // commander promises: fulfilment builds trust with the player
+        let mut done = vec![];
+        for c in &mut self.player_commitments {
+            if c.status == CommitmentStatus::Pending
+                && c.pawn_id == pawn_id && c.action_id == action_id
+                && self.tick <= c.deadline_tick {
+                c.status = CommitmentStatus::Fulfilled;
+                done.push(c.id);
+            }
+        }
+        for cid in done {
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == pawn_id) {
+                p.player_trust = (p.player_trust + 10.0).min(100.0);
+                p.player_affection =
+                    (p.player_affection + 5.0).min(100.0);
+            }
+            self.emit("player_commitment_fulfilled", Some(pawn_id),
+                      &[("commitment", cid.to_string())]);
+        }
     }
 
     /// Deadline sweep, called each tick.
@@ -4729,6 +5549,24 @@ impl Sim {
                 r.affection = (r.affection - 5.0).max(-100.0);
             }
             self.emit("commitment_breached", Some(promiser), &[("commitment", cid.to_string()), ("promisee", promisee.to_string())]);
+        }
+        let mut breached = vec![];
+        for c in &mut self.player_commitments {
+            if c.status == CommitmentStatus::Pending
+                && self.tick > c.deadline_tick {
+                c.status = CommitmentStatus::Breached;
+                breached.push((c.pawn_id, c.id));
+            }
+        }
+        for (pawn_id, cid) in breached {
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == pawn_id) {
+                p.player_trust = (p.player_trust - 10.0).max(-100.0);
+                p.player_affection =
+                    (p.player_affection - 5.0).max(-100.0);
+            }
+            self.emit("player_commitment_breached", Some(pawn_id),
+                      &[("commitment", cid.to_string())]);
         }
     }
 }
@@ -4862,7 +5700,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -5155,6 +5993,8 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "lamp" => m(&[("plank", 2)]),
         "heater" => m(&[("plank", 3)]),
         "water_tank" => m(&[("plank", 3)]),
+        // well: stone-block lining + plank cover/frame (Hu 2026-12-29)
+        "well" => m(&[("stone_block", 4), ("plank", 2)]),
         "stockpile" | "growing" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
@@ -5168,6 +6008,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "lamp" => 40, "table" => 60, "door" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "heater" => 80, "water_tank" => 80, "stove" => 80,
+        "well" => 120,
         _ => 120,
     }
 }
@@ -5182,7 +6023,7 @@ fn blueprint_layer(structure: &str) -> &'static str {
 pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
-    "bed", "table", "chair", "lamp", "heater", "water_tank",
+    "bed", "table", "chair", "lamp", "heater", "water_tank", "well",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
@@ -5197,6 +6038,7 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "chair" => Some(ObjKind::Chair), "lamp" => Some(ObjKind::Lamp),
         "heater" => Some(ObjKind::Heater),
         "water_tank" => Some(ObjKind::WaterTank),
+        "well" => Some(ObjKind::Well),
         _ => None,
     }
 }
@@ -5212,6 +6054,7 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Table => "table", ObjKind::Chair => "chair",
         ObjKind::Lamp => "lamp", ObjKind::Heater => "heater",
         ObjKind::WaterTank => "water_tank",
+        ObjKind::Well => "well",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -5231,7 +6074,7 @@ pub fn blueprint_category(structure: &str) -> &'static str {
         | "floor" | "road" => "structure",
         "bed" | "table" | "chair" => "furniture",
         "workbench" | "research_bench" | "stove" | "crafting_bench"
-        | "water_tank" => "production",
+        | "water_tank" | "well" => "production",
         "lamp" | "heater" | "terminal" => "power",
         "stockpile" | "growing" => "zone",
         _ => "structure",
@@ -5324,6 +6167,14 @@ impl Sim {
         if self.blueprints.iter().any(|b| !b.done && b.x == x && b.y == y
             && blueprint_layer(&b.structure) == blueprint_layer(structure)) {
             return Err("blueprint already planned on this layer".into());
+        }
+        if self.terrain_at(x, y) == Terrain::DeepWater {
+            return Err("cannot build on deep water".into());
+        }
+        if structure == "well"
+            && self.terrain_at(x, y) == Terrain::ShallowWater {
+            return Err("well must be dug on land, not in shallow water"
+                .into());
         }
         match blueprint_layer(structure) {
             "terrain" => {
@@ -5815,6 +6666,7 @@ impl Sim {
                 Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush),
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
+            "fetch_water" => self.is_water_source(x, y),
             _ => false,
         }
     }
@@ -5823,7 +6675,7 @@ impl Sim {
     pub fn designate(&mut self, kind: &str, x: i32, y: i32)
         -> Result<u32, String> {
         if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
-                     | "demolish" | "build") {
+                     | "demolish" | "build" | "fetch_water") {
             return Err(format!("unknown designation {kind}"));
         }
         if !self.designation_target_ok(kind, x, y) {
@@ -5913,6 +6765,8 @@ impl Sim {
             "gather" => Some(base("core:gather", d.x, d.y,
                                   work("core:gather"))),
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
+            "fetch_water" => Some(base("core:fetch_water", d.x, d.y,
+                self.params.water.fetch_work)),
             "sow" => Some(base("core:sow", d.x, d.y,
                 self.params.agriculture.sow_work)),
             "harvest" => Some(base("core:harvest", d.x, d.y,
@@ -6018,7 +6872,8 @@ impl Sim {
                     params: serde_json::json!({"x": x, "y": y}),
                     source: "player".into() })
             }
-            "chop" | "gather" | "mine" | "sow" | "harvest" | "haul" => {
+            "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
+            | "fetch_water" => {
                 self.designate(kind, x, y)?;
                 let d = self.designations.iter()
                     .find(|d| d.kind == kind && d.x == x && d.y == y)
@@ -6283,8 +7138,53 @@ impl Sim {
                     .find(|b| !b.done && b.needs.contains_key(&item))
                     .map(|b| b.prefab.clone().unwrap_or_else(|| b.structure.clone()))
                     .unwrap_or_default();
-                out.push(serde_json::json!({"item": item, "missing": demand - stock,
+                out.push(serde_json::json!({"kind": "blueprint",
+                    "item": item, "missing": demand - stock,
                     "demand": demand, "stock": stock, "label": label}));
+            }
+        }
+        // Production blockages are material alerts too (Hu
+        // 2026-12-29: 訂單缺生水阻塞，右上警示欄卻完全沒警告).
+        // Every non-suspended bill that cannot start -- missing
+        // input, missing tool, missing station -- surfaces here;
+        // suspended / stock-reached are player choices, no alert.
+        for b in &self.bills {
+            let Some(blocked) = self.bill_blocked(b) else { continue };
+            let Some(recipe) = recipe_def(&b.recipe_id) else { continue };
+            if let Some(item) = blocked.strip_prefix("missing_input:") {
+                let per = recipe.consumes.iter()
+                    .find(|(k, _)| *k == item).map(|(_, v)| *v)
+                    .unwrap_or(1);
+                let batches = match b.mode.as_str() {
+                    "count" => b.remaining.max(1),
+                    "until" => {
+                        let (out_item, out_per) = recipe.produces
+                            .first().cloned().unwrap_or(("", 1));
+                        let short = (b.amount
+                            - self.stock_of(out_item)).max(1);
+                        (short + out_per.max(1) - 1) / out_per.max(1)
+                    }
+                    _ => 1,
+                };
+                let demand = per * batches;
+                let stock = self.stock_of(item);
+                out.push(serde_json::json!({"kind": "bill",
+                    "item": item, "missing": (demand - stock).max(1),
+                    "demand": demand, "stock": stock,
+                    "label": b.recipe_id, "blocked": blocked,
+                    "auto": b.auto}));
+            } else if let Some(tool) =
+                blocked.strip_prefix("missing_tool:") {
+                out.push(serde_json::json!({"kind": "bill_tool",
+                    "item": tool, "missing": 1, "demand": 1,
+                    "stock": self.stock_of(tool),
+                    "label": b.recipe_id, "blocked": blocked,
+                    "auto": b.auto}));
+            } else if let Some(station) = blocked.strip_prefix("no_") {
+                out.push(serde_json::json!({"kind": "bill_station",
+                    "item": station, "missing": 1, "demand": 1,
+                    "stock": 0, "label": b.recipe_id,
+                    "blocked": blocked, "auto": b.auto}));
             }
         }
         serde_json::Value::Array(out)
@@ -6406,7 +7306,7 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
     Some(match id {
         // cabin material chain: wood --saw--> planks (crafting bench)
         "make_plank" => r("make_plank", "crafting_bench", 60, Some("saw"), vec![("wood", 1)], vec![("plank", 3)]),
-        "purify_water" => r("purify_water", "stove", 50, Some("pot"), vec![("dirty_water", 2)], vec![("clean_water", 2)]),
+        "purify_water" => r("purify_water", "stove", 50, Some("pot"), vec![("raw_water", 2)], vec![("clean_water", 2)]),
         "preserve_food" => r("preserve_food", "stove", 70, Some("pot"), vec![("food", 2)], vec![("preserved_food", 1)]),
         "repair_machine" => r("repair_machine", "crafting_bench", 80, Some("wrench"), vec![("parts", 1)], vec![]),
         "make_saw" => r("make_saw", "crafting_bench", 90, None, vec![("wood", 1), ("parts", 2)], vec![("saw", 1)]),
@@ -6545,6 +7445,65 @@ impl Sim {
             }
         }
     }
+    /// Water chain must not dead-end (Hu 2026-12-29): clean water
+    /// below target auto-orders purification at the stove AND
+    /// dispatches fetchers to the nearest river bank / well for the
+    /// raw water those batches need. A suspended purify bill is
+    /// respected (player choice), a deleted auto bill is recreated
+    /// while the shortage lasts (same rule as blueprint materials).
+    fn ensure_water_chain(&mut self) {
+        let target = self.params.production.clean_water_target;
+        let clean = self.stock_of("clean_water");
+        if clean >= target { return; }
+        let batches = ((target - clean) + 1) / 2; // 2 raw -> 2 clean
+        let covered = self.bills.iter().any(|b|
+            b.recipe_id == "purify_water"
+            && (b.suspended || b.mode == "forever"
+                || (b.mode == "count" && b.remaining >= batches)
+                || (b.mode == "until" && b.amount >= target)));
+        if !covered {
+            if let Some(b) = self.bills.iter_mut().find(|b|
+                b.auto && b.recipe_id == "purify_water") {
+                b.remaining = b.remaining.max(batches);
+                b.amount = b.amount.max(batches);
+            } else {
+                let id = self.next_bill_id; self.next_bill_id += 1;
+                self.bills.push(Bill { id,
+                    recipe_id: "purify_water".into(),
+                    mode: "count".into(), amount: batches,
+                    remaining: batches, done_count: 0,
+                    suspended: false, auto: true });
+            }
+        }
+        // raw water still needed, minus stock, minus trips underway
+        let fetching = self.pawns.iter().filter(|q| q.alive
+            && q.job.as_ref().map_or(false, |j|
+                j.action_id == "core:fetch_water")).count() as i64;
+        let mut need = batches * 2 - self.stock_of("raw_water")
+            - fetching * self.params.water.fetch_yield.max(1);
+        while need > 0 {
+            let Some(pi) = self.idle_worker_for(Some("gathering"))
+                else { break };
+            let pid = self.pawns[pi].id;
+            let from = (self.pawns[pi].x, self.pawns[pi].y);
+            let Some((tx, ty)) = self.find_water_source(from, pid)
+                else { break };
+            if !self.pawns[pi].in_allowed_area(tx, ty) { break; }
+            self.pawns[pi].job = Some(Job {
+                action_id: "core:fetch_water".into(), tx, ty,
+                work_left: self.params.water.fetch_work,
+                stack_id: None, blueprint_id: None, bill_id: None,
+                carrying: None, carrying_object: None,
+                carrying_state: None, phase: 0, work_acc: 0.0 });
+            // attribution: if this pawn's direction chain step is
+            // fetching, the dispatch IS the direction at work
+            let via_direction = self.direction_chain(&self.pawns[pi])
+                .map_or(false, |(step, _)| step == "core:fetch_water");
+            self.record_decision(pid, "core:fetch_water",
+                if via_direction { "l2_direction" } else { "l2_need" });
+            need -= self.params.water.fetch_yield.max(1);
+        }
+    }
     fn assign_bills(&mut self) {
         // queue order; one pawn per station (generic reservation)
         for bi in 0..self.bills.len() {
@@ -6567,6 +7526,293 @@ impl Sim {
                 carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
             let _ = bi;
         }
+    }
+}
+
+// ---------- player-as-commander dialogue (Hu 2026-12-29) ----------
+// The player is a distant commander talking over comms, not a god
+// clicking orders: conversation can request work, extract a
+// promise, or suggest a direction -- and the settler may refuse
+// (needs / mood / personality / relationship with the commander).
+// Core decides outcomes deterministically; L3 only words the reply
+// when AI is enabled (template otherwise), and must not contradict
+// the decided outcome. Comm coverage: without a terminal only
+// near camp (stockpile radius, params.knowledge.camp_comm_radius);
+// a terminal extends reach to its LAN radius. Outside coverage the
+// message simply does not get through.
+impl Sim {
+    pub fn comm_coverage(&self, p: &Pawn) -> &'static str {
+        if self.terminals.iter().any(|(tx, ty)|
+            (p.x - tx).abs() + (p.y - ty).abs()
+                <= self.params.knowledge.terminal_radius) {
+            return "terminal";
+        }
+        let (cx, cy) = self.nearest_stockpile((p.x, p.y))
+            .unwrap_or((50, 50));
+        if (p.x - cx).abs() + (p.y - cy).abs()
+            <= self.params.knowledge.camp_comm_radius {
+            "camp"
+        } else { "none" }
+    }
+    fn dialogue_action(&self, text: &str) -> Option<String> {
+        let t = text.to_lowercase();
+        let has = |keys: &[&str]| keys.iter().any(|k| t.contains(k));
+        let purify = self.registry.ids().into_iter()
+            .find(|id| id.contains("purify_water"));
+        if has(&["取水", "fetch water", "fetch_water"]) {
+            Some("core:fetch_water".into())
+        } else if has(&["淨水", "飲水", "purify", "clean water"]) {
+            purify.or_else(|| Some("core:fetch_water".into()))
+        } else if has(&["食物", "採集", "漿果", "food", "gather",
+                       "berries", "農耕", "收穫", "harvest"]) {
+            Some("core:gather".into())
+        } else if has(&["砍樹", "木材", "chop", "wood"]) {
+            Some("core:chop".into())
+        } else if has(&["建造", "蓋房", "施工", "build", "construct"]) {
+            Some("core:build_wall".into())
+        } else if has(&["研究", "research"]) {
+            Some("core:research".into())
+        } else if has(&["休息", "睡覺", "rest", "sleep"]) {
+            Some("core:sleep".into())
+        } else { None }
+    }
+    fn dialogue_goal_key(action: &str) -> &'static str {
+        if action.contains("purify_water") { "direction.purify" }
+        else if action == "core:fetch_water" { "direction.fetch_water" }
+        else if action == "core:gather" { "direction.stockpile_food" }
+        else if action == "core:chop" { "direction.chop" }
+        else if action == "core:build_wall" { "direction.build" }
+        else { "direction.stockpile_food" }
+    }
+    /// Send one commander message. Returns the decided outcome;
+    /// the pawn's template reply is immediate, an AI reply (when
+    /// enabled) is queued and appended when it returns.
+    pub fn send_player_message(&mut self, pawn_id: u32, text: &str)
+        -> Result<serde_json::Value, String> {
+        let text: String = text.trim().chars().take(500).collect();
+        if text.is_empty() { return Err("empty message".into()); }
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        let coverage = self.comm_coverage(&self.pawns[pi]);
+        if coverage == "none" {
+            return Err(if self.locale.lang.starts_with("zh") {
+                "通訊未覆蓋：無終端時只能聯絡營地附近的角色；蓋終端可擴大覆蓋。".into()
+            } else {
+                "out of comm range: without a terminal only settlers                  near camp can be reached; build a terminal to extend                  coverage.".into()
+            });
+        }
+        let zh = self.locale.lang.starts_with("zh");
+        let lower = text.to_lowercase();
+        let has = |keys: &[&str]| keys.iter().any(|k| lower.contains(k));
+        let action = self.dialogue_action(&text);
+        let kind = if action.is_some()
+            && has(&["答應", "承諾", "promise", "保證"]) {
+            "promise"
+        } else if action.is_some()
+            && has(&["專注", "優先", "方向", "focus", "prioritize",
+                     "prioritise"]) {
+            "direction"
+        } else if action.is_some() {
+            "request"
+        } else if has(&["你好", "謝謝", "辛苦", "加油", "hello",
+                         "thanks", "thank you"]) {
+            "friendly"
+        } else if has(&["怎麼樣", "還好嗎", "狀況", "how are you",
+                         "status", "報告"]) {
+            "status"
+        } else { "chat" };
+        // acceptance: relationship + mood + personality - need strain
+        let p = &self.pawns[pi];
+        let (compassion, diligence, caution) = p.attr.as_ref()
+            .map(|a| (a.personality.compassion as f32,
+                      a.personality.diligence as f32,
+                      a.personality.caution as f32))
+            .unwrap_or((0.0, 0.0, 0.0));
+        let mut score = 50.0 + p.player_trust * 0.3
+            + p.player_affection * 0.2 + (p.mood - 50.0) * 0.3
+            + compassion * 0.15 + diligence * 0.1 - caution * 0.05;
+        let mut refuse_reason = "";
+        if matches!(kind, "request" | "promise" | "direction") {
+            if (p.hunger < self.params.thresholds.hunger_eat
+                || p.sleep < self.params.thresholds.sleep_rest)
+                && action.as_deref() != Some("core:sleep") {
+                score -= 35.0; refuse_reason = "needs";
+            }
+            if p.direction.as_ref().map_or(false, |d|
+                d.source == "l3"
+                && d.focus_action.as_deref() != action.as_deref()) {
+                score -= 12.0;
+                if refuse_reason.is_empty() {
+                    refuse_reason = "own_direction";
+                }
+            }
+        }
+        let accepted = !matches!(kind, "request" | "promise"
+                                 | "direction") || score >= 45.0;
+        let name = self.pawns[pi].name.clone();
+        let act_zh = action.as_deref().map(|a|
+            self.locale.tr(&format!("action.{}.desc",
+                a.replace(':', "."))));
+        let _ = act_zh;
+        let effect: String;
+        let reply: String;
+        match kind {
+            "request" | "direction" if accepted => {
+                let a = action.clone().unwrap();
+                let _ = self.set_direction(pawn_id,
+                    Self::dialogue_goal_key(&a), Some(a.clone()),
+                    "player");
+                self.pawns[pi].player_trust =
+                    (self.pawns[pi].player_trust + 3.0).min(100.0);
+                self.pawns[pi].player_affection =
+                    (self.pawns[pi].player_affection + 2.0).min(100.0);
+                effect = format!("direction:{a}");
+                reply = if zh {
+                    if diligence >= 40.0 {
+                        "收到，指揮官。我這就調整優先順序去辦。".into()
+                    } else if compassion >= 40.0 {
+                        "好，我明白這對大家重要，我去處理。".into()
+                    } else { "了解，我會把這件事排到前面。".into() }
+                } else {
+                    "Understood, Commander. I'll make it my priority."
+                        .into()
+                };
+            }
+            "promise" if accepted => {
+                let a = action.clone().unwrap();
+                let id = self.player_commitments.len() as u32;
+                self.player_commitments.push(PlayerCommitment {
+                    id, pawn_id, action_id: a.clone(),
+                    deadline_tick: self.tick
+                        + self.params.daynight.ticks_per_day / 2,
+                    status: CommitmentStatus::Pending });
+                let _ = self.set_direction(pawn_id,
+                    Self::dialogue_goal_key(&a), Some(a.clone()),
+                    "player");
+                self.pawns[pi].player_trust =
+                    (self.pawns[pi].player_trust + 2.0).min(100.0);
+                effect = format!("commitment:{a}");
+                reply = if zh {
+                    "我答應你，指揮官。半天之內我會做到，做不到我會親自回報。".into()
+                } else {
+                    "I promise, Commander. Within half a day — and                      I'll report back myself if I can't.".into()
+                };
+            }
+            "request" | "direction" | "promise" => {
+                self.pawns[pi].player_trust =
+                    (self.pawns[pi].player_trust - 1.0).max(-100.0);
+                effect = format!("refused:{refuse_reason}");
+                reply = if zh {
+                    match refuse_reason {
+                        "needs" => "指揮官，我現在又餓又累，硬撐只會出事。讓我先吃點東西休息一下，之後再說，好嗎？".into(),
+                        "own_direction" => "我手邊已經有在推的事了，現在改方向會前功盡棄。等我告一段落再談。".into(),
+                        _ => "抱歉，指揮官，這件事我現在沒辦法答應。".into(),
+                    }
+                } else {
+                    "Sorry, Commander, I can't take that on right now."
+                        .into()
+                };
+            }
+            "friendly" => {
+                self.pawns[pi].player_affection =
+                    (self.pawns[pi].player_affection + 3.0).min(100.0);
+                self.pawns[pi].belonging =
+                    (self.pawns[pi].belonging + 5.0).min(100.0);
+                effect = "affection+3".into();
+                reply = if zh {
+                    if compassion >= 40.0 {
+                        "謝謝你還惦記著我們。聽到你的聲音，大家都安心一點。".into()
+                    } else { "收到。營地這邊還撐得住，你放心。".into() }
+                } else {
+                    "Thanks for checking in, Commander. We're holding on."
+                        .into()
+                };
+            }
+            "status" => {
+                let p = &self.pawns[pi];
+                let known = |k: &str|
+                    p.known_stock.get(k).copied().unwrap_or(0);
+                reply = if zh {
+                    format!("報告指揮官：我心情 {}，飢餓 {}，睡眠 {}。{}",
+                        p.mood as i32, p.hunger as i32, p.sleep as i32,
+                        if known("clean_water")
+                            < self.params.production.clean_water_target {
+                            "我知道的淨水不多了，這點要留意。"
+                        } else if known("food")
+                            < self.params.production.food_target {
+                            "我知道的食物偏少。"
+                        } else { "我知道的庫存還算夠用。" })
+                } else {
+                    format!("Report, Commander: mood {}, hunger {},                              sleep {}.", p.mood as i32,
+                            p.hunger as i32, p.sleep as i32)
+                };
+                effect = "status_report".into();
+            }
+            _ => {
+                self.pawns[pi].player_affection =
+                    (self.pawns[pi].player_affection + 1.0).min(100.0);
+                effect = "chat".into();
+                let p = &self.pawns[pi];
+                reply = if zh {
+                    if p.mood < 35.0 {
+                        "嗯……老實說最近不太好過。不過聽到你的聲音，至少知道我們沒被忘記。".into()
+                    } else if compassion >= 40.0 {
+                        "我在聽。營地的事我會盯著，你那邊也保重。".into()
+                    } else {
+                        "收到，指揮官。有需要我做的事就直說，我會判斷能不能接。".into()
+                    }
+                } else {
+                    "Copy that, Commander. Tell me what you need and                      I'll judge whether I can take it on.".into()
+                };
+            }
+        }
+        let push = |sim: &mut Self, role: &str, text: String,
+                    source: &str, accepted: Option<bool>,
+                    effect: String| {
+            let id = sim.next_dialogue_id;
+            sim.next_dialogue_id += 1;
+            sim.player_dialogue.push(DialogueEntry {
+                id, tick: sim.tick, pawn_id, role: role.into(),
+                text, source: source.into(), accepted, effect });
+            if sim.player_dialogue.len() > 200 {
+                sim.player_dialogue
+                    .drain(..sim.player_dialogue.len() - 200);
+            }
+        };
+        push(self, "player", text.clone(), "player", None,
+             String::new());
+        push(self, "pawn", reply.clone(), "template",
+             Some(accepted), effect.clone());
+        self.record_speech(pi, None, "topic.player_dialogue",
+                           reply.clone(), "template", "");
+        self.emit("player_dialogue", Some(pawn_id),
+                  &[("kind", kind.into()),
+                    ("accepted", accepted.to_string())]);
+        // AI words the reply (outcome already decided by core)
+        let ai_queued = if self.ai_config.enabled {
+            let id = self.next_ai_request_id;
+            self.next_ai_request_id += 1;
+            self.ai_requests.push(AiRequest { id, pawn_id,
+                reason: "player_dialogue".into(),
+                detail: format!("kind={kind} accepted={accepted}                                  effect={effect}"),
+                queued_tick: self.tick, status: "queued".into(),
+                kind: "player_dialogue".into(), topic: text,
+                listener_id: None });
+            true
+        } else { false };
+        Ok(serde_json::json!({"pawn_id": pawn_id, "name": name,
+            "coverage": coverage, "kind": kind,
+            "accepted": accepted, "effect": effect,
+            "reply": reply, "ai_queued": ai_queued,
+            "player_trust": self.pawns[pi].player_trust,
+            "player_affection": self.pawns[pi].player_affection}))
+    }
+    pub fn apply_dialogue_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        self.send_player_message(
+            v["pawn_id"].as_u64().unwrap_or(0) as u32,
+            v["text"].as_str().unwrap_or(""))
     }
 }
 
@@ -6679,7 +7925,9 @@ impl L3Provider for MockL3 {
         } else { &payload.observation["stock"] };
         let get = |k: &str| stock[k].as_i64().unwrap_or(0);
         let (goal, focus) =
-            if get("clean_water") < 4 && get("dirty_water") >= 2 {
+            if get("clean_water") < 4 && get("raw_water") < 2 {
+                ("direction.fetch_water", Some("core:fetch_water"))
+            } else if get("clean_water") < 4 && get("raw_water") >= 2 {
                 ("direction.purify",
                  Some("example.survival_workshop:purify_water"))
             } else if get("food") < 8 {
@@ -6977,6 +8225,9 @@ impl Sim {
     /// knowledge-bounded observation only.
     pub fn ai_payload(&self, req: &AiRequest) -> AiPayload {
         if req.kind == "chat" { return self.ai_chat_payload(req); }
+        if req.kind == "player_dialogue" {
+            return self.ai_dialogue_payload(req);
+        }
         let obs = self.observation(req.pawn_id);
         let zh = self.locale.lang.starts_with("zh");
         let tools: Vec<serde_json::Value> = self.registry.tools_for_ai()
@@ -7074,8 +8325,8 @@ impl Sim {
     /// Host takes up to `limit` queued requests (marks inflight).
     pub fn take_ai_requests(&mut self, limit: usize) -> Vec<AiPayload> {
         // direction requests first: chat must not starve L3 direction
-        self.ai_requests.sort_by_key(|r|
-            (if r.kind == "chat" { 1 } else { 0 }, r.id));
+        self.ai_requests.sort_by_key(|r| (match r.kind.as_str() {
+            "direction" => 0, "player_dialogue" => 1, _ => 2 }, r.id));
         let mut out = vec![];
         for i in 0..self.ai_requests.len() {
             if out.len() >= limit { break; }
@@ -7127,6 +8378,9 @@ impl Sim {
         if req.kind == "chat" {
             return self.apply_ai_chat_result(&req, content, model);
         }
+        if req.kind == "player_dialogue" {
+            return self.apply_ai_dialogue_result(&req, content, model);
+        }
         let payload = self.ai_payload(&req);
         let parsed = content.map_err(|e| e.to_string()).and_then(|c|
             parse_ai_direction(c, &payload.valid_actions));
@@ -7139,6 +8393,95 @@ impl Sim {
                         rationale: String::new(), raw_summary: String::new() });
                 self.apply_ai_decision(&req, dec, "fallback", model, &e);
             }
+        }
+        Ok(())
+    }
+    /// Commander dialogue prompt: the player is a distant commander
+    /// on comms. Core already decided accept/refuse/effect (detail);
+    /// the model only words the reply in character, knowledge-bound.
+    fn ai_dialogue_payload(&self, req: &AiRequest) -> AiPayload {
+        let obs = self.observation(req.pawn_id);
+        let zh = self.locale.lang.starts_with("zh");
+        let recent: Vec<String> = self.player_dialogue.iter().rev()
+            .filter(|e| e.pawn_id == req.pawn_id).take(4)
+            .map(|e| format!("{}: {}", e.role, e.text)).collect();
+        let system = if zh {
+            "你是殖民模擬遊戲中的一名定居者，正在透過通訊跟遠方的指揮官（玩家）對話。\
+             系統已依你的性格、需求與關係決定這次回應的結果（見「已決定結果」），\
+             你只能把結果用符合性格的口吻說出來，不得推翻結果、不得承諾結果以外的事。\
+             只談你親自知道的事（觀察 JSON 內），不要提及遊戲、AI 或設定。\
+             只回覆台詞本身，一到兩句、60 字以內，不要引號、不要旁白。"
+        } else {
+            "You are a settler in a colony simulation talking over \
+             comms with the distant Commander (the player). The system \
+             has already decided the outcome from your personality, \
+             needs and relationship (see Decided outcome); word that \
+             outcome in character, never overturn it or promise \
+             anything beyond it. Only mention what you personally \
+             know (the observation JSON); never mention the game, AI \
+             or settings. Reply with the line only, one or two \
+             sentences, no quotes, no narration."
+        };
+        let user = format!("{}: {}\n{}: {}\n{}:\n{}\n{}:\n{}",
+            if zh { "指揮官說" } else { "Commander said" }, req.topic,
+            if zh { "已決定結果（不得推翻）" }
+            else { "Decided outcome (do not overturn)" }, req.detail,
+            if zh { "最近對話" } else { "Recent dialogue" },
+            recent.join("\n"),
+            if zh { "觀察（僅你所知，含與指揮官的關係）" }
+            else { "Observation (only what you know, incl. your                     relationship with the Commander)" },
+            obs);
+        AiPayload { request_id: req.id, pawn_id: req.pawn_id,
+            reason: req.reason.clone(),
+            kind: "player_dialogue".into(), observation: obs,
+            messages: vec![
+                serde_json::json!({"role": "system",
+                    "content": system}),
+                serde_json::json!({"role": "user",
+                    "content": user})],
+            valid_actions: vec![] }
+    }
+    fn apply_ai_dialogue_result(&mut self, req: &AiRequest,
+                                content: Result<&str, &str>,
+                                model: &str) -> Result<(), String> {
+        let parsed = content.map_err(|e| e.to_string())
+            .and_then(|c| parse_ai_chat_line(c));
+        match parsed {
+            Ok(line) => {
+                let id = self.next_dialogue_id;
+                self.next_dialogue_id += 1;
+                self.player_dialogue.push(DialogueEntry {
+                    id, tick: self.tick, pawn_id: req.pawn_id,
+                    role: "pawn".into(), text: line.clone(),
+                    source: "ai".into(), accepted: None,
+                    effect: req.detail.clone() });
+                if let Some(pi) = self.pawns.iter()
+                    .position(|p| p.id == req.pawn_id) {
+                    self.record_speech(pi, None,
+                        "topic.player_dialogue", line.clone(),
+                        "ai", model);
+                }
+                self.ai_audit.push(AiAudit { tick: self.tick,
+                    pawn_id: req.pawn_id,
+                    reason: "player_dialogue".into(),
+                    status: "ok".into(), goal: req.topic.clone(),
+                    focus_action: None, rationale: line,
+                    raw_summary: String::new(), model: model.into(),
+                    error: String::new() });
+            }
+            Err(e) => {
+                // template reply already stands; audit fallback
+                self.ai_audit.push(AiAudit { tick: self.tick,
+                    pawn_id: req.pawn_id,
+                    reason: "player_dialogue".into(),
+                    status: "fallback".into(),
+                    goal: req.topic.clone(), focus_action: None,
+                    rationale: String::new(), raw_summary: String::new(),
+                    model: model.into(), error: e });
+            }
+        }
+        if self.ai_audit.len() > 100 {
+            self.ai_audit.drain(..self.ai_audit.len() - 100);
         }
         Ok(())
     }
@@ -7263,6 +8606,9 @@ impl Sim {
             // AI config minus api_key (skip_serializing), audit trail
             "ai_config": self.ai_config, "ai_audit": self.ai_audit,
             "social_log": self.social_log,
+            "player_dialogue": self.player_dialogue,
+            "player_commitments": self.player_commitments,
+            "next_dialogue_id": self.next_dialogue_id,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -7320,6 +8666,17 @@ impl Sim {
             }
         }
         self.items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
+        // Migration (Hu 2026-12-29): dirty_water renamed raw_water
+        // (生水 fetched from river/well, purified at a stove).
+        for s in &mut self.items {
+            if s.item == "dirty_water" { s.item = "raw_water".into(); }
+        }
+        for p in &mut self.pawns {
+            if let Some(n) = p.known_stock.remove("dirty_water") {
+                *p.known_stock.entry("raw_water".into())
+                    .or_insert(0) += n;
+            }
+        }
         self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
         self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
         self.demolish_orders = serde_json::from_value(
@@ -7413,6 +8770,12 @@ impl Sim {
             v["ai_audit"].clone()).unwrap_or_default();
         self.social_log = serde_json::from_value(
             v["social_log"].clone()).unwrap_or_default();
+        self.player_dialogue = serde_json::from_value(
+            v["player_dialogue"].clone()).unwrap_or_default();
+        self.player_commitments = serde_json::from_value(
+            v["player_commitments"].clone()).unwrap_or_default();
+        self.next_dialogue_id = v["next_dialogue_id"].as_u64()
+            .unwrap_or(self.player_dialogue.len() as u64) as u32;
         self.ai_requests.clear();
         self.dirty_tiles.clear();
         Ok(())
@@ -7570,6 +8933,7 @@ mod wasm {
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
             Some("ai") => { let _ = sim.apply_ai_cmd(&v); }
+            Some("dialogue") => { let _ = sim.apply_dialogue_cmd(&v); }
             Some("cancel_blueprint") => {
                 if let Some(g) = v["group_id"].as_u64() {
                     let _ = sim.cancel_blueprint_group(g as u32);
@@ -7626,6 +8990,7 @@ pub struct Params {
     #[serde(default)] pub daynight: DayNightParams,
     #[serde(default)] pub agriculture: AgricultureParams,
     #[serde(default)] pub ai: AiParams,
+    #[serde(default)] pub water: WaterParams,
 }
 /// L3 direction strength + AI chat throttling (params.json "ai").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
@@ -7653,12 +9018,29 @@ pub struct AgricultureParams {
     pub fertility_grass: f32, pub fertility_dirt: f32,
     pub fertility_floor: f32, pub fertility_road: f32,
     pub fertility_sand: f32, pub fertility_shallow_water: f32,
+    #[serde(default)] pub fertility_deep_water: f32,
 }
 impl Default for AgricultureParams { fn default() -> Self { AgricultureParams {
     days_per_season: 15, sow_work: 30, harvest_work: 30,
     fertility_grass: 0.7, fertility_dirt: 1.0, fertility_floor: 0.0,
     fertility_road: 0.0, fertility_sand: 0.25,
-    fertility_shallow_water: 0.9 } } }
+    fertility_shallow_water: 0.9, fertility_deep_water: 0.0 } } }
+/// Water chain (params.json "water"): fetch raw water from a river
+/// bank or well, purify at a stove with a pot. RimWorld's base game
+/// has no drinking water (water systems come from mods); Nuwa makes
+/// it a core survival chain (Hu 2026-12-29).
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct WaterParams {
+    /// Work ticks to fill containers at a bank / well.
+    pub fetch_work: u32,
+    /// Raw water per fetch trip (purify uses 2 -> 2 clean).
+    pub fetch_yield: i64,
+    /// Raw-water buffer the colony tries to keep while clean water
+    /// is below its production target.
+    pub raw_water_target: i64,
+}
+impl Default for WaterParams { fn default() -> Self { WaterParams {
+    fetch_work: 25, fetch_yield: 4, raw_water_target: 8 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct DayNightParams { pub ticks_per_day: u64, pub night_start_hour: f32,
     pub night_end_hour: f32, pub night_sleep_threshold: f32,
@@ -7728,9 +9110,15 @@ pub struct ObjectParams {
     pub mineral_quantity: i64, pub stone_node_quantity: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct KnowledgeParams { pub stock_query_requires_terminal: bool,
-    pub witness_radius_multiplier: i32, pub terminal_radius: i32 }
+    pub witness_radius_multiplier: i32, pub terminal_radius: i32,
+    /// Commander dialogue reach without a terminal: camp radius
+    /// around the stockpile (near-field voice / camp comms).
+    #[serde(default = "default_camp_comm_radius")]
+    pub camp_comm_radius: i32 }
+fn default_camp_comm_radius() -> i32 { 12 }
 impl Default for KnowledgeParams { fn default() -> Self { KnowledgeParams {
-    stock_query_requires_terminal: true, witness_radius_multiplier: 3, terminal_radius: 25 } } }
+    stock_query_requires_terminal: true, witness_radius_multiplier: 3,
+    terminal_radius: 25, camp_comm_radius: 12 } } }
 impl Default for ObjectParams { fn default() -> Self { ObjectParams {
     tree_charges: 3, tree_regrow_ticks: 1800,
     berry_charges: 3, berry_regrow_ticks: 1800,

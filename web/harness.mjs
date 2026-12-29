@@ -186,6 +186,26 @@ const surv = vm.runInContext(`
     resHtml:document.getElementById('resources').innerHTML,
     dbgText:document.getElementById('debuglog').textContent})
 `, sandbox);
+// Water chain (2026-12-29): river deep/shallow in real snapshot,
+// well + water terrain cards offer fetch, production blockage alert
+// text present, survival bar shows raw water.
+const waterUi = vm.runInContext(`
+  snap.objects.push({x:47,y:50,kind:18,durability:150,
+    max_durability:150,quantity:1,yield_item:'raw_water',
+    yield_count:4,material:null,bed_owner:null,regrow_in:null});
+  selObj={type:'object',x:47,y:50,kind:18};
+  renderObjInfo(); renderObjActs();
+  const wellInfo=document.getElementById('info').innerHTML;
+  const wellActs=document.getElementById('acts').innerHTML;
+  const deepIdx=snap.terrain.indexOf(6);
+  const dx=deepIdx%snap.w, dy=Math.floor(deepIdx/snap.w);
+  selObj={type:'terrain',x:dx,y:dy,kind:6};
+  renderObjInfo(); renderObjActs();
+  drawTerrainTile(dx,dy,6); drawTerrainTile(dx,dy,5); drawWell(47,50);
+  ({wellInfo,wellActs,
+    deepInfo:document.getElementById('info').innerHTML,
+    deepActs:document.getElementById('acts').innerHTML})
+`, sandbox);
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -236,6 +256,34 @@ const checks = [
     && surv.dbgText.includes('• 焦點：')
     && surv.dbgText.includes('• 理由：飲水不足')
     && !surv.dbgText.includes('&quot;')],
+  ['river deep+shallow water in snapshot',
+    snap.terrain.includes(6) && snap.terrain.includes(5)
+    && snap.water && snap.water.river_cells > 200
+    && html.includes('深水（河流）') && html.includes('drawWell')],
+  ['well card + fetch designation buttons',
+    waterUi.wellInfo.includes('井') && waterUi.wellInfo.includes('生水')
+    && waterUi.wellActs.includes('取水')
+    && html.includes("well:'井'")],
+  ['deep water card + fetch buttons',
+    waterUi.deepInfo.includes('深水') && waterUi.deepInfo.includes('取水點')
+    && waterUi.deepActs.includes('取水')
+    && html.includes('指定取水（河邊／井）')],
+  ['production blockage alerts rendered',
+    Array.isArray(snap.material_alerts)
+    && html.includes('生產阻塞') && html.includes('bill_station')],
+  ['survival top bar shows raw water',
+    surv.survHtml.includes('生水')],
+  ['commander dialogue window + coverage in snapshot',
+    Array.isArray(snap.player_dialogue)
+    && snap.pawns.every(p => 'comm_coverage' in p
+      && 'player_trust' in p)
+    && html.includes('dialoguewin') && html.includes('指揮官對話')
+    && html.includes('openDialogue')],
+  ['layer order: low furniture, decor y-sort, bubble overlay',
+    html.includes('[3,9,10,11].includes(t)?0.45')
+    && !html.includes('y:1e9')
+    && html.includes('overlayDraws.forEach')
+    && html.includes('postDraws.forEach')],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
 ];
 let fail = 0;

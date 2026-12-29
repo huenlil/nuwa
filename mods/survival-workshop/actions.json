@@ -11,7 +11,7 @@
   "risk": "low",
   "work_ticks": 25,
   "consumes": {
-   "dirty_water": 2
+   "raw_water": 2
   },
   "produces": {
    "clean_water": 2

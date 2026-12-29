@@ -57,7 +57,8 @@
   "knowledge": {
     "stock_query_requires_terminal": true,
     "witness_radius_multiplier": 3,
-    "terminal_radius": 25
+    "terminal_radius": 25,
+    "camp_comm_radius": 12
   },
   "objects": {
     "berry_charges": 3,
@@ -89,7 +90,8 @@
     "fertility_floor": 0.0,
     "fertility_road": 0.0,
     "fertility_sand": 0.25,
-    "fertility_shallow_water": 0.9
+    "fertility_shallow_water": 0.9,
+    "fertility_deep_water": 0.0
   },
   "ai": {
     "direction_target_multiplier": 4,
@@ -97,5 +99,10 @@
     "chat_probability": 0.6,
     "chat_max_pending": 2,
     "speech_ttl_ticks": 300
+  },
+  "water": {
+    "fetch_work": 25,
+    "fetch_yield": 4,
+    "raw_water_target": 8
   }
 }
