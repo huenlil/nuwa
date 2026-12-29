@@ -78,6 +78,18 @@ const RESOURCE_COLORS := {
 	"stone": Color(0.68, 0.68, 0.70),
 }
 
+# Mineral sparkle (Hu 2026-12-29: 礦物微光): per-kind glint
+# colour + intensity; gold brightest, coal/stone faint.
+const RESOURCE_GLINT := {
+	"gold": [Color(1.0, 0.84, 0.43), 1.0],
+	"iron": [Color(0.82, 0.89, 1.0), 0.75],
+	"parts": [Color(0.67, 0.94, 0.92), 0.8],
+	"coal": [Color(0.78, 0.80, 0.86), 0.35],
+	"scrap": [Color(1.0, 0.86, 0.71), 0.4],
+	"wreck": [Color(1.0, 0.86, 0.71), 0.35],
+	"stone": [Color(1.0, 1.0, 1.0), 0.3],
+}
+
 const SPECIES_COLORS := {
 	"Human": Color(0.95, 0.80, 0.60),
 	"Android": Color(0.60, 0.86, 0.82),
@@ -6911,6 +6923,30 @@ func _draw_resource(res_node: Dictionary) -> void:
 	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.30), TILE * 0.34, 0.28)
 	draw_circle(c, TILE * 0.30, col)
 	draw_arc(c, TILE * 0.30, 0.0, TAU, 14, col.darkened(0.35), 1.5)
+	# Mineral sparkle: 3 staggered four-point glints, ~2.8s cycle,
+	# brief flash, phase from node coords. Client-only; core stays
+	# deterministic. Same logic as web mineralGlints().
+	var glint_cfg: Array = RESOURCE_GLINT.get(kind, [Color.WHITE, 0.4])
+	for i in range(3):
+		var h := _tile_hash(int(rx) + i * 31, int(ry) + i * 17)
+		var ph := fmod(elapsed_total / 2.8 + h, 1.0)
+		var env := pow(maxf(0.0, sin(ph * PI)), 6.0)
+		var alpha := env * float(glint_cfg[1])
+		if alpha < 0.03:
+			continue
+		var gc := c + Vector2((h - 0.5) * TILE * 0.7,
+			-TILE * (0.15 + fmod(h * 7.0, 1.0) * 0.45))
+		var r := TILE * (0.10 + 0.16 * env)
+		var q := r * 0.45
+		var gcol: Color = glint_cfg[0]
+		gcol.a = alpha
+		var lw := maxf(1.0, TILE * 0.045)
+		draw_line(gc + Vector2(-r, 0), gc + Vector2(r, 0), gcol, lw, true)
+		draw_line(gc + Vector2(0, -r), gc + Vector2(0, r), gcol, lw, true)
+		draw_line(gc + Vector2(-q, -q), gc + Vector2(q, q), gcol, lw, true)
+		draw_line(gc + Vector2(-q, q), gc + Vector2(q, -q), gcol, lw, true)
+		draw_circle(gc, maxf(1.0, TILE * 0.035),
+			Color(1, 1, 1, minf(1.0, alpha * 1.1)))
 	if cam.zoom.x >= 0.85:
 		var fs := clampi(content_font_size - 3, 9, 22)
 		draw_string_outline(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0.16, 0.13, 0.10, 0.85))

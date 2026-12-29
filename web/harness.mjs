@@ -373,10 +373,20 @@ const systemsUi = vm.runInContext(`
   drawTerrainTile(40,50,6); drawTerrainTile(41,50,5);
   drawStove(52,50,true); drawWorkbench(52,51,true);
   drawCraftingBench(53,50,true); drawResearchBench(52,48,true);
+  // Mineral sparkle (2026-12-29): glint envelope over one cycle,
+  // gold brightest, coal/stone faint; every kind draws.
+  const glintMax=(kind)=>{let m=0;for(let t=0;t<2800;t+=40)
+    for(const g of mineralGlints(kind,44,44,t))m=Math.max(m,g.alpha);
+    return m;};
+  const goldGlint=glintMax('gold'),coalGlint=glintMax('coal'),
+        stoneGlint=glintMax('stone');
+  for(const k of ['iron','gold','coal','scrap','wreck','parts','stone'])
+    drawResource({k,x:44,y:44});
   const doorOpenAmt=DOOR_OPEN['50,50'];
   ({wildHtml,animalsHtml,tradeHtml,factionHtml,
     animals:snap.animals,trade:snap.trade,factions:snap.factions,
     animalFramesOk,walkFrame,eatFrame,sleepFrame,doorOpenAmt,
+    goldGlint,coalGlint,stoneGlint,
     workGroups:snap.work_groups,
     skills:snap.pawns[0].skills,
     health:snap.pawns[0].health,
@@ -879,6 +889,12 @@ const checks = [
     && html.includes('DOOR_OPEN') && html.includes('stationActive')
     && html.includes('windAmt') && html.includes('flowing water')
     && typeof systemsUi.doorOpenAmt==='number'],
+  ['mineral sparkle glints gold>coal, stone faint, all kinds draw',
+    systemsUi.goldGlint>0.6 && systemsUi.coalGlint>0.1
+    && systemsUi.coalGlint<systemsUi.goldGlint
+    && systemsUi.stoneGlint>0.05 && systemsUi.stoneGlint<0.45
+    && html.includes('drawMineralSparkle')
+    && html.includes('mineralGlints')],
   ['trade caravan tab battery settlement UI',
     systemsUi.tradeHtml.includes('標準電池')
     && systemsUi.tradeHtml.includes('買價')
