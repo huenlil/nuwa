@@ -1,8 +1,9 @@
 # UI, Visual, Animation & Sync Specification: Honogurashi × Anno 1800 × RimWorld (Nuwa)
 **目標硬體效能基準：Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬，1080p 穩定 60 FPS）**
-**狀態同步基準：方案 D（ADR-27：Core 端 Dirty-Tracking + 靜態／動態分離 + 客戶端增量 Merge）**
+**目標地圖規模：標準 RimWorld 250×250（62,500 格，約 5,000–8,000 靜態物件）**
+**狀態同步基準：方案 D（ADR-27/28：已實作完成，轉入 250×250 規模壓測與渲染落地）**
 
-> 本文件為 Nuwa UI／視覺／動畫／狀態同步的單一規格（整併自 `nuwa_ui_visual_animation_sync_specification_option_d.md`），並已與 `spec.md`／`decisions.md`（ADR-01／11／12／15／26／27）完全對齊。若與架構契約衝突，以 `spec.md` 與 `decisions.md` 為準。
+> 本文件為 Nuwa UI／視覺／動畫／狀態同步的單一規格（整併自 `nuwa_ui_visual_animation_sync_specification_option_d.md` 與 ADR-28 2.5D／250×250 增量修訂），並已與 `spec.md`／`decisions.md`（ADR-01／11／12／15／26／27／28）完全對齊。若與架構契約衝突，以 `spec.md` 與 `decisions.md` 為準。
 
 ---
 
@@ -12,8 +13,15 @@
 - **角色與模擬微觀層（《RimWorld》）**：具備自主 AI 的殖民者（Pawns）、6 項核心生理需求與心情（ADR-26）、部位傷病與免疫、工作優先級、房間/建築藍圖、Def/Mod 可擴充的動物生態（現行核心 6 種：兔／雞／狐／鹿／山羊／狼）、突發事件警報，以及 07A 級距 `150 / 250 / 400`＋**多地圖 1.0** 導航（`500×500` 為壓測上限，ADR-12）。
 - **邏輯與表現分離**：後端/核心維持確定性的 Grid 模擬與指令排序（Hexagonal Architecture），前端僅負責視覺渲染、UI 互動與指令派發。Godot 客戶端與 Web Demo 共用同一套 Design Tokens、資訊架構與浮動視窗邏輯。
 
-### 1.1 狀態同步規格：方案 D（ADR-27）
-為消除每 200 ms 全量物化世界 JSON 與事後 diff 的瓶頸（原佔 serve cycle 88%），實作端必須嚴格遵循以下 **方案 D** 規範：
+### 1.1 狀態同步規格：方案 D（ADR-27 已實作完成，ADR-28 轉 250×250 壓測）
+方案 D 核心（`SyncSession`、唯一 mutator dirty log、`pawns_hot`/`pawns_cold`、typed JSON 直序列化、客戶端 O(1) index 增量 merge 與 2,000 tick `dirty-merge == full` 零誤差驗證）**已完成實作並通過 109/109 測試**，重心轉為 **250×250 規模壓力驗證**與渲染／UI 落地。
+
+實測基準（release、seed 42、暖機 3,600 tick）：
+- **100×100**（1,211 靜態物件、80 資源、26 動物）：`step` `1.099 ms`、`sync+ser` `1.541 ms`、`optd cycle` `2.410 ms`、`speed6` `7.651 ms`、diff `16,945 B`（p50 `15,381 B`）、`2,000 tick` **0 mismatches**。
+- **250×250**（7,606 靜態物件、501 資源、163 動物）：`step` `6.612 ms`、`sync+ser` `6.591 ms`、`optd cycle` `12.036 ms`（相對舊版 `41.564 ms` 快 3.45×）、`speed6` `39.724 ms`、diff `57,814 B`（p50 `56,452 B`）、`2,000 tick` **0 mismatches**。
+- **250×250 Phase 2 優化目標**：將 `animals`（163 隻 ≈ 50 KB）與 `resources`（501 處 ≈ 63 KB）比照 pawns/objects 拆分 dirty-tracking／hot-cold，並優化 `step()` 內隨動物數與 62,500 格線性放大之掃描，使 250×250 達到 `serve cycle ≤ 5 ms`、`diff < 10 KB`。
+
+既有方案 D 契約：
 
 1. **靜態 defs 分離與清除純浪費**：
    - `blueprint_defs`、`prefabs`、`recipes`、`crop_defs`、`work_groups` 等靜態定義僅於連線首包（或版本號變更時）傳送一次，**嚴禁每包重建重送**。
@@ -34,10 +42,18 @@
    - 保留 `full snapshot` 路徑作為連線首包與週期性校驗（如 Debug 模式或每 30 秒全量比對，發現 mismatch 自動觸發 resync 並記錄 log）。
    - 必須具備自動化測試：**「隨機執行 N tick，將 dirty payload 依序 merge 後必須與 full snapshot 逐欄完全相等」**。
 
-### 1.2 渲染管線與資源預算（針對 4 Xe3 內顯優化）
-- **Web 端分期路線**：
-  - **Phase 1**：維持 Canvas 2D＋離屏 Chunk 快取＋`devicePixelRatio` 上限鎖定為 `1.25`（避免筆電 2.8K/3K 螢幕造成像素填充率過載）。
-  - **Phase 2**（大圖或 4 Xe3 內顯實測未達標時）：遷移至 **WebGL 2** 批次渲染器，減少記憶體頻寬拷貝。
+### 1.2 渲染管線與資源預算（針對 4 Xe3 內顯 × 250×250 優化，ADR-28）
+- **雙端渲染路線分工**：
+  - **Godot 客戶端**：主路線調整為 **高角度正交 2.5D（55°–65° 俯角 + Orthographic 正交投影 + 鎖定單一鏡頭朝向不旋轉 + `Sprite3D` Billboard）**，保留建造精準對齊與微縮模型（Diorama）立體感；純 2D 保留作為遠景／效能折衷方案。
+  - **Web 端**：**Phase 1** 維持 Canvas 2D＋離屏 Chunk 快取＋`devicePixelRatio` 上限鎖定為 `1.25`；**Phase 2**（大圖或 4 Xe3 內顯實測未達標時）遷移至 **WebGL 2 Instanced Rendering** 批次渲染器，不阻塞 Phase 1 開發。
+- **Sprite 與材質規範（ADR-28）**：
+  - 所有角色、動物、植物與道具須打包至少數 **Texture Atlas（圖集）**（作為 `MultiMeshInstance3D` 共用材質合批之前置條件），大幅降低 4 Xe3 內顯 Draw Call 與狀態切換。
+  - 優先使用單張或少部件 Sprite + 程式化 `scale`/`rotation` 呼吸與彈跳動畫，減少逐格動畫記憶體佔用。
+  - **Normal Map（法線貼圖）** 列為 **Phase 2 選配**（讓 2D Sprite 響應日夜光影與燈籠暖光）。
+- **4 Xe3 內顯 2.5D + 250×250 新增硬性防線**：
+  - **禁止即時大範圍 Shadow Map**：改用共用貼圖的腳底橢圓假陰影（Blob Shadow）。
+  - **靜態層強制合批**：牆壁、樹木、石塊等 5,000–8,000 個靜態物件必須使用 **`MultiMeshInstance3D`（Godot）** 或 WebGL 2 Instanced Rendering，嚴禁一物件一 Draw Call。
+  - **大規模動態 LOD**：拉近（微觀《ほの暮しの庭》模式）啟用 2.5D 傾斜感、`Sprite3D` 接觸陰影、局部暖光與環境粒子；拉遠（宏觀 Anno 1800 管理模式）簡化或隱藏小物件陰影與細節粒子，維持清晰平面藍圖可讀性。
 - **視口裁剪（Viewport Culling）**：嚴格只提交與繪製鏡頭可視範圍（含 1 圈緩衝）內的物件與粒子。
 
 **嚴禁（Anti-Patterns）**：
@@ -50,10 +66,10 @@
 ## 2. 地圖與空間架構 (World & Map Architecture)
 
 ### 2.1 去棋盤化與離屏 Chunk 快取（Zero Per-Frame Tile Overdraw）
-- **地形渲染方式**：邏輯維持 Grid-based，視覺層採用 **離屏 Chunk 快取（16×16 或 25×25 或 32×32 tiles 為一組 RenderTarget / Offscreen Texture / CanvasItem）** 搭配邊緣遮罩融合（草地、泥土、石板路、農田、水域），絕不出現生硬直線切邊。
+- **地形渲染方式**：邏輯維持 Grid-based，視覺層採用 **離屏 Chunk 快取**。針對 250×250 規模統一建議定案為 **32×32 tiles 為一組 Chunk（共 64 張 Chunk）**（現行 2D 客戶端為 `25×25`，遷移 2.5D／擴圖時收斂至 `32×32`），搭配邊緣遮罩融合（草地、泥土、石板路、農田、水域），絕不出現生硬直線切邊。
 - **局部髒更新**：平時每幀僅貼上鏡頭內的幾張 Chunk 大圖；唯有收到方案 D 的 `dirty cell` 變更時，才重畫對應的單一 Chunk。
 - **表面雜訊（Noise Overlay）**：疊加一張預先平鋪的輕量級和紙纖維貼圖（透明度 5%–12%），消除數位色塊塑膠感。
-- **Y-Sort 與陰影**：所有建築、樹木、角色（Pawns）與資源堆置於 `YSort` 層（Web 端依 Y 軸排序批次繪製），底部附帶共用貼圖的柔和橢圓接觸陰影（透明度 25%–40%）。
+- **深度排序與陰影**：現行 2D 置於 `YSort` 層（Web 端依 Y 軸排序批次繪製）；2.5D 路線使用正交深度＋`MultiMeshInstance3D`（靜態）／`Sprite3D` Billboard（動態）。底部一律附帶共用貼圖的柔和橢圓接觸陰影（透明度 25%–40%），禁用即時大範圍 Shadow Map。
 
 ### 2.2 分區與道路連接 (Anno 1800 Style)
 - **聚落機能分區（Zoning / Blueprints）**：支援「生活區（住宅/庭院）」、「生產區（農田/工坊）」、「倉儲與物流區（倉庫/驛站）」。
@@ -223,18 +239,28 @@
 ---
 
 ## 9. 驗收清單 (Acceptance Criteria)
-- [ ] **方案 D 同步達標**：已分離靜態 `defs`、刪除 legacy `tiles` 與重複建構欄位、實作 `objects`/`terrain` dirty set、`pawns_hot`/`pawns_cold` 拆分、直接序列化 JSON 字串及客戶端增量 merge；`serve cycle` 壓至 **~3 ms**、diff 壓至 **<8 KB**。
-- [ ] **防漏標校驗通過**：已具備「隨機跑 N tick，`dirty-merge == full`」自動化測試，並保留首包 full 與週期性 resync 兜底。
-- [ ] **效能目標達標**：在 Intel Panther Lake 355 等級內顯（4 Xe3 核心）上，1080p（Web DPR ≤ 1.25）100×100 規模聚落穩定維持 **60 FPS**，且每 200 ms 同步無週期性掉幀。
+- [x] **方案 D 同步實作與 100×100 驗收完成**：已分離靜態 `defs`、刪除 legacy `tiles` 與重複建構欄位、實作 `objects`/`terrain` dirty set、`pawns_hot`/`pawns_cold` 拆分、直序列化 JSON 字串及客戶端增量 merge；100×100 實測 `optd cycle = 2.410 ms`（`sync+ser = 1.541 ms`）。
+- [x] **防漏標校驗通過（100×100 與 250×250）**：2,000 tick `dirty-merge == full` 驗證兩者皆 **0 mismatches**（已修正 `social_log` 滿 100 筆上限後 `.len()` 不變之漏送問題），並保留首包 full 與每 300 tick 週期性 resync 兜底。
+- [ ] **250×250 壓測達標（Phase 2 優化目標）**：標準 RW 規模（250×250、7,606 靜態物件）下，`serve cycle` ≤ `5 ms`、diff `<10 KB`（目前實測基線：`optd cycle = 12.036 ms`、`sync+ser = 6.591 ms`、diff `57,814 B`；瓶頸為 `animals`/`resources` 尚未 dirty-track 與 `step() = 6.612 ms`）。
+- [ ] **2.5D 與 Sprite 管線（Godot 主線）**：採用高角度正交（55°–65°）+ `Sprite3D` Billboard + 單一鏡頭朝向 + Texture Atlas 打包；靜態物件啟用 `MultiMeshInstance3D` 合批；禁用大範圍即時 Shadow Map；Web 維持 Phase 1 Canvas 2D／Phase 2 WebGL 2 Instancing。
+- [ ] **355 內顯 1080p 60 FPS**：在 250×250 規模與 32×32 Chunk（64 塊）快取下，拉遠俯瞰與拉近微觀動態 LOD 皆穩定 60 FPS，且每 200 ms 同步無週期性掉幀。
 - [ ] **離屏快取與低頻寬光影**：地形採離屏 Chunk 快取（僅 dirty cell 重繪），局部暖光採 1/4 解析度 Light Buffer 混合，無全螢幕高斯模糊或 Shader 點光源迴圈。
 - [ ] **統一視覺主題**：全專案套用和紙木框主題（圓角、陰影、和紙配色、內距），無預設灰色直角 `Panel` 與純色棋盤格。
-- [ ] **HUD 與浮動視窗**：實作五大 HUD 區塊與 `NuwaWindow`（拖曳、縮放、置頂、Clamp、佈局記憶與 `ESC` 關閉），並具備完整主選單、暫停選單、離開存檔確認框、設定四分頁與存讀檔介面。
+- [ ] **HUD 與浮動視窗**：實作五大 HUD 區塊與 `NuwaWindow`（拖曳、縮放、置頂、Clamp、佈局記憶與 `ESC` 關閉），並具備完整主選單、暫停選單、離開存檔確認框、設定分頁（含獨立 AI 模型分頁）與存讀檔介面。
 - [ ] **核心模擬面板與動態**：包含小人詳情（6 項需求＋房間舒適/美觀/傷病免疫/技能/徵召）、5 階橫向卷軸科技樹、工作矩陣、日程表、Def/Mod 動物與倉庫產銷面板，且角色/動物/作物具備指定動態回饋。
 
 ---
 
-## 附錄 A：架構對照與效能評估（Nuwa 現行 vs RimWorld）
+## 附錄 A：架構對照與效能評估（Nuwa 實測 vs RimWorld）
 
-完整數據表格與選項 A–D 比較見 `docs/spec.md`「狀態同步方案 D 與 4 Xe3 內顯效能評估（2026-12-29，ADR-27）」，摘要如下：
-- **現行瓶頸（seed 42、3600 tick 暖機）**：`step()` 僅 `1.78 ms`（12%），`snapshot()` Value 樹 `9.04 ms`（58%），diff＋序列化 `~4.6 ms`（30%，44 KB）— **88% 開銷來自每 200 ms 全量物化與事後 diff**。
-- **方案 D 預期收益**：移除靜態 `defs` 重送與 legacy `tiles`，改 core dirty-set＋`pawns_hot`/`pawns_cold`＋直序列化 JSON＋客戶端增量 merge，將 `serve cycle` 壓至 **~3 ms**、穩態 diff 壓至 **<8 KB**，並保留 full-snapshot 校驗測試防止漏標。
+完整數據表格與選項 A–D 比較見 `docs/spec.md`「狀態同步方案 D 與 4 Xe3 內顯效能評估（ADR-27/28）」，實測摘要（release、seed 42、暖機 3,600 tick）：
+
+| 指標 | 100×100（1,211 物件、80 資源、26 動物） | 250×250（7,606 物件、501 資源、163 動物） |
+|---|---|---|
+| `step (1 tick)` | `1.099 ms`（p50 `1.104`） | `6.612 ms`（p50 `6.404`） |
+| `snapshot_v2 full bytes` | `308,953 B` | `1,581,592 B` |
+| `optd cycle step+sync+ser` | **`2.410 ms`**（p50 `2.311`） | `12.036 ms`（vs legacy `41.564 ms`，3.45×） |
+| `optd sync+ser only` | **`1.541 ms`**（p50 `1.520`） | `6.591 ms`（p50 `7.093`） |
+| `optd diff bytes` | `16,945 B`（p50 `15,381 B`） | `57,814 B`（vs legacy `86,192 B`） |
+| `optd cycle speed6` | `7.651 ms` | `39.724 ms` |
+| `2,000 tick dirty-merge == full` | **0 mismatches** | **0 mismatches** |

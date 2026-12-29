@@ -65,3 +65,22 @@ Hu 指出角色屬性未定案，逐項拍板六項，全照建議：
   4. **視覺與題材分離**：和紙暮色為美術與 UI 風格（《ほの暮しの庭》）；世界觀與資源／生產鏈維持 **ADR-01** 末世重建與 `production-chains.md`（HUD 採 Anno 三層資源條呈現）。
   5. **地圖規模與動物**：維持 **ADR-12**（07A 級距 `150/250/400`＋多地圖 1.0，`500×500` 標記為壓測上限）；動物為 Def/Mod 可擴充多物種生態（現行核心 6 種：兔／雞／狐／鹿／山羊／狼）。
   6. **Web 渲染分期**：Phase 1 維持 Canvas 2D＋離屏 Chunk 快取＋DPR ≤ 1.25；Phase 2（大圖或 4 Xe3 達標必要時）遷 WebGL 2 批次渲染。
+
+## 方案 D 完工、250×250 規模基準與 2.5D 渲染路線修訂（2026-12-30，ADR-28）
+整併 `spec_diff_2_5d_250_250_scale_option_d_done.md` 增量共識與 250×250 Core 實測結果：
+
+- **方案 D 狀態更新**：已完成實作並通過 `109/109` 單元測試及 100×100／250×250 各 2,000 tick `dirty-merge == full` **0 mismatches** 驗證（已修補 `social_log` 滿 100 筆上限後 `.len()` 不變之漏送問題）。重心轉向 **250×250 壓測優化**與渲染落地。
+- **目標地圖規模上調**：驗收基準由 `100×100` 上調為標準 RimWorld **250×250**（62,500 格，約 5,000–8,000 靜態物件），`Terrain Chunk` 尺寸定案為 **32×32 tiles（共 64 張）**。
+- **250×250 Core 實測基線（release、seed 42、暖機 3,600 tick）**：
+  - 100×100（1,211 物件、80 資源、26 動物）：`step 1.099 ms`、`sync+ser 1.541 ms`、`optd cycle 2.410 ms`、`speed6 7.651 ms`、diff `16,945 B`、`0 mismatches`。
+  - 250×250（7,606 物件、501 資源、163 動物）：`step 6.612 ms`、`sync+ser 6.591 ms`、`optd cycle 12.036 ms`（vs legacy `41.564 ms`，3.45×）、`speed6 39.724 ms`、diff `57,814 B`（vs legacy `86,192 B`）、`0 mismatches`。
+  - **待優化瓶頸（Phase 2）**：`animals`（≈50 KB）與 `resources`（≈63 KB）仍以完整 keyed object 參與 diff，且 `step()` 隨 163 隻動物與 62,500 格放大；須補動物／資源 dirty-tracking 才能將 250×250 壓進 `≤ 5 ms` / `< 10 KB`。
+- **渲染路線調整（雙端分工）**：
+  - **Godot 主線**：高角度正交 **2.5D（55°–65° + Orthographic + 鎖定單一鏡頭朝向 + `Sprite3D` Billboard）**；保留純 2D 作遠景／效能折衷。
+  - **Web 端**：Phase 1 維持 Canvas 2D＋Chunk 快取，Phase 2 視大圖實測遷 **WebGL 2 Instanced Rendering**，避免阻塞 Web 開發。
+- **4 Xe3 內顯 2.5D + 250×250 硬性約束**：
+  - 禁用即時大範圍 Shadow Map（改共用橢圓假陰影）。
+  - 靜態層（5,000–8,000 物件）強制使用 `MultiMeshInstance3D` / Instanced Rendering 合批，前置條件為打包 **Texture Atlas**。
+  - 遠近景動態 LOD（拉近微觀 2.5D + 接觸陰影 + 局部暖光與粒子；拉遠宏觀隱藏小物件陰影與粒子）。
+  - **Normal Map（法線貼圖）** 列為 Phase 2 選配。
+- **預設新手保護**：`CombatParams.raid_grace_ticks` 預設 **25,200 tick（前 7 天／前一週）** 內不觸發排程襲擊。

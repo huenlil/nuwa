@@ -791,7 +791,7 @@ Godot 待同步以上全部。
 
 ## Snapshot diff / 版本注入 / emoji 字型（2026-12-29）
 
-> **過渡與目標契約**：本節所述欄位級 diff（`{diff:true, base_tick, tick, set, unset, arr, keyed}`）為**現行過渡實作**。目標狀態同步契約已定案為 **ADR-27 方案 D**（靜態 `defs` 首包單次傳送、core 端 `objects`/`terrain` dirty set、`pawns_hot`/`pawns_cold` 拆分、跳過 `serde_json::Value` 直接序列化、客戶端持久 index 增量 merge、`dirty-merge == full` 自動化測試），完整規格見 [spec.md](spec.md) 與 [Godot_spec.md](Godot_spec.md)。
+> **過渡與目標契約**：本節所述欄位級 diff（`{diff:true, base_tick, tick, set, unset, arr, keyed}`）在 Web 端保留 legacy compat 過渡路徑（`?v=2` 漸進切換）。**ADR-27/28 方案 D 已實作完成**，`serve.rs` 與 Godot 端已上線並通過 100×100／250×250 各 2,000 tick `dirty-merge == full` 零誤差驗證；完整規格與 250×250 實測數據見 [spec.md](spec.md)、[Godot_spec.md](Godot_spec.md) 與 [decisions.md](decisions.md)。
 
 - **欄位級 diff**：完整 snapshot 約 580KB，不得每 200ms 全量推送。
   Host（serve TCP / web HTTP / WASM）保留「該 client 上次收到的

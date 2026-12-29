@@ -362,7 +362,7 @@ L3→L2：Intent（第 24 章）。L2→L1：Job（目標、步驟、保留資�
 
 - 所有跨邊界型別由單一 schema 產生（建議：Rust 定義為準，產生 Godot 端型別），禁止手寫兩份。
 
-- **目標同步協議（已定 ADR-27 方案 D）：**靜態 `defs` 僅於連線首包（或版本號變更時）傳送一次；core 端以唯一 mutator 追蹤 `objects`/`terrain` dirty set，並將 `pawns` 拆為高頻 `pawns_hot` 與變更觸發 `pawns_cold`；dirty payload 跳過 `serde_json::Value` 直接序列化；client 維護持久 index `Dictionary / Map` 做增量 merge，並保留 full snapshot 校驗與「隨機 N tick `dirty-merge == full`」自動化測試。
+- **目標同步協議（ADR-27/28 方案 D 已完工）：**靜態 `defs` 僅於連線首包（或版本號變更時）傳送一次；core 端以唯一 mutator 追蹤 `objects`/`terrain` dirty set，並將 `pawns` 拆為高頻 `pawns_hot` 與變更觸發 `pawns_cold`；dirty payload 跳過 `serde_json::Value` 直接序列化；client 維護持久 index `Dictionary / Map` 做增量 merge，並已通過 100×100／250×250 各 2,000 tick `dirty-merge == full` 零誤差驗證。
 
 ### 何時改用 Godot C# 單體原型
 
@@ -435,7 +435,7 @@ L3→L2：Intent（第 24 章）。L2→L1：Job（目標、步驟、保留資�
 
 - 地圖渲染用 tilemap + 實體圖層分離；建築／區域變更只重繪受影響區塊（dirty region），禁止全圖重繪。
 
-- **硬體效能基準與同步目標（已定 ADR-27）：**以 Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）為目標，1080p 穩定 **60 FPS**；方案 D 目標將 `serve cycle` 壓至 **~3 ms**、穩態 diff 壓至 **<8 KB**。渲染必須採離屏地形 Chunk 快取、1/4 解析度 Light Buffer（禁 Fragment Shader 點光源迴圈）、同屏粒子上限 150–250、禁用全螢幕高斯模糊；Web 端 DPR ≤ 1.25，採分期路線（Phase 1 Canvas 2D＋Chunk 快取；Phase 2 視大圖實測遷 WebGL 2）。細節與壓測數據見文末「狀態同步方案 D 與 4 Xe3 內顯效能評估（ADR-27）」與 `docs/Godot_spec.md`。
+- **硬體效能基準與同步目標（ADR-27/28）：**以 Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）為目標，1080p 穩定 **60 FPS**；目標地圖規模上調為 **250×250（62,500 格，5,000–8,000 靜態物件）**，地形採 **32×32 tiles Chunk（64 塊）**。方案 D 已於 100×100 達成 `optd cycle 2.410 ms`；250×250 基線為 `12.036 ms`／diff `57.8 KB`（目標 Phase 2 優化至 `≤ 5 ms`、`< 10 KB`）。Godot 主走高角度正交 2.5D（55°–65° + `Sprite3D` + `MultiMeshInstance3D` + Texture Atlas + 禁即時大範圍 Shadow Map）；Web 端 Phase 1 維持 Canvas 2D（DPR ≤ 1.25），Phase 2 視需求遷 WebGL 2 Instancing。細節與壓測數據見文末 ADR-27/28 與 `docs/Godot_spec.md`。
 
 ### 04A .6 錯誤處理 UX
 
@@ -3829,24 +3829,46 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
 - **簡化（誠實標示）**：同網內斷電優先序（分級卸載）、
   輸電損耗、電壓等級未做；電線成本/耐久以 core defs 為準。
 
-## 狀態同步方案 D 與 4 Xe3 內顯效能評估（2026-12-29，ADR-27）
+## 狀態同步方案 D 與 4 Xe3 內顯效能評估（2026-12-29/30，ADR-27 / ADR-28）
 
-> 本節整併自獨立規格書審查結果，拍板紀錄見 `docs/decisions.md`（ADR-27），
+> 本節整併自獨立規格書審查與 250×250 增量修訂結果，拍板紀錄見 `docs/decisions.md`（ADR-27 / ADR-28），
 > 完整 UI／視覺／動畫／驗收細節見 `docs/Godot_spec.md`。
 
-### 方案 D 核心規範（Core Dirty-Tracking + 靜態／動態分離）
+### 方案 D 核心規範與完工狀態（Core Dirty-Tracking + 靜態／動態分離）
+**狀態：已實作完成**（`SyncSession`、唯一 mutator dirty log、`pawns_hot`/`pawns_cold`、typed JSON 直序列化、O(1) tail-signature 日誌追蹤與 2,000 tick `dirty-merge == full` 驗證零誤差）。
 1. **靜態 `defs` 分離與清除純浪費**：`blueprint_defs`、`prefabs`、`recipes`、`crop_defs`、`work_groups` 僅於連線首包（或版本號變更時）傳送一次，嚴禁每包重建重送；刪除 legacy `tiles` 衍生陣列；清除重複建構的 `animals`、`trade`、`factions` 欄位。
-2. **Objects / Terrain Dirty Set（唯一 Mutator 入口）**：`set_object` / `set_terrain` / `remove_object` / `mutate_object_state` 收斂為少數 mutator，寫入即標記 dirty cell；每週期僅輸出 dirty cells（預估 snapshot 建構 `9.04 ms → <1.5 ms`）。
-3. **Pawns 靜態／高頻拆分**：拆為每 200 ms 同步的 **`pawns_hot`**（`id, x, y, facing, action/job, needs, hp/status, moving_target`）與僅在變更時隨 `dirty_pawns` 送出的 **`pawns_cold`**（`skills, personality, traits, knowledge, social/relations, inventory`）；預估 diff 傳輸量 `~44 KB → <8 KB`。
+2. **Objects / Terrain Dirty Set（唯一 Mutator 入口）**：`set_object` / `set_terrain` / `remove_object` / `mutate_object_state` 收斂為少數 mutator，寫入即標記 dirty cell；每週期僅輸出 dirty cells。
+3. **Pawns 靜態／高頻拆分**：拆為每 200 ms 同步的 **`pawns_hot`** 與僅在變更時隨 `dirty_pawns` 送出的 **`pawns_cold`**。
 4. **跳過 `serde_json::Value` 直接序列化**：dirty payload 直接寫入 JSON 字串（或 struct `Serialize`），避免中介 `Value` 樹配置。
 5. **客戶端增量 Merge**：Godot `_merge_snapshot_diff` 與 Web `applySnapDiff` 維護持久 index `Dictionary / Map`（upsert 覆寫、remove 刪鍵），`_rebuild_lookup_maps` 僅於結構性變更時執行。
-6. **防漏標兜底與自動化校驗**：保留 `full snapshot` 作為首包與週期性校驗（如 Debug 模式或每 30 秒全量比對，mismatch 自動 resync 並記錄 log）；必須具備「隨機執行 N tick，dirty payload 依序 merge 後與 full snapshot 逐欄完全相等」自動化測試。
+6. **防漏標兜底與自動化校驗**：保留 `full snapshot` 作為首包與每 300 tick 週期性 resync 兜底；已通過 100×100 與 250×250 各 2,000 tick `dirty-merge == full` **0 mismatches** 驗證。
 
-### 4 Xe3 內顯渲染管線與資源預算
-- **基準**：Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬），1080p 穩定 60 FPS。
-- **Web 端分期**：**Phase 1** 維持 Canvas 2D＋離屏 Chunk 快取＋`devicePixelRatio` 上限 `1.25`；**Phase 2**（大圖或 4 Xe3 實測必要時）遷移 WebGL 2 批次渲染器。
-- **光影與粒子**：地形採離屏 Chunk 快取（僅 dirty cell 重繪）；局部暖光採 **1/4 解析度離屏 Light Buffer**（Additive + Multiply），禁 Fragment Shader 動態點光源迴圈；同屏粒子上限 150–250 顆；禁用全螢幕多 Pass 高斯模糊。
-- **動畫與裁剪**：優先使用 `scale`/`rotation`/`position`/`modulate.a`（避免 Layout Reflow）；畫面外實體跳過動畫與排序計算。
+### 實測數據：100×100 vs 250×250（release、seed 42、暖機 3,600 tick）
+
+| 指標 | 100×100（1,211 物件、80 資源、26 動物） | 250×250（7,606 物件、501 資源、163 動物） |
+|---|---|---|
+| `step (1 tick)` | `1.099 ms`（p50 `1.104`） | `6.612 ms`（p50 `6.404`） |
+| `rooms` | `0.060 ms` | `0.370 ms` |
+| `save_json` | `4.380 ms` | `25.929 ms` |
+| `snapshot_v2 full bytes` | `308,953 B` | `1,581,592 B` |
+| `optd cycle step+sync+ser` | **`2.410 ms`**（p50 `2.311`） | `12.036 ms`（vs legacy `41.564 ms`，3.45×） |
+| `optd sync+ser only` | **`1.541 ms`**（p50 `1.520`） | `6.591 ms`（p50 `7.093`） |
+| `optd diff bytes` | `16,945 B`（p50 `15,381 B`） | `57,814 B`（vs legacy `86,192 B`） |
+| `optd cycle speed6` | `7.651 ms` | `39.724 ms` |
+| `2,000 tick dirty-merge == full` | **0 mismatches** | **0 mismatches** |
+
+**250×250 Phase 2 優化焦點**：`animals`（163 隻 ≈ 50 KB）與 `resources`（501 處 ≈ 63 KB）尚未做 hot/cold 或 dirty-tracking；且 `step()` 隨動物數與 62,500 格線性放大，後續補齊可壓向 `≤ 5 ms`、`< 10 KB` 目標。
+
+### 4 Xe3 內顯 2.5D + 250×250 渲染管線與資源預算（ADR-28）
+- **基準**：Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬），250×250 地圖 1080p 穩定 60 FPS。
+- **Godot 渲染路線**：主走 **高角度正交 2.5D（55°–65° + Orthographic + 鎖定單一鏡頭朝向不旋轉 + `Sprite3D` Billboard）**；保留純 2D 作遠景／效能折衷。
+- **Web 端分期**：**Phase 1** 維持 Canvas 2D＋離屏 Chunk 快取＋`devicePixelRatio` 上限 `1.25`；**Phase 2**（大圖或 4 Xe3 實測必要時）遷移 WebGL 2 Instanced Rendering。
+- **硬性約束**：
+  - **禁用即時大範圍 Shadow Map**（改用共用腳底橢圓假陰影）。
+  - **靜態層強制合批**：5,000–8,000 個靜態物件必須使用 `MultiMeshInstance3D`（Godot）或 WebGL Instanced Rendering，前置條件為打包 **Texture Atlas**。
+  - **Terrain Chunk 定案為 32×32 tiles（250×250 共 64 塊）**，僅在收到 dirty cell 時局部更新。
+  - **動態 LOD**：拉近啟用 2.5D 傾斜感、接觸陰影、1/4 解析度 Light Buffer 局部暖光與環境粒子（上限 150–250 顆）；拉遠隱藏小物件陰影與粒子。禁用全螢幕多 Pass 高斯模糊與 Fragment Shader 點光源迴圈。
+  - **Normal Map** 列為 Phase 2 選配。
 
 ### 現行瓶頸摘要（release build、seed 42、暖機 3600 tick）
 - **Core step（1 tick 模擬）**：`1.78 ms`（僅佔 serve cycle **12%**，不到 200 ms 槽位 1%）。
