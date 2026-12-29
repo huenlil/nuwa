@@ -1198,9 +1198,18 @@ fn parse_cell_key(k: &str) -> Option<(i32, i32)> {
 
 impl Sim {
     pub fn new(seed: u64) -> Self {
-        let (w, h) = (100, 100);
+        Self::new_with_size(seed, 100, 100)
+    }
+
+    pub fn new_with_size(seed: u64, w: i32, h: i32) -> Self {
+        let w = w.max(32);
+        let h = h.max(32);
+        let camp_x = w / 2;
+        let camp_y = h / 2;
+        let area_cells = (w as usize) * (h as usize);
+        let scale_count = |base: usize| -> usize { ((base * area_cells) + 5_000) / 10_000 };
         let mut rng = Rng::new(seed);
-        let mut terrain = vec![Terrain::Grass; (w * h) as usize];
+        let mut terrain = vec![Terrain::Grass; area_cells];
         // terrain variety from a separate stream: tree/pawn generation
         // streams stay byte-identical to before the layer refactor.
         {
@@ -1209,7 +1218,7 @@ impl Sim {
                 for _ in 0..n {
                     let (mut x, mut y) = (tr.below(w as u64) as i32, tr.below(h as u64) as i32);
                     for _ in 0..(6 + tr.below(14)) {
-                        if (x - 50).abs() + (y - 50).abs() > 6 {
+                        if (x - camp_x).abs() + (y - camp_y).abs() > 6 {
                             terrain[(y * w + x) as usize] = kind;
                         }
                         x = (x + tr.below(3) as i32 - 1).clamp(0, w - 1);
@@ -1217,15 +1226,15 @@ impl Sim {
                     }
                 }
             };
-            blob(&mut terrain, &mut tr, Terrain::Dirt, 26);
-            blob(&mut terrain, &mut tr, Terrain::Sand, 7);
-            blob(&mut terrain, &mut tr, Terrain::ShallowWater, 6);
+            blob(&mut terrain, &mut tr, Terrain::Dirt, scale_count(26));
+            blob(&mut terrain, &mut tr, Terrain::Sand, scale_count(7));
+            blob(&mut terrain, &mut tr, Terrain::ShallowWater, scale_count(6));
         }
         // River (Hu 2026-12-29): a meandering north-south band west
         // of camp -- deep centre (impassable), shallow banks
-        // (wadeable, fetchable), sand shore. Centre stays x 36..40
+        // (wadeable, fetchable), sand shore. Centre stays x camp_x-14..camp_x-10
         // so the east bank is always ~8-12 tiles from the stockpile
-        // (50,50) and never floods camp, beds, stations or the
+        // (camp_x,camp_y) and never floods camp, beds, stations or the
         // guaranteed stone/berry ring. Shallow FORDS break the deep
         // centre every ~16 rows (plus one by camp) so the river is
         // crossable and never splits the map -- shallow banks alone
@@ -1233,9 +1242,9 @@ impl Sim {
         {
             let phase = (seed % 628) as f32 / 100.0;
             for y in 0..h {
-                let cx = 38 + (2.5 * ((y as f32) * 0.11 + phase).sin())
+                let cx = (camp_x - 12) + (2.5 * ((y as f32) * 0.11 + phase).sin())
                     .round() as i32;
-                let ford = (48..=50).contains(&y)
+                let ford = ((camp_y - 2)..=camp_y).contains(&y)
                     || (y + (seed % 16) as i32) % 16 < 2;
                 for (dx, kind) in [(-2, Terrain::Sand), (-1, Terrain::ShallowWater),
                                    (0, if ford { Terrain::ShallowWater }
@@ -1248,41 +1257,41 @@ impl Sim {
                 }
             }
         }
-        let mut objects = vec![None; (w * h) as usize];
-        for _ in 0..880 {
+        let mut objects = vec![None; area_cells];
+        for _ in 0..scale_count(880) {
             let x = rng.below(w as u64) as i32;
             let y = rng.below(h as u64) as i32;
             objects[(y * w + x) as usize] = Some(ObjKind::Tree);
         }
         // Berry bushes are the only wild-food source (trees = wood
         // only). Separate stream so pawn generation is unchanged.
-        // ~220 attempts on empty cells plus a guaranteed ring near
+        // ~220 attempts (scaled) on empty cells plus a guaranteed ring near
         // camp so the opening food chain cannot starve.
         {
             let mut br = Rng::new(seed ^ 0xBE44_1E55);
-            for _ in 0..220 {
+            for _ in 0..scale_count(220) {
                 let x = br.below(w as u64) as i32;
                 let y = br.below(h as u64) as i32;
-                if (x - 50).abs() + (y - 50).abs() <= 4 { continue; }
+                if (x - camp_x).abs() + (y - camp_y).abs() <= 4 { continue; }
                 let i = (y * w + x) as usize;
                 if objects[i].is_none() {
                     objects[i] = Some(ObjKind::BerryBush);
                 }
             }
-            for (x, y) in [(46,46),(54,46),(46,54),(54,54),
-                           (44,50),(56,50),(50,44),(50,56)] {
-                objects[(y * w + x) as usize] = Some(ObjKind::BerryBush);
+            for (dx, dy) in [(-4,-4),(4,-4),(-4,4),(4,4),
+                             (-6,0),(6,0),(0,-6),(0,6)] {
+                objects[((camp_y + dy) * w + (camp_x + dx)) as usize] = Some(ObjKind::BerryBush);
             }
         }
         // nothing stands in water: clear trees/bushes the random
         // scatter dropped into the river or ponds
-        for i in 0..(w * h) as usize {
+        for i in 0..area_cells {
             if matches!(terrain[i],
                         Terrain::ShallowWater | Terrain::DeepWater) {
                 objects[i] = None;
             }
         }
-        let zones = vec![None; (w * h) as usize];
+        let zones = vec![None; area_cells];
         // initial weather from a separate stream: world/pawn
         // generation streams stay byte-identical to before weather
         let weather = {
@@ -1316,34 +1325,34 @@ impl Sim {
         // (crafting bench + stove + research bench; the generic
         // workbench is buildable but no longer the starting bottleneck),
         // floor underneath (terrain: survives the furniture above it).
-        for (x, y) in [(50, 50), (48, 48), (49, 48), (50, 48),
-                       (51, 50), (52, 50), (52, 48), (53, 48), (53, 50)] {
-            sim.set_terrain(x, y, Terrain::Floor);
+        for (dx, dy) in [(0, 0), (-2, -2), (-1, -2), (0, -2),
+                         (1, 0), (2, 0), (2, -2), (3, -2), (3, 0)] {
+            sim.set_terrain(camp_x + dx, camp_y + dy, Terrain::Floor);
         }
-        sim.set_zone(50, 50, Some(ZoneKind::Stockpile));
+        sim.set_zone(camp_x, camp_y, Some(ZoneKind::Stockpile));
         // starting camp sleeps in sleeping bags, not beds (Hu
         // 2026-12-29): low comfort, movable; beds are an upgrade
         // the player builds (cabin prefab has real beds).
-        sim.set_object(48, 48, Some(ObjKind::SleepingBag));
-        sim.set_object(49, 48, Some(ObjKind::SleepingBag));
-        sim.set_object(50, 48, Some(ObjKind::SleepingBag));
-        sim.set_object(51, 50, Some(ObjKind::Stove));
-        sim.set_object(52, 50, Some(ObjKind::CraftingBench));
-        sim.set_object(52, 48, Some(ObjKind::ResearchBench));
+        sim.set_object(camp_x - 2, camp_y - 2, Some(ObjKind::SleepingBag));
+        sim.set_object(camp_x - 1, camp_y - 2, Some(ObjKind::SleepingBag));
+        sim.set_object(camp_x, camp_y - 2, Some(ObjKind::SleepingBag));
+        sim.set_object(camp_x + 1, camp_y, Some(ObjKind::Stove));
+        sim.set_object(camp_x + 2, camp_y, Some(ObjKind::CraftingBench));
+        sim.set_object(camp_x + 2, camp_y - 2, Some(ObjKind::ResearchBench));
         // old-world basic power (Hu 2026-12-29): one salvaged solar
         // panel + one battery work before the related research;
         // research gates building MORE, not using these.
-        sim.set_object(53, 48, Some(ObjKind::SolarPanel));
-        sim.set_object(53, 50, Some(ObjKind::Battery));
+        sim.set_object(camp_x + 3, camp_y - 2, Some(ObjKind::SolarPanel));
+        sim.set_object(camp_x + 3, camp_y, Some(ObjKind::Battery));
         // pre-laid wire connects solar <-> battery at start, and
         // the salvaged battery starts half... (50 charge, the
         // old colony power_stored) so opening power works.
-        sim.wires.insert((53, 49));
+        sim.wires.insert((camp_x + 3, camp_y - 1));
         // starting tool kit (equipment, not consumable resources):
         // production bills check for these; missing tool = cannot start.
-        sim.spawn_item("saw", 1, 50, 50);
-        sim.spawn_item("pot", 1, 50, 50);
-        sim.spawn_item("wrench", 1, 50, 50);
+        sim.spawn_item("saw", 1, camp_x, camp_y);
+        sim.spawn_item("pot", 1, camp_x, camp_y);
+        sim.spawn_item("wrench", 1, camp_x, camp_y);
         // object durability/quantity for every object (trees incl.)
         for y in 0..h { for x in 0..w {
             if let Some(k) = sim.object_at(x, y) {
@@ -1351,7 +1360,7 @@ impl Sim {
                 sim.object_state.insert((x, y), st);
             }
         }}
-        if let Some(st) = sim.object_state.get_mut(&(53, 50)) {
+        if let Some(st) = sim.object_state.get_mut(&(camp_x + 3, camp_y)) {
             st.charge = 50.0;
         }
         // Mineral/scrap/stone nodes (deterministic; separate stream).
@@ -1385,18 +1394,21 @@ impl Sim {
                     quantity, yield_item: yield_item.into(), yield_count,
                 });
             };
-            for (x, y) in [(42,42),(58,42),(42,58),(58,58)] {
-                place(&mut sim, "stone", "stone", 2, x, y, &mut used);
+            for (dx, dy) in [(-8,-8),(8,-8),(-8,8),(8,8)] {
+                place(&mut sim, "stone", "stone", 2, camp_x + dx, camp_y + dy, &mut used);
             }
+            let span_x = (w - 6).max(1) as u64;
+            let span_y = (h - 6).max(1) as u64;
             for (kind, yield_item, count, yield_count) in plan {
-                let want = if kind == "stone" { count - 4 } else { count };
+                let want = scale_count(count) - if kind == "stone" { 4 } else { 0 };
+                let max_guard = want * 60 + 4000;
                 let mut placed = 0;
                 let mut guard = 0;
-                while placed < want && guard < 4000 {
+                while placed < want && guard < max_guard {
                     guard += 1;
-                    let x = 3 + rr.below(94) as i32;
-                    let y = 3 + rr.below(94) as i32;
-                    if (x - 50).abs() + (y - 50).abs() <= 5 { continue; }
+                    let x = 3 + rr.below(span_x) as i32;
+                    let y = 3 + rr.below(span_y) as i32;
+                    if (x - camp_x).abs() + (y - camp_y).abs() <= 5 { continue; }
                     if matches!(sim.terrain_at(x, y),
                         Terrain::ShallowWater | Terrain::DeepWater) {
                         continue;
@@ -1413,7 +1425,7 @@ impl Sim {
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
-                x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
+                x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
             });
@@ -1844,6 +1856,8 @@ impl Sim {
         let bamboo: Vec<(i32, i32)> = cells.iter().cloned()
             .filter(|&(x, y)| self.tree_species_at(x, y) == Some("bamboo"))
             .collect();
+        let (camp_x, camp_y) = (self.w / 2, self.h / 2);
+        let big_cap = ((self.params.objects.big_tree_max * (self.w as usize) * (self.h as usize)) + 5_000) / 10_000;
         for (x, y) in bamboo {
             // cap expansion at 2 cells per original stalk so
             // groves stay groves instead of eating the forest
@@ -1852,7 +1866,7 @@ impl Sim {
                 if added >= 2 { break; }
                 let (nx, ny) = (x + dx, y + dy);
                 if !self.in_bounds(nx, ny) { continue; }
-                if (nx - 50).abs() + (ny - 50).abs() <= 5 { continue; }
+                if (nx - camp_x).abs() + (ny - camp_y).abs() <= 5 { continue; }
                 if matches!(self.terrain_at(nx, ny),
                             Terrain::DeepWater | Terrain::ShallowWater
                             | Terrain::Floor | Terrain::Road) {
@@ -1897,7 +1911,7 @@ impl Sim {
         let mut cands: Vec<(u64, i32, i32)> = cells.iter()
             .filter(|&&(x, y)| matches!(self.tree_species_at(x, y),
                 Some("pine" | "cedar" | "broadleaf"))
-                && (x - 50).abs() + (y - 50).abs() > 10)
+                && (x - camp_x).abs() + (y - camp_y).abs() > 10)
             .map(|&(x, y)| {
                 let mut v = seed ^ 0xB16_7EEE ^ ((x as u64) << 32)
                     ^ y as u64;
@@ -1908,7 +1922,7 @@ impl Sim {
         cands.sort();
         let mut placed: Vec<(i32, i32)> = vec![];
         for (_, x, y) in cands {
-            if placed.len() >= self.params.objects.big_tree_max {
+            if placed.len() >= big_cap {
                 break;
             }
             if placed.iter().any(|&(px, py)|
@@ -6533,15 +6547,21 @@ impl Sim {
     pub fn spawn_initial_animals(&mut self, seed: u64) {
         if !self.animals.is_empty() { return; }
         let mut ar = Rng::new(seed ^ 0xA11A_1A15);
+        let (camp_x, camp_y) = (self.w / 2, self.h / 2);
+        let span_x = (self.w - 6).max(1) as u64;
+        let span_y = (self.h - 6).max(1) as u64;
+        let area_cells = (self.w as usize) * (self.h as usize);
         let plan: [(&str, usize); 5] = [("rabbit", 8),
             ("chicken", 6), ("fox", 4), ("deer", 4), ("goat", 4)];
-        for (species, count) in plan {
+        for (species, base_count) in plan {
+            let count = ((base_count * area_cells) + 5_000) / 10_000;
+            let max_guard = count * 120 + 3000;
             let mut placed = 0; let mut guard = 0;
-            while placed < count && guard < 3000 {
+            while placed < count && guard < max_guard {
                 guard += 1;
-                let x = 3 + ar.below(94) as i32;
-                let y = 3 + ar.below(94) as i32;
-                if (x - 50).abs() + (y - 50).abs() <= 6 { continue; }
+                let x = 3 + ar.below(span_x) as i32;
+                let y = 3 + ar.below(span_y) as i32;
+                if (x - camp_x).abs() + (y - camp_y).abs() <= 6 { continue; }
                 if !self.walkable_at(x, y) { continue; }
                 if matches!(self.terrain_at(x, y),
                     Terrain::ShallowWater | Terrain::DeepWater) {
@@ -12192,6 +12212,23 @@ mod tests {
     }
 
     #[test]
+    fn newbie_protection_no_raid_in_first_week() {
+        let mut sim = Sim::new(42);
+        let grace = sim.params.combat.raid_grace_ticks;
+        assert_eq!(grace, 7 * sim.params.daynight.ticks_per_day);
+        sim.tick = grace - 400;
+        // scheduled raid already overdue, but protection holds
+        sim.next_raid_tick = 1100;
+        sim.run(399);
+        assert!(sim.hostiles.is_empty(), "no raid before day 8");
+        assert!(sim.incidents.iter().all(|i| i.kind != "raid"));
+        assert!(sim.next_raid_tick >= grace);
+        sim.run(5);
+        assert!(sim.incidents.iter().any(|i| i.kind == "raid"),
+            "first raid at the grace boundary");
+    }
+
+    #[test]
     fn combat_damage_body_part_bleeding_and_downed() {
         let mut sim = Sim::new(42); seed_stock(&mut sim);
         sim.damage_pawn_combat(0, 30.0, "wolf", 99);
@@ -13139,7 +13176,7 @@ impl Sim {
             }
             self.pawns.push(Pawn {
                 id: i as u32, name: self.locale.tr(&d.name_key),
-                x: 47 + (i as i32 % 8), y: 49 + (i as i32 / 8),
+                x: (self.w / 2 - 3) + (i as i32 % 8), y: (self.h / 2 - 1) + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![],
                 schedule: if d.traits.iter().any(|t| t == "night_owl") {
@@ -19289,10 +19326,15 @@ impl Sim {
     /// stop_attack {pawn_id}.
     pub fn apply_combat_cmd(&mut self, v: &serde_json::Value)
         -> Result<serde_json::Value, String> {
+        let as_u32 = |val: &serde_json::Value| -> Option<u32> {
+            val.as_u64()
+                .map(|n| n as u32)
+                .or_else(|| val.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f.round() as u32))
+        };
         let op = v["op"].as_str()
             .or_else(|| v["type"].as_str()).unwrap_or("");
-        let pawn_id = v["pawn_id"].as_u64()
-            .ok_or("pawn_id required")? as u32;
+        let pawn_id = as_u32(&v["pawn_id"])
+            .ok_or("pawn_id required")?;
         match op {
             "equip" => {
                 let weapon = v["weapon"].as_str()
@@ -19303,10 +19345,10 @@ impl Sim {
             "unequip" => self.unequip_weapon(pawn_id),
             "reload" => self.reload_ammo(pawn_id),
             "attack" => {
-                let hid = v["hostile_id"].as_u64()
-                    .or_else(|| v["target_id"].as_u64())
-                    .or_else(|| v["id"].as_u64())
-                    .ok_or("hostile_id required")? as u32;
+                let hid = as_u32(&v["hostile_id"])
+                    .or_else(|| as_u32(&v["target_id"]))
+                    .or_else(|| as_u32(&v["id"]))
+                    .ok_or("hostile_id required")?;
                 self.order_attack(pawn_id, hid)
             }
             "stop_attack" => {
@@ -19536,7 +19578,15 @@ impl Sim {
     }
     fn tick_combat(&mut self) {
         let interval = self.params.combat.raid_interval_ticks;
-        if interval > 0 && self.tick >= self.next_raid_tick {
+        let grace = self.params.combat.raid_grace_ticks;
+        // newbie protection: first week is raid-free; the first
+        // raid arrives no earlier than the grace boundary
+        if interval > 0 && self.tick < grace
+            && self.next_raid_tick < grace {
+            self.next_raid_tick = grace;
+        }
+        if interval > 0 && self.tick >= grace
+            && self.tick >= self.next_raid_tick {
             self.next_raid_tick = self.tick + interval;
             self.spawn_raid();
         }
@@ -20548,10 +20598,10 @@ pub struct SyncSession {
     last_pawn_cold: BTreeMap<u32, serde_json::Value>,
     last_keyed: BTreeMap<String, Vec<serde_json::Value>>,
     last_top: serde_json::Map<String, serde_json::Value>,
-    last_decisions_len: usize,
-    last_social_log_len: usize,
-    last_dialogue_len: usize,
-    last_events_len: usize,
+    last_decisions_sig: (usize, u64, u32),
+    last_social_sig: (usize, u64, u32, String),
+    last_dialogue_sig: (usize, u32),
+    last_events_sig: (usize, u64, String),
 }
 
 impl Default for SyncSession {
@@ -20579,10 +20629,10 @@ impl SyncSession {
             last_pawn_cold: BTreeMap::new(),
             last_keyed: BTreeMap::new(),
             last_top: serde_json::Map::new(),
-            last_decisions_len: 0,
-            last_social_log_len: 0,
-            last_dialogue_len: 0,
-            last_events_len: 0,
+            last_decisions_sig: (0, 0, 0),
+            last_social_sig: (0, 0, 0, String::new()),
+            last_dialogue_sig: (0, 0),
+            last_events_sig: (0, 0, String::new()),
         }
     }
 
@@ -20958,22 +21008,42 @@ impl SyncSession {
         if room_changed {
             top_entries.push(("rooms", sim.rooms()));
         }
-        if sim.decisions.len() != self.last_decisions_len {
+        let dec_sig = (
+            sim.decisions.len(),
+            sim.decisions.last().map_or(0, |d| d.tick),
+            sim.decisions.last().map_or(0, |d| d.pawn_id),
+        );
+        if dec_sig != self.last_decisions_sig {
             top_entries.push(("decisions", serde_json::to_value(
                 sim.decisions.iter().rev().take(12).collect::<Vec<_>>()).unwrap_or_default()));
-            self.last_decisions_len = sim.decisions.len();
+            self.last_decisions_sig = dec_sig;
         }
-        if sim.social_log.len() != self.last_social_log_len {
+        let soc_sig = (
+            sim.social_log.len(),
+            sim.social_log.last().map_or(0, |s| s.tick),
+            sim.social_log.last().map_or(0, |s| s.pawn_id),
+            sim.social_log.last().map_or_else(String::new, |s| s.text.clone()),
+        );
+        if soc_sig != self.last_social_sig {
             top_entries.push(("social_log", serde_json::to_value(
                 sim.social_log.iter().rev().take(30).collect::<Vec<_>>()).unwrap_or_default()));
-            self.last_social_log_len = sim.social_log.len();
+            self.last_social_sig = soc_sig;
         }
-        if sim.player_dialogue.len() != self.last_dialogue_len {
+        let dlg_sig = (
+            sim.player_dialogue.len(),
+            sim.player_dialogue.last().map_or(0, |d| d.id),
+        );
+        if dlg_sig != self.last_dialogue_sig {
             top_entries.push(("player_dialogue", serde_json::to_value(
                 sim.player_dialogue.iter().rev().take(60).collect::<Vec<_>>()).unwrap_or_default()));
-            self.last_dialogue_len = sim.player_dialogue.len();
+            self.last_dialogue_sig = dlg_sig;
         }
-        let events_changed = sim.events.len() != self.last_events_len;
+        let ev_sig = (
+            sim.events.len(),
+            sim.events.last().map_or(0, |e| e.tick),
+            sim.events.last().map_or_else(String::new, |e| e.kind.clone()),
+        );
+        let events_changed = ev_sig != self.last_events_sig;
         let need_event_details = events_changed || sim.events.iter().rev().take(12).any(|e| {
             e.pawn_id.is_some()
                 && (e.params.get("x").and_then(|v| v.parse::<i32>().ok()).is_none()
@@ -20985,7 +21055,7 @@ impl SyncSession {
         if events_changed {
             top_entries.push(("events", serde_json::json!(
                 sim.events.iter().rev().take(12).map(|e| sim.render_event(e)).collect::<Vec<_>>())));
-            self.last_events_len = sim.events.len();
+            self.last_events_sig = ev_sig;
         }
         for (k, v) in top_entries {
             if self.last_top.get(k) != Some(&v) {
@@ -21090,10 +21160,26 @@ impl SyncSession {
             }
         }
         self.last_top.insert("speed".into(), serde_json::json!(speed));
-        self.last_decisions_len = sim.decisions.len();
-        self.last_social_log_len = sim.social_log.len();
-        self.last_dialogue_len = sim.player_dialogue.len();
-        self.last_events_len = sim.events.len();
+        self.last_decisions_sig = (
+            sim.decisions.len(),
+            sim.decisions.last().map_or(0, |d| d.tick),
+            sim.decisions.last().map_or(0, |d| d.pawn_id),
+        );
+        self.last_social_sig = (
+            sim.social_log.len(),
+            sim.social_log.last().map_or(0, |s| s.tick),
+            sim.social_log.last().map_or(0, |s| s.pawn_id),
+            sim.social_log.last().map_or_else(String::new, |s| s.text.clone()),
+        );
+        self.last_dialogue_sig = (
+            sim.player_dialogue.len(),
+            sim.player_dialogue.last().map_or(0, |d| d.id),
+        );
+        self.last_events_sig = (
+            sim.events.len(),
+            sim.events.last().map_or(0, |e| e.tick),
+            sim.events.last().map_or_else(String::new, |e| e.kind.clone()),
+        );
     }
 }
 
@@ -21188,6 +21274,9 @@ pub struct CombatParams {
     /// Raid scheduler: first raid one interval after start,
     /// then every interval. 0 disables scheduled raids.
     pub raid_interval_ticks: u64,
+    /// Newbie protection: no scheduled raid before this absolute
+    /// tick (default 7 days = 25200 ticks). 0 disables protection.
+    pub raid_grace_ticks: u64,
     pub raid_wolf_count: usize, pub raid_raider_count: usize,
     /// Condition severity gained per point of damage taken.
     pub severity_per_damage: f32,
@@ -21229,6 +21318,7 @@ impl Default for CombatParams { fn default() -> Self { CombatParams {
     raider_health: 90.0, raider_damage: 12.0, raider_range: 1,
     raider_cooldown_ticks: 55, raider_move_interval_ticks: 8,
     raid_interval_ticks: 7200,
+    raid_grace_ticks: 25_200,
     raid_wolf_count: 2, raid_raider_count: 1,
     severity_per_damage: 0.01, bleeding_per_severity: 0.6,
     downed_severity: 0.65,

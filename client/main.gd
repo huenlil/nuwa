@@ -322,6 +322,11 @@ var ai_settings: Dictionary = {
 }
 var ai_settings_loaded := false
 var ai_config_synced := false
+var ai_conn_ok: Variant = null     # null=unchecked, true=reachable, false=failed/offline
+var ai_conn_err := ""
+var ai_ping_timer := 0.0
+var ai_ping_silent := false
+var ai_last_audit_sig := ""
 
 # Draggable / resizable window layout persistence
 var all_windows: Array = []
@@ -5224,7 +5229,12 @@ func _on_settings_apply() -> void:
 		var form := _read_ai_form()
 		_save_ai_settings_disk()
 		ai_settings_loaded = true
+		ai_conn_ok = null
+		ai_conn_err = ""
+		ai_ping_timer = 0.0
 		_send_json_line({"type": "ai_config", "config": form})
+		if bool(form.get("enabled", false)):
+			_ping_ai_health(true)
 	pending_settings = _applied_settings_snapshot()
 	_recompute_settings_dirty()
 	if str(settings.get("language", "system")) != prev_language:
@@ -5584,10 +5594,28 @@ func _ai_form_dirty() -> bool:
 		or str(cur["api_key"]) != str(ai_settings.get("api_key", "")) \
 		or int(cur["timeout_ms"]) != clampi(int(round(float(ai_settings.get("timeout_ms", 30000)))), 1000, 120000)
 
+func _ping_ai_health(silent: bool = true) -> void:
+	if not live_connected:
+		return
+	var cfg := ai_settings.duplicate()
+	if not bool(cfg.get("enabled", false)):
+		ai_conn_ok = null
+		ai_conn_err = ""
+		return
+	ai_ping_silent = silent
+	cfg["timeout_ms"] = clampi(int(round(float(cfg.get("timeout_ms", 30000)))), 1000, 120000)
+	_send_json_line({"type": "ai_test", "config": cfg})
+
 func _sync_ai_config_to_server() -> bool:
 	var sync_cfg := ai_settings.duplicate()
 	sync_cfg["timeout_ms"] = clampi(int(round(float(sync_cfg.get("timeout_ms", 30000)))), 1000, 120000)
-	return _send_json_line({"type": "ai_config", "config": sync_cfg})
+	ai_conn_ok = null
+	ai_conn_err = ""
+	ai_ping_timer = 0.0
+	var sent := _send_json_line({"type": "ai_config", "config": sync_cfg})
+	if sent and bool(sync_cfg.get("enabled", false)):
+		_ping_ai_health(true)
+	return sent
 
 func _read_ai_form() -> Dictionary:
 	ai_settings = _current_ai_form_dict()
@@ -5597,16 +5625,22 @@ func _on_ai_save() -> void:
 	var cfg := _read_ai_form()
 	_save_ai_settings_disk()
 	ai_settings_loaded = true
+	ai_conn_ok = null
+	ai_conn_err = ""
+	ai_ping_timer = 0.0
 	_recompute_settings_dirty()
 	if not _send_json_line({"type": "ai_config", "config": cfg}):
 		lbl_ai_status.text = tr_key("ui.ai.offline")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
 		return
+	if bool(cfg.get("enabled", false)):
+		_ping_ai_health(true)
 	lbl_ai_status.text = tr_key("ui.ai.saving")
 	lbl_ai_status.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
 
 func _on_ai_test() -> void:
 	var cfg := _read_ai_form()
+	ai_ping_silent = false
 	if not _send_json_line({"type": "ai_test", "config": cfg}):
 		lbl_ai_status.text = tr_key("ui.ai.offline")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
@@ -5659,6 +5693,11 @@ func _handle_ai_reply(v: Dictionary) -> void:
 					ai_settings["endpoint"] = ep
 					ai_settings["model"] = md
 					_recompute_settings_dirty()
+				if not en:
+					ai_conn_ok = null
+					ai_conn_err = ""
+				elif ai_conn_ok == null:
+					_ping_ai_health(true)
 				if md == "": md = tr_key("ui.ai.no_model")
 				lbl_ai_status.text = tr_key("ui.ai.saved").format({"state": tr_key("ui.ai.state_on" if en else "ui.ai.state_off"), "endpoint": ep, "model": md})
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
@@ -5667,15 +5706,22 @@ func _handle_ai_reply(v: Dictionary) -> void:
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
 		"test":
 			if ok:
-				var models_v = v.get("models", [])
-				var names: Array[String] = []
-				if models_v is Array:
-					for m in models_v: names.append(str(m))
-				lbl_ai_status.text = tr_key("ui.ai.test_ok").format({"models": ", ".join(names) if not names.is_empty() else tr_key("ui.ai.test_empty")})
-				lbl_ai_status.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
+				ai_conn_ok = true
+				ai_conn_err = ""
+				if not ai_ping_silent or (menu_win and menu_win.visible):
+					var models_v = v.get("models", [])
+					var names: Array[String] = []
+					if models_v is Array:
+						for m in models_v: names.append(str(m))
+					lbl_ai_status.text = tr_key("ui.ai.test_ok").format({"models": ", ".join(names) if not names.is_empty() else tr_key("ui.ai.test_empty")})
+					lbl_ai_status.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
 			else:
-				lbl_ai_status.text = tr_key("ui.ai.test_fail").format({"error": err})
-				lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
+				ai_conn_ok = false
+				ai_conn_err = err
+				if not ai_ping_silent or (menu_win and menu_win.visible):
+					lbl_ai_status.text = tr_key("ui.ai.test_fail").format({"error": err})
+					lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
+			ai_ping_silent = false
 		"manual":
 			if ok:
 				var res = v.get("result", {})
@@ -6676,6 +6722,13 @@ func _process(delta: float) -> void:
 				perf_draw_ms, perf_draw_max, perf_hud_ms, perf_draws,
 				int(snap.get("tick", 0))])
 			perf_draw_max = 0.0
+	if live_connected:
+		var ai_p = snap.get("ai", null)
+		if ai_p is Dictionary and ai_p.get("config") is Dictionary and bool(ai_p["config"].get("enabled", false)):
+			ai_ping_timer += delta
+			if ai_ping_timer >= 15.0:
+				ai_ping_timer = 0.0
+				_ping_ai_health(true)
 			perf_draws = 0
 
 	if toast_timer > 0.0:
@@ -7329,24 +7382,57 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		else:
 			b.remove_theme_color_override("font_color")
 
-	# Bottom AI button indicator
+	# Bottom AI button indicator (honest connectivity + audit state)
 	var ai_obj = snap.get("ai", null)
 	var ai_on := false
-	if ai_obj is Dictionary and ai_obj.get("config") is Dictionary:
-		ai_on = bool(ai_obj["config"].get("enabled", false))
+	var ai_pending := 0
+	var ai_av: Array = []
+	if ai_obj is Dictionary:
+		ai_pending = int(ai_obj.get("pending", 0))
+		if ai_obj.get("config") is Dictionary:
+			ai_on = bool(ai_obj["config"].get("enabled", false))
+		if ai_obj.get("audit") is Array:
+			ai_av = ai_obj["audit"]
+	if ai_on and not ai_av.is_empty() and ai_av[0] is Dictionary:
+		var a0: Dictionary = ai_av[0]
+		var sig := "%s:%s:%s:%s" % [a0.get("tick", 0), a0.get("pawn_id", 0), a0.get("status", ""), a0.get("error", "")]
+		if sig != ai_last_audit_sig:
+			ai_last_audit_sig = sig
+			var ast := str(a0.get("status", ""))
+			if ast == "fallback":
+				ai_conn_ok = false
+				ai_conn_err = str(a0.get("error", "fallback"))
+			elif ast == "ok":
+				ai_conn_ok = true
+				ai_conn_err = ""
 	if menu_buttons.has("ai"):
 		var ab: Button = menu_buttons["ai"]
-		ab.text = "AI ●" if ai_on else "AI"
-		if ai_on: ab.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
-		else: ab.remove_theme_color_override("font_color")
+		if not ai_on:
+			ab.text = "AI"
+			ab.remove_theme_color_override("font_color")
+			ab.tooltip_text = "AI 已停用"
+		elif ai_pending > 0:
+			ab.text = "AI …"
+			ab.add_theme_color_override("font_color", Color(0.75, 0.48, 0.14))
+			ab.tooltip_text = "AI 請求處理中（%d 筆）" % ai_pending
+		elif ai_conn_ok == false:
+			ab.text = "AI !"
+			ab.add_theme_color_override("font_color", COL_VERMILION)
+			ab.tooltip_text = "AI 離線／異常：%s" % (ai_conn_err if ai_conn_err != "" else "無法連線")
+		elif ai_conn_ok == true:
+			ab.text = "AI ●"
+			ab.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
+			ab.tooltip_text = "AI 連線正常（%s）" % str(ai_obj["config"].get("model", ""))
+		else:
+			ab.text = "AI ○"
+			ab.add_theme_color_override("font_color", Color(0.62, 0.42, 0.18))
+			ab.tooltip_text = "AI 已勾選啟用（連線檢查中…）"
 	if lbl_ai_info and ai_obj is Dictionary:
-		var pending := int(ai_obj.get("pending", 0))
-		var av = ai_obj.get("audit", [])
 		var last_txt := tr_key("ui.ai.none")
-		if av is Array and not av.is_empty() and av[0] is Dictionary:
-			var a0: Dictionary = av[0]
+		if not ai_av.is_empty() and ai_av[0] is Dictionary:
+			var a0: Dictionary = ai_av[0]
 			last_txt = "%s %s %s" % [str(a0.get("status", "")), str(a0.get("reason", "")), str(a0.get("goal", ""))]
-		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": pending, "last": last_txt})
+		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": ai_pending, "last": last_txt})
 
 	_refresh_tutorial()
 	_refresh_seed_section()
@@ -7537,12 +7623,17 @@ func _refresh_pawn_inspector() -> void:
 
 	var dir_v = sel_p.get("direction", null)
 	if dir_v is Dictionary:
-		lbl_sel_dir.text = "🧭 %s [%s]" % [str(dir_v.get("goal", "")), I18n.source_name(str(dir_v.get("source", "")))]
+		var rat := str(dir_v.get("rationale", ""))
+		var is_mock := rat.contains("mock direction") or rat.contains("fallback")
+		var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
+		lbl_sel_dir.text = "🧭 %s [%s]" % [str(dir_v.get("goal", "")), src_label]
 		var dm: Array[String] = []
 		var eff_v = sel_p.get("direction_effect", null)
 		if eff_v is Dictionary:
-			dm.append(tr_key("ui.hud.direction_status").format({"status": str(eff_v.get("status", "none"))}))
-		var rat := str(dir_v.get("rationale", ""))
+			var raw_st := str(eff_v.get("status", "none"))
+			var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
+				else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
+			dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
 		if rat != "" and rat != "<null>":
 			dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
 		lbl_sel_dir_meta.text = "\n".join(dm)
@@ -8274,6 +8365,19 @@ func _draw_resource_glint(res_node: Dictionary) -> void:
 		draw_circle(gc, maxf(1.0, TILE * 0.035),
 			Color(1, 1, 1, minf(1.0, alpha * 1.1)))
 
+func _pawn_sprite_id(pid: int, sp: String) -> int:
+	if pawn_frames.has(pid) and not (pawn_frames[pid] as Dictionary).is_empty():
+		return pid
+	var pool: Array[int] = [0, 1, 3, 4, 6]
+	if sp == "Robot":
+		pool = [2, 7]
+	elif sp == "Uploaded":
+		pool = [5]
+	var pick: int = pool[absi(pid) % pool.size()]
+	if pawn_frames.has(pick) and not (pawn_frames[pick] as Dictionary).is_empty():
+		return pick
+	return absi(pid) % 8
+
 func _draw_pawn(p: Dictionary) -> void:
 	var pid := int(p.get("id", -1))
 	var alive := bool(p.get("alive", true))
@@ -8302,12 +8406,13 @@ func _draw_pawn(p: Dictionary) -> void:
 	var moving_pre := c.distance_to(Vector2(float(p.get("x", 0)) + 0.5,
 		float(p.get("y", 0)) + 0.5) * TILE) > 1.0
 	var frame_name := _pawn_frame_name(p, job_pre, moving_pre) if alive else "sleep"
-	var frames: Dictionary = pawn_frames.get(pid, {})
+	var sp_pid := _pawn_sprite_id(pid, sp)
+	var frames: Dictionary = pawn_frames.get(sp_pid, {})
 	var tex: Texture2D = frames.get(frame_name, null)
 	if tex == null and FRAME_FALLBACK.has(frame_name):
 		tex = frames.get(FRAME_FALLBACK[frame_name], null)
 	if tex == null:
-		tex = frames.get("idle", pawn_textures.get(pid, null))
+		tex = frames.get("idle", pawn_textures.get(sp_pid, null))
 	if tex:
 		# Real character sprite, original aspect, 1.5 tiles tall, feet at
 		# the tile base. Breathing is a LOCAL motion only (Hu 2026-12-29:
@@ -9722,8 +9827,8 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 			best_hdist = hd
 			best_hostile = hv
 	if not best_hostile.is_empty():
-		var hid = best_hostile.get("id", null)
-		if has_active_pawn:
+		var hid := int(best_hostile.get("id", -1))
+		if hid >= 0 and has_active_pawn:
 			targeted_hostile_id = hid
 			_send_json_line({"type": "combat", "op": "attack", "pawn_id": selected, "hostile_id": hid, "target_id": hid, "x": int(best_hostile.get("x", gx)), "y": int(best_hostile.get("y", gy))})
 			_show_toast("⚔ %s 攻擊 %s" % [str(sel_p.get("name", "?")), _hostile_name_text(best_hostile)])
@@ -9982,7 +10087,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						or bool(atk_pawn.get("away", false)):
 					_show_toast("先選一名在本圖的小人再攻擊", true)
 				else:
-					var hid = best_hostile.get("id", null)
+					var hid := int(best_hostile.get("id", -1))
+					if hid < 0:
+						_show_toast("找不到目標敵人 ID", true)
+						return
 					targeted_hostile_id = hid
 					inspect_cell = Vector2i(-1, -1)
 					if not _send_json_line({"type": "combat",
