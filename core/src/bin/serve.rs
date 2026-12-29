@@ -16,10 +16,13 @@
 //!   {"type":"erase","x":50,"y":50,"x2":52,"y2":52}
 //!   {"type":"designate"|"cancel_designation"|"prioritize",...}
 //!   {"type":"bill",...}
+//!   {"type":"save","op":"list|save|load|delete|settings|export|import","slot":"slot1"}
+//!   {"type":"new_game","seed":42}
 //! Core -> client:
 //!   {"type":"snapshot", ...} every ~200ms
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
 //!   {"type":"cmd_reply","cmd":"...","ok":true|false,"error":...}
+//!   {"type":"save_reply","op":"...","ok":true|false,"result":...,"error":...}
 use nuwa_core::{AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -50,6 +53,89 @@ fn normalize_ai_config(mut v: serde_json::Value) -> serde_json::Value {
         }
     }
     v
+}
+
+// ---------- save slots (same host format as web.rs: core/saves) ----------
+// Godot and web share <core>/saves/<slot>.json wrappers
+// {meta:{slot,day,population,saved_at,mode,...}, data:"<save json>"}.
+fn save_dir() -> std::path::PathBuf {
+    if let Ok(d) = std::env::var("NUWA_SAVE_DIR") {
+        return std::path::PathBuf::from(d);
+    }
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if manifest.exists() { manifest.join("saves") }
+    else { std::path::PathBuf::from("saves") }
+}
+fn valid_slot(slot: &str) -> bool {
+    !slot.is_empty() && slot.len() <= 40
+        && slot.chars().all(|c| c.is_ascii_alphanumeric()
+                             || c == '_' || c == '-')
+}
+fn slot_path(slot: &str) -> std::path::PathBuf {
+    save_dir().join(format!("{slot}.json"))
+}
+fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+    if !valid_slot(slot) { return Err("invalid slot name".into()); }
+    if sim.save_settings.mode == "ironman" && slot != "ironman" {
+        return Err("ironman mode: only the ironman slot".into());
+    }
+    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
+    let mut meta = sim.save_meta();
+    meta["slot"] = serde_json::json!(slot);
+    meta["saved_at"] = serde_json::json!(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs()).unwrap_or(0));
+    let wrapper = serde_json::json!({"meta": meta, "data": sim.save_json()});
+    let tmp = save_dir().join(format!(".{slot}.tmp"));
+    std::fs::write(&tmp, wrapper.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, slot_path(slot)).map_err(|e| e.to_string())?;
+    Ok(meta)
+}
+fn list_slots() -> Vec<serde_json::Value> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(save_dir()) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(slot) = name.strip_suffix(".json") else { continue };
+            if !valid_slot(slot) || slot == "settings" { continue; }
+            if let Ok(text) = std::fs::read_to_string(e.path()) {
+                if let Ok(w) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let mut meta = w["meta"].clone();
+                    if meta.is_null() { meta = serde_json::json!({}); }
+                    meta["slot"] = serde_json::json!(slot);
+                    out.push(meta);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a["slot"].as_str().cmp(&b["slot"].as_str()));
+    out
+}
+fn latest_slot(mode: &str) -> Option<String> {
+    if mode == "ironman" {
+        return slot_path("ironman").exists()
+            .then(|| "ironman".to_string());
+    }
+    list_slots().into_iter().max_by_key(|m| (
+        m["saved_at"].as_u64().unwrap_or(0),
+        m["tick"].as_u64().unwrap_or(0)))
+        .and_then(|m| m["slot"].as_str().map(|x| x.to_string()))
+}
+fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+    let mut sim = Sim::new(seed);
+    sim.locale = Locale::new("zh-Hant");
+    let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
+    let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
+    let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
+    sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
+    sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
+    for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+    if let Some(old) = keep {
+        sim.ai_config = old.ai_config.clone();
+        sim.save_settings = old.save_settings.clone();
+    }
+    sim
 }
 
 fn main() {
@@ -85,6 +171,33 @@ fn main() {
         }
     }
 
+    if let Ok(text) = std::fs::read_to_string(save_dir().join("settings.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            let _ = sim.apply_save_cmd(&serde_json::json!(
+                {"op": "settings", "mode": v["mode"],
+                 "autosave": v["autosave"]}));
+        }
+    }
+    if std::env::var("NUWA_NO_AUTOLOAD").is_err() {
+        if let Some(slot) = latest_slot(&sim.save_settings.mode) {
+            if let Ok(text) = std::fs::read_to_string(slot_path(&slot)) {
+                let key = sim.ai_config.api_key.clone();
+                match sim.apply_save_cmd(&serde_json::json!(
+                    {"op": "import", "data": text})) {
+                    Ok(_) => {
+                        if sim.ai_config.api_key.is_empty() {
+                            sim.ai_config.api_key = key;
+                        }
+                        println!("autoloaded save slot {slot} tick {}",
+                                 sim.tick);
+                    }
+                    Err(e) => println!(
+                        "autoload slot {slot} failed: {e} (fresh start)"),
+                }
+            }
+        }
+    }
+    println!("save dir: {}", save_dir().display());
     let sim = Arc::new(Mutex::new(sim));
     // L3 worker: perform HTTP calls one at a time WITHOUT holding the sim lock.
     {
@@ -120,15 +233,33 @@ fn main() {
     {
         let sim = sim.clone();
         let speed = speed.clone();
-        std::thread::spawn(move || loop {
+        std::thread::spawn(move || {
+            let mut last_periodic = std::time::Instant::now();
+            let mut last_periodic_tick = 0u64;
+            loop {
             let sp = *speed.lock().unwrap();
             if sp > 0 {
                 let mut g = sim.lock().unwrap();
                 for _ in 0..sp {
                     g.step();
                 }
+                let periodic = g.save_settings.autosave != "off"
+                    && g.tick != last_periodic_tick
+                    && last_periodic.elapsed()
+                        >= std::time::Duration::from_secs(60);
+                if g.take_autosave_due() || periodic {
+                    last_periodic = std::time::Instant::now();
+                    last_periodic_tick = g.tick;
+                    let slot = if g.save_settings.mode == "ironman" {
+                        "ironman" } else { "autosave" };
+                    match write_slot(&g, slot) {
+                        Ok(_) => println!("autosaved slot {slot} tick {}", g.tick),
+                        Err(e) => println!("autosave failed: {e}"),
+                    }
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
+            }
         });
     }
 
@@ -343,6 +474,82 @@ fn main() {
                                 };
                                 let _ = send_line(&writer_t, &reply.to_string());
                             });
+                        }
+                        "save" => {
+                            let op = v["op"].as_str().unwrap_or("").to_string();
+                            let slot = v["slot"].as_str().unwrap_or("").to_string();
+                            let r: Result<serde_json::Value, String> = match op.as_str() {
+                                "list" => {
+                                    let g = sim_r.lock().unwrap();
+                                    Ok(serde_json::json!({"slots": list_slots(),
+                                        "settings": {"mode": g.save_settings.mode,
+                                                     "autosave": g.save_settings.autosave}}))
+                                }
+                                "save" => write_slot(&sim_r.lock().unwrap(), &slot),
+                                "load" => match std::fs::read_to_string(slot_path(&slot)) {
+                                    Err(_) => Err(format!("no save slot {slot}")),
+                                    Ok(text) => {
+                                        let mut g = sim_r.lock().unwrap();
+                                        if g.save_settings.mode == "ironman" && slot != "ironman" {
+                                            Err("ironman mode: only the ironman slot".into())
+                                        } else {
+                                            let key = g.ai_config.api_key.clone();
+                                            let r = g.apply_save_cmd(&serde_json::json!(
+                                                {"op": "import", "data": text}));
+                                            if r.is_ok() && g.ai_config.api_key.is_empty() {
+                                                g.ai_config.api_key = key;
+                                            }
+                                            r
+                                        }
+                                    }
+                                },
+                                "delete" => {
+                                    if !valid_slot(&slot) {
+                                        Err("invalid slot name".into())
+                                    } else {
+                                        std::fs::remove_file(slot_path(&slot))
+                                            .map(|_| serde_json::json!({"deleted": slot.clone()}))
+                                            .map_err(|_| format!("no save slot {slot}"))
+                                    }
+                                }
+                                "export" => {
+                                    if slot.is_empty() {
+                                        sim_r.lock().unwrap().apply_save_cmd(
+                                            &serde_json::json!({"op": "export"}))
+                                    } else {
+                                        std::fs::read_to_string(slot_path(&slot))
+                                            .map(|text| serde_json::json!(
+                                                {"slot": slot.clone(), "file": text}))
+                                            .map_err(|_| format!("no save slot {slot}"))
+                                    }
+                                }
+                                "import" => sim_r.lock().unwrap().apply_save_cmd(&v),
+                                "settings" => {
+                                    let r = sim_r.lock().unwrap().apply_save_cmd(&v);
+                                    if r.is_ok() {
+                                        let _ = std::fs::create_dir_all(save_dir());
+                                        let _ = std::fs::write(
+                                            save_dir().join("settings.json"),
+                                            serde_json::json!({"mode": v["mode"],
+                                                "autosave": v["autosave"]}).to_string());
+                                    }
+                                    r
+                                }
+                                _ => Err(format!("unknown save op {op}")),
+                            };
+                            let reply = match r {
+                                Ok(res) => serde_json::json!({"type": "save_reply",
+                                    "op": op, "ok": true, "result": res}),
+                                Err(e) => serde_json::json!({"type": "save_reply",
+                                    "op": op, "ok": false, "error": e}),
+                            };
+                            let _ = send_line(&writer_r, &reply.to_string());
+                        }
+                        "new_game" => {
+                            let seed = v["seed"].as_u64().unwrap_or(42);
+                            let mut g = sim_r.lock().unwrap();
+                            *g = fresh_sim(seed, Some(&g));
+                            reply_cmd(&writer_r, "new_game", Ok(()));
                         }
                         _ => {}
                     }

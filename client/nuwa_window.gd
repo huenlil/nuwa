@@ -7,6 +7,7 @@ extends PanelContainer
 
 signal layout_changed(win_id: String, rect: Rect2)
 signal layout_dragging(win_id: String, rect: Rect2)
+signal focus_requested(win_id: String)
 
 var win_id := ""
 var draggable := true
@@ -19,6 +20,7 @@ var has_custom_rect := false
 var _mode := ""  # "" | "drag" | "l" | "r" | "b" | "br" | "bl"
 var _start_mouse := Vector2.ZERO
 var _start_rect := Rect2()
+var _anim_tween: Tween
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -126,6 +128,7 @@ func _input(event: InputEvent) -> void:
 			if mode == "drag" and _is_over_interactive_child(self, gpos):
 				return
 			_mode = mode
+			focus_requested.emit(win_id)
 			_start_mouse = gpos
 			_start_rect = _convert_to_pixel_rect()
 			move_to_front()
@@ -179,7 +182,7 @@ func _input(event: InputEvent) -> void:
 func _draw() -> void:
 	if not resizable:
 		return
-	var c := Color(0.86, 0.78, 0.44, 0.85)
+	var c := Color(0.353, 0.290, 0.227, 0.85)
 	var w := size.x
 	var h := size.y
 	if resize_corner == "bl":
@@ -190,3 +193,38 @@ func _draw() -> void:
 		draw_line(Vector2(w - 3, h - 14), Vector2(w - 14, h - 3), c, 1.5)
 		draw_line(Vector2(w - 3, h - 9), Vector2(w - 9, h - 3), c, 1.5)
 		draw_line(Vector2(w - 3, h - 4), Vector2(w - 4, h - 3), c, 1.5)
+
+
+# Spec 6.1 tween juice: 0.12-0.18s scale 0.95->1 + fade. Pivot is the
+# window centre; layout offsets themselves never change.
+func animate_show() -> void:
+	if _anim_tween and _anim_tween.is_valid():
+		_anim_tween.kill()
+	visible = true
+	move_to_front()
+	focus_requested.emit(win_id)
+	await get_tree().process_frame
+	if not visible:
+		return
+	pivot_offset = size * 0.5
+	modulate.a = 0.0
+	scale = Vector2(0.95, 0.95)
+	_anim_tween = create_tween().set_parallel(true)
+	_anim_tween.tween_property(self, "modulate:a", 1.0, 0.15)
+	_anim_tween.tween_property(self, "scale", Vector2.ONE, 0.15) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func animate_hide() -> void:
+	if not visible:
+		return
+	if _anim_tween and _anim_tween.is_valid():
+		_anim_tween.kill()
+	pivot_offset = size * 0.5
+	_anim_tween = create_tween().set_parallel(true)
+	_anim_tween.tween_property(self, "modulate:a", 0.0, 0.12)
+	_anim_tween.tween_property(self, "scale", Vector2(0.95, 0.95), 0.12) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_anim_tween.chain().tween_callback(func() -> void:
+		visible = false
+		modulate.a = 1.0
+		scale = Vector2.ONE)

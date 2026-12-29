@@ -7,9 +7,9 @@ signal jump_requested(world_tile: Vector2)
 
 const ORBIT_H := 26.0
 const TERRAIN_PALETTE := {
-	0: Color(0.22, 0.33, 0.19),  # Grass
+	0: Color(0.32, 0.42, 0.24),  # Grass
 	1: Color(0.36, 0.29, 0.20),  # Dirt
-	2: Color(0.49, 0.46, 0.41),  # Floor
+	2: Color(0.62, 0.52, 0.40),  # Floor
 	3: Color(0.42, 0.41, 0.38),  # Road
 	4: Color(0.66, 0.59, 0.42),  # Sand
 	5: Color(0.26, 0.48, 0.66),  # ShallowWater
@@ -38,7 +38,7 @@ func _ensure_image(w: int, h: int) -> void:
 	map_w = w
 	map_h = h
 	img = Image.create(w, h, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.22, 0.33, 0.19))
+	img.fill(Color(0.32, 0.42, 0.24))
 	tex = ImageTexture.create_from_image(img)
 
 func update_from_snapshot(snap: Dictionary, view_rect_tiles: Rect2) -> void:
@@ -109,13 +109,13 @@ func _map_rect() -> Rect2:
 func _draw() -> void:
 	# 24-hour sun/moon track
 	var orbit_bg := Rect2(0.0, 0.0, size.x, ORBIT_H)
-	draw_rect(orbit_bg, Color(0.07, 0.09, 0.13, 0.95))
-	draw_rect(orbit_bg, Color(0.28, 0.34, 0.42, 0.95), false, 1.0)
+	draw_rect(orbit_bg, Color(0.180, 0.161, 0.141, 0.95))
+	draw_rect(orbit_bg, Color(0.353, 0.290, 0.227, 0.95), false, 1.0)
 	var line_y := ORBIT_H * 0.62
-	draw_line(Vector2(8.0, line_y), Vector2(size.x - 8.0, line_y), Color(0.38, 0.44, 0.54), 1.5)
+	draw_line(Vector2(8.0, line_y), Vector2(size.x - 8.0, line_y), Color(0.55, 0.47, 0.38), 1.5)
 	for tick_h in [6, 12, 18]:
 		var tx := 8.0 + (size.x - 16.0) * (float(tick_h) / 24.0)
-		draw_line(Vector2(tx, line_y - 3.0), Vector2(tx, line_y + 3.0), Color(0.55, 0.62, 0.72), 1.0)
+		draw_line(Vector2(tx, line_y - 3.0), Vector2(tx, line_y + 3.0), Color(0.75, 0.68, 0.58), 1.0)
 	var h_norm := fposmod(hour_of_day, 24.0) / 24.0
 	var marker_x := 8.0 + (size.x - 16.0) * h_norm
 	var icon := "🌙"
@@ -129,14 +129,15 @@ func _draw() -> void:
 	var mr := _map_rect()
 	if tex:
 		draw_texture_rect(tex, mr, false)
-	draw_rect(mr, Color(0.32, 0.38, 0.46, 0.95), false, 1.0)
+	draw_rect(mr, Color(0.353, 0.290, 0.227, 0.95), false, 1.5)
 
 	# Pawns
 	for p in pawns_arr:
 		if not (p is Dictionary): continue
 		var px := mr.position.x + (float(p.get("x", 0)) + 0.5) / float(map_w) * mr.size.x
 		var py := mr.position.y + (float(p.get("y", 0)) + 0.5) / float(map_h) * mr.size.y
-		draw_circle(Vector2(px, py), 2.5, Color(1.0, 0.92, 0.30))
+		draw_circle(Vector2(px, py), 3.0, Color(0.941, 0.910, 0.863))
+		draw_circle(Vector2(px, py), 2.2, Color(0.420, 0.557, 0.388))
 
 	# Camera viewport rectangle
 	if cam_world_rect.size.x > 0.0 and cam_world_rect.size.y > 0.0:
@@ -146,7 +147,7 @@ func _draw() -> void:
 		var rh := cam_world_rect.size.y / float(map_h) * mr.size.y
 		var vr := Rect2(rx, ry, rw, rh).intersection(mr)
 		if vr.size.x > 0.0 and vr.size.y > 0.0:
-			draw_rect(vr, Color(1.0, 1.0, 1.0, 0.85), false, 1.2)
+			draw_rect(vr, Color(0.784, 0.353, 0.267, 0.95), false, 1.5)
 
 func _emit_jump(local_pos: Vector2) -> void:
 	var mr := _map_rect()

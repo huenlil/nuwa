@@ -226,6 +226,19 @@ const STRUCTURES_ZH := {
 	"make_pot": "製作鍋具",
 	"cut_stone": "切石磚",
 	"smelt_steel": "冶煉鋼材",
+	"solar_panel": "太陽能板",
+	"wind_turbine": "風力發電機",
+	"wood_generator": "燃木發電機",
+	"battery": "電池",
+	"relay": "中繼站",
+	"sleeping_bag": "睡袋",
+	"make_medicine": "製作藥品",
+	"medicine": "藥品",
+	"make_advanced_medicine": "製作進階藥品",
+	"advanced_medicine": "進階藥品",
+	"herb_crop": "草藥作物",
+	"rice_crop": "稻米作物",
+	"workshop": "工作間",
 }
 
 const CATEGORIES_ZH := {
@@ -256,6 +269,10 @@ const TECHS := [
 ]
 
 const TECHS_ZH := {
+	"basic_electricity": "基礎電力",
+	"batteries": "電池",
+	"basic_medicine": "基礎醫療",
+	"basic_agriculture": "基礎農業",
 	"comms_terminal": "通訊終端",
 	"solar_power": "太陽能發電",
 	"relay_network": "中繼網路",
