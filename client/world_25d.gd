@@ -1408,6 +1408,17 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 				_draw_ring(float(hv.get("x", 0)) + 0.5, float(hv.get("y", 0)) + 0.55, 0.62, 0.62, 0.06, COL_VERMILION, 24)
 				break
 
+	# 5b. Selected animal ring (+ red outer ring if designated for hunt/slaughter)
+	if host.selected_animal_id >= 0:
+		var sel_a: Dictionary = host._find_animal(host.selected_animal_id)
+		if not sel_a.is_empty():
+			var asp := str(sel_a.get("species", ""))
+			var av: Dictionary = host._animal_visual_state("a" + str(sel_a.get("id", asp)), float(sel_a.get("x", 0)), float(sel_a.get("y", 0)))
+			var apos: Vector2 = av["pos"]
+			_draw_ring(apos.x + 0.5, apos.y + 0.85, 0.55, 0.55, 0.06, COL_WARM_GOLD, 24)
+			if bool(sel_a.get("hunt_designated", false)) or bool(sel_a.get("slaughter_designated", false)):
+				_draw_ring(apos.x + 0.5, apos.y + 0.85, 0.68, 0.68, 0.06, COL_VERMILION, 24)
+
 	# 6. Inspected cell highlight
 	var ic: Vector2i = host.inspect_cell
 	if ic.x >= 0 and ic.y >= 0:

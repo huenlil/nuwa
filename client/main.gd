@@ -282,6 +282,7 @@ var follow_selected := false
 var dragging := false
 var drag_last := Vector2.ZERO
 var selected := -1
+var selected_animal_id := -1
 var inspect_cell := Vector2i(-1, -1)  # >= 0 shows cell/object card instead of pawn card
 var hover_cell := Vector2i(-1, -1)
 var current_speed := 1
@@ -2579,6 +2580,7 @@ func _setup_hud() -> void:
 	btn_cell_close.text = "✕"
 	btn_cell_close.focus_mode = Control.FOCUS_NONE
 	btn_cell_close.pressed.connect(func() -> void:
+		selected_animal_id = -1
 		inspect_cell = Vector2i(-1, -1)
 		cell_inspector_panel.visible = false
 		hud_dirty = true
@@ -4342,6 +4344,8 @@ func _draw_animal(a: Dictionary) -> void:
 	var col: Color = ANIMAL_COLORS.get(sp, Color(0.8, 0.8, 0.8))
 	var r := TILE * (0.34 if sp == "deer" else 0.26)
 	_draw_ellipse_shadow(c + Vector2(0, 2), TILE * 0.4, 0.26)
+	if int(a.get("id", -1)) == selected_animal_id and selected_animal_id >= 0:
+		draw_arc(c + Vector2(0, -r * 0.5), TILE * 0.58, 0.0, TAU, 24, Color(0.96, 0.78, 0.28, 0.95), 2.2)
 	var frames: Dictionary = animal_frames.get(sp, {})
 	var tex: Texture2D = frames.get(frame, frames.get("idle", null))
 	if tex:
@@ -5945,7 +5949,7 @@ func _set_main_menu_visible(show: bool) -> void:
 			toast_panel, tutorial_panel]:
 		if panel:
 			if panel == cell_inspector_panel:
-				panel.visible = (not show) and inspect_cell.x >= 0 and inspect_cell.y >= 0
+				panel.visible = (not show) and ((selected_animal_id >= 0 and not _find_animal(selected_animal_id).is_empty()) or (inspect_cell.x >= 0 and inspect_cell.y >= 0))
 			elif panel == inspector_panel:
 				panel.visible = (not show) and selected >= 0 and not _find_pawn(selected).is_empty()
 			else:
@@ -6765,6 +6769,8 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 		if not found:
 			selected = -1
 			follow_selected = false
+	if selected_animal_id >= 0 and _find_animal(selected_animal_id).is_empty():
+		selected_animal_id = -1
 	_ingest_debug_records()
 	if is_live:
 		_record_trend_sample()
@@ -6796,11 +6802,46 @@ func center_on_camp() -> void:
 
 func _clear_selection() -> void:
 	selected = -1
+	selected_animal_id = -1
 	follow_selected = false
 	targeted_hostile_id = null
 	inspect_cell = Vector2i(-1, -1)
 	if inspector_panel: inspector_panel.visible = false
 	if cell_inspector_panel: cell_inspector_panel.visible = false
+	hud_dirty = true
+	queue_redraw()
+
+func _find_animal(aid: int) -> Dictionary:
+	if aid < 0:
+		return {}
+	for a in snap.get("animals", []):
+		if a is Dictionary and int(a.get("id", -1)) == aid:
+			return a
+	return {}
+
+func _hit_test_animal(wpos: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := TILE * 0.95
+	for a in snap.get("animals", []):
+		if not (a is Dictionary):
+			continue
+		var asp := str(a.get("species", ""))
+		var vs: Dictionary = _animal_visual_state("a" + str(a.get("id", asp)), float(a.get("x", 0)), float(a.get("y", 0)))
+		var pos: Vector2 = vs["pos"]
+		var ac := Vector2(pos.x + 0.5, pos.y + 0.55) * TILE
+		var d := wpos.distance_to(ac)
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+func _cmd_animal(aid: int, op: String, toast_msg: String, immediate_pawn_action: String = "") -> void:
+	if not _send_json_line({"type": "animal", "op": op, "animal_id": int(aid)}):
+		_show_toast("未連線：動物指令未送出", true)
+		return
+	if immediate_pawn_action != "" and selected >= 0:
+		_send_json_line({"type": "intent", "pawn_id": int(selected), "action_id": immediate_pawn_action, "params": {}})
+	_show_toast(toast_msg)
 	hud_dirty = true
 	queue_redraw()
 
@@ -7656,7 +7697,8 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		insp_pawn_box.visible = show_pawn
 	if heavy and show_pawn:
 		_refresh_pawn_inspector()
-	var show_cell := inspect_cell.x >= 0 and inspect_cell.y >= 0
+	var show_animal := selected_animal_id >= 0 and not _find_animal(selected_animal_id).is_empty()
+	var show_cell := show_animal or (inspect_cell.x >= 0 and inspect_cell.y >= 0)
 	if cell_inspector_panel and not (main_menu_overlay and main_menu_overlay.visible):
 		cell_inspector_panel.visible = show_cell
 	if heavy and show_cell:
@@ -7713,6 +7755,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			var cap_pid := pid
 			btn.pressed.connect(func() -> void:
 				selected = cap_pid
+				selected_animal_id = -1
 				inspect_cell = Vector2i(-1, -1)
 				var tp := _find_pawn(cap_pid)
 				if not tp.is_empty():
@@ -7779,6 +7822,12 @@ func _refresh_tile_info() -> void:
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			parts.append(str(p.get("name", "?")))
+			break
+	for a in snap.get("animals", []):
+		if a is Dictionary and int(a.get("x", -99)) == hover_cell.x and int(a.get("y", -99)) == hover_cell.y:
+			var asp := str(a.get("species", ""))
+			var astate := "已馴養" if bool(a.get("tamed", false)) else "野生"
+			parts.append("%s（%s・點選可打獵/馴養）" % [str(ANIMAL_NAMES.get(asp, asp)), astate])
 			break
 	for hv in snap.get("hostiles", []):
 		if hv is Dictionary and int(hv.get("x", -99)) == hover_cell.x \
@@ -8368,6 +8417,64 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
 		ch.queue_free()
+	if selected_animal_id >= 0:
+		var a := _find_animal(selected_animal_id)
+		if not a.is_empty():
+			var aid := int(a.get("id", -1))
+			var sp := str(a.get("species", ""))
+			var tamed := bool(a.get("tamed", false))
+			var hunt_des := bool(a.get("hunt_designated", false))
+			var tame_des := bool(a.get("tame_designated", false))
+			var slaughter_des := bool(a.get("slaughter_designated", false))
+			lbl_cell_title.text = "%s #%d（%s）" % [str(ANIMAL_NAMES.get(sp, sp)), aid, "已馴養" if tamed else "野生"]
+			var alines: Array[String] = [
+				"座標：(%d, %d)" % [int(a.get("x", 0)), int(a.get("y", 0))],
+				"健康：%d%%" % int(round(float(a.get("health", 100.0)))),
+				"飢餓：%d%%" % int(round(float(a.get("hunger", 100.0)))),
+			]
+			if tamed:
+				var owner = a.get("owner_id", null)
+				var owner_nm := str(_find_pawn(int(owner)).get("name", "#%d" % int(owner))) if owner != null else "無"
+				alines.append("類型：%s　主人：%s" % ["寵物" if bool(a.get("pet", false)) else "畜牧", owner_nm])
+				if str(a.get("product", "")) != "":
+					alines.append("產出：%s" % I18n.item_name(str(a.get("product", ""))))
+			else:
+				alines.append("馴養進度：%d%%" % int(round(float(a.get("tame_progress", 0.0)) * 100.0)))
+			var yparts: Array[String] = []
+			if a.get("meat_yield", null) != null: yparts.append("肉 ×" + _fmt_num(a.get("meat_yield")))
+			if a.get("leather_yield", null) != null: yparts.append("皮 ×" + _fmt_num(a.get("leather_yield")))
+			if not yparts.is_empty():
+				alines.append("產出：" + "、".join(yparts))
+			var tags: Array[String] = []
+			if hunt_des: tags.append("【🏹 獵殺指定】")
+			if tame_des: tags.append("【🧺 馴養指定】")
+			if slaughter_des: tags.append("【🔪 屠宰指定】")
+			if not tags.is_empty():
+				alines.append("狀態：" + " ".join(tags))
+			lbl_cell_body.text = "\n".join(alines)
+			var mk_abtn := func(txt: String, op: String, msg: String) -> void:
+				var b := Button.new()
+				b.text = txt
+				b.focus_mode = Control.FOCUS_NONE
+				b.disabled = not live_connected
+				b.pressed.connect(func() -> void: _cmd_animal(aid, op, msg))
+				cell_actions_box.add_child(b)
+			if tamed:
+				if slaughter_des:
+					mk_abtn.call("取消屠宰", "cancel_slaughter", "已取消屠宰指定")
+				else:
+					mk_abtn.call("🔪 指定屠宰", "designate_slaughter", "已指定屠宰 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+				mk_abtn.call("🌿 放生", "release", "已放生 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+			else:
+				if hunt_des:
+					mk_abtn.call("取消打獵", "cancel_hunt", "已取消打獵指定")
+				else:
+					mk_abtn.call("🏹 指定打獵", "designate_hunt", "已指定打獵 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+				if tame_des:
+					mk_abtn.call("取消馴養", "cancel_tame", "已取消馴養指定")
+				else:
+					mk_abtn.call("🧺 指定馴養（耗食物）", "designate_tame", "已指定馴養 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+			return
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
 	if inspect_cell.x < 0 or inspect_cell.y < 0 or inspect_cell.x >= w or inspect_cell.y >= h:
@@ -9585,20 +9692,34 @@ func _draw_speech_overlay() -> void:
 				speech_overlay.draw_string_outline(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
 				speech_overlay.draw_string(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
 
-		# Animal labels & status icons
-		if cam.zoom.x >= 0.85 and snap.get("animals") is Array:
+		# Animal designation badges (always visible) & species names (micro LOD / selected)
+		if snap.get("animals") is Array:
 			var afs := clampi(content_font_size - 3, 9, 20)
 			for a in snap.get("animals"):
 				if not (a is Dictionary): continue
+				var aid := int(a.get("id", -1))
 				var asp := str(a.get("species", ""))
 				var av: Dictionary = _animal_visual_state("a" + str(a.get("id", asp)), float(a.get("x", 0)), float(a.get("y", 0)))
 				var apos_v: Vector2 = av["pos"]
 				var sc_a := _world_2d_to_screen(Vector2(apos_v.x + 0.5, apos_v.y + 0.88) * TILE, 0.05)
 				if sc_a.x < -80.0 or sc_a.x > vp_size.x + 80.0 or sc_a.y < -60.0 or sc_a.y > vp_size.y + 60.0: continue
-				var anm := str(ANIMAL_NAMES.get(asp, asp))
-				var anm_w := ui_font.get_string_size(anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs).x
-				speech_overlay.draw_string_outline(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, 3, Color(0.16, 0.13, 0.10, 0.85))
-				speech_overlay.draw_string(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, COL_PAPER_TEXT)
+				var badge := ""
+				if bool(a.get("hunt_designated", false)):
+					badge += "🏹"
+				elif bool(a.get("slaughter_designated", false)):
+					badge += "🔪"
+				if bool(a.get("tame_designated", false)):
+					badge += "🧺"
+				elif bool(a.get("tamed", false)):
+					badge += "❤️" if bool(a.get("pet", false)) else "🏠"
+				if badge != "":
+					var sc_top := _world_2d_to_screen(Vector2(apos_v.x + 0.5, apos_v.y + 0.88) * TILE, 1.05)
+					speech_overlay.draw_string(ui_font, sc_top + Vector2(-8, -2), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+				if cam.zoom.x >= 0.85 or aid == selected_animal_id:
+					var anm := str(ANIMAL_NAMES.get(asp, asp))
+					var anm_w := ui_font.get_string_size(anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs).x
+					speech_overlay.draw_string_outline(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, 3, Color(0.16, 0.13, 0.10, 0.85))
+					speech_overlay.draw_string(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, Color(1.0, 0.90, 0.58) if aid == selected_animal_id else COL_PAPER_TEXT)
 
 		# Caravan label
 		var trade_v = snap.get("trade", {})
@@ -10250,11 +10371,50 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		var has_job := hit_pawn.get("job", null) != null and str(hit_pawn.get("job", "")) != ""
 		var has_dir := hit_pawn.get("direction", null) is Dictionary
 		_show_ctx_menu(str(hit_pawn.get("name", "?")), [
-			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
-			{"label": "跟隨", "fn": func() -> void: selected = best_pid; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
+			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
+			{"label": "跟隨", "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
 			{"label": "取消目前命令", "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
 			{"label": "清除方向", "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
 		], screen_pos)
+		return
+
+	# 2b. Animal hit
+	var hit_animal := _hit_test_animal(wpos)
+	if not hit_animal.is_empty():
+		var aid := int(hit_animal.get("id", -1))
+		var asp := str(hit_animal.get("species", ""))
+		var anm := "%s #%d" % [str(ANIMAL_NAMES.get(asp, asp)), aid]
+		var tamed := bool(hit_animal.get("tamed", false))
+		var hunt_des := bool(hit_animal.get("hunt_designated", false))
+		var tame_des := bool(hit_animal.get("tame_designated", false))
+		var slaughter_des := bool(hit_animal.get("slaughter_designated", false))
+		var aitems: Array = [
+			{"label": "查看動物資訊", "fn": func() -> void: selected_animal_id = aid; selected = -1; follow_selected = false; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
+		]
+		if tamed:
+			if has_active_pawn and not slaughter_des:
+				aitems.append({"label": "🔪 派%s立即屠宰" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", "已派%s屠宰 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:slaughter")})
+			if slaughter_des:
+				aitems.append({"label": "取消屠宰", "fn": func() -> void: _cmd_animal(aid, "cancel_slaughter", "已取消屠宰指定")})
+			else:
+				aitems.append({"label": "🔪 指定屠宰", "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", "已指定屠宰 " + anm)})
+			aitems.append({"label": "🌿 放生", "fn": func() -> void: _cmd_animal(aid, "release", "已放生 " + anm)})
+		else:
+			if has_active_pawn and not hunt_des:
+				aitems.append({"label": "🏹 派%s立即打獵" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_hunt", "已派%s打獵 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:hunt")})
+			if hunt_des:
+				aitems.append({"label": "取消打獵", "fn": func() -> void: _cmd_animal(aid, "cancel_hunt", "已取消打獵指定")})
+			else:
+				aitems.append({"label": "🏹 指定打獵（全體）", "fn": func() -> void: _cmd_animal(aid, "designate_hunt", "已指定打獵 " + anm)})
+			if has_active_pawn and not tame_des:
+				aitems.append({"label": "🧺 派%s立即馴養" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_tame", "已派%s馴養 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:tame")})
+			if tame_des:
+				aitems.append({"label": "取消馴養", "fn": func() -> void: _cmd_animal(aid, "cancel_tame", "已取消馴養指定")})
+			else:
+				aitems.append({"label": "🧺 指定馴養（耗食物）", "fn": func() -> void: _cmd_animal(aid, "designate_tame", "已指定馴養 " + anm)})
+		if has_active_pawn:
+			aitems.append({"label": "移動到此處" + who, "fn": send_goto})
+		_show_ctx_menu("%s（%s）" % [anm, "已馴養" if tamed else "野生"], aitems, screen_pos)
 		return
 
 	# 3. Pending blueprint
@@ -10376,7 +10536,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if tool_mode != "":
 				_clear_tool_mode()
 				return
-			if inspect_cell.x >= 0 or selected >= 0:
+			if inspect_cell.x >= 0 or selected >= 0 or selected_animal_id >= 0:
 				_clear_selection()
 				return
 			if main_menu_overlay and main_menu_overlay.visible:
@@ -10515,16 +10675,23 @@ func _unhandled_input(event: InputEvent) -> void:
 					best_id = int(p.get("id", -1))
 			if best_id >= 0:
 				selected = best_id
+				selected_animal_id = -1
 				inspect_cell = Vector2i(-1, -1)
 			else:
+				var hit_animal := _hit_test_animal(wpos)
 				selected = -1
 				follow_selected = false
 				targeted_hostile_id = null
-				var clicked_cell := Vector2i(gx, gy)
-				if _cell_has_inspectable(clicked_cell):
-					inspect_cell = clicked_cell
-				else:
+				if not hit_animal.is_empty():
+					selected_animal_id = int(hit_animal.get("id", -1))
 					inspect_cell = Vector2i(-1, -1)
+				else:
+					selected_animal_id = -1
+					var clicked_cell := Vector2i(gx, gy)
+					if _cell_has_inspectable(clicked_cell):
+						inspect_cell = clicked_cell
+					else:
+						inspect_cell = Vector2i(-1, -1)
 			hud_dirty = true
 			queue_redraw()
 

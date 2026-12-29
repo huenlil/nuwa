@@ -53,14 +53,8 @@ vec3 terrain_base_color(int code, vec2 wxz) {
 		c = vec3(0.66, 0.59, 0.42); // Sand
 	} else if (code == 5) {
 		c = vec3(0.24, 0.46, 0.62); // Shallow water
-		float flow = sin(wxz.x * 2.4 - TIME * 1.4 + vnoise(wxz * 1.2) * 4.0) * 0.5 + 0.5;
-		float ripple = smoothstep(0.76, 0.96, sin((wxz.y * 3.2 + wxz.x * 0.9) - TIME * 1.9 + n * 5.0));
-		return mix(c, vec3(0.42, 0.66, 0.80), flow * 0.14) + vec3(0.34, 0.44, 0.50) * ripple * 0.28;
 	} else if (code == 6) {
 		c = vec3(0.10, 0.22, 0.38); // Deep water
-		float flow = sin(wxz.x * 1.9 - TIME * 1.1 + n * 4.0) * 0.5 + 0.5;
-		float crest = smoothstep(0.82, 0.98, sin((wxz.y * 2.8 - wxz.x * 0.5) - TIME * 1.5 + n * 6.0));
-		return mix(c, vec3(0.18, 0.36, 0.54), flow * 0.20) + vec3(0.28, 0.44, 0.62) * crest * 0.30;
 	}
 	return c + vec3(drift * 0.95, drift * 0.85, drift * 0.55);
 }
@@ -76,37 +70,95 @@ void vertex() {
 void fragment() {
 	vec2 tc = floor(world_xz);
 	vec2 f = fract(world_xz);
-	int c_mid = terrain_code_at(tc);
-	vec3 col = terrain_base_color(c_mid, world_xz);
+	int c_exact = terrain_code_at(tc);
+	vec3 col;
+	float is_water = 0.0;
 
-	// Organic noise-perturbed neighbor edge blending (eliminates checkerboard).
-	float edge_n = (vnoise(world_xz * 3.4) - 0.5) * 0.24;
-	float w_n = clamp((0.28 - f.y + edge_n) / 0.28, 0.0, 1.0);
-	float w_s = clamp((f.y - 0.72 - edge_n) / 0.28, 0.0, 1.0);
-	float w_w = clamp((0.28 - f.x + edge_n) / 0.28, 0.0, 1.0);
-	float w_e = clamp((f.x - 0.72 - edge_n) / 0.28, 0.0, 1.0);
+	if (c_exact == 2) {
+		// Keep man-made wood floors crisp & aligned with 3D walls.
+		col = terrain_base_color(2, world_xz);
+	} else {
+		// Organic 2-octave domain warp + 4-tap bilinear field for curving shorelines.
+		vec2 warp = vec2(
+			vnoise(world_xz * 0.65 + vec2(3.1, 7.4)) - 0.5,
+			vnoise(world_xz * 0.65 + vec2(19.7, 2.3)) - 0.5
+		) * 0.52 + vec2(
+			vnoise(world_xz * 1.9 + vec2(11.3, 5.1)) - 0.5,
+			vnoise(world_xz * 1.9 + vec2(4.7, 23.9)) - 0.5
+		) * 0.18;
 
-	int cn = terrain_code_at(tc + vec2(0.0, -1.0));
-	int cs = terrain_code_at(tc + vec2(0.0, 1.0));
-	int cw = terrain_code_at(tc + vec2(-1.0, 0.0));
-	int ce = terrain_code_at(tc + vec2(1.0, 0.0));
+		vec2 g = world_xz + warp - vec2(0.5);
+		vec2 b0 = floor(g);
+		vec2 bf = fract(g);
+		vec2 bu = bf * bf * (3.0 - 2.0 * bf);
 
-	bool mid_water = (c_mid == 5 || c_mid == 6);
-	if (cn != c_mid && w_n > 0.0) {
-		col = mix(col, terrain_base_color(cn, world_xz), w_n * 0.58);
-		if (mid_water && cn < 5) col = mix(col, vec3(0.76, 0.88, 0.96), smoothstep(0.62, 0.95, w_n) * 0.42);
-	}
-	if (cs != c_mid && w_s > 0.0) {
-		col = mix(col, terrain_base_color(cs, world_xz), w_s * 0.58);
-		if (mid_water && cs < 5) col = mix(col, vec3(0.76, 0.88, 0.96), smoothstep(0.62, 0.95, w_s) * 0.42);
-	}
-	if (cw != c_mid && w_w > 0.0) {
-		col = mix(col, terrain_base_color(cw, world_xz), w_w * 0.58);
-		if (mid_water && cw < 5) col = mix(col, vec3(0.76, 0.88, 0.96), smoothstep(0.62, 0.95, w_w) * 0.42);
-	}
-	if (ce != c_mid && w_e > 0.0) {
-		col = mix(col, terrain_base_color(ce, world_xz), w_e * 0.58);
-		if (mid_water && ce < 5) col = mix(col, vec3(0.76, 0.88, 0.96), smoothstep(0.62, 0.95, w_e) * 0.42);
+		float k00 = (1.0 - bu.x) * (1.0 - bu.y);
+		float k10 = bu.x * (1.0 - bu.y);
+		float k01 = (1.0 - bu.x) * bu.y;
+		float k11 = bu.x * bu.y;
+
+		int c00 = terrain_code_at(b0);
+		int c10 = terrain_code_at(b0 + vec2(1.0, 0.0));
+		int c01 = terrain_code_at(b0 + vec2(0.0, 1.0));
+		int c11 = terrain_code_at(b0 + vec2(1.0, 1.0));
+
+		float water_val = 0.0;
+		float deep_val = 0.0;
+		float land_w = 0.0;
+		vec3 land_acc = vec3(0.0);
+
+		if (c00 >= 5) {
+			water_val += k00;
+			if (c00 == 6) deep_val += k00;
+		} else if (c00 != 2) {
+			land_acc += terrain_base_color(c00, world_xz) * k00;
+			land_w += k00;
+		}
+		if (c10 >= 5) {
+			water_val += k10;
+			if (c10 == 6) deep_val += k10;
+		} else if (c10 != 2) {
+			land_acc += terrain_base_color(c10, world_xz) * k10;
+			land_w += k10;
+		}
+		if (c01 >= 5) {
+			water_val += k01;
+			if (c01 == 6) deep_val += k01;
+		} else if (c01 != 2) {
+			land_acc += terrain_base_color(c01, world_xz) * k01;
+			land_w += k01;
+		}
+		if (c11 >= 5) {
+			water_val += k11;
+			if (c11 == 6) deep_val += k11;
+		} else if (c11 != 2) {
+			land_acc += terrain_base_color(c11, world_xz) * k11;
+			land_w += k11;
+		}
+
+		vec3 land_col = land_w > 0.001 ? (land_acc / land_w) : terrain_base_color(4, world_xz);
+		float wet = smoothstep(0.24, 0.50, water_val);
+		land_col = mix(land_col, vec3(0.46, 0.40, 0.29), wet * 0.42);
+
+		// Flowing shallow -> deep river gradient with organic downstream wave crests.
+		float n_w = vnoise(world_xz * 0.42 + vec2(0.0, -TIME * 0.18));
+		float deep_ratio = smoothstep(0.12, 0.78, deep_val / max(water_val, 0.001));
+		vec3 shallow_c = vec3(0.24, 0.49, 0.65);
+		vec3 deep_c = vec3(0.10, 0.23, 0.40);
+		vec3 water_col = mix(shallow_c, deep_c, deep_ratio);
+		float flow = sin(world_xz.x * 1.9 + n_w * 4.5 + world_xz.y * 0.4 - TIME * 1.2) * 0.5 + 0.5;
+		float wave_arg = world_xz.y * 2.5 - TIME * 1.6 + vnoise(world_xz * 1.15) * 4.2;
+		float crest = smoothstep(0.80, 0.97, sin(wave_arg + sin(world_xz.x * 1.7) * 1.1));
+		water_col = mix(water_col, mix(vec3(0.40, 0.65, 0.80), vec3(0.19, 0.37, 0.56), deep_ratio), flow * 0.22);
+		water_col += mix(vec3(0.30, 0.42, 0.48), vec3(0.24, 0.40, 0.58), deep_ratio) * crest * 0.26;
+
+		is_water = smoothstep(0.45, 0.54, water_val);
+		col = mix(land_col, water_col, is_water);
+
+		// Animated lapping shoreline foam right inside the curved water edge.
+		float shore_band = smoothstep(0.48, 0.54, water_val) * (1.0 - smoothstep(0.55, 0.68, water_val));
+		float foam_wave = 0.55 + 0.45 * sin(world_xz.y * 3.0 - TIME * 1.8 + vnoise(world_xz * 2.5) * 5.0);
+		col = mix(col, vec3(0.78, 0.89, 0.96), shore_band * foam_wave * 0.45);
 	}
 
 	// Subtle washi grain (eliminates flat digital look).
@@ -114,7 +166,7 @@ void fragment() {
 	col += vec3(grain);
 
 	// Soft snow cover on outdoor land tiles.
-	if (snow_cover > 0.01 && c_mid != 2 && !mid_water) {
+	if (snow_cover > 0.01 && c_exact != 2 && is_water < 0.35) {
 		float sn_mask = clamp(snow_cover * (0.72 + 0.35 * vnoise(world_xz * 0.7)), 0.0, 0.82);
 		col = mix(col, vec3(0.86, 0.90, 0.94), sn_mask);
 	}
