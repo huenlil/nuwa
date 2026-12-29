@@ -168,6 +168,28 @@ const extra = vm.runInContext(`
   ({ar1, ar2, order: layout.order, hidden: [...layout.hidden],
     menuHtml, savedMenu})
 `, sandbox);
+// Diff merge + version + complete 96 frames (2026-12-29 batch):
+// applySnapDiff must merge set/unset/arr/keyed and reject a stale base.
+const diffTest = vm.runInContext(`
+  const base={tick:10,version:'abc1234',terrain:[0,0,0],tiles:[0,0,0],
+    objects:[{x:1,y:1,kind:1},{x:2,y:2,kind:3}],
+    pawns:[{id:0,x:5},{id:1,x:6}],stock:{food:1},gone:1};
+  const merged=applySnapDiff(base,{diff:true,base_tick:10,tick:11,
+    set:{stock:{food:2}},unset:['gone'],arr:{terrain:[[1,5]]},
+    keyed:{objects:{upsert:[{x:2,y:2,kind:2},{x:3,y:3,kind:8}],
+      remove:['1,1']},
+      pawns:{upsert:[{id:1,x:9}],remove:[]}}});
+  ({ok:!!merged && merged.tick===11 && merged.stock.food===2
+      && !('gone' in merged) && merged.terrain[1]===5
+      && merged.objects.length===2
+      && merged.objects.find(o=>o.x===2).kind===2
+      && merged.objects.some(o=>o.x===3)
+      && merged.pawns.find(p=>p.id===1).x===9,
+    stale:applySnapDiff({tick:99},{diff:true,base_tick:10,tick:11})===null,
+    frames:CHARFRAMES.length===8
+      && CHARFRAMES.every(r=>r.length===12&&r.every(Boolean)),
+    verEl:document.getElementById('ver').textContent})
+`, sandbox);
 const tick = els.get('tick')?.textContent || '';
 // Survival top bar / fixed pawn cards / debug bullets (2026-12-29):
 // force clean_water absent from stock (the reported bug) and assert
@@ -696,6 +718,13 @@ const checks = [
     && html.includes("'walk1'") && html.includes("'blink'")
     && html.includes("'sleep'") && html.includes('FRAME_FALLBACK')
     && html.includes('ctx.rotate(Math.PI/2)')],
+  ['snapshot diff merge + stale base rejected',
+    diffTest.ok && diffTest.stale && html.includes('applySnapDiff')],
+  ['all 96 character frames embedded (incl. Old Mao blink/happy/angry/sad)',
+    diffTest.frames],
+  ['version badge from snapshot/placeholder, not hand-bumped',
+    html.includes('__NUWA_VERSION__') && !html.includes("VERSION='fbaa898'")
+    && typeof snap.version === 'string' && snap.version.length > 0],
   ['no squash/bob deformation left',
     !html.includes('face*1.06') && !html.includes('ph*0.82')
     && !html.includes('bob=')],
