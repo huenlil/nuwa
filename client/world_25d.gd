@@ -1,0 +1,1472 @@
+class_name NuwaWorld25D
+extends Node3D
+## Godot 2.5D Orthographic Diorama renderer (ADR-28 / docs/Godot_spec.md).
+## - High-angle orthographic camera (55°–65°, default 60°), single locked azimuth.
+## - 32×32 terrain chunk grid (64 chunks @ 250×250) with single shader material.
+## - Shelf-packed Texture Atlases + MultiMeshInstance3D static batching (1 draw/layer).
+## - Viewport-culled Sprite3D dynamic entity pool (pawns, animals, hostiles, caravan).
+## - Shared blob shadows & additive warm-light quads (zero real-time Shadow Map).
+
+const AtlasBuilder := preload("res://atlas_builder.gd")
+
+const CHUNK_SIZE := 32
+const CAM_DIST := 120.0
+const MACRO_LOD_ZOOM := 0.65
+
+const COL_VERMILION := Color(0.784, 0.353, 0.267, 1.0)
+const COL_MOSS := Color(0.420, 0.557, 0.388, 1.0)
+const COL_WARM_GOLD := Color(0.96, 0.80, 0.36, 1.0)
+const COL_WOOD := Color(0.353, 0.290, 0.227, 1.0)
+const COL_WARM_LIGHT := Color(1.0, 0.816, 0.541, 1.0)
+
+const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}
+const ANIMAL_SCALE := {
+	"rabbit": 0.78, "chicken": 0.76, "fox": 1.04,
+	"deer": 1.24, "goat": 1.04, "wolf": 1.12,
+}
+
+var host: Node2D
+var active := false
+var pitch_deg := 60.0
+var inv_cos_pitch := 2.0
+var macro_lod := false
+var cur_zoom := 1.0
+var cur_day_tint := Color(1.0, 0.965, 0.910)
+var cur_darkness := 0.0
+var cur_wind := 0.35
+var cur_elapsed := 0.0
+
+var map_w := 0
+var map_h := 0
+var last_snow_bucket := -1.0
+
+var cam3d: Camera3D
+var world_env: WorldEnvironment
+var env_res: Environment
+
+# Atlases
+var static_atlas: Dictionary = {}
+var entity_atlas: Dictionary = {}
+var blob_shadow_tex: ImageTexture
+var warm_light_tex: ImageTexture
+
+# Shared materials
+var terrain_mat: ShaderMaterial
+var billboard_mat: ShaderMaterial
+var prop_mat: ShaderMaterial
+var shadow_mat: StandardMaterial3D
+var light_mat: StandardMaterial3D
+var bp_mat: StandardMaterial3D
+var overlay_mat: StandardMaterial3D
+var flame_mat: StandardMaterial3D
+
+# Terrain data & chunks
+var terrain_root: Node3D
+var terrain_chunks: Array[MeshInstance3D] = []
+var terrain_img: Image
+var terrain_tex: ImageTexture
+var zone_img: Image
+var zone_tex: ImageTexture
+var terrain_dirty := true
+var zones_dirty := true
+var static_dirty := true
+var dynamic_dirty := true
+
+# Static & semi-static MultiMesh layers
+var mm_world_sprites: MultiMeshInstance3D
+var mm_walls: MultiMeshInstance3D
+var mm_box_props: MultiMeshInstance3D
+var mm_cyl_props: MultiMeshInstance3D
+var mm_static_shadows: MultiMeshInstance3D
+var mm_crops: MultiMeshInstance3D
+var mm_items: MultiMeshInstance3D
+var mm_blueprints: MultiMeshInstance3D
+var mm_warm_lights: MultiMeshInstance3D
+var mm_dyn_shadows: MultiMeshInstance3D
+
+# Dynamic pools
+var dyn_sprites_root: Node3D
+var pawn_sprites: Dictionary = {}     # int pid -> Sprite3D
+var animal_sprites: Dictionary = {}   # String key -> Sprite3D
+var hostile_sprites: Dictionary = {}  # String key -> Sprite3D
+var caravan_sprite: Sprite3D
+var pawn_prev_pos: Dictionary = {}    # int pid -> Vector2
+var pawn_last_move: Dictionary = {}   # int pid -> float elapsed
+var dyn_props_root: Node3D
+var door_nodes: Dictionary = {}     # Vector2i -> MeshInstance3D
+var turbine_nodes: Dictionary = {}  # Vector2i -> Node3D
+var light_sources: Array[Dictionary] = []  # [{pos: Vector3, radius: float, phase: float}]
+var overlay_mesh_inst: MeshInstance3D
+var overlay_mesh: ImmediateMesh
+
+# Cached stats
+var stat_world_sprites := 0
+var stat_walls := 0
+var stat_props := 0
+var stat_shadows := 0
+var stat_lights := 0
+var stat_dyn_sprites := 0
+var stat_dyn_shadows := 0
+var cached_snap: Dictionary = {}
+
+
+func setup(p_host: Node2D) -> void:
+	host = p_host
+	name = "World25D"
+
+	# Orthographic diorama camera
+	cam3d = Camera3D.new()
+	cam3d.name = "Camera3D_25D"
+	cam3d.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam3d.keep_aspect = Camera3D.KEEP_HEIGHT
+	cam3d.near = 0.5
+	cam3d.far = 500.0
+	add_child(cam3d)
+
+	# Clean lightweight WorldEnvironment (no SSAO/SSIL/SSR/Glow for 4 Xe3 iGPU)
+	world_env = WorldEnvironment.new()
+	env_res = Environment.new()
+	env_res.background_mode = Environment.BG_COLOR
+	env_res.background_color = Color(0.11, 0.14, 0.12)
+	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env_res.ambient_light_color = Color.WHITE
+	env_res.ambient_light_energy = 1.0
+	env_res.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	world_env.environment = env_res
+	add_child(world_env)
+
+	# Shared utility textures
+	blob_shadow_tex = ImageTexture.create_from_image(AtlasBuilder.make_blob_shadow_image())
+	warm_light_tex = ImageTexture.create_from_image(AtlasBuilder.make_warm_light_image())
+
+	_build_atlases()
+	_build_materials()
+	_build_multimeshes()
+
+	terrain_root = Node3D.new()
+	terrain_root.name = "TerrainChunks"
+	add_child(terrain_root)
+
+	dyn_sprites_root = Node3D.new()
+	dyn_sprites_root.name = "DynamicSprites"
+	add_child(dyn_sprites_root)
+
+	dyn_props_root = Node3D.new()
+	dyn_props_root.name = "DynamicProps"
+	add_child(dyn_props_root)
+
+	overlay_mesh = ImmediateMesh.new()
+	overlay_mesh_inst = MeshInstance3D.new()
+	overlay_mesh_inst.name = "GroundOverlays"
+	overlay_mesh_inst.mesh = overlay_mesh
+	overlay_mesh_inst.material_override = overlay_mat
+	overlay_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(overlay_mesh_inst)
+
+	set_pitch_deg(pitch_deg)
+	set_active(false)
+
+
+func _build_atlases() -> void:
+	var static_entries: Dictionary = {}
+	if host:
+		for k in host.tree_textures.keys():
+			static_entries["tree_" + str(k)] = host.tree_textures[k]
+		for k in host.res_textures.keys():
+			static_entries["res_" + str(k)] = host.res_textures[k]
+	if not static_entries.has("tree_cedar"):
+		static_entries["tree_cedar"] = AtlasBuilder.make_cedar_image()
+	if not static_entries.has("tree_bamboo"):
+		static_entries["tree_bamboo"] = AtlasBuilder.make_bamboo_image()
+	if not static_entries.has("res_stone"):
+		static_entries["res_stone"] = AtlasBuilder.make_stone_image()
+	static_atlas = AtlasBuilder.pack_textures(static_entries, 2048, 4)
+
+	var ent_entries: Dictionary = {}
+	if host:
+		for pid in host.pawn_frames.keys():
+			var frames: Dictionary = host.pawn_frames[pid]
+			for fn in frames.keys():
+				ent_entries["p%d_%s" % [int(pid), str(fn)]] = frames[fn]
+		for sp in host.animal_frames.keys():
+			var afr: Dictionary = host.animal_frames[sp]
+			for fn in afr.keys():
+				ent_entries["a_%s_%s" % [str(sp), str(fn)]] = afr[fn]
+	ent_entries["raider"] = AtlasBuilder.make_raider_image()
+	ent_entries["caravan"] = AtlasBuilder.make_caravan_image()
+	entity_atlas = AtlasBuilder.pack_textures(ent_entries, 2048, 4)
+
+
+func _build_materials() -> void:
+	var sh_terrain := load("res://shaders/terrain_25d.gdshader") as Shader
+	terrain_mat = ShaderMaterial.new()
+	terrain_mat.shader = sh_terrain
+
+	var sh_bb := load("res://shaders/billboard_atlas_25d.gdshader") as Shader
+	billboard_mat = ShaderMaterial.new()
+	billboard_mat.shader = sh_bb
+	if static_atlas.has("texture"):
+		billboard_mat.set_shader_parameter("atlas_tex", static_atlas["texture"])
+
+	var sh_prop := load("res://shaders/prop_3d.gdshader") as Shader
+	prop_mat = ShaderMaterial.new()
+	prop_mat.shader = sh_prop
+
+	shadow_mat = StandardMaterial3D.new()
+	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+	shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shadow_mat.vertex_color_use_as_albedo = true
+	shadow_mat.albedo_texture = blob_shadow_tex
+
+	light_mat = StandardMaterial3D.new()
+	light_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	light_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	light_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	light_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	light_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	light_mat.vertex_color_use_as_albedo = true
+	light_mat.albedo_texture = warm_light_tex
+
+	bp_mat = StandardMaterial3D.new()
+	bp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bp_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	bp_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	bp_mat.vertex_color_use_as_albedo = true
+
+	overlay_mat = StandardMaterial3D.new()
+	overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	overlay_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	overlay_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	overlay_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	overlay_mat.vertex_color_use_as_albedo = true
+
+	flame_mat = StandardMaterial3D.new()
+	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	flame_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	flame_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	flame_mat.albedo_texture = warm_light_tex
+	flame_mat.albedo_color = Color(1.0, 0.56, 0.22, 0.9)
+
+
+func _make_mm(p_name: String, mesh: Mesh, mat: Material, use_custom: bool = false) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = use_custom
+	mm.mesh = mesh
+	mm.instance_count = 0
+	mm.visible_instance_count = 0
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = p_name
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.custom_aabb = AABB(Vector3(-16.0, -8.0, -16.0), Vector3(560.0, 48.0, 560.0))
+	add_child(mmi)
+	return mmi
+
+
+func _build_multimeshes() -> void:
+	var unit_quad := QuadMesh.new()
+	unit_quad.size = Vector2(1.0, 1.0)
+	unit_quad.center_offset = Vector3(0.0, 0.5, 0.0)
+	mm_world_sprites = _make_mm("MM_WorldSprites", unit_quad, billboard_mat, true)
+
+	var wall_box := BoxMesh.new()
+	wall_box.size = Vector3(1.0, 0.85, 1.0)
+	mm_walls = _make_mm("MM_Walls", wall_box, prop_mat, false)
+
+	var unit_box := BoxMesh.new()
+	unit_box.size = Vector3(1.0, 1.0, 1.0)
+	mm_box_props = _make_mm("MM_BoxProps", unit_box, prop_mat, false)
+
+	var unit_cyl := CylinderMesh.new()
+	unit_cyl.top_radius = 0.5
+	unit_cyl.bottom_radius = 0.5
+	unit_cyl.height = 1.0
+	unit_cyl.radial_segments = 12
+	mm_cyl_props = _make_mm("MM_CylProps", unit_cyl, prop_mat, false)
+
+	var plane_q := PlaneMesh.new()
+	plane_q.size = Vector2(1.0, 1.0)
+	mm_static_shadows = _make_mm("MM_StaticShadows", plane_q, shadow_mat, false)
+	mm_dyn_shadows = _make_mm("MM_DynShadows", plane_q, shadow_mat, false)
+	mm_warm_lights = _make_mm("MM_WarmLights", plane_q, light_mat, false)
+
+	var crop_box := BoxMesh.new()
+	crop_box.size = Vector3(0.55, 0.35, 0.55)
+	mm_crops = _make_mm("MM_Crops", crop_box, prop_mat, false)
+
+	var item_box := BoxMesh.new()
+	item_box.size = Vector3(0.40, 0.28, 0.40)
+	mm_items = _make_mm("MM_Items", item_box, prop_mat, false)
+
+	var bp_box := BoxMesh.new()
+	bp_box.size = Vector3(0.92, 0.55, 0.92)
+	mm_blueprints = _make_mm("MM_Blueprints", bp_box, bp_mat, false)
+
+
+func _ensure_mm_capacity(mmi: MultiMeshInstance3D, needed: int) -> MultiMesh:
+	var mm := mmi.multimesh
+	if mm.instance_count < needed:
+		mm.instance_count = maxi(needed, maxi(32, int(mm.instance_count * 1.5)))
+	mm.visible_instance_count = needed
+	return mm
+
+
+func set_active(on: bool) -> void:
+	active = on
+	visible = on
+	if cam3d:
+		cam3d.current = on
+
+
+func set_pitch_deg(deg: float) -> void:
+	pitch_deg = clampf(deg, 45.0, 75.0)
+	inv_cos_pitch = 1.0 / maxf(0.25, cos(deg_to_rad(pitch_deg)))
+	if billboard_mat:
+		billboard_mat.set_shader_parameter("inv_cos_pitch", inv_cos_pitch)
+
+
+func mark_terrain_dirty() -> void:
+	terrain_dirty = true
+
+
+func mark_zones_dirty() -> void:
+	zones_dirty = true
+
+
+func mark_static_dirty() -> void:
+	static_dirty = true
+
+
+func mark_dynamic_dirty() -> void:
+	dynamic_dirty = true
+
+
+func sync_camera(cam_pos_2d: Vector2, zoom_val: float, vp_size: Vector2) -> void:
+	if not cam3d or not host:
+		return
+	cur_zoom = maxf(zoom_val, 0.05)
+	var tile_px: float = host.TILE
+	var tx := cam_pos_2d.x / tile_px
+	var tz := cam_pos_2d.y / tile_px
+	var pitch_rad := deg_to_rad(pitch_deg)
+	cam3d.size = vp_size.y / maxf(tile_px * cur_zoom, 0.01)
+	cam3d.position = Vector3(tx, sin(pitch_rad) * CAM_DIST, tz + cos(pitch_rad) * CAM_DIST)
+	cam3d.rotation_degrees = Vector3(-pitch_deg, 0.0, 0.0)
+
+
+func screen_to_tile_pos(screen_pos: Vector2) -> Vector2:
+	if not cam3d:
+		return Vector2.ZERO
+	var orig := cam3d.project_ray_origin(screen_pos)
+	var dir := cam3d.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.0001:
+		return Vector2(orig.x, orig.z)
+	var t := -orig.y / dir.y
+	var hit := orig + dir * t
+	return Vector2(hit.x, hit.z)
+
+
+func tile_to_screen_pos(tx: float, ty_height: float, tz: float) -> Vector2:
+	if not cam3d:
+		return Vector2.ZERO
+	return cam3d.unproject_position(Vector3(tx, ty_height, tz))
+
+
+func sync_from_snapshot(snap: Dictionary, force_all: bool = false) -> void:
+	cached_snap = snap
+	if snap.is_empty():
+		return
+	if force_all:
+		terrain_dirty = true
+		zones_dirty = true
+		static_dirty = true
+		dynamic_dirty = true
+	if not active:
+		return
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	if w <= 0 or h <= 0:
+		return
+	if w != map_w or h != map_h:
+		_rebuild_terrain_chunks(w, h)
+		terrain_dirty = true
+		zones_dirty = true
+		static_dirty = true
+		dynamic_dirty = true
+	if terrain_dirty:
+		_upload_terrain(snap, w, h)
+		terrain_dirty = false
+	if zones_dirty:
+		_upload_zones(snap, w, h)
+		zones_dirty = false
+	if static_dirty:
+		_rebuild_static_layers(snap)
+		static_dirty = false
+	if dynamic_dirty:
+		_rebuild_semi_dynamic_layers(snap)
+		dynamic_dirty = false
+
+
+func _rebuild_terrain_chunks(w: int, h: int) -> void:
+	for ch in terrain_chunks:
+		if is_instance_valid(ch):
+			ch.queue_free()
+	terrain_chunks.clear()
+	map_w = w
+	map_h = h
+
+	terrain_img = Image.create(w, h, false, Image.FORMAT_R8)
+	terrain_img.fill(Color(0, 0, 0, 1))
+	terrain_tex = ImageTexture.create_from_image(terrain_img)
+
+	zone_img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	zone_img.fill(Color(0, 0, 0, 0))
+	zone_tex = ImageTexture.create_from_image(zone_img)
+
+	terrain_mat.set_shader_parameter("terrain_map", terrain_tex)
+	terrain_mat.set_shader_parameter("zone_map", zone_tex)
+	terrain_mat.set_shader_parameter("map_size", Vector2(float(w), float(h)))
+
+	var cy := 0
+	while cy < h:
+		var ch := mini(CHUNK_SIZE, h - cy)
+		var cx := 0
+		while cx < w:
+			var cw := mini(CHUNK_SIZE, w - cx)
+			var pm := PlaneMesh.new()
+			pm.size = Vector2(float(cw), float(ch))
+			var mi := MeshInstance3D.new()
+			mi.mesh = pm
+			mi.material_override = terrain_mat
+			mi.position = Vector3(float(cx) + float(cw) * 0.5, 0.0, float(cy) + float(ch) * 0.5)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			terrain_root.add_child(mi)
+			terrain_chunks.append(mi)
+			cx += CHUNK_SIZE
+		cy += CHUNK_SIZE
+
+
+func _upload_terrain(snap: Dictionary, w: int, h: int) -> void:
+	if not terrain_img or not terrain_tex:
+		return
+	var has_terrain := snap.has("terrain") and (snap.get("terrain") is Array)
+	var terrain: Array = snap.get("terrain", []) if has_terrain else []
+	var data := PackedByteArray()
+	data.resize(w * h)
+	if has_terrain:
+		var lim := mini(w * h, terrain.size())
+		for i in range(lim):
+			data[i] = clampi(int(terrain[i]), 0, 255)
+	terrain_img.set_data(w, h, false, Image.FORMAT_R8, data)
+	terrain_tex.update(terrain_img)
+
+
+func _upload_zones(snap: Dictionary, w: int, h: int) -> void:
+	if not zone_img or not zone_tex:
+		return
+	zone_img.fill(Color(0, 0, 0, 0))
+	var zones = snap.get("zones", [])
+	if zones is Array:
+		for z in zones:
+			if not (z is Dictionary):
+				continue
+			var zx := clampi(int(z.get("x", 0)), 0, w - 1)
+			var zy := clampi(int(z.get("y", 0)), 0, h - 1)
+			var zk := int(z.get("kind", 5))
+			if zk == 5:
+				zone_img.set_pixel(zx, zy, Color(1.0, 0.0, 0.0, 1.0))
+			elif zk == 7:
+				var moist := 0.0
+				var mv = z.get("moisture", null)
+				if mv != null:
+					var mf := float(mv)
+					moist = clampf(mf if mf <= 1.0 else mf / 100.0, 0.0, 1.0)
+				zone_img.set_pixel(zx, zy, Color(0.0, 1.0, moist, 1.0))
+	zone_tex.update(zone_img)
+
+
+func _tile_hash(x: int, y: int) -> float:
+	var n := (x * 374761393 + y * 668265263) ^ 0x5bd1e995
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	return float(n % 10000) / 10000.0
+
+
+func _pick_tree_atlas_key(ox: int, oy: int, obj: Dictionary) -> String:
+	var species := str(obj.get("species", ""))
+	if species == "":
+		species = ["pine", "cedar", "broadleaf", "dead"][(ox * 31 + oy * 17) % 4]
+	if species == "pine":
+		return "tree_pine"
+	elif species == "cedar":
+		return "tree_cedar"
+	elif species == "bamboo":
+		return "tree_bamboo"
+	elif species == "dead":
+		return "tree_dead"
+	return "tree_birch" if absi(ox * 13 + oy * 7) % 4 == 0 else "tree_oak"
+
+
+func _rebuild_static_layers(snap: Dictionary) -> void:
+	var uvs: Dictionary = static_atlas.get("uvs", {})
+	var sizes: Dictionary = static_atlas.get("sizes", {})
+
+	var ws_items: Array[Dictionary] = []
+
+	var wall_xforms: Array[Transform3D] = []
+	var wall_cols: Array[Color] = []
+
+	var box_xforms: Array[Transform3D] = []
+	var box_cols: Array[Color] = []
+
+	var cyl_xforms: Array[Transform3D] = []
+	var cyl_cols: Array[Color] = []
+
+	var sh_xforms: Array[Transform3D] = []
+	var sh_cols: Array[Color] = []
+
+	light_sources.clear()
+	var wanted_doors: Dictionary = {}
+	var wanted_turbines: Dictionary = {}
+
+	var objs = snap.get("objects", [])
+	if objs is Array:
+		for o in objs:
+			if not (o is Dictionary):
+				continue
+			var ox := int(o.get("x", 0))
+			var oy := int(o.get("y", 0))
+			var kind := int(o.get("kind", 0))
+			var cx := float(ox) + 0.5
+			var cz := float(oy) + 0.5
+			var th := _tile_hash(ox, oy)
+
+			if LIGHT_KINDS.has(kind):
+				var rad := float(LIGHT_KINDS[kind])
+				light_sources.append({
+					"pos": Vector3(cx, 0.04, cz),
+					"radius": rad,
+					"phase": th * TAU,
+					"burning": false,
+				})
+			if bool(o.get("burning", false)):
+				light_sources.append({
+					"pos": Vector3(cx, 0.04, cz),
+					"radius": 2.4,
+					"phase": th * TAU + 1.3,
+					"burning": true,
+				})
+
+			match kind:
+				1: # Tree
+					if o.get("anchor", null) is Array:
+						continue
+					var big := int(o.get("footprint", 1)) >= 2
+					var akey := _pick_tree_atlas_key(ox, oy, o)
+					if not uvs.has(akey):
+						akey = "tree_pine" if uvs.has("tree_pine") else ""
+					if akey != "":
+						var uv_r: Rect2 = uvs[akey]
+						var sz: Vector2i = sizes[akey]
+						var ar := float(sz.x) / maxf(1.0, float(sz.y))
+						var sc_t := (1.85 if big else 1.0) * (0.90 + th * 0.20)
+						var dw := 2.35 * sc_t * minf(1.35, ar)
+						var dh := dw / ar
+						var bx := float(ox + 1) if big else cx
+						var z_eps := float(posmod(ox, 32)) * 0.0045 + th * 0.025 + (0.002 if big else 0.0)
+						var bz := (float(oy + 1) if big else float(oy)) + 0.80 + z_eps
+						var sway_w := 1.0
+						if str(o.get("species", "")) == "dead":
+							sway_w = 0.25
+						elif str(o.get("species", "")) == "bamboo":
+							sway_w = 1.35
+						ws_items.append({
+							"xform": Transform3D(Basis.from_scale(Vector3(dw, dh, 1.0)), Vector3(bx, 0.0, bz)),
+							"col": Color(1.0, 1.0, 1.0, sway_w),
+							"custom": Color(uv_r.position.x, uv_r.position.y, uv_r.size.x, uv_r.size.y),
+							"z": bz,
+						})
+						sh_xforms.append(Transform3D(Basis.from_scale(Vector3(dw * 0.72, 1.0, dw * 0.42)), Vector3(bx, 0.015, bz)))
+						sh_cols.append(Color(1, 1, 1, 0.42))
+				2: # Wall
+					var mat_name := str(o.get("material", "wood"))
+					var wcol := Color(0.54, 0.39, 0.25)
+					if mat_name == "stone":
+						wcol = Color(0.57, 0.57, 0.59)
+					elif mat_name == "metal":
+						wcol = Color(0.43, 0.49, 0.55)
+					wall_xforms.append(Transform3D(Basis.IDENTITY, Vector3(cx, 0.425, cz)))
+					wall_cols.append(wcol)
+				3: # Bed (frame + mattress + pillow + blanket)
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.12, cz - 0.25), Vector3(0.84, 0.24, 1.48), Color(0.42, 0.29, 0.18))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz - 0.94), Vector3(0.84, 0.48, 0.12), Color(0.34, 0.23, 0.14))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz - 0.24), Vector3(0.72, 0.12, 1.32), Color(0.82, 0.79, 0.73))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz - 0.72), Vector3(0.58, 0.09, 0.24), Color(0.94, 0.91, 0.85))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz + 0.06), Vector3(0.74, 0.08, 0.78), Color(0.36, 0.49, 0.62))
+					_add_shadow(sh_xforms, sh_cols, cx, cz - 0.22, 1.15, 1.65, 0.30)
+				4: # Workbench
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.26, cz), Vector3(0.86, 0.52, 0.76), Color(0.56, 0.36, 0.16))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.55, cz), Vector3(0.90, 0.08, 0.80), Color(0.66, 0.46, 0.24))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
+				6: # Terminal
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.38, cz), Vector3(0.72, 0.76, 0.62), Color(0.22, 0.28, 0.34))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.58, cz + 0.32), Vector3(0.52, 0.32, 0.05), Color(0.28, 0.86, 0.94))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.0, 0.85, 0.32)
+				8: # Door (dynamic node)
+					wanted_doors[Vector2i(ox, oy)] = o
+				9: # Table
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.18, 0.44, 0.18), Color(0.42, 0.30, 0.18))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.60, 0.44, 0.26))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
+				10: # Chair
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.46, 0.36, 0.46), Color(0.50, 0.36, 0.22))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.44, cz - 0.18), Vector3(0.46, 0.28, 0.10), Color(0.42, 0.30, 0.18))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.72, 0.62, 0.24)
+				11: # Lamp / Lantern
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.35, cz), Vector3(0.10, 0.70, 0.10), Color(0.32, 0.25, 0.19))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.76, cz), Vector3(0.28, 0.24, 0.28), Color(1.0, 0.84, 0.52))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.55, 0.42, 0.26)
+				12: # Heater
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.60, 0.60, 0.60), Color(0.74, 0.36, 0.20))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.64, cz), Vector3(0.28, 0.12, 0.28), Color(1.0, 0.65, 0.25))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.75, 0.30)
+				13: # WaterTank
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.45, cz), Vector3(0.76, 0.90, 0.76), Color(0.28, 0.54, 0.72))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.92, cz), Vector3(0.80, 0.08, 0.80), Color(0.68, 0.82, 0.92))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
+				14: # ResearchBench
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.86, 0.56, 0.76), Color(0.28, 0.34, 0.54))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.62, cz), Vector3(0.64, 0.12, 0.34), Color(0.42, 0.82, 0.96))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
+				15: # Stove
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.82, 0.60, 0.78), Color(0.36, 0.38, 0.42))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.63, cz), Vector3(0.34, 0.08, 0.34), Color(0.96, 0.46, 0.20))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.10, 0.90, 0.32)
+				16: # CraftingBench
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.88, 0.56, 0.74), Color(0.58, 0.40, 0.20))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.59, cz), Vector3(0.76, 0.08, 0.22), Color(0.76, 0.80, 0.84))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.92, 0.30)
+				17: # BerryBush
+					var qty := int(o.get("quantity", 1))
+					if uvs.has("tree_berry"):
+						var buv: Rect2 = uvs["tree_berry"]
+						var bsz: Vector2i = sizes["tree_berry"]
+						var bar := float(bsz.x) / maxf(1.0, float(bsz.y))
+						var bscale := 1.18 if qty > 0 else 0.82
+						var bdw := bscale * minf(1.35, bar)
+						var bdh := bdw / bar
+						var bz_b := float(oy) + 0.76 + float(posmod(ox, 32)) * 0.0045 + th * 0.020
+						var bmod := Color(1.0, 1.0, 1.0, 0.45) if qty > 0 else Color(0.66, 0.70, 0.56, 0.35)
+						ws_items.append({
+							"xform": Transform3D(Basis.from_scale(Vector3(bdw, bdh, 1.0)), Vector3(cx, 0.0, bz_b)),
+							"col": bmod,
+							"custom": Color(buv.position.x, buv.position.y, buv.size.x, buv.size.y),
+							"z": bz_b,
+						})
+						sh_xforms.append(Transform3D(Basis.from_scale(Vector3(bdw * 0.78, 1.0, bdw * 0.48)), Vector3(cx, 0.015, bz_b)))
+						sh_cols.append(Color(1, 1, 1, 0.34))
+				18: # Well
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.26, cz), Vector3(0.84, 0.52, 0.84), Color(0.54, 0.56, 0.60))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.48, cz), Vector3(0.58, 0.14, 0.58), Color(0.16, 0.42, 0.68))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.12, 0.90, 0.32)
+				19: # SleepingBag
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.06, cz - 0.12), Vector3(0.70, 0.12, 1.24), Color(0.52, 0.45, 0.31))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.11, cz - 0.58), Vector3(0.52, 0.08, 0.22), Color(0.92, 0.89, 0.82))
+				20: # SolarPanel
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.14, cz), Vector3(0.24, 0.28, 0.24), Color(0.38, 0.40, 0.44))
+					var tilt := Basis(Vector3.RIGHT, -0.35).scaled(Vector3(0.88, 0.08, 0.68))
+					box_xforms.append(Transform3D(tilt, Vector3(cx, 0.34, cz)))
+					box_cols.append(Color(0.18, 0.32, 0.54))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.28)
+				21: # WindTurbine (dynamic blades + static pole)
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.85, cz), Vector3(0.14, 1.70, 0.14), Color(0.62, 0.58, 0.52))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.75, 0.52, 0.28)
+					wanted_turbines[Vector2i(ox, oy)] = o
+				22: # WoodGenerator
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.34, cz), Vector3(0.76, 0.68, 0.72), Color(0.42, 0.36, 0.30))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx + 0.18, 0.82, cz - 0.12), Vector3(0.18, 0.46, 0.18), Color(0.28, 0.24, 0.20))
+					_add_box(box_xforms, box_cols, Vector3(cx - 0.12, 0.36, cz + 0.37), Vector3(0.26, 0.24, 0.05), Color(1.0, 0.62, 0.22))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
+				23: # Battery
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.32, cz), Vector3(0.66, 0.64, 0.58), Color(0.30, 0.44, 0.34))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.66, cz), Vector3(0.44, 0.08, 0.34), Color(0.96, 0.82, 0.36))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.72, 0.28)
+				24: # Relay
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.72, cz), Vector3(0.12, 1.44, 0.12), Color(0.46, 0.40, 0.35))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 1.46, cz), Vector3(0.30, 0.18, 0.30), COL_VERMILION)
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.62, 0.45, 0.26)
+				25: # Sprinkler
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.18, cz), Vector3(0.14, 0.36, 0.14), Color(0.45, 0.50, 0.54))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.40, cz), Vector3(0.32, 0.10, 0.32), Color(0.30, 0.62, 0.86))
+				5:
+					pass
+				_:
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz), Vector3(0.66, 0.48, 0.66), Color(0.62, 0.56, 0.48))
+
+	# Mineral / resource nodes (batched in same mm_world_sprites!)
+	var resources = snap.get("resources", [])
+	if resources is Array:
+		for res_node in resources:
+			if not (res_node is Dictionary):
+				continue
+			var rkind := str(res_node.get("kind", "stone"))
+			var rkey := "res_" + rkind
+			if not uvs.has(rkey):
+				rkey = "res_stone" if uvs.has("res_stone") else ""
+			if rkey == "":
+				continue
+			var rx := float(res_node.get("x", 0.0)) + 0.5
+			var rxi := int(floor(float(res_node.get("x", 0.0))))
+			var ryi := int(floor(float(res_node.get("y", 0.0))))
+			var rth := _tile_hash(rxi, ryi)
+			var rz := float(res_node.get("y", 0.0)) + 0.72 + float(posmod(rxi, 32)) * 0.0045 + rth * 0.020
+			var ruv: Rect2 = uvs[rkey]
+			var rsz: Vector2i = sizes[rkey]
+			var rar := float(rsz.x) / maxf(1.0, float(rsz.y))
+			var rw := 0.96 * clampf(rar, 0.85, 1.35)
+			var rh := rw / rar
+			ws_items.append({
+				"xform": Transform3D(Basis.from_scale(Vector3(rw, rh, 1.0)), Vector3(rx, 0.0, rz)),
+				"col": Color(1.0, 1.0, 1.0, 0.0), # sway weight = 0 for rocks
+				"custom": Color(ruv.position.x, ruv.position.y, ruv.size.x, ruv.size.y),
+				"z": rz,
+			})
+			sh_xforms.append(Transform3D(Basis.from_scale(Vector3(rw * 0.92, 1.0, rw * 0.55)), Vector3(rx, 0.015, rz)))
+			sh_cols.append(Color(1, 1, 1, 0.36))
+
+	# Sort world sprites back-to-front by world Z to keep alpha-prepass blending clean.
+	ws_items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["z"]) < float(b["z"]))
+
+	# Upload MultiMeshes
+	var mm_ws := _ensure_mm_capacity(mm_world_sprites, ws_items.size())
+	for i in range(ws_items.size()):
+		var it: Dictionary = ws_items[i]
+		mm_ws.set_instance_transform(i, it["xform"])
+		mm_ws.set_instance_color(i, it["col"])
+		mm_ws.set_instance_custom_data(i, it["custom"])
+
+	var mm_w := _ensure_mm_capacity(mm_walls, wall_xforms.size())
+	for i in range(wall_xforms.size()):
+		mm_w.set_instance_transform(i, wall_xforms[i])
+		mm_w.set_instance_color(i, wall_cols[i])
+
+	var mm_b := _ensure_mm_capacity(mm_box_props, box_xforms.size())
+	for i in range(box_xforms.size()):
+		mm_b.set_instance_transform(i, box_xforms[i])
+		mm_b.set_instance_color(i, box_cols[i])
+
+	var mm_c := _ensure_mm_capacity(mm_cyl_props, cyl_xforms.size())
+	for i in range(cyl_xforms.size()):
+		mm_c.set_instance_transform(i, cyl_xforms[i])
+		mm_c.set_instance_color(i, cyl_cols[i])
+
+	var mm_sh := _ensure_mm_capacity(mm_static_shadows, sh_xforms.size())
+	for i in range(sh_xforms.size()):
+		mm_sh.set_instance_transform(i, sh_xforms[i])
+		mm_sh.set_instance_color(i, sh_cols[i])
+
+	_sync_dynamic_props(wanted_doors, wanted_turbines)
+
+	stat_world_sprites = ws_items.size()
+	stat_walls = wall_xforms.size()
+	stat_props = box_xforms.size() + cyl_xforms.size()
+	stat_shadows = sh_xforms.size()
+
+
+func _add_box(xforms: Array[Transform3D], cols: Array[Color], pos: Vector3, scale_v: Vector3, col: Color) -> void:
+	xforms.append(Transform3D(Basis.from_scale(scale_v), pos))
+	cols.append(col)
+
+
+func _add_cyl(xforms: Array[Transform3D], cols: Array[Color], pos: Vector3, scale_v: Vector3, col: Color) -> void:
+	xforms.append(Transform3D(Basis.from_scale(scale_v), pos))
+	cols.append(col)
+
+
+func _add_shadow(xforms: Array[Transform3D], cols: Array[Color], cx: float, cz: float, sx: float, sz: float, alpha: float) -> void:
+	xforms.append(Transform3D(Basis.from_scale(Vector3(sx, 1.0, sz)), Vector3(cx, 0.015, cz)))
+	cols.append(Color(1.0, 1.0, 1.0, alpha))
+
+
+func _sync_dynamic_props(wanted_doors: Dictionary, wanted_turbines: Dictionary) -> void:
+	for k in door_nodes.keys():
+		if not wanted_doors.has(k):
+			(door_nodes[k] as Node).queue_free()
+			door_nodes.erase(k)
+	for k in wanted_doors.keys():
+		if door_nodes.has(k):
+			continue
+		var cell: Vector2i = k
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.84, 0.72, 0.14)
+		mi.mesh = bm
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.albedo_color = Color(0.54, 0.41, 0.27)
+		mi.material_override = sm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(float(cell.x) + 0.5, 0.36, float(cell.y) + 0.5)
+		dyn_props_root.add_child(mi)
+		door_nodes[k] = mi
+
+	for k in turbine_nodes.keys():
+		if not wanted_turbines.has(k):
+			(turbine_nodes[k] as Node).queue_free()
+			turbine_nodes.erase(k)
+	for k in wanted_turbines.keys():
+		if turbine_nodes.has(k):
+			continue
+		var cell: Vector2i = k
+		var hub := Node3D.new()
+		hub.position = Vector3(float(cell.x) + 0.5, 1.72, float(cell.y) + 0.5)
+		var bmat := StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.albedo_color = Color(0.90, 0.86, 0.78)
+		for bi in range(3):
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.11, 0.68, 0.04)
+			var blade := MeshInstance3D.new()
+			blade.mesh = bm
+			blade.material_override = bmat
+			blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var pivot := Node3D.new()
+			pivot.rotation = Vector3(0.0, 0.0, float(bi) * TAU / 3.0)
+			blade.position = Vector3(0.0, 0.34, 0.06)
+			pivot.add_child(blade)
+			hub.add_child(pivot)
+		dyn_props_root.add_child(hub)
+		turbine_nodes[k] = hub
+
+
+func _rebuild_semi_dynamic_layers(snap: Dictionary) -> void:
+	# Crops (4 visual stages: seed -> sprout -> growing -> mature warm gold)
+	var crop_xforms: Array[Transform3D] = []
+	var crop_cols: Array[Color] = []
+	var crops = snap.get("crops", [])
+	if crops is Array:
+		for cr in crops:
+			if not (cr is Dictionary):
+				continue
+			var cx := float(cr.get("x", 0)) + 0.5
+			var cz := float(cr.get("y", 0)) + 0.5
+			var prog := clampf(float(cr.get("progress", cr.get("growth", 0.5))), 0.0, 1.0)
+			var h_sc := lerpf(0.18, 1.15, prog)
+			var w_sc := lerpf(0.35, 1.05, prog)
+			var col := Color(0.45, 0.36, 0.22)
+			if prog >= 0.90:
+				col = Color(0.88, 0.74, 0.28) # mature warm gold
+			elif prog >= 0.50:
+				col = Color(0.34, 0.66, 0.28)
+			elif prog >= 0.20:
+				col = Color(0.48, 0.74, 0.36)
+			crop_xforms.append(Transform3D(Basis.from_scale(Vector3(w_sc, h_sc, w_sc)), Vector3(cx, 0.175 * h_sc, cz)))
+			crop_cols.append(col)
+	var mm_cr := _ensure_mm_capacity(mm_crops, crop_xforms.size())
+	for i in range(crop_xforms.size()):
+		mm_cr.set_instance_transform(i, crop_xforms[i])
+		mm_cr.set_instance_color(i, crop_cols[i])
+
+	# Ground items
+	var item_xforms: Array[Transform3D] = []
+	var item_cols: Array[Color] = []
+	var items = snap.get("items", [])
+	if items is Array:
+		for it in items:
+			if not (it is Dictionary):
+				continue
+			var ix := float(it.get("x", 0)) + 0.5
+			var iz := float(it.get("y", 0)) + 0.5
+			var iname := str(it.get("item", ""))
+			var icol := Color(0.86, 0.66, 0.36)
+			if iname == "food" or iname == "preserved_food":
+				icol = Color(0.86, 0.42, 0.36)
+			elif iname == "wood":
+				icol = Color(0.60, 0.40, 0.22)
+			elif iname == "plank":
+				icol = Color(0.76, 0.56, 0.32)
+			elif iname.contains("water"):
+				icol = Color(0.36, 0.68, 0.92)
+			item_xforms.append(Transform3D(Basis.IDENTITY, Vector3(ix, 0.14, iz)))
+			item_cols.append(icol)
+	var mm_it := _ensure_mm_capacity(mm_items, item_xforms.size())
+	for i in range(item_xforms.size()):
+		mm_it.set_instance_transform(i, item_xforms[i])
+		mm_it.set_instance_color(i, item_cols[i])
+
+	# Blueprints (translucent washi ghosts)
+	var bp_xforms: Array[Transform3D] = []
+	var bp_cols: Array[Color] = []
+	var bps = snap.get("blueprints", [])
+	if bps is Array:
+		for bp in bps:
+			if not (bp is Dictionary):
+				continue
+			if bool(bp.get("done", false)) or bool(bp.get("cancelled", false)):
+				continue
+			var bx := float(bp.get("x", 0)) + 0.5
+			var bz := float(bp.get("y", 0)) + 0.5
+			var total := float(bp.get("work_total", 0.0))
+			var left := float(bp.get("work_left", 0.0))
+			var prog := clampf(1.0 - left / total, 0.0, 1.0) if total > 0.0 else 0.0
+			var h_sc := lerpf(0.35, 1.0, prog)
+			bp_xforms.append(Transform3D(Basis.from_scale(Vector3(1.0, h_sc, 1.0)), Vector3(bx, 0.275 * h_sc, bz)))
+			bp_cols.append(Color(0.95, 0.90, 0.80, 0.42).lerp(Color(0.55, 0.86, 0.58, 0.55), prog))
+	var mm_bp := _ensure_mm_capacity(mm_blueprints, bp_xforms.size())
+	for i in range(bp_xforms.size()):
+		mm_bp.set_instance_transform(i, bp_xforms[i])
+		mm_bp.set_instance_color(i, bp_cols[i])
+
+
+func update_frame(delta: float, elapsed: float, day_tint: Color, darkness: float, wind_amt: float, zoom_val: float) -> void:
+	if not active or not host or cached_snap.is_empty():
+		return
+	cur_elapsed = elapsed
+	cur_day_tint = day_tint
+	cur_darkness = darkness
+	cur_wind = wind_amt
+	cur_zoom = maxf(zoom_val, 0.05)
+	macro_lod = cur_zoom < MACRO_LOD_ZOOM
+
+	if dynamic_dirty:
+		_rebuild_semi_dynamic_layers(cached_snap)
+		dynamic_dirty = false
+
+	# Update shared shader uniforms (once per frame, O(1))
+	var tint_v := Vector3(day_tint.r, day_tint.g, day_tint.b)
+	terrain_mat.set_shader_parameter("day_tint", tint_v)
+	var wth: Dictionary = host._weather()
+	var snow := float(wth["precipitation"]) if str(wth["kind"]) == "snow" else 0.0
+	var sb := snappedf(snow, 0.1)
+	if sb != last_snow_bucket:
+		last_snow_bucket = sb
+		terrain_mat.set_shader_parameter("snow_cover", sb)
+	billboard_mat.set_shader_parameter("day_tint", tint_v)
+	billboard_mat.set_shader_parameter("wind_strength", 0.042 * maxf(0.2, wind_amt))
+	prop_mat.set_shader_parameter("day_tint", tint_v)
+	env_res.background_color = Color(0.11, 0.14, 0.12) * day_tint
+
+	# Dynamic LOD: hide shadows in macro overview
+	mm_static_shadows.visible = not macro_lod
+	mm_dyn_shadows.visible = not macro_lod
+
+	# Compute visible ground tile bounds (viewport culling)
+	var vp_size := get_viewport().get_visible_rect().size
+	var tl := screen_to_tile_pos(Vector2.ZERO)
+	var br := screen_to_tile_pos(vp_size)
+	var vx0 := minf(tl.x, br.x) - 2.5
+	var vx1 := maxf(tl.x, br.x) + 2.5
+	var vz0 := minf(tl.y, br.y) - 2.5
+	var vz1 := maxf(tl.y, br.y) + 2.5
+
+	# Rotate wind turbines & swing doors
+	for k in turbine_nodes.keys():
+		var hub: Node3D = turbine_nodes[k]
+		hub.rotation.z = -elapsed * 1.6 - _tile_hash(k.x, k.y) * TAU
+	var pawns: Array = cached_snap.get("pawns", []) if cached_snap.get("pawns") is Array else []
+	for k in door_nodes.keys():
+		var cell: Vector2i = k
+		var near := false
+		for p in pawns:
+			if p is Dictionary and absi(int(p.get("x", -99)) - cell.x) + absi(int(p.get("y", -99)) - cell.y) <= 1:
+				near = true
+				break
+		var dkey := "%d,%d" % [cell.x, cell.y]
+		var amt := float(host.door_open.get(dkey, 0.0))
+		amt = lerpf(amt, 1.0 if near else 0.0, clampf(delta * 10.0, 0.0, 1.0))
+		host.door_open[dkey] = amt
+		var mi: MeshInstance3D = door_nodes[k]
+		mi.position = Vector3(float(cell.x) + 0.5 - amt * 0.42, 0.36, float(cell.y) + 0.5)
+		mi.scale = Vector3(1.0 - amt * 0.65, 1.0, 1.0)
+
+	# Warm lights (additive quads, zero fragment shader loops)
+	var l_xforms: Array[Transform3D] = []
+	var l_cols: Array[Color] = []
+	var base_e := lerpf(0.18, 1.15, clampf(darkness, 0.0, 1.0))
+	for ls in light_sources:
+		var lpos: Vector3 = ls["pos"]
+		var rad: float = ls["radius"]
+		if lpos.x + rad < vx0 or lpos.x - rad > vx1 or lpos.z + rad < vz0 or lpos.z - rad > vz1:
+			continue
+		var flick := 1.0 + 0.07 * sin(elapsed * 7.0 + float(ls["phase"]))
+		var col := Color(1.0, 0.58, 0.25, base_e * flick) if bool(ls["burning"]) else Color(COL_WARM_LIGHT, base_e * flick * 0.85)
+		l_xforms.append(Transform3D(Basis.from_scale(Vector3(rad * 2.0, 1.0, rad * 2.0)), lpos))
+		l_cols.append(col)
+	var mm_li := _ensure_mm_capacity(mm_warm_lights, l_xforms.size())
+	for i in range(l_xforms.size()):
+		mm_li.set_instance_transform(i, l_xforms[i])
+		mm_li.set_instance_color(i, l_cols[i])
+	stat_lights = l_xforms.size()
+
+	# Dynamic Sprite3D entity pool + dynamic shadows
+	_update_dynamic_entities(vx0, vz0, vx1, vz1)
+	# 3D ground overlays (wires, selection rings, job target, tool preview)
+	_update_ground_overlays(vx0, vz0, vx1, vz1)
+
+
+func _create_entity_sprite() -> Sprite3D:
+	var sp := Sprite3D.new()
+	sp.texture = entity_atlas.get("texture", null)
+	sp.region_enabled = true
+	sp.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sp.shaded = false
+	sp.double_sided = true
+	sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dyn_sprites_root.add_child(sp)
+	return sp
+
+
+func _get_or_create_sprite(dict: Dictionary, key: Variant) -> Sprite3D:
+	var sp: Sprite3D = dict.get(key, null)
+	if not is_instance_valid(sp):
+		sp = _create_entity_sprite()
+		dict[key] = sp
+	sp.visible = true
+	return sp
+
+
+func _apply_sprite_frame(sp: Sprite3D, frame_key: String, r: Rect2i, sz: Vector2i, target_h: float, flip_h: bool, is_sleep: bool, sleep_len_t: float) -> void:
+	var prev_key: String = str(sp.get_meta("_frame_key", ""))
+	var prev_sleep: bool = bool(sp.get_meta("_is_sleep", false))
+	var prev_flip: bool = bool(sp.get_meta("_flip_h", false))
+	var prev_pitch: float = float(sp.get_meta("_inv_cos", -1.0))
+
+	if prev_key != frame_key or prev_sleep != is_sleep:
+		sp.region_rect = Rect2(r.position, r.size)
+		if is_sleep:
+			sp.centered = true
+			sp.offset = Vector2.ZERO
+			sp.pixel_size = sleep_len_t / maxf(1.0, float(sz.x))
+			sp.rotation = Vector3(-PI * 0.5, -PI * 0.5, 0.0)
+			sp.scale = Vector3.ONE
+		else:
+			sp.centered = false
+			sp.offset = Vector2(-float(sz.x) * 0.5, 0.0)
+			sp.pixel_size = target_h / maxf(1.0, float(sz.y))
+			sp.rotation = Vector3.ZERO
+			sp.scale = Vector3(1.0, inv_cos_pitch, 1.0)
+		sp.set_meta("_frame_key", frame_key)
+		sp.set_meta("_is_sleep", is_sleep)
+		sp.set_meta("_inv_cos", inv_cos_pitch)
+	elif not is_sleep and not is_equal_approx(prev_pitch, inv_cos_pitch):
+		sp.scale = Vector3(1.0, inv_cos_pitch, 1.0)
+		sp.set_meta("_inv_cos", inv_cos_pitch)
+
+	if prev_flip != flip_h:
+		sp.flip_h = flip_h
+		sp.set_meta("_flip_h", flip_h)
+
+
+func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) -> void:
+	var rects: Dictionary = entity_atlas.get("rects", {})
+	var sizes: Dictionary = entity_atlas.get("sizes", {})
+	var tile_px: float = host.TILE
+	var vis_count := 0
+	var dsh_xforms: Array[Transform3D] = []
+	var dsh_cols: Array[Color] = []
+
+	var seen_pawns: Dictionary = {}
+	var seen_animals: Dictionary = {}
+	var seen_hostiles: Dictionary = {}
+	var seen_caravan := false
+
+	# 1. Pawns (stable Sprite3D per pid + debounced moving state + Z micro-bias)
+	var pawns: Array = cached_snap.get("pawns", []) if cached_snap.get("pawns") is Array else []
+	for p in pawns:
+		if not (p is Dictionary):
+			continue
+		var pid := int(p.get("id", -1))
+		var wp: Vector2 = host._pawn_world_pos(p)
+		if pawn_prev_pos.has(pid):
+			var prev_wp: Vector2 = pawn_prev_pos[pid]
+			if wp.distance_squared_to(prev_wp) > 0.04 or float(host.pawn_vis_t.get(pid, 1.0)) < 0.99:
+				pawn_last_move[pid] = cur_elapsed
+		pawn_prev_pos[pid] = wp
+		var tx := wp.x / tile_px
+		var tz := wp.y / tile_px
+		if tx < vx0 or tx > vx1 or tz < vz0 or tz > vz1:
+			continue
+		var alive := bool(p.get("alive", true))
+		var away := bool(p.get("away", false))
+		var sp_name := str(p.get("species", "Human"))
+		var jv = p.get("job", null)
+		var job_raw := "" if (jv == null or str(jv) == "") else str(jv)
+		var moving := (cur_elapsed - float(pawn_last_move.get(pid, -99.0))) < 0.32
+		var frame_name: String = host._pawn_frame_name(p, job_raw, moving) if alive else "sleep"
+		var sp_pid: int = host._pawn_sprite_id(pid, sp_name)
+		var key := "p%d_%s" % [sp_pid, frame_name]
+		if not rects.has(key) and host.FRAME_FALLBACK.has(frame_name):
+			key = "p%d_%s" % [sp_pid, str(host.FRAME_FALLBACK[frame_name])]
+		if not rects.has(key):
+			key = "p%d_idle" % sp_pid
+		if not rects.has(key):
+			continue
+		seen_pawns[pid] = true
+		var r: Rect2i = rects[key]
+		var sz: Vector2i = sizes[key]
+		var sp := _get_or_create_sprite(pawn_sprites, pid)
+		vis_count += 1
+		var flip := float(host.pawn_facing.get(pid, 1.0)) < 0.0
+		var z_slot := absi(pid) % 32
+		var z_bias := float(z_slot) * 0.0025
+		sp.sorting_offset = float(z_slot) * 0.01
+		var mod := Color(1, 1, 1, 0.35) if away else (Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
+		sp.modulate = mod * cur_day_tint
+		if frame_name == "sleep":
+			var cell := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+			var obj_v = host.obj_map.get(cell, null)
+			var bag: bool = obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
+			var ar := float(sz.x) / maxf(1.0, float(sz.y))
+			var max_len := 1.18 if bag else 1.40
+			var max_wid := 0.85 if bag else 0.96
+			var len_t := minf(max_len, max_wid * ar)
+			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, true, len_t)
+			sp.position = Vector3(float(cell.x) + 0.5, 0.38 if not bag else 0.16, float(cell.y) + (0.38 if bag else 0.25) + z_bias)
+		else:
+			var bob := absf(sin(cur_elapsed * 7.5 + float(pid))) * 0.045 if (moving and alive) else 0.0
+			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, false, 0.0)
+			sp.position = Vector3(tx, 0.02 + bob, tz + 0.22 + z_bias)
+			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.82, 1.0, 0.44)), Vector3(tx, 0.02, tz + 0.22)))
+			dsh_cols.append(Color(1, 1, 1, 0.12 if away else 0.40))
+
+	# 2. Animals
+	var animals: Array = cached_snap.get("animals", []) if cached_snap.get("animals") is Array else []
+	for a in animals:
+		if not (a is Dictionary):
+			continue
+		var asp := str(a.get("species", ""))
+		var aid_key := "a" + str(a.get("id", asp))
+		var vs: Dictionary = host._animal_visual_state(aid_key, float(a.get("x", 0)), float(a.get("y", 0)))
+		var pos: Vector2 = vs["pos"]
+		var tx := pos.x + 0.5
+		var tz := pos.y + 0.85
+		if tx < vx0 or tx > vx1 or tz < vz0 or tz > vz1:
+			continue
+		var moving := cur_elapsed - float(vs["last_move"]) < 0.7
+		var afn: String = host._animal_frame_name(a, moving)
+		var akey := "a_%s_%s" % [asp, afn]
+		if not rects.has(akey):
+			akey = "a_%s_idle" % asp
+		if not rects.has(akey):
+			continue
+		seen_animals[aid_key] = true
+		var ar_rect: Rect2i = rects[akey]
+		var asz: Vector2i = sizes[akey]
+		var sp := _get_or_create_sprite(animal_sprites, aid_key)
+		vis_count += 1
+		var target_w := float(ANIMAL_SCALE.get(asp, 0.90))
+		var target_h := target_w * float(asz.y) / maxf(1.0, float(asz.x))
+		if target_h > 1.15:
+			target_h = 1.15
+		var a_slot := absi(hash(aid_key)) % 32
+		var a_bias := float(a_slot) * 0.0025 + 0.0012
+		sp.sorting_offset = float(a_slot) * 0.01 + 0.005
+		_apply_sprite_frame(sp, akey, ar_rect, asz, target_h, float(vs["face"]) < 0.0, false, 0.0)
+		sp.position = Vector3(tx, 0.02, tz + a_bias)
+		sp.modulate = cur_day_tint
+		dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.75 * target_w, 1.0, 0.40 * target_w)), Vector3(tx, 0.02, tz)))
+		dsh_cols.append(Color(1, 1, 1, 0.30))
+
+	# 3. Hostiles (wolf frames or procedural raider)
+	var hostiles: Array = cached_snap.get("hostiles", []) if cached_snap.get("hostiles") is Array else []
+	for hv in hostiles:
+		if not (hv is Dictionary):
+			continue
+		var hx := float(hv.get("x", 0)) + 0.5
+		var hz := float(hv.get("y", 0)) + 0.55
+		if hx < vx0 or hx > vx1 or hz < vz0 or hz > vz1:
+			continue
+		var alive := bool(hv.get("alive", true))
+		var hid_key := "h" + str(hv.get("id", "0"))
+		var hkey := "raider"
+		if alive and str(hv.get("kind", "")) == "wolf":
+			var wf := "walk1" if fmod(cur_elapsed / 0.24 + float(int(hv.get("id", 0))), 2.0) < 1.0 else "walk2"
+			if rects.has("a_wolf_" + wf):
+				hkey = "a_wolf_" + wf
+			elif rects.has("a_wolf_idle"):
+				hkey = "a_wolf_idle"
+		if not rects.has(hkey):
+			continue
+		seen_hostiles[hid_key] = true
+		var hr: Rect2i = rects[hkey]
+		var hsz: Vector2i = sizes[hkey]
+		var sp := _get_or_create_sprite(hostile_sprites, hid_key)
+		vis_count += 1
+		var target_hh := 1.10 if hkey.begins_with("a_wolf") else 1.42
+		var h_slot := absi(hash(hid_key)) % 32
+		var h_bias := float(h_slot) * 0.0025 + 0.0006
+		sp.sorting_offset = float(h_slot) * 0.01 + 0.002
+		_apply_sprite_frame(sp, hkey, hr, hsz, target_hh, false, false, 0.0)
+		sp.position = Vector3(hx, 0.02, hz + h_bias)
+		sp.modulate = (Color.WHITE if alive else Color(0.50, 0.45, 0.45, 0.55)) * cur_day_tint
+		dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.78, 1.0, 0.42)), Vector3(hx, 0.02, hz)))
+		dsh_cols.append(Color(1, 1, 1, 0.36 if alive else 0.16))
+
+	# 4. Caravan
+	var trade_v = cached_snap.get("trade", {})
+	if trade_v is Dictionary and trade_v.get("caravan", null) is Dictionary and rects.has("caravan"):
+		var cv: Dictionary = trade_v["caravan"]
+		var cx := float(cv.get("x", 0)) + 0.5
+		var cz := float(cv.get("y", 0)) + 0.65
+		if cx >= vx0 and cx <= vx1 and cz >= vz0 and cz <= vz1:
+			seen_caravan = true
+			var cr: Rect2i = rects["caravan"]
+			var csz: Vector2i = sizes["caravan"]
+			if not is_instance_valid(caravan_sprite):
+				caravan_sprite = _create_entity_sprite()
+			caravan_sprite.visible = true
+			vis_count += 1
+			_apply_sprite_frame(caravan_sprite, "caravan", cr, csz, 1.45, false, false, 0.0)
+			caravan_sprite.position = Vector3(cx, 0.02, cz)
+			caravan_sprite.modulate = cur_day_tint
+			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(1.1, 1.0, 0.52)), Vector3(cx, 0.02, cz)))
+			dsh_cols.append(Color(1, 1, 1, 0.38))
+
+	# Hide culled sprites (and keep stable node per active entity)
+	for pk in pawn_sprites.keys():
+		if not seen_pawns.has(pk):
+			var sp_p: Sprite3D = pawn_sprites[pk]
+			if is_instance_valid(sp_p): sp_p.visible = false
+	for ak in animal_sprites.keys():
+		if not seen_animals.has(ak):
+			var sp_a: Sprite3D = animal_sprites[ak]
+			if is_instance_valid(sp_a): sp_a.visible = false
+	for hk in hostile_sprites.keys():
+		if not seen_hostiles.has(hk):
+			var sp_h: Sprite3D = hostile_sprites[hk]
+			if is_instance_valid(sp_h): sp_h.visible = false
+	if is_instance_valid(caravan_sprite) and not seen_caravan:
+		caravan_sprite.visible = false
+
+	# Periodically prune sprites whose entities no longer exist in snapshot
+	if pawn_sprites.size() > pawns.size() + 8:
+		var live_pids: Dictionary = {}
+		for p in pawns:
+			if p is Dictionary: live_pids[int(p.get("id", -1))] = true
+		for pk in pawn_sprites.keys():
+			if not live_pids.has(pk):
+				if is_instance_valid(pawn_sprites[pk]): (pawn_sprites[pk] as Node).queue_free()
+				pawn_sprites.erase(pk)
+				pawn_prev_pos.erase(pk)
+				pawn_last_move.erase(pk)
+	if animal_sprites.size() > animals.size() + 24:
+		var live_aids: Dictionary = {}
+		for a in animals:
+			if a is Dictionary: live_aids["a" + str(a.get("id", str(a.get("species", ""))))] = true
+		for ak in animal_sprites.keys():
+			if not live_aids.has(ak):
+				if is_instance_valid(animal_sprites[ak]): (animal_sprites[ak] as Node).queue_free()
+				animal_sprites.erase(ak)
+	if hostile_sprites.size() > hostiles.size() + 16:
+		var live_hids: Dictionary = {}
+		for hv in hostiles:
+			if hv is Dictionary: live_hids["h" + str(hv.get("id", "0"))] = true
+		for hk in hostile_sprites.keys():
+			if not live_hids.has(hk):
+				if is_instance_valid(hostile_sprites[hk]): (hostile_sprites[hk] as Node).queue_free()
+				hostile_sprites.erase(hk)
+
+	var mm_dsh := _ensure_mm_capacity(mm_dyn_shadows, dsh_xforms.size())
+	for i in range(dsh_xforms.size()):
+		mm_dsh.set_instance_transform(i, dsh_xforms[i])
+		mm_dsh.set_instance_color(i, dsh_cols[i])
+
+	stat_dyn_sprites = vis_count
+	stat_dyn_shadows = dsh_xforms.size()
+
+
+var _ov_verts: Array[Vector3] = []
+var _ov_cols: Array[Color] = []
+
+func _ov_line(a: Vector3, b: Vector3, col: Color) -> void:
+	_ov_verts.append(a)
+	_ov_cols.append(col)
+	_ov_verts.append(b)
+	_ov_cols.append(col)
+
+func _draw_ring(cx: float, cz: float, rx: float, rz: float, y: float, col: Color, segs: int = 24) -> void:
+	for i in range(segs):
+		var a0 := TAU * float(i) / float(segs)
+		var a1 := TAU * float(i + 1) / float(segs)
+		_ov_line(Vector3(cx + cos(a0) * rx, y, cz + sin(a0) * rz), Vector3(cx + cos(a1) * rx, y, cz + sin(a1) * rz), col)
+
+func _draw_rect_outline(x0: float, z0: float, x1: float, z1: float, y: float, col: Color) -> void:
+	_ov_line(Vector3(x0, y, z0), Vector3(x1, y, z0), col)
+	_ov_line(Vector3(x1, y, z0), Vector3(x1, y, z1), col)
+	_ov_line(Vector3(x1, y, z1), Vector3(x0, y, z1), col)
+	_ov_line(Vector3(x0, y, z1), Vector3(x0, y, z0), col)
+
+func _draw_dashed_line_3d(a: Vector3, b: Vector3, col: Color, dash: float = 0.25, gap: float = 0.18) -> void:
+	var d := a.distance_to(b)
+	if d < 0.01:
+		return
+	var dir := (b - a) / d
+	var t := 0.0
+	while t < d:
+		var t1 := minf(d, t + dash)
+		_ov_line(a + dir * t, a + dir * t1, col)
+		t += dash + gap
+
+
+func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> void:
+	overlay_mesh.clear_surfaces()
+	_ov_verts.clear()
+	_ov_cols.clear()
+	var tile_px: float = host.TILE
+
+	# 1. Power wires (exact match to 2D _draw_wires: powered amber / unpowered grey)
+	var net_objs: Dictionary = host.net_objs
+	var wires = cached_snap.get("wires", [])
+	if wires is Array and not (wires as Array).is_empty():
+		var wire_map: Dictionary = {}
+		for w in wires:
+			if w is Dictionary:
+				wire_map[Vector2i(int(w.get("x", 0)), int(w.get("y", 0)))] = w
+		for w in wires:
+			if not (w is Dictionary):
+				continue
+			var wx := int(w.get("x", 0))
+			var wy := int(w.get("y", 0))
+			if wx < vx0 - 2 or wx > vx1 + 2 or wy < vz0 - 2 or wy > vz1 + 2:
+				continue
+			var on := bool(w.get("powered", true))
+			var wcol := Color(1.0, 0.72, 0.28, 0.95) if on else Color(0.32, 0.28, 0.22, 0.88)
+			var p0 := Vector3(float(wx) + 0.5, 0.05, float(wy) + 0.5)
+			for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nk: Vector2i = Vector2i(wx, wy) + off
+				var to_wire := wire_map.has(nk)
+				var to_obj := net_objs.has(nk) and w.get("network_id", null) != null and str(net_objs[nk]) == str(w.get("network_id"))
+				if to_wire or to_obj:
+					_ov_line(p0, p0 + Vector3(float(off.x) * 0.5, 0.0, float(off.y) * 0.5), wcol)
+	else:
+		var wire_col := Color(0.95, 0.78, 0.34, 0.68)
+		for cell_v in net_objs.keys():
+			var c: Vector2i = cell_v
+			if c.x < vx0 - 2 or c.x > vx1 + 2 or c.y < vz0 - 2 or c.y > vz1 + 2:
+				continue
+			var nid = net_objs[cell_v]
+			for off in [Vector2i(1, 0), Vector2i(0, 1)]:
+				var nb: Vector2i = c + off
+				if net_objs.has(nb) and net_objs[nb] == nid:
+					_ov_line(Vector3(float(c.x) + 0.5, 0.05, float(c.y) + 0.5), Vector3(float(nb.x) + 0.5, 0.05, float(nb.y) + 0.5), wire_col)
+
+	# 2. Active sprinkler radius rings
+	for cell_v in host.dynamic_objs.keys():
+		var o: Dictionary = host.dynamic_objs[cell_v]
+		if int(o.get("kind", 0)) == 25:
+			var st: Dictionary = host._sprinkler_state(o)
+			if bool(st["active"]):
+				var c: Vector2i = cell_v
+				_draw_ring(float(c.x) + 0.5, float(c.y) + 0.5, float(st["radius"]), float(st["radius"]), 0.05, Color(0.36, 0.72, 0.96, 0.52), 36)
+
+	# 3. Selected pawn ring + drafted ring + job target path
+	var sel_p: Dictionary = host._find_pawn(host.selected)
+	if not sel_p.is_empty():
+		var wp: Vector2 = host._pawn_world_pos(sel_p)
+		var sx := wp.x / tile_px
+		var sz := wp.y / tile_px
+		_draw_ring(sx, sz + 0.22, 0.58, 0.58, 0.06, COL_VERMILION, 24)
+		var jt = sel_p.get("job_target", null)
+		if jt is Dictionary and jt.has("x") and jt.has("y"):
+			var via_dir := bool(jt.get("via_direction", false))
+			var lcol := Color(0.76, 0.50, 1.0, 0.92) if via_dir else Color(1.0, 0.88, 0.30, 0.90)
+			var p0 := Vector3(sx, 0.08, sz + 0.22)
+			var p1 := Vector3(float(jt.get("x", 0)) + 0.5, 0.08, float(jt.get("y", 0)) + 0.5)
+			_draw_dashed_line_3d(p0, p1, lcol)
+			_draw_ring(p1.x, p1.z, 0.28, 0.28, 0.08, lcol, 14)
+			var nxt = jt.get("then", null)
+			if nxt is Dictionary and nxt.has("x") and nxt.has("y"):
+				var p2 := Vector3(float(nxt.get("x", 0)) + 0.5, 0.08, float(nxt.get("y", 0)) + 0.5)
+				_draw_dashed_line_3d(p1, p2, Color(0.48, 0.92, 1.0, 0.85))
+				_draw_ring(p2.x, p2.z, 0.24, 0.24, 0.08, Color(0.48, 0.92, 1.0, 0.85), 12)
+
+	# 4. Drafted rings for all drafted alive pawns
+	var pulse := 0.72 + 0.28 * sin(cur_elapsed * 3.2)
+	for p in (cached_snap.get("pawns", []) if cached_snap.get("pawns") is Array else []):
+		if not (p is Dictionary) or not bool(p.get("alive", true)) or not host._is_drafted(p):
+			continue
+		var wp: Vector2 = host._pawn_world_pos(p)
+		_draw_ring(wp.x / tile_px, wp.y / tile_px + 0.22, 0.68, 0.68, 0.06, Color(COL_VERMILION, 0.92 * pulse), 28)
+		_draw_ring(wp.x / tile_px, wp.y / tile_px + 0.22, 0.52, 0.52, 0.06, Color(COL_WARM_GOLD, 0.86 * pulse), 24)
+
+	# 5. Targeted hostile ring
+	if host.targeted_hostile_id != null:
+		for hv in (cached_snap.get("hostiles", []) if cached_snap.get("hostiles") is Array else []):
+			if hv is Dictionary and bool(hv.get("alive", true)) and str(hv.get("id", "")) == str(host.targeted_hostile_id):
+				_draw_ring(float(hv.get("x", 0)) + 0.5, float(hv.get("y", 0)) + 0.55, 0.62, 0.62, 0.06, COL_VERMILION, 24)
+				break
+
+	# 6. Inspected cell highlight
+	var ic: Vector2i = host.inspect_cell
+	if ic.x >= 0 and ic.y >= 0:
+		_draw_rect_outline(float(ic.x) + 0.03, float(ic.y) + 0.03, float(ic.x) + 0.97, float(ic.y) + 0.97, 0.06, Color(1.0, 0.88, 0.30, 0.94))
+
+	# 7. Tool placement preview
+	var tm: String = host.tool_mode
+	var hc: Vector2i = host.hover_cell
+	if tm != "" and hc.x >= 0 and hc.y >= 0 and hc.x < map_w and hc.y < map_h:
+		if tm == "prefab":
+			var pf: Dictionary = host._find_prefab(host.tool_prefab)
+			if not pf.is_empty():
+				var pw := int(pf.get("w", 1))
+				var ph := int(pf.get("h", 1))
+				var origin: Vector2i = host._prefab_origin(hc, pf, host.tool_prefab_rot)
+				var cells = pf.get("cells", [])
+				if cells is Array:
+					for cl in cells:
+						if not (cl is Dictionary):
+							continue
+						var rdx := int(cl.get("dx", 0))
+						var rdy := int(cl.get("dy", 0))
+						var rot := posmod(host.tool_prefab_rot, 4)
+						var rx := rdx
+						var ry := rdy
+						if rot == 1:
+							rx = ph - 1 - rdy
+							ry = rdx
+						elif rot == 2:
+							rx = pw - 1 - rdx
+							ry = ph - 1 - rdy
+						elif rot == 3:
+							rx = rdy
+							ry = pw - 1 - rdx
+						var tx := origin.x + rx
+						var tz := origin.y + ry
+						_draw_rect_outline(float(tx) + 0.05, float(tz) + 0.05, float(tx) + 0.95, float(tz) + 0.95, 0.08, Color(0.45, 0.98, 0.56, 0.95))
+		else:
+			var pcol := Color(0.96, 0.36, 0.36, 0.95) if tm == "erase" else Color(0.45, 0.98, 0.56, 0.95)
+			_draw_rect_outline(float(hc.x) + 0.04, float(hc.y) + 0.04, float(hc.x) + 0.96, float(hc.y) + 0.96, 0.08, pcol)
+
+	if not _ov_verts.is_empty():
+		overlay_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+		for i in range(_ov_verts.size()):
+			overlay_mesh.surface_set_color(_ov_cols[i])
+			overlay_mesh.surface_add_vertex(_ov_verts[i])
+		overlay_mesh.surface_end()
+
+
+func get_perf_stats() -> Dictionary:
+	return {
+		"active": active,
+		"pitch": pitch_deg,
+		"chunks": terrain_chunks.size(),
+		"world_sprites": stat_world_sprites,
+		"walls": stat_walls,
+		"props": stat_props,
+		"shadows": stat_shadows + stat_dyn_shadows,
+		"lights": stat_lights,
+		"dyn_sprites": stat_dyn_sprites,
+		"macro_lod": macro_lod,
+	}

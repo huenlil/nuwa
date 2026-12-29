@@ -8,6 +8,7 @@ const I18n := preload("res://i18n_data.gd")
 const MinimapScript := preload("res://minimap.gd")
 const NuwaWindowScript := preload("res://nuwa_window.gd")
 const TechTreeScript := preload("res://tech_tree.gd")
+const World25DScript := preload("res://world_25d.gd")
 
 const TILE := 28.0
 const CORE_HOST := "127.0.0.1"
@@ -280,7 +281,7 @@ var last_map_size := Vector2i.ZERO
 var follow_selected := false
 var dragging := false
 var drag_last := Vector2.ZERO
-var selected := 0
+var selected := -1
 var inspect_cell := Vector2i(-1, -1)  # >= 0 shows cell/object card instead of pawn card
 var hover_cell := Vector2i(-1, -1)
 var current_speed := 1
@@ -362,8 +363,21 @@ var open_main_menu_on_start := false
 var open_quit_prompt_on_start := false
 
 # Inspector collapsible states
+var health_open := false
+var gear_open := false
+var ai_orders_open := false
+var bio_open := false
 var skills_open := false
 var traits_open := false
+var lbl_health_summary: Label
+var btn_health_toggle: Button
+var health_detail_box: VBoxContainer
+var btn_gear_toggle: Button
+var gear_detail_box: VBoxContainer
+var btn_ai_orders_toggle: Button
+var ai_orders_detail_box: VBoxContainer
+var btn_bio_toggle: Button
+var bio_detail_box: VBoxContainer
 
 # Debug console log cache (deduped)
 var debug_entries: Array[Dictionary] = []
@@ -628,7 +642,10 @@ var perf_draws := 0
 # Terrain chunk cache: static terrain is recorded once per 25x25
 # chunk (own CanvasItem) and only re-recorded when its terrain or
 # snow bucket changes. _draw() then only does dynamic layers.
-const TERRAIN_CHUNK := 25
+const TERRAIN_CHUNK := 32
+var world_25d: Node3D
+var render_mode_override := ""
+var pitch_override := -1.0
 var terrain_chunks: Array = []
 var terrain_cache: Array = []
 var terrain_cache_has := false
@@ -682,9 +699,13 @@ func _ready() -> void:
 	_load_pawn_sprites()
 	_load_animal_sprites()
 	_load_world_sprites()
+	world_25d = World25DScript.new()
+	add_child(world_25d)
+	world_25d.setup(self)
 	_setup_speech_overlay()
 	_setup_hud()
 	_apply_settings(false)
+	_apply_render_mode()
 	_apply_font_size(ui_font_size)
 	_apply_content_font_size(content_font_size)
 	_apply_saved_window_rects()
@@ -953,7 +974,7 @@ func _apply_font_size(sz: int) -> void:
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
 	var insp_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
-	var insp_h := clampf(roundf(380.0 * sc), 340.0, 480.0)  # health/gear sections
+	var insp_h := clampf(roundf(310.0 * sc), 270.0, 400.0)  # compact core + collapsible drawers
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -1034,12 +1055,12 @@ func _apply_font_size(sz: int) -> void:
 		inspector_panel.offset_bottom = -bottom_h - 4.0
 		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
 	if cell_inspector_panel and not _win_has_custom(cell_inspector_panel):
-		var insp_r := inspector_panel.offset_right if inspector_panel else (236.0 + insp_w)
+		var ti_r := tile_info_panel.offset_right if tile_info_panel else 230.0
 		var cell_w := clampf(roundf(270.0 * sc), 240.0, 360.0)
 		var cell_h := clampf(roundf(260.0 * sc), 220.0, 360.0)
 		_restore_anchors(cell_inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		cell_inspector_panel.offset_left = insp_r + 8.0
-		cell_inspector_panel.offset_right = insp_r + 8.0 + cell_w
+		cell_inspector_panel.offset_left = ti_r + 6.0
+		cell_inspector_panel.offset_right = ti_r + 6.0 + cell_w
 		cell_inspector_panel.offset_bottom = -bottom_h - 4.0
 		cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
 	if tool_banner:
@@ -1183,6 +1204,14 @@ func _parse_user_args() -> void:
 			var pv := int(arg.substr(7))
 			if pv > 0 and pv <= 65535:
 				core_port = pv
+		elif arg.begins_with("--render-mode="):
+			var rm := arg.substr(14).strip_edges().to_lower()
+			if rm in ["2d", "2.5d"]:
+				render_mode_override = rm
+		elif arg.begins_with("--pitch="):
+			var pg := float(arg.substr(8))
+			if pg >= 45.0 and pg <= 75.0:
+				pitch_override = pg
 
 # ---- Setup Camera & Overlay ----
 func _setup_camera() -> void:
@@ -1501,6 +1530,11 @@ func _update_particles() -> void:
 	if firefly_particles:
 		firefly_particles.amount_ratio = clampf((1.0 - daylight) * 1.2, 0.0, 1.0)
 		firefly_particles.visible = daylight < 0.82
+	if _is_25d() and cam.zoom.x < 0.65:
+		if dust_particles: dust_particles.visible = false
+		if firefly_particles: firefly_particles.visible = false
+	elif dust_particles:
+		dust_particles.visible = true
 	# Weather precipitation (spec 2.3): density from precipitation, slant
 	# and drift from wind_speed with a slow gust.
 	var density := clampf(float(settings.get("particle_density", 1.0)), 0.0, 1.0)
@@ -1652,7 +1686,7 @@ func _load_animal_sprites() -> void:
 		animal_frames[sp] = frames
 
 func _load_world_sprites() -> void:
-	for k in ["pine", "oak", "birch", "dead", "berry"]:
+	for k in ["pine", "cedar", "oak", "birch", "dead", "berry"]:
 		var fpath := "res://assets/tree_%s.png" % k
 		if ResourceLoader.exists(fpath):
 			var tex = load(fpath)
@@ -2182,11 +2216,12 @@ func _setup_hud() -> void:
 	lbl_tile_info.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
 	tile_info_panel.add_child(lbl_tile_info)
 
-	# 7. Bottom-left/center: Inspector Card (Pawn / Cell, with drag bar)
+	# 7. Bottom-left/center: Compact Pawn Inspector (with close button + collapsible drawers)
 	inspector_panel = _make_nuwa_window("inspector", "br", Vector2(240, 160), true)
 	inspector_panel.anchor_left = 0.0; inspector_panel.anchor_right = 0.0
 	inspector_panel.anchor_top = 1.0; inspector_panel.anchor_bottom = 1.0
 	inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.95), COL_WOOD, 7))
+	inspector_panel.visible = false
 	root.add_child(inspector_panel)
 
 	var insp_outer := VBoxContainer.new()
@@ -2194,11 +2229,26 @@ func _setup_hud() -> void:
 	insp_outer.add_theme_constant_override("separation", 3)
 	inspector_panel.add_child(insp_outer)
 
+	var insp_drag_row := HBoxContainer.new()
+	insp_outer.add_child(insp_drag_row)
 	var insp_drag_hdr := Label.new()
 	insp_drag_hdr.text = "人物資訊"
+	insp_drag_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_drag_hdr.add_theme_font_size_override("font_size", 11)
 	insp_drag_hdr.add_theme_color_override("font_color", COL_MUTED)
-	insp_outer.add_child(insp_drag_hdr)
+	insp_drag_row.add_child(insp_drag_hdr)
+	var btn_insp_close := Button.new()
+	btn_insp_close.text = "✕"
+	btn_insp_close.focus_mode = Control.FOCUS_NONE
+	btn_insp_close.pressed.connect(func() -> void:
+		selected = -1
+		follow_selected = false
+		targeted_hostile_id = null
+		inspector_panel.visible = false
+		hud_dirty = true
+		queue_redraw()
+	)
+	insp_drag_row.add_child(btn_insp_close)
 
 	insp_scroll = ScrollContainer.new()
 	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2212,18 +2262,27 @@ func _setup_hud() -> void:
 	insp_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_scroll.add_child(insp_root)
 
-	# -- Pawn Inspector --
+	# -- Pawn Inspector (compact real-time core + 4 collapsed secondary drawers) --
 	insp_pawn_box = VBoxContainer.new()
 	insp_pawn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_pawn_box.add_theme_constant_override("separation", 4)
 	insp_root.add_child(insp_pawn_box)
 
 	var pn_hdr := HBoxContainer.new()
+	pn_hdr.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(pn_hdr)
 	lbl_sel_name = Label.new()
 	lbl_sel_name.text = tr_key("ui.hud.no_pawn")
 	lbl_sel_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_sel_name.clip_text = true
+	lbl_sel_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	pn_hdr.add_child(lbl_sel_name)
+
+	btn_draft = Button.new()
+	btn_draft.text = "⚔ 徵召 (R)"
+	btn_draft.focus_mode = Control.FOCUS_NONE
+	btn_draft.pressed.connect(func() -> void: _toggle_draft(selected))
+	pn_hdr.add_child(btn_draft)
 
 	btn_cancel_job = Button.new()
 	btn_cancel_job.text = tr_key("ui.hud.cancel_job")
@@ -2231,14 +2290,43 @@ func _setup_hud() -> void:
 	btn_cancel_job.pressed.connect(func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": selected}))
 	pn_hdr.add_child(btn_cancel_job)
 
-	lbl_sel_meta = Label.new()
-	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
-	insp_pawn_box.add_child(lbl_sel_meta)
-
 	lbl_sel_job = Label.new()
 	lbl_sel_job.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	insp_pawn_box.add_child(lbl_sel_job)
+
+	lbl_draft_state = Label.new()
+	lbl_draft_state.text = ""
+	lbl_draft_state.visible = false
+	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
+	insp_pawn_box.add_child(lbl_draft_state)
+
+	# Rescue row — visible only when pawn.needs_rescue (downed / immobile).
+	rescue_row = HBoxContainer.new()
+	rescue_row.add_theme_constant_override("separation", 6)
+	rescue_row.visible = false
+	insp_pawn_box.add_child(rescue_row)
+	lbl_rescue = Label.new()
+	lbl_rescue.text = "🆘 需救援"
+	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
+	rescue_row.add_child(lbl_rescue)
+	btn_rescue = Button.new()
+	btn_rescue.text = "指定救援"
+	btn_rescue.focus_mode = Control.FOCUS_NONE
+	btn_rescue.pressed.connect(func() -> void:
+		if not _send_json_line({"type": "rescue", "pawn_id": selected}):
+			_show_toast("未連線：救援指令未送出", true)
+		else:
+			_show_toast("已指定救援")
+		hud_dirty = true)
+	rescue_row.add_child(btn_rescue)
+
+	# Urgent 1-line health warning (hidden when completely healthy).
+	lbl_health_summary = Label.new()
+	lbl_health_summary.text = ""
+	lbl_health_summary.visible = false
+	lbl_health_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_health_summary.add_theme_color_override("font_color", COL_VERMILION)
+	insp_pawn_box.add_child(lbl_health_summary)
 
 	var needs_grid := GridContainer.new()
 	needs_grid.columns = 4
@@ -2261,53 +2349,33 @@ func _setup_hud() -> void:
 		var nb := _make_bar(nd[2]); nb.custom_minimum_size = Vector2(54, 11); needs_grid.add_child(nb)
 		need_bars[nk] = nb
 
+	lbl_sel_dir = Label.new()
+	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sel_dir.add_theme_color_override("font_color", Color(0.42, 0.30, 0.58))
+	insp_pawn_box.add_child(lbl_sel_dir)
+
 	insp_pawn_box.add_child(HSeparator.new())
 
-	# Draft (徵召) row — button mirrors the R key (spec 6.2.1 / 8.2).
-	var draft_row := HBoxContainer.new()
-	draft_row.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(draft_row)
-	btn_draft = Button.new()
-	btn_draft.text = "⚔ 徵召 (R)"
-	btn_draft.focus_mode = Control.FOCUS_NONE
-	btn_draft.pressed.connect(func() -> void: _toggle_draft(selected))
-	draft_row.add_child(btn_draft)
-	lbl_draft_state = Label.new()
-	lbl_draft_state.text = ""
-	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
-	draft_row.add_child(lbl_draft_state)
-
-	# Rescue row — visible only when pawn.needs_rescue (downed / immobile).
-	rescue_row = HBoxContainer.new()
-	rescue_row.add_theme_constant_override("separation", 6)
-	rescue_row.visible = false
-	insp_pawn_box.add_child(rescue_row)
-	lbl_rescue = Label.new()
-	lbl_rescue.text = "🆘 需救援"
-	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
-	rescue_row.add_child(lbl_rescue)
-	btn_rescue = Button.new()
-	btn_rescue.text = "指定救援"
-	btn_rescue.focus_mode = Control.FOCUS_NONE
-	btn_rescue.pressed.connect(func() -> void:
-		if not _send_json_line({"type": "rescue", "pawn_id": selected}):
-			_show_toast("未連線：救援指令未送出", true)
-		else:
-			_show_toast("已指定救援")
-		hud_dirty = true)
-	rescue_row.add_child(btn_rescue)
-
-	# Health & medical (spec 6.2.1): capacities, bleeding, condition
-	# progress vs immunity race bars, medical policy dropdown.
-	var health_hdr := Label.new()
-	health_hdr.text = "健康與醫療"
-	health_hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	insp_pawn_box.add_child(health_hdr)
+	# Drawer 1: Health & Medical (collapsed by default)
+	btn_health_toggle = Button.new()
+	btn_health_toggle.text = "▸ 健康與醫療"
+	btn_health_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_health_toggle.focus_mode = Control.FOCUS_NONE
+	btn_health_toggle.pressed.connect(func() -> void:
+		health_open = not health_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_health_toggle)
+	health_detail_box = VBoxContainer.new()
+	health_detail_box.visible = false
+	health_detail_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(health_detail_box)
 	var health_grid := GridContainer.new()
 	health_grid.columns = 3
 	health_grid.add_theme_constant_override("h_separation", 6)
 	health_grid.add_theme_constant_override("v_separation", 3)
-	insp_pawn_box.add_child(health_grid)
+	health_detail_box.add_child(health_grid)
 	for hd in [["overall", "整體"], ["mobility", "移動"],
 			["consciousness", "意識"], ["manipulation", "操作"]]:
 		var hl := Label.new(); hl.text = hd[1]; health_grid.add_child(hl)
@@ -2319,13 +2387,13 @@ func _setup_hud() -> void:
 		health_vals[hd[0]] = hv
 	lbl_bleeding = Label.new()
 	lbl_bleeding.text = "失血：—"
-	insp_pawn_box.add_child(lbl_bleeding)
+	health_detail_box.add_child(lbl_bleeding)
 	conditions_box = VBoxContainer.new()
 	conditions_box.add_theme_constant_override("separation", 3)
-	insp_pawn_box.add_child(conditions_box)
+	health_detail_box.add_child(conditions_box)
 	var med_row := HBoxContainer.new()
 	med_row.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(med_row)
+	health_detail_box.add_child(med_row)
 	var med_lbl := Label.new()
 	med_lbl.text = "醫療政策"
 	med_row.add_child(med_lbl)
@@ -2342,119 +2410,83 @@ func _setup_hud() -> void:
 		hud_dirty = true)
 	med_row.add_child(opt_medical)
 
-	# Gear (spec 6.2.1): clothing / weapon / carrying / load.
-	var gear_hdr := Label.new()
-	gear_hdr.text = "裝備與負重"
-	gear_hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	insp_pawn_box.add_child(gear_hdr)
+	# Drawer 2: Gear, Weapon & Prosthetics (collapsed by default)
+	btn_gear_toggle = Button.new()
+	btn_gear_toggle.text = "▸ 裝備、武器與義體"
+	btn_gear_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_gear_toggle.focus_mode = Control.FOCUS_NONE
+	btn_gear_toggle.pressed.connect(func() -> void:
+		gear_open = not gear_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_gear_toggle)
+	gear_detail_box = VBoxContainer.new()
+	gear_detail_box.visible = false
+	gear_detail_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(gear_detail_box)
 	lbl_gear = Label.new()
 	lbl_gear.text = "衣物：—\n武器：—\n攜帶：—"
 	lbl_gear.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	insp_pawn_box.add_child(lbl_gear)
+	gear_detail_box.add_child(lbl_gear)
 	var load_row := HBoxContainer.new()
 	load_row.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(load_row)
+	gear_detail_box.add_child(load_row)
 	bar_load = _make_bar(Color(0.85, 0.62, 0.25))
 	bar_load.custom_minimum_size = Vector2(90, 11)
 	load_row.add_child(bar_load)
 	lbl_load = Label.new()
 	lbl_load.text = "負重 —"
 	load_row.add_child(lbl_load)
+	weapon_box = VBoxContainer.new()
+	weapon_box.add_theme_constant_override("separation", 4)
+	gear_detail_box.add_child(weapon_box)
 	lbl_prosthetics = Label.new()
 	lbl_prosthetics.text = "義肢／植入體：—"
 	lbl_prosthetics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	insp_pawn_box.add_child(lbl_prosthetics)
+	gear_detail_box.add_child(lbl_prosthetics)
 	prosthetics_box = VBoxContainer.new()
 	prosthetics_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(prosthetics_box)
-	# Weapon equip buttons (combat contract): stock weapons + core lists.
-	weapon_box = VBoxContainer.new()
-	weapon_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(weapon_box)
+	gear_detail_box.add_child(prosthetics_box)
 
-	insp_pawn_box.add_child(HSeparator.new())
-
-	lbl_sel_dir = Label.new()
-	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
-	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_dir.add_theme_color_override("font_color", Color(0.42, 0.30, 0.58))
-	insp_pawn_box.add_child(lbl_sel_dir)
-
+	# Drawer 3: AI Direction Details & Quick Orders (collapsed by default)
+	btn_ai_orders_toggle = Button.new()
+	btn_ai_orders_toggle.text = "▸ AI 方向詳情與快速指令"
+	btn_ai_orders_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_ai_orders_toggle.focus_mode = Control.FOCUS_NONE
+	btn_ai_orders_toggle.pressed.connect(func() -> void:
+		ai_orders_open = not ai_orders_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_ai_orders_toggle)
+	ai_orders_detail_box = VBoxContainer.new()
+	ai_orders_detail_box.visible = false
+	ai_orders_detail_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(ai_orders_detail_box)
 	lbl_sel_dir_meta = Label.new()
 	lbl_sel_dir_meta.text = ""
 	lbl_sel_dir_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_sel_dir_meta.add_theme_color_override("font_color", COL_MUTED)
-	insp_pawn_box.add_child(lbl_sel_dir_meta)
-
+	ai_orders_detail_box.add_child(lbl_sel_dir_meta)
 	var dir_btns := HBoxContainer.new()
 	dir_btns.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(dir_btns)
-
+	ai_orders_detail_box.add_child(dir_btns)
 	btn_ai_pawn = Button.new()
 	btn_ai_pawn.text = tr_key("ui.hud.ai_update_pawn")
 	btn_ai_pawn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_ai_pawn.focus_mode = Control.FOCUS_NONE
 	btn_ai_pawn.pressed.connect(func() -> void: _on_ai_manual(false))
 	dir_btns.add_child(btn_ai_pawn)
-
 	btn_clear_dir = Button.new()
 	btn_clear_dir.text = tr_key("ui.hud.clear_direction")
 	btn_clear_dir.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_clear_dir.focus_mode = Control.FOCUS_NONE
 	btn_clear_dir.pressed.connect(func() -> void: send_clear_direction(selected))
 	dir_btns.add_child(btn_clear_dir)
-
-	# Collapsible Skills & Traits
-	btn_skills_toggle = Button.new()
-	btn_skills_toggle.text = "▸ " + tr_key("ui.hud.skills_toggle")
-	btn_skills_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_skills_toggle.focus_mode = Control.FOCUS_NONE
-	btn_skills_toggle.pressed.connect(func() -> void:
-		skills_open = not skills_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_skills_toggle)
-
-	lbl_skills_body = Label.new()
-	lbl_skills_body.visible = false
-	lbl_skills_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_skills_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
-	insp_pawn_box.add_child(lbl_skills_body)
-
-	btn_traits_toggle = Button.new()
-	btn_traits_toggle.text = "▸ " + tr_key("ui.hud.traits_toggle")
-	btn_traits_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_traits_toggle.focus_mode = Control.FOCUS_NONE
-	btn_traits_toggle.pressed.connect(func() -> void:
-		traits_open = not traits_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_traits_toggle)
-
-	lbl_traits_body = Label.new()
-	lbl_traits_body.visible = false
-	lbl_traits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_traits_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
-	insp_pawn_box.add_child(lbl_traits_body)
-
-	# Recent chat
-	var soc_hdr := Label.new()
-	soc_hdr.text = tr_key("ui.hud.social_title")
-	soc_hdr.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
-	insp_pawn_box.add_child(soc_hdr)
-
-	lbl_social = Label.new()
-	lbl_social.text = tr_key("ui.hud.social_empty")
-	lbl_social.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	insp_pawn_box.add_child(lbl_social)
-
-	# Quick Orders
 	var qa_grid := GridContainer.new()
 	qa_grid.columns = 3
 	qa_grid.add_theme_constant_override("h_separation", 4)
 	qa_grid.add_theme_constant_override("v_separation", 4)
-	insp_pawn_box.add_child(qa_grid)
-
+	ai_orders_detail_box.add_child(qa_grid)
 	for aid in QUICK_ACTIONS:
 		var ab := Button.new()
 		ab.text = I18n.action_name(aid)
@@ -2465,6 +2497,61 @@ func _setup_hud() -> void:
 		ab.pressed.connect(func() -> void: send_intent(act_id))
 		qa_grid.add_child(ab)
 		action_buttons.append(ab)
+
+	# Drawer 4: Bio, Skills, Traits & Recent Chat (collapsed by default)
+	btn_bio_toggle = Button.new()
+	btn_bio_toggle.text = "▸ 背景、技能、特質與對話"
+	btn_bio_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_bio_toggle.focus_mode = Control.FOCUS_NONE
+	btn_bio_toggle.pressed.connect(func() -> void:
+		bio_open = not bio_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_bio_toggle)
+	bio_detail_box = VBoxContainer.new()
+	bio_detail_box.visible = false
+	bio_detail_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(bio_detail_box)
+	lbl_sel_meta = Label.new()
+	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
+	bio_detail_box.add_child(lbl_sel_meta)
+	btn_skills_toggle = Button.new()
+	btn_skills_toggle.text = "▸ " + tr_key("ui.hud.skills_toggle")
+	btn_skills_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_skills_toggle.focus_mode = Control.FOCUS_NONE
+	btn_skills_toggle.pressed.connect(func() -> void:
+		skills_open = not skills_open
+		hud_dirty = true
+	)
+	bio_detail_box.add_child(btn_skills_toggle)
+	lbl_skills_body = Label.new()
+	lbl_skills_body.visible = false
+	lbl_skills_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_skills_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
+	bio_detail_box.add_child(lbl_skills_body)
+	btn_traits_toggle = Button.new()
+	btn_traits_toggle.text = "▸ " + tr_key("ui.hud.traits_toggle")
+	btn_traits_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_traits_toggle.focus_mode = Control.FOCUS_NONE
+	btn_traits_toggle.pressed.connect(func() -> void:
+		traits_open = not traits_open
+		hud_dirty = true
+	)
+	bio_detail_box.add_child(btn_traits_toggle)
+	lbl_traits_body = Label.new()
+	lbl_traits_body.visible = false
+	lbl_traits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_traits_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
+	bio_detail_box.add_child(lbl_traits_body)
+	var soc_hdr := Label.new()
+	soc_hdr.text = tr_key("ui.hud.social_title")
+	soc_hdr.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
+	bio_detail_box.add_child(soc_hdr)
+	lbl_social = Label.new()
+	lbl_social.text = tr_key("ui.hud.social_empty")
+	lbl_social.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bio_detail_box.add_child(lbl_social)
 
 	# -- Separate Cell / Object / Item Inspector Window --
 	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(230, 140), true)
@@ -5061,12 +5148,57 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 func _settings_defaults() -> Dictionary:
 	return {
 		"resolution": "1920x1080", "window_mode": "windowed", "vsync": true,
+		"render_mode": "2.5d", "camera_pitch": 60, "render_scale": 1.0,
 		"particle_density": 1.0, "paper_alpha": 0.08,
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
 		"autosave": "daily", "pan_speed": 1.0, "edge_scroll": false, "edge_scroll_speed": 1.0,
 		"language": "system",
 	}
+
+func _is_25d() -> bool:
+	if world_25d == null:
+		return false
+	var mode := render_mode_override if render_mode_override != "" else str(settings.get("render_mode", "2.5d"))
+	return mode == "2.5d"
+
+func _screen_to_world_2d(screen_pos: Vector2) -> Vector2:
+	if _is_25d():
+		return world_25d.screen_to_tile_pos(screen_pos) * TILE
+	return get_viewport().get_canvas_transform().affine_inverse() * screen_pos
+
+func _world_2d_to_screen(wpos: Vector2, height_tiles: float = 0.0) -> Vector2:
+	if _is_25d():
+		return world_25d.tile_to_screen_pos(wpos.x / TILE, height_tiles, wpos.y / TILE)
+	return get_viewport().get_canvas_transform() * wpos
+
+func _apply_render_mode() -> void:
+	if not world_25d:
+		return
+	var on_25d := _is_25d()
+	var pitch := pitch_override if pitch_override > 0.0 else float(settings.get("camera_pitch", 60))
+	world_25d.set_pitch_deg(pitch)
+	get_viewport().scaling_3d_scale = clampf(float(settings.get("render_scale", 1.0)), 0.5, 1.5)
+	world_25d.set_active(on_25d)
+	if lights_root: lights_root.visible = not on_25d
+	if smoke_root: smoke_root.visible = not on_25d
+	for ch in terrain_chunks:
+		if is_instance_valid(ch): (ch as CanvasItem).visible = not on_25d
+	for ch in object_chunks:
+		if is_instance_valid(ch): (ch as CanvasItem).visible = not on_25d
+	if on_25d:
+		world_25d.sync_camera(cam.position, cam.zoom.x, get_viewport_rect().size)
+		if not snap.is_empty():
+			world_25d.sync_from_snapshot(snap, true)
+	else:
+		if not snap.is_empty():
+			terrain_dirty_flag = true
+			obj_chunks_dirty_all = true
+			_sync_terrain_chunks()
+			_sync_object_chunks()
+	queue_redraw()
+	if speech_overlay:
+		speech_overlay.queue_redraw()
 
 func _load_settings() -> void:
 	settings = _settings_defaults()
@@ -5113,6 +5245,7 @@ func _apply_settings(persist: bool) -> void:
 	if paper_mat:
 		paper_mat.set_shader_parameter("noise_alpha",
 			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
+	_apply_render_mode()
 	var auto_val := str(settings.get("autosave", "daily"))
 	if auto_val == "half":
 		auto_val = "half_daily"
@@ -5364,6 +5497,15 @@ func _setup_menu_window(root: Control) -> void:
 	_add_set_option(video, "window_mode", "顯示模式",
 		["視窗模式", "無邊框全螢幕 (Borderless)", "全螢幕"],
 		["windowed", "borderless", "fullscreen"])
+	_add_set_option(video, "render_mode", "渲染模式",
+		["2.5D 正交立體（預設）", "2D 平面（相容／省電）"],
+		["2.5d", "2d"])
+	_add_set_option(video, "camera_pitch", "2.5D 視角俯角",
+		["55°（低俯角立體）", "60°（標準微縮）", "65°（高俯角建造）"],
+		[55, 60, 65])
+	_add_set_option(video, "render_scale", "3D 渲染倍率",
+		["0.75×（極速內顯）", "1.0×（標準）", "1.25×（銳利）"],
+		[0.75, 1.0, 1.25])
 	_add_set_check(video, "vsync", "VSync 垂直同步")
 	_add_set_slider(video, "particle_density", "粒子密度",
 		0.0, 1.0, 0.05, "%.0f%%", 100.0)
@@ -5804,6 +5946,8 @@ func _set_main_menu_visible(show: bool) -> void:
 		if panel:
 			if panel == cell_inspector_panel:
 				panel.visible = (not show) and inspect_cell.x >= 0 and inspect_cell.y >= 0
+			elif panel == inspector_panel:
+				panel.visible = (not show) and selected >= 0 and not _find_pawn(selected).is_empty()
 			else:
 				panel.visible = not show and panel != build_bar_panel \
 					and panel != tool_banner and panel != toast_panel
@@ -6377,6 +6521,13 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 		snap[k] = set_d[k]
 		if str(k) == "terrain":
 			terrain_dirty_flag = true
+			if world_25d: world_25d.mark_terrain_dirty()
+		elif str(k) == "zones" and world_25d:
+			world_25d.mark_zones_dirty()
+		elif str(k) in ["objects", "resources"] and world_25d:
+			world_25d.mark_static_dirty()
+		elif str(k) in ["crops", "items", "blueprints"] and world_25d:
+			world_25d.mark_dynamic_dirty()
 	for k in (d.get("unset", []) if d.get("unset") is Array else []):
 		snap.erase(str(k))
 	var arr_d: Dictionary = d.get("arr", {}) if d.get("arr") is Dictionary else {}
@@ -6389,6 +6540,7 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 			snap[k] = a
 		if str(k) == "terrain":
 			terrain_dirty_flag = true
+			if world_25d: world_25d.mark_terrain_dirty()
 	var keyed_d: Dictionary = d.get("keyed", {}) if d.get("keyed") is Dictionary else {}
 	for k_v in keyed_d:
 		var k := str(k_v)
@@ -6491,6 +6643,13 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 						bp_id_cell[bid] = bcell
 		snap[k] = a
 		snap_key_idx[k] = idx
+		if world_25d:
+			if k == "objects" or k == "resources":
+				world_25d.mark_static_dirty()
+			elif k == "zones":
+				world_25d.mark_zones_dirty()
+			elif k == "crops" or k == "items" or k == "blueprints":
+				world_25d.mark_dynamic_dirty()
 	# Option D pawn hot/cold delta merge
 	var p_rm = d.get("pawns_remove", [])
 	var p_hot = d.get("pawns_hot", {})
@@ -6547,15 +6706,21 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 		obj_chunks_dirty_all = true
 		_rebuild_all_key_idx()
 		_rebuild_lookup_maps()
-		_sync_terrain_chunks()
-		_sync_object_chunks()
-	else:
-		var wth := _weather()
-		var snow := float(wth["precipitation"]) if str(wth["kind"]) == "snow" else 0.0
-		if terrain_dirty_flag or snappedf(snow, 0.1) != terrain_cache_snow:
+		if _is_25d():
+			world_25d.sync_from_snapshot(snap, true)
+		else:
 			_sync_terrain_chunks()
-			terrain_dirty_flag = false
-		_sync_object_chunks()
+			_sync_object_chunks()
+	else:
+		if _is_25d():
+			world_25d.sync_from_snapshot(snap, false)
+		else:
+			var wth := _weather()
+			var snow := float(wth["precipitation"]) if str(wth["kind"]) == "snow" else 0.0
+			if terrain_dirty_flag or snappedf(snow, 0.1) != terrain_cache_snow:
+				_sync_terrain_chunks()
+				terrain_dirty_flag = false
+			_sync_object_chunks()
 	if is_live:
 		live_snapshot_received = true
 		if snap.has("speed"):
@@ -6589,14 +6754,17 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 	for old_id in pawn_vis_pos.keys():
 		if not alive_ids.has(old_id):
 			pawn_vis_pos.erase(old_id)
-	if not pawns.is_empty():
+	if force_drafted and selected < 0 and not pawns.is_empty():
+		selected = int(pawns[0].get("id", -1))
+	elif selected >= 0:
 		var found := false
 		for p in pawns:
 			if p is Dictionary and int(p.get("id", -1)) == selected:
 				found = true
 				break
 		if not found:
-			selected = int(pawns[0].get("id", 0))
+			selected = -1
+			follow_selected = false
 	_ingest_debug_records()
 	if is_live:
 		_record_trend_sample()
@@ -6626,7 +6794,32 @@ func center_on_camp() -> void:
 	cam.position = Vector2(w * 0.5, h * 0.5) * TILE
 	queue_redraw()
 
+func _clear_selection() -> void:
+	selected = -1
+	follow_selected = false
+	targeted_hostile_id = null
+	inspect_cell = Vector2i(-1, -1)
+	if inspector_panel: inspector_panel.visible = false
+	if cell_inspector_panel: cell_inspector_panel.visible = false
+	hud_dirty = true
+	queue_redraw()
+
+func _cell_has_inspectable(cell: Vector2i) -> bool:
+	if obj_map.has(cell) or bp_map.has(cell) or zone_map.has(cell):
+		return true
+	for key in ["resources", "items", "crops"]:
+		var arr = snap.get(key, [])
+		if arr is Array:
+			for e in arr:
+				if e is Dictionary and int(floor(float(e.get("x", -999)))) == cell.x and int(floor(float(e.get("y", -999)))) == cell.y:
+					return true
+	return false
+
 func toggle_follow() -> void:
+	if selected < 0:
+		follow_selected = false
+		hud_dirty = true
+		return
 	follow_selected = not follow_selected
 	hud_dirty = true
 
@@ -6717,10 +6910,17 @@ func _process(delta: float) -> void:
 		perf_print_timer += delta
 		if perf_print_timer >= 5.0:
 			perf_print_timer = 0.0
-			print("[perf] frame %.1fms (%.0f fps) draw ema %.1fms max %.1fms hud %.1fms draws %d tick %d" % [
+			var extra_3d := ""
+			if _is_25d():
+				var st3: Dictionary = world_25d.get_perf_stats()
+				extra_3d = " | 2.5D ch=%d ws=%d w=%d p=%d sh=%d li=%d ds=%d lod=%s" % [
+					int(st3["chunks"]), int(st3["world_sprites"]), int(st3["walls"]),
+					int(st3["props"]), int(st3["shadows"]), int(st3["lights"]),
+					int(st3["dyn_sprites"]), "macro" if bool(st3["macro_lod"]) else "micro"]
+			print("[perf] frame %.1fms (%.0f fps) draw ema %.1fms max %.1fms hud %.1fms draws %d tick %d%s" % [
 				perf_frame_ms, 1000.0 / maxf(perf_frame_ms, 0.01),
 				perf_draw_ms, perf_draw_max, perf_hud_ms, perf_draws,
-				int(snap.get("tick", 0))])
+				int(snap.get("tick", 0)), extra_3d])
 			perf_draw_max = 0.0
 	if live_connected:
 		var ai_p = snap.get("ai", null)
@@ -6887,6 +7087,12 @@ func _process(delta: float) -> void:
 
 	# CanvasModulate day/night + warm PointLights + particles
 	_update_daynight_and_lights()
+	if _is_25d():
+		var tint_25 := _sample_daynight_tint(_visual_hour())
+		var lum_25 := 0.2126 * tint_25.r + 0.7152 * tint_25.g + 0.0722 * tint_25.b
+		var dark_25 := clampf(1.0 - lum_25, 0.0, 1.0)
+		world_25d.sync_camera(cam.position, cam.zoom.x, get_viewport_rect().size)
+		world_25d.update_frame(delta, elapsed_total, tint_25, dark_25, _wind_amt(), cam.zoom.x)
 	if particle_timer >= 0.25:
 		particle_timer = 0.0
 		_update_particles()
@@ -6913,7 +7119,7 @@ func _process(delta: float) -> void:
 				queue_redraw()
 
 	# Update hovered tile coordinate
-	var wp := get_global_mouse_position()
+	var wp := _screen_to_world_2d(get_viewport().get_mouse_position())
 	var nh := Vector2i(int(floor(wp.x / TILE)), int(floor(wp.y / TILE)))
 	if nh != hover_cell:
 		hover_cell = nh
@@ -6930,7 +7136,7 @@ func _process(delta: float) -> void:
 		hud_dirty = false
 		last_hud_tick = int(snap.get("tick", -1))
 
-	if speech_overlay and (any_pawn_moved or _any_speech_active()):
+	if speech_overlay and (_is_25d() or any_pawn_moved or _any_speech_active()):
 		speech_overlay.queue_redraw()
 
 	if screenshot_requested:
@@ -7337,6 +7543,8 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	if minimap_ctrl:
 		var vp_size := get_viewport_rect().size
 		var half_t := (vp_size * 0.5 / cam.zoom.x) / TILE
+		if _is_25d():
+			half_t.y /= maxf(0.25, sin(deg_to_rad(world_25d.pitch_deg)))
 		var c_t := cam.position / TILE
 		var vr := Rect2(c_t - half_t, half_t * 2.0)
 		var counts := "%d/%d/%d" % [
@@ -7441,9 +7649,12 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	var heavy := force_heavy or hud_heavy_timer >= 0.34
 	if heavy:
 		hud_heavy_timer = 0.0
+	var show_pawn := selected >= 0 and not _find_pawn(selected).is_empty()
+	if inspector_panel and not (main_menu_overlay and main_menu_overlay.visible):
+		inspector_panel.visible = show_pawn
 	if insp_pawn_box:
-		insp_pawn_box.visible = true
-	if heavy:
+		insp_pawn_box.visible = show_pawn
+	if heavy and show_pawn:
 		_refresh_pawn_inspector()
 	var show_cell := inspect_cell.x >= 0 and inspect_cell.y >= 0
 	if cell_inspector_panel and not (main_menu_overlay and main_menu_overlay.visible):
@@ -7502,6 +7713,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			var cap_pid := pid
 			btn.pressed.connect(func() -> void:
 				selected = cap_pid
+				inspect_cell = Vector2i(-1, -1)
 				var tp := _find_pawn(cap_pid)
 				if not tp.is_empty():
 					cam.position = Vector2(float(tp.get("x", 0)) + 0.5, float(tp.get("y", 0)) + 0.5) * TILE
@@ -7640,6 +7852,20 @@ func _refresh_pawn_inspector() -> void:
 	else:
 		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 		lbl_sel_dir_meta.text = ""
+
+	# Collapsible Drawer Toggles
+	if btn_health_toggle:
+		btn_health_toggle.text = ("▾ " if health_open else "▸ ") + str(btn_health_toggle.get_meta("_summary", "健康與醫療"))
+	if health_detail_box: health_detail_box.visible = health_open
+	if btn_gear_toggle:
+		btn_gear_toggle.text = ("▾ " if gear_open else "▸ ") + str(btn_gear_toggle.get_meta("_summary", "裝備、武器與義體"))
+	if gear_detail_box: gear_detail_box.visible = gear_open
+	if btn_ai_orders_toggle:
+		btn_ai_orders_toggle.text = ("▾ " if ai_orders_open else "▸ ") + "AI 方向詳情與快速指令"
+	if ai_orders_detail_box: ai_orders_detail_box.visible = ai_orders_open
+	if btn_bio_toggle:
+		btn_bio_toggle.text = ("▾ " if bio_open else "▸ ") + "背景、技能、特質與對話"
+	if bio_detail_box: bio_detail_box.visible = bio_open
 
 	# Collapsible Skills
 	btn_skills_toggle.text = ("▾ " if skills_open else "▸ ") + tr_key("ui.hud.skills_toggle")
@@ -7819,6 +8045,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	else:
 		btn_draft.remove_theme_color_override("font_color")
 	lbl_draft_state.text = "徵召中 — 直接指揮" if drafted else ""
+	lbl_draft_state.visible = drafted
 	var health: Dictionary = sel_p.get("health", {}) \
 		if sel_p.get("health") is Dictionary else {}
 	for key in health_bars.keys():
@@ -7907,11 +8134,12 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	if opt_medical.selected != want_idx:
 		opt_medical.select(want_idx)
 	opt_medical.disabled = not has_pawn
-	# Gear.
+	# Gear (fix <null> x0 carrying display).
 	var gear: Dictionary = sel_p.get("gear", {}) \
 		if sel_p.get("gear") is Dictionary else {}
-	var carrying := str(gear.get("carrying", ""))
+	var carry_raw := str(gear.get("carrying", ""))
 	var carry_n := int(gear.get("carrying_count", 0))
+	var has_carry := carry_raw != "" and carry_raw != "<null>" and carry_n > 0
 	var needs_rescue := has_pawn and bool(sel_p.get("needs_rescue", false))
 	if rescue_row:
 		rescue_row.visible = needs_rescue
@@ -7920,8 +8148,8 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s\n救援：%s" % [
 		_clothing_text(sel_p, gear) if has_pawn else "—",
 		_weapon_detail_text(sel_p) if has_pawn else "—",
-		("%s ×%d" % [I18n.item_name(carrying), carry_n])
-			if carrying != "" else "—",
+		("%s ×%d" % [I18n.item_name(carry_raw), carry_n])
+			if has_carry else "無",
 		"🆘 需救援" if needs_rescue else "無需"]
 	var load_kg := float(gear.get("load_kg", -1.0))
 	var cap_kg := float(gear.get("capacity_kg", -1.0))
@@ -7936,6 +8164,36 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		bar_load.value = 0.0
 		lbl_load.text = "負重 —"
 		lbl_load.remove_theme_color_override("font_color")
+	# Urgent 1-line health warning + live drawer summary labels.
+	if lbl_health_summary:
+		var warn_parts: Array[String] = []
+		if bleed > 0.5:
+			warn_parts.append("🩸 失血 %d%%" % int(round(bleed)))
+		if not conds.is_empty():
+			warn_parts.append("傷病 %d 項" % conds.size())
+		if not warn_parts.is_empty():
+			lbl_health_summary.text = " · ".join(warn_parts) + "（展開「健康與醫療」查看）"
+			lbl_health_summary.visible = true
+		else:
+			lbl_health_summary.text = ""
+			lbl_health_summary.visible = false
+	if btn_health_toggle:
+		var overall_pct := _pct(health.get("overall", null))
+		var h_sum := "整體 %d%%" % int(round(overall_pct)) if overall_pct >= 0.0 else "整體 —"
+		if bleed > 0.5:
+			h_sum += " · 失血 %d%%" % int(round(bleed))
+		elif not conds.is_empty():
+			h_sum += " · 傷病 %d 項" % conds.size()
+		else:
+			h_sum += " · " + MEDICAL_POLICY_NAMES[want_idx]
+		btn_health_toggle.set_meta("_summary", "健康與醫療（%s）" % h_sum)
+	if btn_gear_toggle:
+		var cur_wid := _weapon_id_of(sel_p.get("weapon", null))
+		if cur_wid == "":
+			cur_wid = _weapon_id_of(gear.get("weapon", null))
+		var w_lbl := I18n.weapon_name(cur_wid) if cur_wid != "" else "無"
+		var l_lbl := ("%.1f/%.0fkg" % [load_kg, cap_kg]) if (load_kg >= 0.0 and cap_kg > 0.0) else "—"
+		btn_gear_toggle.set_meta("_summary", "裝備、武器與義體（武器：%s · %s）" % [w_lbl, l_lbl])
 	_refresh_prosthetics(sel_p)
 	_refresh_weapon_box(sel_p)
 
@@ -8794,6 +9052,9 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							else TILE * 0.22, road_col)
 
 func _sync_terrain_chunks() -> void:
+	if _is_25d():
+		world_25d.mark_terrain_dirty()
+		return
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
 	if w <= 0 or h <= 0:
@@ -8872,6 +9133,10 @@ func _sync_terrain_chunks() -> void:
 	_update_chunk_visibility()
 
 func _sync_object_chunks() -> void:
+	if _is_25d():
+		world_25d.mark_static_dirty()
+		world_25d.mark_dynamic_dirty()
+		return
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
 	if w <= 0 or h <= 0:
@@ -8955,7 +9220,7 @@ func _sync_object_chunks() -> void:
 	dirty_obj_chunks.clear()
 
 func _update_chunk_visibility() -> void:
-	if not cam:
+	if _is_25d() or not cam:
 		return
 	if terrain_chunks.is_empty() and object_chunks.is_empty():
 		return
@@ -9014,6 +9279,8 @@ func _draw_water_anim(_terrain: Array, has_terrain: bool, _w: int,
 					Color(0.72, 0.86, 0.96, 0.5), 1.1)
 
 func _draw() -> void:
+	if _is_25d():
+		return
 	var _perf_t0 := Time.get_ticks_usec() if perf_enabled else 0
 	if snap.is_empty():
 		draw_string(ui_font, cam.position + Vector2(-220, 0), tr_key("ui.missing_snapshot"), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
@@ -9267,9 +9534,129 @@ func _prefab_origin(center_cell: Vector2i, pf: Dictionary, rot: int) -> Vector2i
 func _draw_speech_overlay() -> void:
 	if snap.is_empty() or not cam or not ui_font:
 		return
-	var xform := get_viewport().get_canvas_transform()
 	var vp_size := get_viewport_rect().size
+	var is_3d := _is_25d()
+	var xform := get_viewport().get_canvas_transform()
 	var font_sz := clampi(content_font_size, 12, 22)
+
+	if is_3d:
+		# Room labels
+		var rooms = snap.get("rooms", [])
+		if rooms is Array:
+			for rm in rooms:
+				if not (rm is Dictionary): continue
+				var rk := str(rm.get("label_key", ""))
+				if rk == "": continue
+				var rpos := _world_2d_to_screen(Vector2(float(rm.get("cx", rm.get("x", 0))), float(rm.get("cy", rm.get("y", 0)))) * TILE, 0.05)
+				if rpos.x < -80.0 or rpos.x > vp_size.x + 80.0 or rpos.y < -40.0 or rpos.y > vp_size.y + 40.0: continue
+				speech_overlay.draw_string_outline(ui_font, rpos + Vector2(-18, 0), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.14, 0.12, 0.10, 0.78))
+				speech_overlay.draw_string(ui_font, rpos + Vector2(-18, 0), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.82))
+
+		# Designations
+		var desigs = snap.get("designations", [])
+		if desigs is Array:
+			for d in desigs:
+				if not (d is Dictionary): continue
+				var dk := str(d.get("kind", ""))
+				if dk == "build": continue
+				var dpos := _world_2d_to_screen(Vector2(float(d.get("x", 0)) + 0.5, float(d.get("y", 0)) + 0.5) * TILE, 0.18)
+				if dpos.x < -30.0 or dpos.x > vp_size.x + 30.0 or dpos.y < -30.0 or dpos.y > vp_size.y + 30.0: continue
+				var sym := str(DESIGNATION_ICONS.get(dk, "•"))
+				var scol := Color(1.0, 0.32, 0.32) if dk == "demolish" else Color(1.0, 0.92, 0.48)
+				speech_overlay.draw_string(ui_font, dpos + Vector2(-6, 6), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, scol)
+
+		# Blueprint missing-material warning icon
+		var ma = snap.get("material_alerts", [])
+		if ma is Array and not ma.is_empty() and snap.get("blueprints") is Array:
+			for bp in snap.get("blueprints"):
+				if not (bp is Dictionary) or bool(bp.get("done", false)) or bool(bp.get("cancelled", false)): continue
+				var bpos := _world_2d_to_screen(Vector2(float(bp.get("x", 0)) + 0.85, float(bp.get("y", 0)) + 0.25) * TILE, 0.45)
+				if bpos.x < -30.0 or bpos.x > vp_size.x + 30.0 or bpos.y < -30.0 or bpos.y > vp_size.y + 30.0: continue
+				speech_overlay.draw_string(ui_font, bpos, "⚠", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.78, 0.24))
+
+		# Ground item counts (micro LOD)
+		if cam.zoom.x >= 0.75 and snap.get("items") is Array:
+			var ic_fs := clampi(content_font_size - 3, 9, 20)
+			for it in snap.get("items"):
+				if not (it is Dictionary): continue
+				var ipos := _world_2d_to_screen(Vector2(float(it.get("x", 0)) + 0.5, float(it.get("y", 0)) + 0.5) * TILE, 0.25)
+				if ipos.x < -30.0 or ipos.x > vp_size.x + 30.0 or ipos.y < -30.0 or ipos.y > vp_size.y + 30.0: continue
+				var itxt := str(int(it.get("count", 1)))
+				speech_overlay.draw_string_outline(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
+				speech_overlay.draw_string(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
+
+		# Animal labels & status icons
+		if cam.zoom.x >= 0.85 and snap.get("animals") is Array:
+			var afs := clampi(content_font_size - 3, 9, 20)
+			for a in snap.get("animals"):
+				if not (a is Dictionary): continue
+				var asp := str(a.get("species", ""))
+				var av: Dictionary = _animal_visual_state("a" + str(a.get("id", asp)), float(a.get("x", 0)), float(a.get("y", 0)))
+				var apos_v: Vector2 = av["pos"]
+				var sc_a := _world_2d_to_screen(Vector2(apos_v.x + 0.5, apos_v.y + 0.88) * TILE, 0.05)
+				if sc_a.x < -80.0 or sc_a.x > vp_size.x + 80.0 or sc_a.y < -60.0 or sc_a.y > vp_size.y + 60.0: continue
+				var anm := str(ANIMAL_NAMES.get(asp, asp))
+				var anm_w := ui_font.get_string_size(anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs).x
+				speech_overlay.draw_string_outline(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, 3, Color(0.16, 0.13, 0.10, 0.85))
+				speech_overlay.draw_string(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, COL_PAPER_TEXT)
+
+		# Caravan label
+		var trade_v = snap.get("trade", {})
+		if trade_v is Dictionary and trade_v.get("caravan", null) is Dictionary:
+			var cv: Dictionary = trade_v["caravan"]
+			var cpos := _world_2d_to_screen(Vector2(float(cv.get("x", 0)) + 0.5, float(cv.get("y", 0)) + 0.65) * TILE, 1.55)
+			if cpos.x > -80.0 and cpos.x < vp_size.x + 80.0 and cpos.y > -60.0 and cpos.y < vp_size.y + 60.0:
+				var cfs := clampi(content_font_size - 2, 10, 22)
+				speech_overlay.draw_string_outline(ui_font, cpos + Vector2(-16, 0), "商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, 4, Color(0.16, 0.13, 0.10, 0.85))
+				speech_overlay.draw_string(ui_font, cpos + Vector2(-16, 0), "商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, COL_PAPER_TEXT)
+
+		# Hostile labels & HP bars
+		if snap.get("hostiles") is Array:
+			var hfs := clampi(content_font_size - 2, 10, 22)
+			for hv in snap.get("hostiles"):
+				if not (hv is Dictionary): continue
+				var halive := bool(hv.get("alive", true))
+				var htop := _world_2d_to_screen(Vector2(float(hv.get("x", 0)) + 0.5, float(hv.get("y", 0)) + 0.55) * TILE, 1.65)
+				if htop.x < -100.0 or htop.x > vp_size.x + 100.0 or htop.y < -80.0 or htop.y > vp_size.y + 80.0: continue
+				var hnm := _hostile_name_text(hv)
+				var hcov := _cover_pct(hv.get("cover", null))
+				if hcov >= 0: hnm += " 🛡%d%%" % hcov
+				var hnm_w := ui_font.get_string_size(hnm, HORIZONTAL_ALIGNMENT_LEFT, -1, hfs).x
+				var hnm_p := htop + Vector2(-hnm_w * 0.5, -10.0)
+				speech_overlay.draw_string_outline(ui_font, hnm_p, hnm, HORIZONTAL_ALIGNMENT_LEFT, -1, hfs, 4, Color(0.16, 0.10, 0.08, 0.9))
+				speech_overlay.draw_string(ui_font, hnm_p, hnm, HORIZONTAL_ALIGNMENT_LEFT, -1, hfs, Color(1.0, 0.82, 0.74) if halive else COL_PAPER_TEXT)
+				var frac := _hostile_hp_frac(hv)
+				if halive and frac >= 0.0:
+					var bw := 26.0
+					speech_overlay.draw_rect(Rect2(htop.x - bw * 0.5 - 1, htop.y - 5, bw + 2, 6), Color(0.14, 0.10, 0.09, 0.85))
+					var hcol := COL_VERMILION if frac < 0.35 else (Color(0.88, 0.55, 0.22) if frac < 0.7 else Color(0.78, 0.30, 0.24))
+					speech_overlay.draw_rect(Rect2(htop.x - bw * 0.5, htop.y - 4, bw * frac, 4), hcol)
+
+		# Pawn nameplates, job icons, mood bars
+		for p in snap.get("pawns", []):
+			if not (p is Dictionary): continue
+			var alive := bool(p.get("alive", true))
+			var away := bool(p.get("away", false))
+			var wc := _pawn_world_pos(p)
+			var head_sc := _world_2d_to_screen(wc + Vector2(0, TILE * 0.22), 1.65)
+			var foot_sc := _world_2d_to_screen(wc + Vector2(0, TILE * 0.22), 0.0)
+			if head_sc.x < -120.0 or head_sc.x > vp_size.x + 120.0 or head_sc.y < -80.0 or head_sc.y > vp_size.y + 120.0:
+				continue
+			var jv = p.get("job", null)
+			var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+			speech_overlay.draw_string(ui_font, head_sc + Vector2(10, 8), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+			var nm := str(p.get("name", "?"))
+			var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
+			var nm_pos := Vector2(head_sc.x - nm_w * 0.5, head_sc.y - 4.0)
+			speech_overlay.draw_string_outline(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, 4, Color(0.16, 0.13, 0.10, 0.85))
+			speech_overlay.draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
+			var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
+			var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
+			speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
+			speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20 * mood, 3), bar_col)
+			if not alive:
+				speech_overlay.draw_string(ui_font, foot_sc + Vector2(-5, -2), "✕", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.35, 0.35))
+
 	for p in snap.get("pawns", []):
 		if not (p is Dictionary): continue
 		if not bool(p.get("alive", true)): continue
@@ -9278,11 +9665,18 @@ func _draw_speech_overlay() -> void:
 		var sp_text := str(sp_v.get("text", ""))
 		if sp_text == "": continue
 		var world_c := _pawn_world_pos(p)
-		var screen_c := xform * world_c
-		if screen_c.x < -160.0 or screen_c.x > vp_size.x + 160.0 or screen_c.y < -120.0 or screen_c.y > vp_size.y + 200.0:
-			continue
-		var world_name_top := Vector2(world_c.x, world_c.y - 12.0 - ui_font.get_ascent(content_font_size))
-		var tail_tip := (xform * world_name_top) + Vector2(0.0, -4.0)
+		var tail_tip: Vector2
+		if is_3d:
+			var sc_h := _world_2d_to_screen(world_c + Vector2(0, TILE * 0.22), 1.65)
+			if sc_h.x < -160.0 or sc_h.x > vp_size.x + 160.0 or sc_h.y < -120.0 or sc_h.y > vp_size.y + 200.0:
+				continue
+			tail_tip = Vector2(sc_h.x, sc_h.y - ui_font.get_ascent(content_font_size) - 8.0)
+		else:
+			var screen_c := xform * world_c
+			if screen_c.x < -160.0 or screen_c.x > vp_size.x + 160.0 or screen_c.y < -120.0 or screen_c.y > vp_size.y + 200.0:
+				continue
+			var world_name_top := Vector2(world_c.x, world_c.y - 12.0 - ui_font.get_ascent(content_font_size))
+			tail_tip = (xform * world_name_top) + Vector2(0.0, -4.0)
 		_draw_speech_bubble_overlay(speech_overlay, str(p.get("name", "")), sp_text, str(sp_v.get("source", "")), tail_tip, font_sz)
 
 func _draw_speech_bubble_overlay(canvas: Control, speaker: String, text: String, source: String, tail_tip: Vector2, font_sz: int) -> void:
@@ -9408,6 +9802,8 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			var sprite_key := ""
 			if species == "pine":
 				sprite_key = "pine"
+			elif species == "cedar":
+				sprite_key = "cedar"
 			elif species == "broadleaf":
 				sprite_key = "birch" if absi(ox * 13 + oy * 7) % 4 == 0 else "oak"
 			elif species == "dead":
@@ -9854,8 +10250,8 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		var has_job := hit_pawn.get("job", null) != null and str(hit_pawn.get("job", "")) != ""
 		var has_dir := hit_pawn.get("direction", null) is Dictionary
 		_show_ctx_menu(str(hit_pawn.get("name", "?")), [
-			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; hud_dirty = true; queue_redraw()},
-			{"label": "跟隨", "fn": func() -> void: selected = best_pid; follow_selected = true; hud_dirty = true; queue_redraw()},
+			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
+			{"label": "跟隨", "fn": func() -> void: selected = best_pid; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
 			{"label": "取消目前命令", "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
 			{"label": "清除方向", "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
 		], screen_pos)
@@ -9980,10 +10376,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if tool_mode != "":
 				_clear_tool_mode()
 				return
-			if inspect_cell.x >= 0:
-				inspect_cell = Vector2i(-1, -1)
-				hud_dirty = true
-				queue_redraw()
+			if inspect_cell.x >= 0 or selected >= 0:
+				_clear_selection()
 				return
 			if main_menu_overlay and main_menu_overlay.visible:
 				return
@@ -10021,14 +10415,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
-			var before := get_global_mouse_position()
+			var before := _screen_to_world_2d(event.position)
 			cam.zoom = Vector2.ONE * clampf(cam.zoom.x * 1.12, MIN_ZOOM, MAX_ZOOM)
-			cam.position += (before - get_global_mouse_position())
+			if _is_25d():
+				world_25d.sync_camera(cam.position, cam.zoom.x, get_viewport_rect().size)
+			cam.position += (before - _screen_to_world_2d(event.position))
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			var before := get_global_mouse_position()
+			var before := _screen_to_world_2d(event.position)
 			cam.zoom = Vector2.ONE * clampf(cam.zoom.x / 1.12, MIN_ZOOM, MAX_ZOOM)
-			cam.position += (before - get_global_mouse_position())
+			if _is_25d():
+				world_25d.sync_camera(cam.position, cam.zoom.x, get_viewport_rect().size)
+			cam.position += (before - _screen_to_world_2d(event.position))
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			dragging = event.pressed
@@ -10048,10 +10446,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			rmb_dragged = false
 			dragging = false
 			if was_click:
-				_on_world_right_click(event.position, get_global_mouse_position(), Input.is_key_pressed(KEY_SHIFT))
+				_on_world_right_click(event.position, _screen_to_world_2d(event.position), Input.is_key_pressed(KEY_SHIFT))
 		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			_hide_ctx_menu()
-			var wpos := get_global_mouse_position()
+			var wpos := _screen_to_world_2d(event.position)
 			var gx := int(floor(wpos.x / TILE))
 			var gy := int(floor(wpos.y / TILE))
 			if tool_mode != "":
@@ -10117,8 +10515,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					best_id = int(p.get("id", -1))
 			if best_id >= 0:
 				selected = best_id
+				inspect_cell = Vector2i(-1, -1)
 			else:
-				inspect_cell = Vector2i(gx, gy)
+				selected = -1
+				follow_selected = false
+				targeted_hostile_id = null
+				var clicked_cell := Vector2i(gx, gy)
+				if _cell_has_inspectable(clicked_cell):
+					inspect_cell = clicked_cell
+				else:
+					inspect_cell = Vector2i(-1, -1)
 			hud_dirty = true
 			queue_redraw()
 
@@ -10130,6 +10536,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			var delta_px: Vector2 = event.position - drag_last
 			drag_last = event.position
 			follow_selected = false
-			cam.position -= delta_px / cam.zoom.x
+			if _is_25d():
+				var sin_p := maxf(0.25, sin(deg_to_rad(world_25d.pitch_deg)))
+				cam.position -= Vector2(delta_px.x, delta_px.y / sin_p) / cam.zoom.x
+			else:
+				cam.position -= delta_px / cam.zoom.x
 			queue_redraw()
 			hud_dirty = true
