@@ -1,5 +1,0 @@
-schema_version = 1
-mod_id = "example.brewery"
-name = "Brewery"
-version = "0.1.0"
-game_version = ">=0.1, <2.0"

@@ -1,4 +1,0 @@
-{
- "action.example.brewery.brew.name": "釀酒",
- "action.example.brewery.brew.desc": "在釀酒站用食物釀啤酒。消耗 2 食物，產出 1 啤酒；喝酒可回復心情。"
-}

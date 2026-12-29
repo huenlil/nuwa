@@ -15,9 +15,12 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: cargo build --lib --target wasm32-unknown-unknown --release
         working-directory: core
+        env:
+          NUWA_VERSION: ${{ github.sha }}
       - run: |
           mkdir -p _site
           cp web/pages-index.html _site/index.html
+          sed -i "s/__NUWA_VERSION__/${GITHUB_SHA::7}/" _site/index.html
           cp core/target/wasm32-unknown-unknown/release/nuwa_core.wasm _site/
       - uses: actions/upload-pages-artifact@v3
   deploy:
