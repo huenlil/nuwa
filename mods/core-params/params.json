@@ -78,5 +78,16 @@
     "night_end_hour": 6,
     "night_sleep_threshold": 55,
     "night_sleep_decay_multiplier": 1.6
+  },
+  "agriculture": {
+    "days_per_season": 15,
+    "sow_work": 30,
+    "harvest_work": 30,
+    "fertility_grass": 0.7,
+    "fertility_dirt": 1.0,
+    "fertility_floor": 0.0,
+    "fertility_road": 0.0,
+    "fertility_sand": 0.25,
+    "fertility_shallow_water": 0.9
   }
 }

@@ -1,0 +1,5 @@
+[
+  {"id":"potato","name_key":"crop.potato","grow_days":4.0,"yield_item":"potato","yield_count":6,"min_fertility":0.3,"seasons":["spring","summer","autumn"]},
+  {"id":"rice","name_key":"crop.rice","grow_days":6.0,"yield_item":"rice","yield_count":8,"min_fertility":0.5,"seasons":["spring","summer"]},
+  {"id":"herb","name_key":"crop.herb","grow_days":5.0,"yield_item":"herb","yield_count":3,"min_fertility":0.4,"seasons":["spring","summer","autumn"]}
+]

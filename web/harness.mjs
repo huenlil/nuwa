@@ -124,6 +124,20 @@ if (loopError) {
   console.error('FAIL loop() threw:', loopError.stack || loopError);
   process.exit(1);
 }
+// Agriculture / Schedule / Assign panels against the real snapshot:
+// inject one growing zone + mature crop, render panels + zone card.
+vm.runInContext(`
+  snap.zones.push({x:44,y:44,kind:7,crop:'rice',fertility:1.0,
+    growth:1,plant_crop:'rice',mature:true});
+  snap.crops.push({x:44,y:44,crop:'rice',growth:1});
+  renderSchedule(); renderAssign();
+  selObj={type:'zone',x:44,y:44,kind:7};
+  renderObjInfo(); renderObjActs();
+`, sandbox);
+const schedHtml = els.get('schedgrid')?.innerHTML || '';
+const assignHtml = els.get('assigngrid')?.innerHTML || '';
+const objInfo = els.get('info')?.innerHTML || '';
+const objActs = els.get('acts')?.innerHTML || '';
 const state = vm.runInContext(
   '({camX,camY,dbgLogLen:(typeof dbgLog!=="undefined"?dbgLog.length:-1),loopErr:window._loopErr||null})',
   sandbox);
@@ -137,6 +151,15 @@ const checks = [
   ['canvas fillRect (terrain/minimap)', drawCalls.fillRect > 1000],
   ['decisions fed to debug log', htmlPath.includes('pages')
     ? state.dbgLogLen > 0 : state.dbgLogLen >= snap.decisions.length],
+  ['schedule panel lists pawns', snap.pawns.every(p =>
+    schedHtml.includes(p.name.split('（')[0])) && schedHtml.includes('夜貓子')],
+  ['assign panel lists pawns/policies', snap.pawns.every(p =>
+    assignHtml.includes(p.name.split('（')[0]))
+    && assignHtml.includes('未指派') && assignHtml.includes('素食')],
+  ['growing zone card shows crop/fertility', objInfo.includes('稻米')
+    && objInfo.includes('肥力') && objInfo.includes('已成熟')],
+  ['growing zone actions offer harvest', objActs.includes('收穫')],
+  ['season in snapshot', !!snap.season && !!snap.crop_defs],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
 ];
 let fail = 0;

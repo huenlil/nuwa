@@ -141,6 +141,45 @@ pub struct Pawn {
     /// Shift-queued player orders (RimWorld): executed in order when
     /// the current job finishes. Direct orders without Shift replace.
     #[serde(default)] pub job_queue: Vec<QueuedOrder>,
+    /// 24h schedule (Schedule panel): sleep | work | recreation |
+    /// anything, one entry per hour. Night owls get a shifted preset.
+    #[serde(default = "default_schedule")]
+    pub schedule: Vec<String>,
+    /// Assigned bed cell (Assign panel); None = any free bed.
+    #[serde(default)] pub bed: Option<(i32, i32)>,
+    /// Outfit policy (Assign panel, simple): anything | work | warm |
+    /// light. Stored preference; clothing items are not implemented
+    /// yet, so this has no simulation effect yet (honest placeholder).
+    #[serde(default = "default_policy")] pub outfit_policy: String,
+    /// Diet policy (Assign panel): anything | fresh | preserved |
+    /// vegetarian. Gates which edible items core:eat may consume.
+    #[serde(default = "default_policy")] pub diet_policy: String,
+    /// Allowed area rectangle (x1,y1,x2,y2) inclusive, Assign panel.
+    /// Autonomous work targets outside it are not assigned; direct
+    /// player orders (prioritize/goto) bypass it. None = everywhere.
+    #[serde(default)] pub allowed_area: Option<(i32, i32, i32, i32)>,
+}
+pub fn default_policy() -> String { "anything".into() }
+pub const SCHEDULE_KINDS: &[&str] = &["sleep", "work", "recreation", "anything"];
+pub fn default_schedule() -> Vec<String> { schedule_preset("default").unwrap() }
+pub fn schedule_preset(name: &str) -> Option<Vec<String>> {
+    let build = |sleep: &[usize], work: &[usize], rec: &[usize]| {
+        let mut v = vec!["anything".to_string(); 24];
+        for &h in sleep { v[h] = "sleep".into(); }
+        for &h in work { v[h] = "work".into(); }
+        for &h in rec { v[h] = "recreation".into(); }
+        v
+    };
+    match name {
+        // sleep 22-05, work 07-11 + 13-17, recreation at noon/evening
+        "default" => Some(build(&[22,23,0,1,2,3,4,5],
+            &[7,8,9,10,11,13,14,15,16,17], &[12,18,19,20,21])),
+        // night owl: sleep 10-17, work through the night
+        "night_owl" => Some(build(&[10,11,12,13,14,15,16,17],
+            &[18,19,20,21,22,23,0,1,2], &[3,4,5,9])),
+        "anything" => Some(vec!["anything".to_string(); 24]),
+        _ => None,
+    }
 }
 
 /// One Shift-queued player order. kind: goto | prioritize | intent.
@@ -166,7 +205,8 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         "core:build_blueprint" | "core:deliver" | "core:build_wall"
         | "core:demolish" | "core:move_object" => "construction",
         "core:haul" => "hauling",
-        "core:chop" | "core:gather" | "core:mine" => "gathering",
+        "core:chop" | "core:gather" | "core:mine"
+        | "core:sow" | "core:harvest" => "gathering",
         "core:bill" => "production",
         "core:research" => "research",
         "core:socialize" | "core:relax" => "social",
@@ -184,6 +224,18 @@ impl Pawn {
     pub fn skill_level(&self, skill: &str) -> u8 {
         self.attr.as_ref().and_then(|a| a.skills.get(skill))
             .map(|v| v.level).unwrap_or(0)
+    }
+    pub fn schedule_at(&self, hour: usize) -> &str {
+        self.schedule.get(hour % 24).map(|s| s.as_str())
+            .unwrap_or("anything")
+    }
+    pub fn in_allowed_area(&self, x: i32, y: i32) -> bool {
+        match self.allowed_area {
+            None => true,
+            Some((x1, y1, x2, y2)) =>
+                x >= x1.min(x2) && x <= x1.max(x2)
+                && y >= y1.min(y2) && y <= y1.max(y2),
+        }
     }
 }
 
@@ -274,6 +326,29 @@ pub struct ResourceNode {
     pub yield_count: i64,
 }
 
+// ---------- agriculture: crop Defs + plants ----------
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CropDef {
+    pub id: String, pub name_key: String, pub grow_days: f32,
+    pub yield_item: String, pub yield_count: i64,
+    pub min_fertility: f32,
+    #[serde(default)] pub seasons: Vec<String>,
+}
+pub fn crop_defs() -> Vec<CropDef> {
+    serde_json::from_str(include_str!("../../mods/crops/crops.json"))
+        .unwrap_or_default()
+}
+pub fn crop_def(id: &str) -> Option<CropDef> {
+    crop_defs().into_iter().find(|c| c.id == id)
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CropPlant {
+    pub x: i32, pub y: i32, pub crop: String,
+    /// 0 = just sown, 1 = mature / harvestable.
+    pub growth: f32,
+    #[serde(default)] pub sown_tick: u64,
+}
+
 // ---------- action registry ----------
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActionDef {
@@ -329,6 +404,8 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
         mk("core:gather", "Gather berries and wild food from vegetation.", 25, "tree", &[], &[("food", 2)]),
         mk("core:mine", "Mine a designated resource node (stone/ore/scrap).", 40, "any", &[], &[]),
+        mk("core:sow", "Sow the assigned crop in a growing zone cell.", 30, "any", &[], &[]),
+        mk("core:harvest", "Harvest a mature crop in a growing zone.", 30, "any", &[], &[]),
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
         mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
         mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
@@ -391,6 +468,11 @@ pub struct Sim {
     pub unlocked_tech: std::collections::BTreeSet<String>,
     pub object_state: BTreeMap<String, ObjectState>,
     pub resources: Vec<ResourceNode>,
+    /// Growing-zone crop assignment per cell ("x,y" -> crop id) and
+    /// the plants themselves. Zone deletion keeps plants (they can
+    /// still be harvested) but stops replanting.
+    pub growing_crop: BTreeMap<String, String>,
+    pub crops: Vec<CropPlant>,
     pub power_stored: f64,
     pub power_gen: f64,
     pub power_use: f64,
@@ -430,7 +512,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -485,12 +567,15 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![],
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
         for i in 0..sim.pawns.len() {
             let a = generate_attributes(&mut sim.rng, species[i % 3]);
+            if a.traits.iter().any(|t| t == "night_owl") {
+                sim.pawns[i].schedule = schedule_preset("night_owl").unwrap();
+            }
             sim.pawns[i].attr = Some(a);
         }
         sim
@@ -602,6 +687,10 @@ impl Sim {
         }
     }
     pub fn set_zone(&mut self, x: i32, y: i32, z: Option<ZoneKind>) {
+        if z == Some(ZoneKind::Growing) {
+            self.growing_crop.entry(format!("{x},{y}"))
+                .or_insert_with(|| "potato".into());
+        }
         if !self.in_bounds(x, y) { return; }
         let i = self.idx(x, y);
         if self.zones[i] != z { self.zones[i] = z; self.mark_dirty(x, y); }
@@ -664,6 +753,11 @@ impl Sim {
         self.delete_zone_cells(cells)
     }
     fn delete_zone_cells(&mut self, cells: Vec<(i32, i32, ZoneKind)>) -> usize {
+        for (x, y, kind) in &cells {
+            if *kind == ZoneKind::Growing {
+                self.growing_crop.remove(&format!("{x},{y}"));
+            }
+        }
         if cells.is_empty() { return 0; }
         let n = cells.len();
         let mut by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -715,7 +809,8 @@ impl Sim {
     /// a different target instead of piling onto the same cell.
     fn job_is_exclusive(&self, j: &Job) -> bool {
         matches!(j.action_id.as_str(),
-            "core:gather" | "core:chop" | "core:mine" | "core:sleep" | "core:demolish"
+            "core:gather" | "core:chop" | "core:mine" | "core:sow" | "core:harvest"
+            | "core:sleep" | "core:demolish"
             | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
             | "core:move_object")
         || self.registry.get(&j.action_id)
@@ -767,6 +862,11 @@ impl Sim {
                 },
             };
             if station != "stockpile" && self.target_claimed(x, y, pawn_id) { continue; }
+            // assigned beds are reserved for their owner (Assign panel)
+            if station == "bed" && self.pawns.iter().any(|q|
+                q.alive && q.id != pawn_id && q.bed == Some((x, y))) {
+                continue;
+            }
             if action_id == "core:gather"
                 && self.object_state_at(x, y).map_or(false, |st| st.quantity <= 0) {
                 continue;
@@ -804,8 +904,19 @@ impl Sim {
             .ok_or_else(|| format!("unknown action {}", intent.action_id))?.clone();
         let pi = self.pawns.iter().position(|p| p.id == intent.pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {} not available", intent.pawn_id))?;
-        for (k, v) in &def.consumes {
-            if self.stock_of(k) < *v { return Err(format!("insufficient {k}")); }
+        // eat consumes one diet-policy edible, not fixed "food"
+        let eat_item: Option<String> = if intent.action_id == "core:eat" {
+            let p = &self.pawns[pi];
+            match self.edible_items(p).iter()
+                .find(|k| self.stock_of(k) > 0) {
+                Some(k) => Some(k.to_string()),
+                None => return Err("insufficient edible food (diet policy)".into()),
+            }
+        } else { None };
+        if eat_item.is_none() {
+            for (k, v) in &def.consumes {
+                if self.stock_of(k) < *v { return Err(format!("insufficient {k}")); }
+            }
         }
         let from = (self.pawns[pi].x, self.pawns[pi].y);
         // Targeted intent (right-click menu): params {x,y} pins the job
@@ -821,7 +932,13 @@ impl Sim {
                     Some(k) if k != ObjKind::Tree),
                 "core:chop" | "core:gather" =>
                     self.object_at(x, y) == Some(ObjKind::Tree),
-                "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed),
+                "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed)
+                    && !self.pawns.iter().any(|q| q.alive
+                        && q.id != intent.pawn_id && q.bed == Some((x, y))),
+                "core:sow" => self.zone_at(x, y) == Some(ZoneKind::Growing)
+                    && self.crop_at(x, y).is_none(),
+                "core:harvest" => self.crop_at(x, y)
+                    .map_or(false, |c| c.growth >= 1.0),
                 _ if station_kind(&def.station).is_some() =>
                     self.object_at(x, y)
                         .map_or(false, |k| station_matches(&def.station, k)),
@@ -835,6 +952,11 @@ impl Sim {
                 return Err("target already claimed by another pawn".into());
             }
             (x, y)
+        } else if intent.action_id == "core:sleep"
+            && self.pawns[pi].bed.map_or(false, |(bx, by)|
+                self.object_at(bx, by) == Some(ObjKind::Bed)
+                && !self.target_claimed(bx, by, intent.pawn_id)) {
+            self.pawns[pi].bed.unwrap() // assigned bed first (Assign)
         } else {
             self.find_station(&def.station, from, intent.pawn_id, &intent.action_id)
                 .ok_or_else(|| format!("no station for {}", def.station))?
@@ -844,8 +966,13 @@ impl Sim {
             let (dx, dy) = ring[(intent.pawn_id as usize) % ring.len()];
             tx += dx; ty += dy;
         }
-        for (k, v) in &def.consumes { self.deduct(k, *v); }
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+        if intent.source != "player"
+            && !self.pawns[pi].in_allowed_area(tx, ty) {
+            return Err("target outside allowed area".into());
+        }
+        if let Some(item) = &eat_item { self.deduct(item, 1); }
+        else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             _ => if self.pawns[pi].direction.as_ref()
@@ -929,27 +1056,92 @@ impl Sim {
             _ => "night",
         }
     }
+    /// Season from the day count: days_per_season days each, spring
+    /// first. Crops only grow in their Def seasons (winter = dormant
+    /// for all current crops).
+    pub fn season(&self) -> &'static str {
+        let day = self.tick / self.params.daynight.ticks_per_day.max(1);
+        let per = self.params.agriculture.days_per_season.max(1);
+        ["spring", "summer", "autumn", "winter"]
+            [((day / per) % 4) as usize]
+    }
+    pub fn day_of_season(&self) -> u64 {
+        let day = self.tick / self.params.daynight.ticks_per_day.max(1);
+        day % self.params.agriculture.days_per_season.max(1) + 1
+    }
+    /// Soil fertility by terrain (params.agriculture): dirt best,
+    /// grass good, shallow water suits rice, sand poor, floor/road 0.
+    pub fn fertility_at(&self, x: i32, y: i32) -> f32 {
+        let a = &self.params.agriculture;
+        match self.terrain_at(x, y) {
+            Terrain::Grass => a.fertility_grass,
+            Terrain::Dirt => a.fertility_dirt,
+            Terrain::Floor => a.fertility_floor,
+            Terrain::Road => a.fertility_road,
+            Terrain::Sand => a.fertility_sand,
+            Terrain::ShallowWater => a.fertility_shallow_water,
+        }
+    }
+    pub fn crop_at(&self, x: i32, y: i32) -> Option<&CropPlant> {
+        self.crops.iter().find(|c| c.x == x && c.y == y)
+    }
     fn is_night_owl(p: &Pawn) -> bool {
         p.attr.as_ref().map_or(false, |a| a.traits.iter().any(|t| t == "night_owl"))
     }
     /// Sleep schedule: at night pawns head to bed well before exhaustion
     /// (raised threshold); night owls keep the daytime threshold.
     fn sleep_threshold_for(&self, p: &Pawn) -> f32 {
-        if self.is_night() && !Self::is_night_owl(p) {
-            self.params.thresholds.sleep_rest
-                .max(self.params.daynight.night_sleep_threshold)
-        } else { self.params.thresholds.sleep_rest }
+        // Schedule panel drives this: a sleep block sends the pawn to
+        // bed unless nearly fully rested; work/recreation blocks only
+        // sleep when exhausted; anything keeps the night rule.
+        match self.current_schedule(p) {
+            "sleep" => 95.0,
+            "work" | "recreation" => self.params.thresholds.sleep_rest,
+            _ if self.is_night() && !Self::is_night_owl(p) => {
+                self.params.thresholds.sleep_rest
+                    .max(self.params.daynight.night_sleep_threshold)
+            }
+            _ => self.params.thresholds.sleep_rest,
+        }
+    }
+    pub fn current_schedule<'a>(&self, p: &'a Pawn) -> &'a str {
+        p.schedule_at(self.hour_of_day() as usize)
+    }
+    /// Edible items this pawn's diet policy allows, in preference
+    /// order (Assign panel). Herb is medicine, not food.
+    pub fn edible_items(&self, p: &Pawn) -> &'static [&'static str] {
+        match p.diet_policy.as_str() {
+            "fresh" => &["food", "potato", "rice"],
+            "preserved" => &["preserved_food"],
+            "vegetarian" => &["potato", "rice"],
+            _ => &["preserved_food", "food", "potato", "rice"],
+        }
+    }
+    fn edible_stock(&self, p: &Pawn) -> i64 {
+        self.edible_items(p).iter().map(|k| self.stock_of(k)).sum()
     }
 
     /// L2 Utility AI: pick a job for an idle pawn from needs + stock.
     fn utility_choice(&self, p: &Pawn) -> Option<String> {
         if p.sleep < self.sleep_threshold_for(p) { return Some("core:sleep".into()); }
-        if p.hunger < self.params.thresholds.hunger_eat && self.stock_of("food") > 0 { return Some("core:eat".into()); }
-        if p.belonging < self.params.thresholds.belonging_socialize
+        if p.hunger < self.params.thresholds.hunger_eat && self.edible_stock(p) > 0 { return Some("core:eat".into()); }
+        let sched = self.current_schedule(p).to_string();
+        // work block: no relaxing/socialising unless a need is critical
+        let social_floor = if sched == "work" { 15.0 }
+            else { self.params.thresholds.belonging_socialize };
+        if p.belonging < social_floor
             && p.work_priority("social") > 0 { return Some("core:socialize".into()); }
         if p.hygiene < self.params.thresholds.hygiene_wash && self.stock_of("clean_water") > 0 { return Some("core:wash".into()); }
         let ent_threshold = self.params.thresholds.entertainment_relax - p.attr.as_ref().map(|a| a.personality.diligence as f32).unwrap_or(0.0) / 100.0 * self.params.personality.diligence_entertainment_threshold;
-        if p.entertainment < ent_threshold && p.work_priority("social") > 0 { return Some("core:relax".into()); }
+        let ent_floor = if sched == "work" { 15.0 } else { ent_threshold };
+        if p.entertainment < ent_floor && p.work_priority("social") > 0 { return Some("core:relax".into()); }
+        // recreation block: relax/socialise, no discretionary work
+        // (survival needs above still apply; designations/logistics
+        // also skip recreation pawns via idle_worker_for)
+        if sched == "recreation" && p.work_priority("social") > 0 {
+            return Some(if (p.id as u64 + self.tick / 200) % 2 == 0 {
+                "core:relax".into() } else { "core:socialize".into() });
+        }
         if p.mood < self.params.thresholds.mood_drink && self.stock_of("clean_water") > 0 { return Some("core:drink_water".into()); }
         // direction layer: AI/player-set focus biases daily choices (survival still first)
         if let Some(d) = &p.direction {
@@ -977,7 +1169,7 @@ impl Sim {
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
-        let mut push_cand = |prio: u8, order: usize, action: &str,
+        let push_cand = |prio: u8, order: usize, action: &str,
                              cands: &mut Vec<(u8, usize, String)>| {
             if prio > 0 { cands.push((prio, order, action.into())); }
         };
@@ -1005,7 +1197,7 @@ impl Sim {
         if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 {
             push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
         }
-        if p.hunger < self.params.thresholds.hunger_eat_late && self.stock_of("food") > 0 {
+        if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
             return Some("core:eat".into());
         }
         let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
@@ -1022,6 +1214,14 @@ impl Sim {
         }
         // idle default: socialize/relax/research rotation, never infinite
         // production; disabled groups are skipped in the rotation
+        if sched == "work" {
+            // work block idle default: research if a bench is free,
+            // else stay idle for logistics/designation dispatch
+            if !bench_claimed && p.work_priority("research") > 0 {
+                return Some("core:research".into());
+            }
+            return None;
+        }
         let rotation: Vec<&str> = match (p.id as u64 + self.tick / 200) % 3 {
             0 => vec!["core:socialize", "core:relax"],
             1 => vec!["core:relax", "core:socialize"],
@@ -1039,27 +1239,92 @@ impl Sim {
     /// Idle pawn available for logistics/production: survival needs
     /// (eat/sleep) outrank construction, otherwise a big prefab would
     /// claim every pawn until they starve.
-    fn idle_worker(&self) -> Option<usize> { self.idle_worker_for(None) }
     /// Idle pawn for a work group: survival needs outrank work, the
     /// group must not be disabled, lowest priority number first, then
     /// highest relevant skill (construction for building), then id.
     fn idle_worker_for(&self, group: Option<&str>) -> Option<usize> {
-        let skill = match group {
+        self.idle_worker_for_target(group, None, None)
+    }
+    /// Idle worker for a group + optional target cell (allowed-area
+    /// filter) + optional skill override (farming/mining sort).
+    /// Schedule: sleep/recreation blocks are not dispatched to work
+    /// (a fully-rested pawn in a sleep block may work).
+    fn idle_worker_for_target(&self, group: Option<&str>,
+        target: Option<(i32, i32)>, skill_override: Option<&str>)
+        -> Option<usize> {
+        let skill = skill_override.unwrap_or(match group {
             Some("construction") => "construction",
             Some("production") => "crafting",
             Some("gathering") => "gathering",
             Some("research") => "research",
             _ => "",
-        };
+        });
         self.pawns.iter().enumerate()
             .filter(|(_, p)| p.alive && p.job.is_none()
                 && p.hunger >= self.params.thresholds.hunger_eat
                 && p.sleep >= self.sleep_threshold_for(p)
-                && group.map_or(true, |g| p.work_priority(g) > 0))
+                && !matches!(self.current_schedule(p), "recreation")
+                && group.map_or(true, |g| p.work_priority(g) > 0)
+                && target.map_or(true, |(x, y)| p.in_allowed_area(x, y)))
             .min_by_key(|(_, p)| (
                 group.map_or(3, |g| p.work_priority(g)),
                 std::cmp::Reverse(p.skill_level(skill)), p.id))
             .map(|(i, _)| i)
+    }
+
+    /// Farming dispatch: harvest mature plants first, then sow empty
+    /// growing-zone cells whose crop is in season and the soil is
+    /// fertile enough. One pawn per cell (generic reservation);
+    /// worker choice by gathering priority, then farming skill.
+    /// Harvested yield drops on the ground and is hauled by logistics.
+    fn assign_farming(&mut self) {
+        let season = self.season().to_string();
+        let mut cells: Vec<(i32, i32)> = vec![];
+        for y in 0..self.h { for x in 0..self.w {
+            if self.zone_at(x, y) == Some(ZoneKind::Growing) {
+                cells.push((x, y));
+            }
+        }}
+        // mature harvests before sowing
+        cells.sort_by_key(|&(x, y)| {
+            let mature = self.crop_at(x, y)
+                .map_or(false, |c| c.growth >= 1.0);
+            (!mature, y, x)
+        });
+        for (x, y) in cells {
+            if self.target_claimed(x, y, u32::MAX) { continue; }
+            let action = match self.crop_at(x, y) {
+                Some(c) if c.growth >= 1.0 => "core:harvest",
+                Some(_) => continue, // still growing
+                None => {
+                    if self.object_at(x, y).is_some() { continue; }
+                    let crop = self.growing_crop
+                        .get(&format!("{x},{y}")).cloned()
+                        .unwrap_or_else(|| "potato".into());
+                    let Some(def) = crop_def(&crop) else { continue };
+                    if self.fertility_at(x, y) < def.min_fertility {
+                        continue;
+                    }
+                    if !def.seasons.iter().any(|sn| sn == &season) {
+                        continue; // out of season: do not sow
+                    }
+                    "core:sow"
+                }
+            };
+            let Some(pi) = self.idle_worker_for_target(
+                Some("gathering"), Some((x, y)), Some("farming"))
+                else { break };
+            let work = if action == "core:sow" {
+                self.params.agriculture.sow_work
+            } else { self.params.agriculture.harvest_work };
+            let pid = self.pawns[pi].id;
+            self.pawns[pi].job = Some(Job {
+                action_id: action.into(), tx: x, ty: y,
+                work_left: work, stack_id: None, blueprint_id: None,
+                bill_id: None, carrying: None, carrying_object: None,
+                carrying_state: None, phase: 0, work_acc: 0.0 });
+            self.record_decision(pid, action, "designation");
+        }
     }
 
     fn assign_logistics(&mut self) {
@@ -1081,7 +1346,7 @@ impl Sim {
                     continue;
                 }
                 if self.target_claimed(fx, fy, u32::MAX) { continue; }
-                let Some(pi) = self.idle_worker_for(Some("construction"))
+                let Some(pi) = self.idle_worker_for_target(Some("construction"), Some((bp.x, bp.y)), None)
                     else { break };
                 self.pawns[pi].job = Some(Job { action_id: "core:move_object".into(),
                     tx: fx, ty: fy, work_left: 0,
@@ -1090,7 +1355,7 @@ impl Sim {
                     phase: 0, work_acc: 0.0 });
                 continue;
             }
-            let Some(pi) = self.idle_worker_for(Some("construction"))
+            let Some(pi) = self.idle_worker_for_target(Some("construction"), Some((bp.x, bp.y)), None)
                 else { break };
             let ready = bp.needs.iter()
                 .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
@@ -1121,7 +1386,8 @@ impl Sim {
                 Some(k) if k != ObjKind::Tree)).collect();
         for &(x, y) in &self.demolish_orders.clone() {
             if self.target_claimed(x, y, u32::MAX) { continue; }
-            let Some(pi) = self.idle_worker_for(Some("construction"))
+            let Some(pi) = self.idle_worker_for_target(
+                Some("construction"), Some((x, y)), None)
                 else { break };
             let work = self.registry.get("core:demolish")
                 .map(|d| d.work_ticks).unwrap_or(25);
@@ -1135,7 +1401,7 @@ impl Sim {
         // tick. No stockpile = hauling paused (zone_alerts warns).
         while self.has_stockpile() {
             let Some(stack) = self.loose_stack().cloned() else { break };
-            if let Some(pi) = self.idle_worker_for(Some("hauling")) {
+            if let Some(pi) = self.idle_worker_for_target(Some("hauling"), Some((stack.x, stack.y)), None) {
                 let pid = self.pawns[pi].id;
                 if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
                 self.pawns[pi].job = Some(Job { action_id: "core:haul".into(),
@@ -1146,6 +1412,24 @@ impl Sim {
     }
 
     pub fn step(&mut self) {
+        // crops grow by fertility x season (out of season = dormant)
+        {
+            let season = self.season().to_string();
+            let tpd = self.params.daynight.ticks_per_day.max(1) as f32;
+            let defs = crop_defs();
+            let cells: Vec<(i32, i32, String)> = self.crops.iter()
+                .map(|c| (c.x, c.y, c.crop.clone())).collect();
+            for (i, (x, y, crop)) in cells.iter().enumerate() {
+                if let Some(def) = defs.iter().find(|d| &d.id == crop) {
+                    if def.seasons.iter().any(|sn| sn == &season) {
+                        let rate = self.fertility_at(*x, *y)
+                            / (def.grow_days.max(0.1) * tpd);
+                        self.crops[i].growth =
+                            (self.crops[i].growth + rate).min(1.0);
+                    }
+                }
+            }
+        }
         // depleted trees regrow harvest charges
         let tick = self.tick;
         for st in self.object_state.values_mut() {
@@ -1157,6 +1441,7 @@ impl Sim {
         }
         self.dispatch_queued_orders(); // Shift-queued player orders first
         self.assign_designations(); // colony-wide designations by Work priority
+        self.assign_farming(); // sow / harvest growing zones
         self.assign_logistics(); // deterministic logistics: runs in replay too
         self.ensure_blueprint_material_bills();
         self.assign_bills(); // production queue (bills) at workbenches
@@ -1291,11 +1576,19 @@ impl Sim {
             } else if job.work_left > 0 {
                 // construction speed scales with skill: 0.5 + level*0.075
                 // work per tick (level 0 slow, level 20 = 2x base)
-                let speed = if matches!(job.action_id.as_str(),
+                let speed = match job.action_id.as_str() {
                     "core:build_blueprint" | "core:build_wall"
-                    | "core:move_object") {
-                    0.5 + self.pawns[i].skill_level("construction") as f32 * 0.075
-                } else { 1.0 };
+                    | "core:move_object" =>
+                        0.5 + self.pawns[i].skill_level("construction") as f32 * 0.075,
+                    // farming skill: sow/harvest speed (same curve)
+                    "core:sow" | "core:harvest" =>
+                        0.5 + self.pawns[i].skill_level("farming") as f32 * 0.075,
+                    // mining uses the gathering skill (no separate
+                    // mining skill in the ADR-26 twelve)
+                    "core:mine" =>
+                        0.5 + self.pawns[i].skill_level("gathering") as f32 * 0.075,
+                    _ => 1.0,
+                };
                 {
                     let j = self.pawns[i].job.as_mut().unwrap();
                     j.work_acc += speed;
@@ -1565,14 +1858,70 @@ impl Sim {
                 }
             }
             "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
+            "core:sow" => {
+                if self.zone_at(job.tx, job.ty) == Some(ZoneKind::Growing)
+                    && self.crop_at(job.tx, job.ty).is_none()
+                    && self.object_at(job.tx, job.ty).is_none() {
+                    let crop = self.growing_crop
+                        .get(&format!("{},{}", job.tx, job.ty)).cloned()
+                        .unwrap_or_else(|| "potato".into());
+                    self.crops.push(CropPlant { x: job.tx, y: job.ty,
+                        crop: crop.clone(), growth: 0.01,
+                        sown_tick: self.tick });
+                    self.emit("crop_sown", Some(self.pawns[pi].id),
+                              &[("crop", crop)]);
+                }
+            }
+            "core:harvest" => {
+                if let Some(pos) = self.crops.iter().position(|c|
+                    c.x == job.tx && c.y == job.ty && c.growth >= 1.0) {
+                    let plant = self.crops.remove(pos);
+                    if let Some(def) = crop_def(&plant.crop) {
+                        // yield scales with fertility and farming skill
+                        let fert = self.fertility_at(job.tx, job.ty);
+                        let skill = self.pawns[pi].skill_level("farming");
+                        let count = ((def.yield_count as f32
+                            * (0.5 + fert * 0.5)
+                            * (0.8 + skill as f32 * 0.04)).round() as i64)
+                            .max(1);
+                        self.spawn_item(&def.yield_item, count, px, py);
+                        self.emit("crop_harvested",
+                            Some(self.pawns[pi].id),
+                            &[("crop", plant.crop.clone()),
+                              ("item", def.yield_item.clone()),
+                              ("count", count.to_string())]);
+                    }
+                }
+            }
             "core:mine" => {
-                if let Some(r) = self.resources.iter_mut().find(|r|
+                let mut depleted: Option<String> = None;
+                let mined = self.resources.iter_mut().find(|r|
                     r.quantity > 0 && r.x.floor() as i32 == job.tx
-                    && r.y.floor() as i32 == job.ty) {
-                    r.quantity -= 1;
-                    r.durability = (r.durability - 20).max(0);
-                    let (item, count) = (r.yield_item.clone(), r.yield_count);
-                    self.spawn_item(&item, count, px, py);
+                    && r.y.floor() as i32 == job.ty)
+                    .map(|r| {
+                        r.quantity -= 1;
+                        r.durability = (r.durability - 20).max(0);
+                        (r.yield_item.clone(), r.yield_count,
+                         if r.quantity <= 0 {
+                             Some(r.kind.clone()) } else { None })
+                    });
+                if let Some((item, base, dep)) = mined {
+                    // gathering skill bonus: +1 yield per 10 levels
+                    let bonus = (self.pawns[pi]
+                        .skill_level("gathering") / 10) as i64;
+                    self.spawn_item(&item, base + bonus, px, py);
+                    depleted = dep;
+                }
+                if let Some(kind) = depleted {
+                    // node exhausted: remove it and its designations
+                    self.resources.retain(|r| !(r.quantity <= 0
+                        && r.x.floor() as i32 == job.tx
+                        && r.y.floor() as i32 == job.ty));
+                    self.designations.retain(|d| !(d.kind == "mine"
+                        && d.x == job.tx && d.y == job.ty));
+                    self.emit("resource_depleted",
+                        Some(self.pawns[pi].id),
+                        &[("resource", kind)]);
                 }
             }
             "core:demolish" => { // object goes, floor underneath stays;
@@ -1607,7 +1956,17 @@ impl Sim {
                         }
                     }
                 } }
-            "core:eat" => self.pawns[pi].hunger = (self.pawns[pi].hunger + self.params.recovery.eat_hunger).min(100.0),
+            "core:eat" => {
+                let gain = match job.carrying.as_ref()
+                    .map(|(i, _)| i.as_str()) {
+                    Some("preserved_food") => 65.0,
+                    Some("rice") => 50.0,
+                    Some("potato") => 45.0,
+                    _ => self.params.recovery.eat_hunger,
+                };
+                self.pawns[pi].hunger =
+                    (self.pawns[pi].hunger + gain).min(100.0);
+            }
             "core:socialize" => { self.pawns[pi].belonging = (self.pawns[pi].belonging + self.params.recovery.socialize_belonging).min(100.0);
                 // topic from shared context (deterministic; L3 may expand to dialogue)
                 // topic comes from what THIS individual knows, not global state.
@@ -1678,6 +2037,18 @@ impl Sim {
             for b in ((p.sleep * 100.0) as i64).to_le_bytes() { mix(b); }
             mix(p.alive as u8);
             for g in WORK_GROUPS { mix(p.work_priority(g)); }
+            for h in &p.schedule { for b in h.bytes() { mix(b); } }
+            if let Some((bx, by)) = p.bed {
+                for b in bx.to_le_bytes() { mix(b); }
+                for b in by.to_le_bytes() { mix(b); }
+            }
+            for b in p.outfit_policy.bytes() { mix(b); }
+            for b in p.diet_policy.bytes() { mix(b); }
+            if let Some((x1, y1, x2, y2)) = p.allowed_area {
+                for v in [x1, y1, x2, y2] {
+                    for b in v.to_le_bytes() { mix(b); }
+                }
+            }
             for q in &p.job_queue {
                 for b in q.kind.bytes() { mix(b); }
                 for b in q.x.to_le_bytes() { mix(b); }
@@ -1710,6 +2081,18 @@ impl Sim {
             for byte in b.remaining.to_le_bytes() { mix(byte); }
             mix(b.suspended as u8);
         }
+        for (k, v) in &self.growing_crop {
+            for b in k.bytes() { mix(b); }
+            for b in v.bytes() { mix(b); }
+        }
+        for c in &self.crops {
+            for b in c.x.to_le_bytes() { mix(b); }
+            for b in c.y.to_le_bytes() { mix(b); }
+            for b in c.crop.bytes() { mix(b); }
+            for b in ((c.growth * 10000.0) as i64).to_le_bytes() {
+                mix(b);
+            }
+        }
         for b in self.tick.to_le_bytes() { mix(b); }
         h
     }
@@ -1734,40 +2117,26 @@ impl Sim {
         }
     }
 
-    /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
-    pub fn snapshot(&self) -> serde_json::Value {
-        serde_json::json!({
-            "tick": self.tick, "w": self.w, "h": self.h,
-            "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
-                "hour": self.hour_of_day(), "phase": self.day_phase(),
-                "daylight": self.daylight(), "is_night": self.is_night()},
-            // legacy derived single-code view (object > zone > grass)
-            "tiles": (0..self.h).flat_map(|y| (0..self.w)
-                .map(move |x| self.legacy_code(x, y))).collect::<Vec<_>>(),
-            // three layers: terrain codes per cell, object entities, zones
-            "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
-            "zones": self.zones.iter().enumerate()
-                .filter_map(|(i, z)| z.map(|z| serde_json::json!({
-                    "x": (i as i32) % self.w, "y": (i as i32) / self.w,
-                    "kind": z.code() }))).collect::<Vec<_>>(),
-            "objects": self.objects.iter().enumerate()
-                .filter_map(|(i, o)| o.map(|k| (i, k)))
-                .map(|(i, k)| {
-                    let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
-                    let st = self.object_state_at(x, y);
-                    serde_json::json!({"x": x, "y": y, "kind": k.code(),
-                        "durability": st.map(|s| s.durability),
-                        "max_durability": st.map(|s| s.max_durability),
-                        "quantity": st.map(|s| s.quantity),
-                        "yield_item": st.and_then(|s| s.yield_item.clone()),
-                        "yield_count": st.map(|s| s.yield_count),
-                        "material": st.and_then(|s| s.material.clone()),
-                        "regrow_in": st.and_then(|s| s.regrow_at)
-                            .map(|t| t.saturating_sub(self.tick))})
-                }).collect::<Vec<_>>(),
-            "resources": self.resources,
-            "stock": self.stock_map(),
-            "pawns": self.pawns.iter().map(|p| serde_json::json!({
+    fn zones_snapshot(&self) -> Vec<serde_json::Value> {
+        let mut out = vec![];
+        for (i, z) in self.zones.iter().enumerate() {
+            let Some(z) = z else { continue };
+            let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
+            let plant = self.crop_at(x, y);
+            out.push(serde_json::json!({
+                "x": x, "y": y, "kind": z.code(),
+                "crop": self.growing_crop.get(&format!("{x},{y}")),
+                "fertility": self.fertility_at(x, y),
+                "growth": plant.map(|c| c.growth),
+                "plant_crop": plant.map(|c| c.crop.clone()),
+                "mature": plant.map_or(false, |c| c.growth >= 1.0),
+            }));
+        }
+        out
+    }
+
+    fn pawns_snapshot(&self) -> Vec<serde_json::Value> {
+        self.pawns.iter().map(|p| serde_json::json!({
                 "id": p.id, "name": p.name, "x": p.x, "y": p.y,
                 "hunger": p.hunger, "sleep": p.sleep, "belonging": p.belonging, "entertainment": p.entertainment, "hygiene": p.hygiene, "safety": p.safety, "mood": p.mood, "alive": p.alive,
                 "job": p.job.as_ref().map(|j| j.action_id.clone()),
@@ -1785,11 +2154,63 @@ impl Sim {
                 "knowledge": p.knowledge,
                 "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
                 "work_priorities": p.work_priorities,
+                "schedule": p.schedule,
+                "schedule_now": self.current_schedule(p),
+                "bed": p.bed.map(|(x, y)|
+                    serde_json::json!({"x": x, "y": y})),
+                "outfit_policy": p.outfit_policy,
+                "diet_policy": p.diet_policy,
+                "allowed_area": p.allowed_area.map(|(x1, y1, x2, y2)|
+                    serde_json::json!({"x1": x1, "y1": y1,
+                        "x2": x2, "y2": y2})),
                 "job_queue": p.job_queue,
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
                     .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
                     .collect::<std::collections::BTreeMap<_, _>>()),
-            })).collect::<Vec<_>>(),
+            }))
+        .collect()
+    }
+
+    /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
+    pub fn snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tick": self.tick, "w": self.w, "h": self.h,
+            "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
+                "hour": self.hour_of_day(), "phase": self.day_phase(),
+                "daylight": self.daylight(), "is_night": self.is_night()},
+            // legacy derived single-code view (object > zone > grass)
+            "tiles": (0..self.h).flat_map(|y| (0..self.w)
+                .map(move |x| self.legacy_code(x, y))).collect::<Vec<_>>(),
+            // three layers: terrain codes per cell, object entities, zones
+            "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
+            "zones": self.zones_snapshot(),
+            "crops": self.crops,
+            "crop_defs": crop_defs(),
+            "season": {"name": self.season(),
+                "day": self.day_of_season(),
+                "days_per_season":
+                    self.params.agriculture.days_per_season},
+            "objects": self.objects.iter().enumerate()
+                .filter_map(|(i, o)| o.map(|k| (i, k)))
+                .map(|(i, k)| {
+                    let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
+                    let st = self.object_state_at(x, y);
+                    serde_json::json!({"x": x, "y": y, "kind": k.code(),
+                        "durability": st.map(|s| s.durability),
+                        "max_durability": st.map(|s| s.max_durability),
+                        "quantity": st.map(|s| s.quantity),
+                        "yield_item": st.and_then(|s| s.yield_item.clone()),
+                        "yield_count": st.map(|s| s.yield_count),
+                        "material": st.and_then(|s| s.material.clone()),
+                        "bed_owner": self.pawns.iter()
+                            .find(|q| q.alive && q.bed == Some((x, y)))
+                            .map(|q| q.id),
+                        "regrow_in": st.and_then(|s| s.regrow_at)
+                            .map(|t| t.saturating_sub(self.tick))})
+                }).collect::<Vec<_>>(),
+            "resources": self.resources,
+            "stock": self.stock_map(),
+            "pawns": self.pawns_snapshot(),
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
             "commitments": self.commitments,
@@ -1896,8 +2317,10 @@ mod tests {
         let snap = sim.snapshot();
         assert_eq!(snap["time"]["phase"], "night");
         assert_eq!(snap["time"]["is_night"], true);
-        // night owl keeps daytime schedule
+        // night owl keeps a shifted schedule (preset applied at
+        // character load / generation; schedule drives bedtime now)
         sim.pawns[0].attr.as_mut().unwrap().traits.push("night_owl".into());
+        sim.set_schedule_preset(0, "night_owl").unwrap();
         assert_ne!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
                    Some("core:sleep"), "night owl exempt");
         // dawn/dusk phases for client colour temperature
@@ -3120,6 +3543,195 @@ mod tests {
     }
 
     #[test]
+    fn agriculture_sow_grow_harvest_haul() {
+        let mut sim = Sim::new(21);
+        // spring, dirt (fertility 1.0) growing cells near camp
+        for x in 44..47 {
+            sim.set_terrain(x, 44, Terrain::Dirt);
+            sim.set_object(x, 44, None);
+            sim.set_zone(x, 44, Some(ZoneKind::Growing));
+        }
+        assert_eq!(sim.season(), "spring");
+        assert_eq!(sim.fertility_at(44, 44), 1.0);
+        sim.set_growing_crop("potato", 44, 44, 46, 44).unwrap();
+        // sow happens autonomously; then fast-forward growth by
+        // setting plants near maturity (4 grow-days is 14400 ticks)
+        sim.run(600);
+        assert_eq!(sim.crops.len(), 3, "all cells sown: {:?}", sim.crops);
+        assert!(sim.has_event("crop_sown", Some(("crop", "potato"))));
+        for c in &mut sim.crops { c.growth = 0.999; }
+        sim.run(2000);
+        assert!(sim.has_event("crop_harvested", Some(("crop", "potato"))),
+            "harvest event; events: {:?}", &sim.events[..20.min(sim.events.len())]);
+        let potatoes = sim.stock_map().get("potato").copied().unwrap_or(0);
+        assert!(potatoes > 0, "harvest hauled to stockpile: {potatoes}");
+        // out-of-season crop is not sown (rice: spring/summer only,
+        // jump to winter) and low-fertility soil rejects rice
+        let mut sim2 = Sim::new(21);
+        sim2.tick = 3600 * 45; // day 46 -> winter (15d/season)
+        assert_eq!(sim2.season(), "winter");
+        sim2.set_terrain(44, 44, Terrain::Dirt);
+        sim2.set_object(44, 44, None);
+        sim2.set_zone(44, 44, Some(ZoneKind::Growing));
+        sim2.set_growing_crop("rice", 44, 44, 44, 44).unwrap();
+        sim2.run(400);
+        assert!(sim2.crops.is_empty(), "no sowing out of season");
+        // snapshot + save/load carry crops and zone crop choice
+        let snap = sim.snapshot();
+        assert_eq!(snap["season"]["name"], "spring");
+        assert!(snap["crop_defs"].as_array().unwrap().len() >= 3);
+        let saved = sim.save_json();
+        let mut sim3 = Sim::new(99);
+        sim3.load_json(&saved).unwrap();
+        assert_eq!(sim3.growing_crop.get("44,44").map(|s| s.as_str()),
+                   Some("potato"));
+    }
+
+    #[test]
+    fn schedule_blocks_drive_sleep_work_recreation() {
+        let mut sim = Sim::new(22);
+        seed_stock(&mut sim);
+        sim.set_schedule_preset(0, "default").unwrap();
+        // 23:00 sleep block: pawn at sleep 80 heads to bed
+        sim.tick = 3450;
+        sim.pawns[0].sleep = 80.0; sim.pawns[0].hunger = 90.0;
+        assert_eq!(sim.current_schedule(&sim.pawns[0].clone()), "sleep");
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+                   Some("core:sleep"));
+        // flip that hour to work: no forced sleep, no relaxing
+        sim.set_schedule(0, 23, "work").unwrap();
+        sim.pawns[0].entertainment = 20.0; sim.pawns[0].belonging = 90.0;
+        sim.pawns[0].hygiene = 90.0; sim.pawns[0].mood = 90.0;
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert_ne!(choice.as_deref(), Some("core:sleep"));
+        assert_ne!(choice.as_deref(), Some("core:relax"),
+                   "work block does not relax: {choice:?}");
+        // recreation block: relax/socialise, and logistics skips them
+        sim.set_schedule(0, 23, "recreation").unwrap();
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert!(matches!(choice.as_deref(),
+            Some("core:relax") | Some("core:socialize")),
+            "recreation choice: {choice:?}");
+        for p in &mut sim.pawns { p.schedule = vec!["recreation".into(); 24]; }
+        sim.spawn_item("wood", 3, 40, 40);
+        sim.step();
+        assert!(sim.pawns.iter().all(|p| p.job.as_ref()
+            .map_or(true, |j| j.action_id != "core:haul")),
+            "recreation pawns are not dispatched to haul");
+        // night-owl preset + snapshot/save roundtrip
+        sim.set_schedule_preset(1, "night_owl").unwrap();
+        assert_eq!(sim.pawns[1].schedule_at(23), "work");
+        assert_eq!(sim.pawns[1].schedule_at(12), "sleep");
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][1]["schedule"].as_array().unwrap().len(), 24);
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(1);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.pawns[1].schedule_at(23), "work");
+        assert!(sim.set_schedule(0, 24, "work").is_err());
+        assert!(sim.set_schedule(0, 1, "party").is_err());
+    }
+
+    #[test]
+    fn assign_bed_policies_allowed_area() {
+        let mut sim = Sim::new(23);
+        seed_stock(&mut sim);
+        // bed assignment: owner reserved, others cannot take it
+        sim.assign_bed(0, Some((48, 48))).unwrap();
+        assert_eq!(sim.pawns[0].bed, Some((48, 48)));
+        // targeted sleep on someone else's bed is rejected
+        let r = sim.submit_intent(Intent { pawn_id: 1,
+            action_id: "core:sleep".into(),
+            params: serde_json::json!({"x": 48, "y": 48}),
+            source: "player".into() });
+        assert!(r.is_err(), "owned bed rejected for others: {r:?}");
+        // owner sleeps in the assigned bed
+        sim.pawns[0].sleep = 10.0;
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:sleep".into(),
+            params: serde_json::json!({}), source: "l2".into() }).unwrap();
+        assert_eq!((sim.pawns[0].job.as_ref().unwrap().tx,
+                    sim.pawns[0].job.as_ref().unwrap().ty), (48, 48));
+        // transferring the bed clears the previous owner
+        sim.assign_bed(1, Some((48, 48))).unwrap();
+        assert_eq!(sim.pawns[0].bed, None);
+        assert_eq!(sim.pawns[1].bed, Some((48, 48)));
+        let snap = sim.snapshot();
+        let bed = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["x"] == 48 && o["y"] == 48).unwrap();
+        assert_eq!(bed["bed_owner"], 1);
+        // diet policy: vegetarian pawn eats potato, not preserved food
+        sim.spawn_item("preserved_food", 2, 50, 50);
+        sim.spawn_item("potato", 2, 50, 50);
+        sim.set_policy(2, "diet", "vegetarian").unwrap();
+        sim.set_policy(2, "outfit", "warm").unwrap();
+        sim.pawns[2].hunger = 20.0;
+        sim.submit_intent(Intent { pawn_id: 2,
+            action_id: "core:eat".into(),
+            params: serde_json::json!({}), source: "l2".into() }).unwrap();
+        assert_eq!(sim.pawns[2].job.as_ref().unwrap().carrying,
+                   Some(("potato".to_string(), 1)));
+        assert!(sim.set_policy(2, "diet", "keto").is_err());
+        // allowed area: autonomous target outside is rejected,
+        // direct player goto still works
+        sim.set_allowed_area(2, Some((45, 45, 55, 55))).unwrap();
+        assert!(sim.pawns[2].in_allowed_area(50, 50));
+        assert!(!sim.pawns[2].in_allowed_area(10, 10));
+        sim.pawns[2].job = None;
+        // find a tree outside the area for an autonomous chop
+        let tree = (0..sim.h).flat_map(|y| (0..sim.w).map(move |x| (x, y)))
+            .find(|&(x, y)| sim.object_at(x, y) == Some(ObjKind::Tree)
+                && !sim.pawns[2].in_allowed_area(x, y)).unwrap();
+        let r = sim.submit_intent(Intent { pawn_id: 2,
+            action_id: "core:chop".into(),
+            params: serde_json::json!({"x": tree.0, "y": tree.1}),
+            source: "l2".into() });
+        assert!(r.is_err(), "outside allowed area: {r:?}");
+        sim.order_goto(2, 46, 46).unwrap();
+        // save/load keeps assign state
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(1);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.pawns[1].bed, Some((48, 48)));
+        assert_eq!(sim2.pawns[2].diet_policy, "vegetarian");
+        assert_eq!(sim2.pawns[2].allowed_area, Some((45, 45, 55, 55)));
+    }
+
+    #[test]
+    fn mining_depletes_node_and_skill_speeds_work() {
+        let mut sim = Sim::new(24);
+        sim.auto_l2 = false;
+        // shrink one node to a single charge and designate it
+        let idx = sim.resources.iter()
+            .position(|r| r.kind == "stone").unwrap();
+        sim.resources[idx].quantity = 1;
+        sim.resources[idx].durability = 20;
+        let (nx, ny) = (sim.resources[idx].x.floor() as i32,
+                        sim.resources[idx].y.floor() as i32);
+        // move a pawn next to it so the test is quick
+        sim.pawns[0].x = nx; sim.pawns[0].y = (ny + 1).min(99);
+        if let Some(a) = &mut sim.pawns[0].attr {
+            a.skills.get_mut("gathering").unwrap().level = 20;
+        }
+        sim.designate("mine", nx, ny).unwrap();
+        sim.run(300);
+        assert!(!sim.resources.iter().any(|r|
+            r.x.floor() as i32 == nx && r.y.floor() as i32 == ny),
+            "depleted node removed");
+        assert!(sim.has_event("resource_depleted", None),
+            "depletion event emitted");
+        assert!(!sim.designations.iter().any(|d|
+            d.kind == "mine" && d.x == nx && d.y == ny),
+            "mine designation cleared on depletion");
+        // skill 20 gathering: yield bonus +2 over base 1
+        let stone: i64 = sim.items.iter()
+            .filter(|i| i.item == "stone").map(|i| i.count).sum();
+        assert!(stone >= 3, "skill yield bonus: stone={stone}");
+        // designating a depleted/absent node is rejected
+        assert!(sim.designate("mine", nx, ny).is_err());
+    }
+
+    #[test]
     fn mod_action_exposed_as_ai_tool() {
         let mut sim = Sim::new(1);
         assert!(!sim.registry.ids().iter().any(|i| i.contains("purify")));
@@ -3342,6 +3954,11 @@ impl Sim {
                 x: 47 + (i as i32 % 8), y: 49 + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![],
+                schedule: if d.traits.iter().any(|t| t == "night_owl") {
+                    schedule_preset("night_owl").unwrap()
+                } else { default_schedule() },
+                bed: None, outfit_policy: default_policy(),
+                diet_policy: default_policy(), allowed_area: None,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -3431,6 +4048,7 @@ impl Sim {
                 "structure" => Some(format!("structure.{v}")),
                 "item" => Some(format!("item.{v}")),
                 "recipe" => Some(format!("recipe.{v}")),
+                "crop" => Some(format!("crop.{v}")),
                 "goal" | "topic" => Some(v.clone()),
                 "source" => Some(format!("decision.{v}")),
                 _ => None,
@@ -3854,6 +4472,161 @@ impl Sim {
             source: "player".into() } });
         Ok(())
     }
+    /// Set one schedule hour (Schedule panel).
+    pub fn set_schedule(&mut self, pawn_id: u32, hour: usize,
+                        kind: &str) -> Result<(), String> {
+        if hour >= 24 { return Err("hour must be 0..24".into()); }
+        if !SCHEDULE_KINDS.contains(&kind) {
+            return Err(format!("unknown schedule kind {kind}"));
+        }
+        let p = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if p.schedule.len() != 24 { p.schedule = default_schedule(); }
+        p.schedule[hour] = kind.into();
+        Ok(())
+    }
+    pub fn set_schedule_preset(&mut self, pawn_id: u32, preset: &str)
+        -> Result<(), String> {
+        let sched = schedule_preset(preset)
+            .ok_or_else(|| format!("unknown schedule preset {preset}"))?;
+        let p = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        p.schedule = sched;
+        Ok(())
+    }
+    /// Assign (or clear) a pawn's bed. One owner per bed: assigning
+    /// a bed another pawn owns transfers it.
+    pub fn assign_bed(&mut self, pawn_id: u32,
+                      bed: Option<(i32, i32)>) -> Result<(), String> {
+        if let Some((x, y)) = bed {
+            if self.object_at(x, y) != Some(ObjKind::Bed) {
+                return Err(format!("no bed at {x},{y}"));
+            }
+            for q in &mut self.pawns {
+                if q.id != pawn_id && q.bed == bed { q.bed = None; }
+            }
+        }
+        let p = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        p.bed = bed;
+        self.emit("bed_assigned", Some(pawn_id),
+                  &[("bed", bed.map(|(x, y)| format!("{x},{y}"))
+                      .unwrap_or_default())]);
+        Ok(())
+    }
+    pub fn set_policy(&mut self, pawn_id: u32, which: &str,
+                      policy: &str) -> Result<(), String> {
+        let ok = match which {
+            "outfit" => matches!(policy,
+                "anything" | "work" | "warm" | "light"),
+            "diet" => matches!(policy,
+                "anything" | "fresh" | "preserved" | "vegetarian"),
+            _ => return Err(format!("unknown policy {which}")),
+        };
+        if !ok { return Err(format!("unknown {which} policy {policy}")); }
+        let p = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if which == "outfit" { p.outfit_policy = policy.into(); }
+        else { p.diet_policy = policy.into(); }
+        Ok(())
+    }
+    /// Set/clear the allowed-area rectangle. A current autonomous
+    /// job whose target falls outside is cancelled (holds released);
+    /// direct player goto orders are left alone.
+    pub fn set_allowed_area(&mut self, pawn_id: u32,
+        area: Option<(i32, i32, i32, i32)>) -> Result<(), String> {
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        self.pawns[pi].allowed_area = area.map(|(x1, y1, x2, y2)| (
+            x1.min(x2).clamp(0, self.w - 1),
+            y1.min(y2).clamp(0, self.h - 1),
+            x1.max(x2).clamp(0, self.w - 1),
+            y1.max(y2).clamp(0, self.h - 1)));
+        if let Some(j) = self.pawns[pi].job.clone() {
+            if j.action_id != "core:goto"
+                && !self.pawns[pi].in_allowed_area(j.tx, j.ty) {
+                let _ = self.cancel_pawn_job(pawn_id);
+            }
+        }
+        Ok(())
+    }
+    /// Choose the crop for growing-zone cells in a rectangle (the
+    /// clicked cell if no rect). Existing plants keep growing; the
+    /// new crop applies to the next sowing.
+    pub fn set_growing_crop(&mut self, crop: &str, x1: i32, y1: i32,
+                            x2: i32, y2: i32) -> Result<usize, String> {
+        crop_def(crop).ok_or_else(|| format!("unknown crop {crop}"))?;
+        let mut n = 0;
+        for y in y1.min(y2)..=y1.max(y2) {
+            for x in x1.min(x2)..=x1.max(x2) {
+                if self.zone_at(x, y) == Some(ZoneKind::Growing) {
+                    self.growing_crop.insert(
+                        format!("{x},{y}"), crop.into());
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 { return Err("no growing zone cells there".into()); }
+        Ok(n)
+    }
+    /// Shared JSON command for Schedule / Assign / crop choice
+    /// (HTTP endpoints + WASM cmd both delegate here).
+    pub fn apply_assign_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let pawn_id = v["pawn_id"].as_u64().unwrap_or(0) as u32;
+        let gi = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+        match v["type"].as_str().unwrap_or("") {
+            "schedule" => {
+                if let Some(preset) = v["preset"].as_str() {
+                    self.set_schedule_preset(pawn_id, preset)?;
+                } else {
+                    self.set_schedule(pawn_id,
+                        v["hour"].as_u64().unwrap_or(0) as usize,
+                        v["kind"].as_str().unwrap_or(""))?;
+                }
+                Ok(serde_json::json!({}))
+            }
+            "assign" => {
+                match v["op"].as_str().unwrap_or("") {
+                    "bed" => {
+                        let bed = if v["clear"].as_bool().unwrap_or(false) {
+                            None
+                        } else { Some((gi("x"), gi("y"))) };
+                        self.assign_bed(pawn_id, bed)?;
+                    }
+                    "policy" => self.set_policy(pawn_id,
+                        v["which"].as_str().unwrap_or(""),
+                        v["policy"].as_str().unwrap_or(""))?,
+                    "allowed" => {
+                        let area = if v["clear"].as_bool().unwrap_or(false) {
+                            None
+                        } else {
+                            Some((gi("x"), gi("y"), gi("x2"), gi("y2")))
+                        };
+                        self.set_allowed_area(pawn_id, area)?;
+                    }
+                    op => return Err(format!("unknown assign op {op}")),
+                }
+                Ok(serde_json::json!({}))
+            }
+            "crop" => {
+                let (x, y) = (gi("x"), gi("y"));
+                let (x2, y2) = match (v["x2"].as_i64(), v["y2"].as_i64()) {
+                    (Some(a), Some(b)) => (a as i32, b as i32),
+                    _ => (x, y),
+                };
+                let n = self.set_growing_crop(
+                    v["crop"].as_str().unwrap_or(""), x, y, x2, y2)?;
+                Ok(serde_json::json!({"count": n}))
+            }
+            t => Err(format!("unknown assign cmd {t}")),
+        }
+    }
     /// Set one pawn's work-group priority (Work panel): 1..=4, 0=disabled.
     pub fn set_work_priority(&mut self, pawn_id: u32, group: &str,
                              priority: u8) -> Result<(), String> {
@@ -4069,6 +4842,10 @@ impl Sim {
                     .map_or(false, |st| st.quantity > 0),
             "mine" => self.resources.iter().any(|r| r.quantity > 0
                 && r.x.floor() as i32 == x && r.y.floor() as i32 == y),
+            "sow" => self.zone_at(x, y) == Some(ZoneKind::Growing)
+                && self.crop_at(x, y).is_none(),
+            "harvest" => self.crop_at(x, y)
+                .map_or(false, |c| c.growth >= 1.0),
             "haul" => self.items.iter().any(|st| st.x == x && st.y == y
                 && st.count > 0
                 && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
@@ -4083,7 +4860,7 @@ impl Sim {
     /// designation id (0 for demolish/build, stored elsewhere).
     pub fn designate(&mut self, kind: &str, x: i32, y: i32)
         -> Result<u32, String> {
-        if !matches!(kind, "chop" | "gather" | "mine" | "haul"
+        if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
                      | "demolish" | "build") {
             return Err(format!("unknown designation {kind}"));
         }
@@ -4174,6 +4951,10 @@ impl Sim {
             "gather" => Some(base("core:gather", d.x, d.y,
                                   work("core:gather"))),
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
+            "sow" => Some(base("core:sow", d.x, d.y,
+                self.params.agriculture.sow_work)),
+            "harvest" => Some(base("core:harvest", d.x, d.y,
+                self.params.agriculture.harvest_work)),
             "haul" => {
                 let stack = self.items.iter()
                     .find(|st| Some(st.id) == d.stack_id
@@ -4222,7 +5003,7 @@ impl Sim {
                 "haul" => "hauling",
                 _ => "gathering",
             };
-            let Some(pi) = self.idle_worker_for(Some(group)) else {
+            let Some(pi) = self.idle_worker_for_target(Some(group), Some((d.x, d.y)), None) else {
                 continue };
             if let Some(job) = self.designation_job(pi, &d) {
                 let action = job.action_id.clone();
@@ -4274,7 +5055,7 @@ impl Sim {
                     params: serde_json::json!({"x": x, "y": y}),
                     source: "player".into() })
             }
-            "chop" | "gather" | "mine" | "haul" => {
+            "chop" | "gather" | "mine" | "sow" | "harvest" | "haul" => {
                 self.designate(kind, x, y)?;
                 let d = self.designations.iter()
                     .find(|d| d.kind == kind && d.x == x && d.y == y)
@@ -4470,9 +5251,13 @@ impl Sim {
                     }
                 }
             }
-        } else if let Some(def) = self.registry.get(&job.action_id).cloned() {
-            // inputs were deducted when the intent was accepted
-            for (k, v) in &def.consumes { self.spawn_item(k, *v, px, py); }
+        } else if job.action_id != "core:eat" {
+            if let Some(def) = self.registry.get(&job.action_id).cloned() {
+                // inputs were deducted when the intent was accepted
+                // (eat's item rides in job.carrying and is refunded by
+                // release_job_holds below, so it is excluded here)
+                for (k, v) in &def.consumes { self.spawn_item(k, *v, px, py); }
+            }
         }
         if job.action_id == "core:demolish" {
             self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
@@ -4811,6 +5596,7 @@ impl Sim {
             let recipe = recipe_def(&bill.recipe_id).unwrap();
             let Some((tx, ty)) = self.find_station(recipe.station, from, pid, "core:bill")
                 else { continue };
+            if !self.pawns[pi].in_allowed_area(tx, ty) { continue; }
             for (k, v) in &recipe.consumes { self.deduct(k, *v); }
             self.pawns[pi].job = Some(Job { action_id: "core:bill".into(),
                 tx, ty, work_left: recipe.work_ticks, stack_id: None,
@@ -4877,6 +5663,7 @@ impl Sim {
             "relationships": self.relationships.iter().map(|(k, v)| (k.0, k.1, v)).collect::<Vec<_>>(),
             "log": self.log, "next_item_id": self.next_item_id,
             "object_state": self.object_state, "resources": self.resources,
+            "growing_crop": self.growing_crop, "crops": self.crops,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -4924,6 +5711,15 @@ impl Sim {
             }
         }
         self.pawns = serde_json::from_value(v["pawns"].clone()).map_err(|e| e.to_string())?;
+        // old saves: night owls had no schedule field -> shifted preset
+        for p in &mut self.pawns {
+            if p.schedule.len() != 24 { p.schedule = default_schedule(); }
+            if p.schedule == default_schedule()
+                && p.attr.as_ref().map_or(false, |a|
+                    a.traits.iter().any(|t| t == "night_owl")) {
+                p.schedule = schedule_preset("night_owl").unwrap();
+            }
+        }
         self.items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
         self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
         self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
@@ -4972,6 +5768,17 @@ impl Sim {
             }
         }}
         self.resources = serde_json::from_value(v["resources"].clone()).unwrap_or_default();
+        self.growing_crop = serde_json::from_value(
+            v["growing_crop"].clone()).unwrap_or_default();
+        self.crops = serde_json::from_value(
+            v["crops"].clone()).unwrap_or_default();
+        // growing zones from old saves get the default crop
+        for y in 0..self.h { for x in 0..self.w {
+            if self.zone_at(x, y) == Some(ZoneKind::Growing) {
+                self.growing_crop.entry(format!("{x},{y}"))
+                    .or_insert_with(|| "potato".into());
+            }
+        }}
         self.dirty_tiles.clear();
         Ok(())
     }
@@ -5119,6 +5926,8 @@ mod wasm {
             Some("cancel_move") => { let _ = sim.cancel_move_object(
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("schedule") | Some("assign") | Some("crop") => {
+                let _ = sim.apply_assign_cmd(&v); }
             Some("designate") | Some("cancel_designation")
             | Some("prioritize") | Some("queue") => {
                 let _ = sim.apply_designation_cmd(&v); }
@@ -5179,7 +5988,20 @@ pub struct Params {
     #[serde(default)] pub objects: ObjectParams,
     #[serde(default)] pub terrain: TerrainParams,
     #[serde(default)] pub daynight: DayNightParams,
+    #[serde(default)] pub agriculture: AgricultureParams,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct AgricultureParams {
+    pub days_per_season: u64, pub sow_work: u32, pub harvest_work: u32,
+    pub fertility_grass: f32, pub fertility_dirt: f32,
+    pub fertility_floor: f32, pub fertility_road: f32,
+    pub fertility_sand: f32, pub fertility_shallow_water: f32,
+}
+impl Default for AgricultureParams { fn default() -> Self { AgricultureParams {
+    days_per_season: 15, sow_work: 30, harvest_work: 30,
+    fertility_grass: 0.7, fertility_dirt: 1.0, fertility_floor: 0.0,
+    fertility_road: 0.0, fertility_sand: 0.25,
+    fertility_shallow_water: 0.9 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct DayNightParams { pub ticks_per_day: u64, pub night_start_hour: f32,
     pub night_end_hour: f32, pub night_sleep_threshold: f32,

@@ -43,8 +43,10 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <div class="hud" id="clockbar"><div id="tick"></div><button onclick="setSpeed(0)">⏸</button><button onclick="setSpeed(1)">▶</button><button onclick="setSpeed(3)">⏩</button><button onclick="setSpeed(6)">⏭</button></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <div id="ctxmenu"></div>
-<div class="hud" id="bottombar"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="alert(I18N.menu.schedule+' 尚未實作（placeholder）')" data-menu="schedule">Schedule</button><button onclick="alert(I18N.menu.assign+' 尚未實作（placeholder）')" data-menu="assign">Assign</button><button onclick="alert(I18N.menu.animals+' 尚未實作（placeholder）')" data-menu="animals">Animals</button><button onclick="alert(I18N.menu.wildlife+' 尚未實作（placeholder）')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="alert(I18N.menu.world+' 尚未實作（placeholder）')" data-menu="world">World</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="alert(I18N.menu.factions+' 尚未實作（placeholder）')" data-menu="factions">Factions</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="alert(I18N.menu.menu+' 尚未實作（placeholder）')" data-menu="menu">Menu</button></div>
+<div class="hud" id="bottombar"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="alert(I18N.menu.animals+' 尚未實作（placeholder）')" data-menu="animals">Animals</button><button onclick="alert(I18N.menu.wildlife+' 尚未實作（placeholder）')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="alert(I18N.menu.world+' 尚未實作（placeholder）')" data-menu="world">World</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="alert(I18N.menu.factions+' 尚未實作（placeholder）')" data-menu="factions">Factions</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="alert(I18N.menu.menu+' 尚未實作（placeholder）')" data-menu="menu">Menu</button></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後，✕ 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→✕。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
+<div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><div style="font-size:12px;opacity:.85">睡眠時段去睡、工作時段不放鬆、娛樂時段不派工；夜貓子有夜間作息預設。</div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
+<div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><div style="font-size:12px;opacity:.85">床位專屬主人；飲食政策決定進食吃什麼；允許區限制自主工作目標（玩家直接命令不受限）；服裝政策先保存，服裝物品尚未實作。</div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
 <div class="hud" id="pawnbar"></div>
 <div class="hud" id="inspector"><div id="info">點角色看方向與決策；選角色後點動作下命令。</div>
 <div id="acts"></div></div>
@@ -59,7 +61,7 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <pre id="debuglog"></pre></div>
 </div>
 <script>
-const VERSION='0f0f657';document.getElementById('ver').textContent=VERSION;
+const VERSION='bb0e2c2';document.getElementById('ver').textContent=VERSION;
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
 function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
 const TILES={};
@@ -134,14 +136,14 @@ skill:{gathering:'採集',farming:'農耕',construction:'建造',crafting:'製�
 skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:'種植與收穫作物的速度與產量。',construction:'施工速度：每 tick 工作量 = 0.5 + 等級×0.075（20 級約 2 倍速）。',crafting:'在工作台生產物品的速度與品質。',cooking:'料理與保存食物的速度與品質。',medical:'治療傷病與手術的成功率。',research:'研究點累積速度（每完成一次研究 +1 + 等級×0.15）。',engineering:'維修機器、終端與電力設備的能力。',shooting:'遠程武器命中率。',melee:'近戰命中與傷害。',social:'說服、調解與建立關係的效果。',art:'創作藝術品的品質與美觀。'},
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
-action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器'},
-item:{clean_water:'淨水',dirty_water:'污水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'},
+action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器'},
+item:{clean_water:'淨水',dirty_water:'污水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
 tech:{comms_terminal:'通訊終端',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交'},
-menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'世界',history:'歷史',factions:'派系',debug:'除錯',menu:'選單'}};
+crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'世界',history:'歷史',factions:'派系',debug:'除錯',menu:'選單'}};
 document.querySelectorAll('[data-menu]').forEach(b=>b.textContent=I18N.menu[b.dataset.menu]||b.textContent);
 const SKILL_ZH=I18N.skill;
 const TRAIT_ZH=I18N.trait;
@@ -224,6 +226,8 @@ cv.addEventListener('mousedown',e=>{
    eraseDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};drag=null;return;}
   if(typeof bpMode==='string'&&bpMode.startsWith('designate:')){
    const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
+  if(typeof bpMode==='string'&&bpMode.startsWith('allowed:')){
+   const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
   if(bpMode||moveMode)return; // placement click handled in onclick
   selBox={x:e.offsetX,y:e.offsetY,x2:e.offsetX,y2:e.offsetY,
           shift:e.shiftKey,moved:false};});
@@ -237,7 +241,12 @@ cv.addEventListener('mousemove',e=>{
     camX=drag.cx-dx/T;camY=drag.cy-dy/T;}});
 cv.addEventListener('mouseup',e=>{
   if(eraseDrag){post('/erase',eraseDrag);eraseDrag=null;suppressClick=true;}
-  if(designateDrag){const kind=bpMode.split(':')[1];
+  if(designateDrag&&typeof bpMode==='string'&&bpMode.startsWith('allowed:')){
+    post('/assign',{op:'allowed',pawn_id:+bpMode.split(':')[1],
+      x:designateDrag.x1,y:designateDrag.y1,
+      x2:designateDrag.x2,y2:designateDrag.y2});
+    bpMode=null;designateDrag=null;suppressClick=true;}
+  else if(designateDrag){const kind=bpMode.split(':')[1];
     if(kind==='cancel')post('/cancel_designation',designateDrag);
     else designate(kind,designateDrag.x1,designateDrag.y1,
                    designateDrag.x2,designateDrag.y2);
@@ -322,7 +331,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
-const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'};
+const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草'};
 const OBJ_INFO={
  1:{name:'樹',desc:'可砍伐取得木材；樹冠遮擋視線，站在樹後會被遮住。',move:'移動成本 ×1.5（可穿越）'},
  2:{name:'牆',desc:'阻擋移動與視線的建築。',move:'不可穿越'},
@@ -342,18 +351,18 @@ const TREE_ZH={pine:'松樹',oak:'橡樹',birch:'樺樹',dead:'枯樹',berry:'�
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
  0:{name:'草地',desc:'開闊草地，可通行；可鋪地板／道路或規劃種植區。',move:'移動成本 ×1.0'},
- 1:{name:'泥土',desc:'裸露泥土，肥力較高（農業尚未實作）。',move:'移動成本 ×1.0'},
+ 1:{name:'泥土',desc:'裸露泥土，肥力最高，適合種植。',move:'移動成本 ×1.0'},
  2:{name:'地板',desc:'鋪設的木地板。牆蓋在地板上、拆牆後地板保留。',move:'移動成本 ×0.9'},
  3:{name:'道路',desc:'鋪設的道路，移動最快。',move:'移動成本 ×0.75'},
  4:{name:'沙地',desc:'鬆軟沙地，走起來慢。',move:'移動成本 ×1.3'},
  5:{name:'淺水',desc:'淺水灘，可涉水通過但很慢。',move:'移動成本 ×1.6'}};
 const ZONE_INFO={
  5:{name:'儲物區',desc:'集中存放資源；小人搬運物資到此入庫。區域與地形／物件分層，可疊在地板上。'},
- 7:{name:'種植區',desc:'規劃種植的區域（農業尚未實作）。'}};
+ 7:{name:'種植區',desc:'種植區：選作物後小人自動播種、照季節生長、成熟收穫並搬運入庫。'}};
 const DECOR_INFO={
  iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
- coal:{name:'煤礦',desc:'露天煤礦。開採／燃料系統尚未實作（placeholder）。'},
+ coal:{name:'煤礦',desc:'露天煤礦。可用「指定→開採」取得煤（燃料系統之後接）。'},
  scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。可用「指定→開採」回收。'},
  wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。可用「指定→開採」拆解。'},
  stone:{name:'石材堆',desc:'露天石材。指定開採取得石材，加工台切成石磚蓋石牆。'},
@@ -400,7 +409,10 @@ function renderObjActs(){
   if(selObj.kind===1)h=desBtn('砍樹','chop')+desBtn('採集','gather')
     +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
       ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
-  else if(selObj.kind===3)h=btn('睡覺','core:sleep');
+  else if(selObj.kind===3){h=btn('睡覺','core:sleep');
+    const owner=(snap.objects||[]).find(o=>o.x===selObj.x&&o.y===selObj.y)?.bed_owner;
+    if(pawn&&owner!==pawn.id)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${pawn.id},x:${selObj.x},y:${selObj.y}})">指派此床給${who}</button>`;
+    if(owner!=null)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${owner},clear:true})">取消床位指派</button>`;}
   else if(selObj.kind===4)h='<button onclick="openProd()">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food')+btn('維修','example.survival_workshop:repair_machine');
   else if(selObj.kind===14)h=btn('研究','core:research')
@@ -425,11 +437,17 @@ function renderObjActs(){
      ?`<button onclick="post('/cancel_designation',{kind:'mine',x:${selObj.x},y:${selObj.y}})">取消開採指定</button>`:'');
  if(selObj.type==='terrain'&&(snap.items||[]).some(i=>i.x===selObj.x&&i.y===selObj.y))
   h=desBtn('搬運','haul');
- if(selObj.type==='zone')
-  h=`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;
+ if(selObj.type==='zone'){
+   if(selObj.kind===7){
+    const z=(snap.zones||[]).find(z=>z.x===selObj.x&&z.y===selObj.y);
+    h='<div style="font-size:12px;opacity:.85">作物（整片相連種植區一併更換）：</div>'
+     +(snap.crop_defs||[]).map(c=>`<button class="${z&&z.crop===c.id?'sel':''}" onclick="setCrop('${c.id}',${selObj.x},${selObj.y})">${I18N.crop[c.id]||c.id}（${c.grow_days}天・產${ITEM_ZH[c.yield_item]||c.yield_item}×${c.yield_count}）</button>`).join('')
+     +(z&&z.mature?desBtn('收穫','harvest'):z&&!z.plant_crop?desBtn('播種','sow'):'');
+   }
+   h+=`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
  el.innerHTML=h;
 }
-const YIELD_ZH={food:'🍖 食物',wood:'🪵 木材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:'⚙️ 零件'};
+const YIELD_ZH={food:'🍖 食物',wood:'🪵 木材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:'⚙️ 零件',stone:'🪨 石材',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草'};
 function durBar(dur,max){if(dur==null||!max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
  return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:120px;background:#333;vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'#e5484d':'#7ac74f'}"></span></span></div>`;}
 function renderObjInfo(){
@@ -441,7 +459,13 @@ function renderObjInfo(){
    +'<br>全體庫存：<br>'+Object.entries(snap.stock).map(([k,v])=>'　'+(STOCK_ZH[k]||k)+' '+v).join('<br>')
    +'<br>刪除區域只移除標記，物品保留在地面並改搬到其他儲物區；無儲物區時搬運暫停。</div>';
  }else if(o.type==='zone'&&o.kind===7){
-  extra='<div>刪除區域只移除種植標記，不影響地形／物件。</div>';
+   const z=(snap.zones||[]).find(z=>z.x===o.x&&z.y===o.y)||{};
+   const def=(snap.crop_defs||[]).find(c=>c.id===z.crop);
+   const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'—';
+   extra=`<div>作物：${I18N.crop[z.crop]||z.crop||'馬鈴薯'}${def?'（生長 '+def.grow_days+' 天，適季 '+def.seasons.map(sn=>I18N.season[sn]).join('／')+'，最低肥力 '+def.min_fertility+'）':''}<br>`
+    +`肥力：${(z.fertility??0).toFixed(2)}　季節：${season}<br>`
+    +(z.plant_crop?`生長進度：${Math.round((z.growth||0)*100)}%${z.mature?'（已成熟，可收穫）':''}`:'尚未播種（小人會自動播種；非適季或肥力不足不播）')
+    +'<br>刪除區域只移除種植標記，已種作物保留可收穫。</div>';
  }else if(o.type==='object'&&o.kind===6){
   const n=(snap.objects||[]).filter(t=>t.kind===6).length;
   extra=`<div>查庫存覆蓋半徑：25 格<br>終端數量：${n}<br>電力：${snap.power?Math.floor(snap.power.stored)+'/'+snap.power.cap+'（發電 '+snap.power.gen.toFixed(0)+'／耗電 '+snap.power.use.toFixed(0)+'）':'—'}</div>`;
@@ -453,11 +477,14 @@ function renderObjInfo(){
   extra='<div>通用生產站（專屬站優先）；研究請用研究台。</div>';
  }else if(o.type==='object'&&o.kind===3){
   const occ=snap.pawns.find(p=>p.x===o.x&&p.y===o.y);
-  extra=`<div>狀態：${occ?occ.name+' 正在使用':'空床'}<br>床位指派：尚未實作（placeholder）</div>`;
+   const ownerId=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y)?.bed_owner;
+   const owner=snap.pawns.find(p=>p.id===ownerId);
+   extra=`<div>狀態：${occ?occ.name+' 正在使用':'空床'}<br>床位主人：${owner?owner.name:'（未指派，任何人可用）'}</div>`;
  }else if(o.type==='terrain'){
   const items=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
-  extra='<div>'+TERRAIN_INFO[o.kind].move+'<br>肥力／溫度：尚未實作（placeholder）'
+   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9}[o.kind]??0;
+   extra='<div>'+TERRAIN_INFO[o.kind].move+'<br>肥力：'+fert.toFixed(2)+'（種植區依此生長；溫度尚未實作）'
    +(items.length?'<br>地面物品：'+items.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'')
    +(bp?'<br>藍圖：'+(BP_ZH[bp.structure]||bp.structure)+'（建造中）'+Object.entries(bp.needs||{}).map(([k,v])=>'<br>材料 '+(STOCK_ZH[k]||k)+'：已交付 '+(bp.delivered?.[k]||0)+'／需求 '+v+(((bp.delivered?.[k]||0)<v)?'，缺 '+(v-(bp.delivered?.[k]||0)):'')).join(''):'')+'</div>';
  }
@@ -935,8 +962,8 @@ async function loopOnce(){
   const dayTick=((snap.tick%3600)+3600)%3600,hh=Math.floor(dayTick/150),mm=Math.floor((dayTick%150)/2.5);
   const clock=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
   const di=dayInfo();
-  document.getElementById('tick').textContent=PHASE_ZH[di.phase]+' '+clock+'　第 '+(Math.floor(snap.tick/3600)+1)+' 天　tick '+snap.tick+'　天氣：—';
-  document.getElementById('resources').innerHTML=Object.entries(snap.stock).map(([k,v])=>({clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手'}[k]||k)+' '+v).join('<br>');
+  document.getElementById('tick').textContent=PHASE_ZH[di.phase]+' '+clock+'　第 '+(Math.floor(snap.tick/3600)+1)+' 天'+(snap.season?'　'+I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'')+'　tick '+snap.tick+'　天氣：—';
+  document.getElementById('resources').innerHTML=Object.entries(snap.stock).map(([k,v])=>({clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'}[k]||k)+' '+v).join('<br>');
   // ground layer: seamless pre-rendered terrain (no per-tile seams)
   if(!window._terrain||window._terrainKey!==snap.w){
     window._terrainKey=snap.w;
@@ -966,6 +993,28 @@ async function loopOnce(){
   for(const z of (snap.zones||[]))if(z.kind===5)drawStockpile(z.x,z.y,stockSet);
   const growSet=new Set((snap.zones||[]).filter(z=>z.kind===7).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===7)drawGrowing(z.x,z.y,growSet);
+  for(const c of (snap.crops||[])){ // crop plant by growth stage
+    const g=Math.max(0,Math.min(1,c.growth));
+    const icon=c.crop==='rice'?'🌾':c.crop==='herb'?'🌿':'🥔';
+    ctx.save();ctx.textAlign='center';
+    if(g>=1){ctx.fillStyle='rgba(255,215,94,0.35)';
+      ctx.fillRect(c.x*T+1,c.y*T+1,T-2,T-2);}
+    ctx.font=Math.round(T*(0.35+0.45*g))+'px sans-serif';
+    ctx.fillText(g<0.34?'🌱':icon,c.x*T+T/2,c.y*T+T*0.72);
+    if(T>=16){ctx.fillStyle='rgba(10,14,18,0.75)';
+      ctx.fillRect(c.x*T+1,c.y*T+T-5,T-2,4);
+      ctx.fillStyle=g>=1?'#ffd75e':'#7ac74f';
+      ctx.fillRect(c.x*T+1,c.y*T+T-5,(T-2)*g,4);}
+    ctx.restore();}
+  {const ap=snap.pawns.find(p=>p.id===sel);
+   if(ap&&ap.allowed_area){const a=ap.allowed_area;
+     ctx.save();ctx.strokeStyle='rgba(127,212,255,0.9)';
+     ctx.lineWidth=2;ctx.setLineDash([6,4]);
+     ctx.strokeRect(a.x1*T+1,a.y1*T+1,(a.x2-a.x1+1)*T-2,(a.y2-a.y1+1)*T-2);
+     ctx.setLineDash([]);ctx.fillStyle='#7fd4ff';
+     ctx.font='bold 11px sans-serif';ctx.textAlign='left';
+     ctx.fillText('允許區：'+ap.name.split('（')[0],a.x1*T+3,a.y1*T-4);
+     ctx.restore();}}
   // layer 3: objects, y-sorted (trees overhang tiles, depth by base y)
   lampGlow=[];
   const drawables=[];
@@ -1200,7 +1249,8 @@ async function loopOnce(){
      `<div>預期：${expectedText(p)}</div>`+
      `<div>性格：${(p.personality||'').split(', ').map(t=>I18N.personality[t]||t).join('、')}</div>`+
      `<div>技能（★熱情，指向看說明）：<br>${skills}</div>`+
-     `<div>特質：${(p.traits||[]).map(t=>TRAIT_ZH[t]||t).join('、')}</div>`;
+     `<div>特質：${(p.traits||[]).map(t=>TRAIT_ZH[t]||t).join('、')}</div>`+
+     `<div>作息：${I18N.sched[p.schedule_now]||p.schedule_now||'任意'}　床位：${p.bed?'('+p.bed.x+','+p.bed.y+')':'未指派'}　飲食：${{anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'}[p.diet_policy]||p.diet_policy}　允許區：${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'}</div>`;
   }
   if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
     window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
@@ -1230,6 +1280,8 @@ async function loopOnce(){
   :bpMode?'點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖'+(archCostText(bpMode)?'，材料：'+archCostText(bpMode):'（免費）')+'；Esc 取消':'';
   if(document.getElementById('prodwin').style.display==='block')renderBills();
   if(document.getElementById('workwin').style.display==='block')renderWork();
+  if(document.getElementById('schedwin').style.display==='block')renderSchedule();
+  if(document.getElementById('assignwin').style.display==='block')renderAssign();
   feedDebug(snap);
 }
 
@@ -1281,7 +1333,8 @@ function buildArchMenu(){
  const items=row('');
  if(archCat==='orders'){ // RW Orders: designations for everyone
    for(const [kind,label] of [['chop','🪓 指定砍樹'],['gather','🧺 指定採集'],
-       ['mine','⛏️ 指定開採'],['demolish','🧨 指定拆除'],
+       ['mine','⛏️ 指定開採'],['sow','🌱 指定播種'],
+        ['harvest','🌾 指定收穫'],['demolish','🧨 指定拆除'],
        ['haul','📦 指定搬運'],['cancel','✕ 取消指定']])
      mkBtn(items,label,e=>setBpMode('designate:'+kind,e.target),
        bpMode==='designate:'+kind);
@@ -1415,12 +1468,109 @@ cv.addEventListener('contextmenu',e=>{
  if(zone){items.push({label:'查看'+ZONE_INFO[zone.kind].name+'資訊',
    fn:()=>{selObj={type:'zone',x,y,kind:zone.kind};
      renderObjActs();renderObjInfo();}});
-  items.push({label:'刪除區域（物品保留在地面）',
-    fn:()=>deleteZone(x,y)});}
+   if(zone.kind===7){const z=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
+     if(z&&z.mature)items.push(...workItems('harvest','收穫',x,y));
+     else if(z&&!z.plant_crop)items.push(...workItems('sow','播種',x,y));}
+   items.push({label:'刪除區域（物品保留在地面）',
+     fn:()=>deleteZone(x,y)});}
  if(!items.length)return;
  showCtx((zone?ZONE_INFO[zone.kind].name+'／':'')+terr+' ('+x+','+y+')',
   items,e.clientX,e.clientY);
 });
+
+// ---- Schedule panel: 24h grid per pawn, click cycles kind ----
+function toggleWin(id,render){const w=document.getElementById(id);
+ w.style.display=w.style.display==='block'?'none':'block';
+ if(w.style.display==='block'&&render)render();}
+const SCHED_CYCLE=['sleep','work','recreation','anything'];
+const SCHED_BG={sleep:'#3a4a7a',work:'#7a5a2e',recreation:'#2e6b4f',anything:'#2a2e33'};
+function cycleSchedule(pawnId,hour,cur){
+ const next=SCHED_CYCLE[(SCHED_CYCLE.indexOf(cur)+1)%4];
+ post('/schedule',{pawn_id:pawnId,hour,kind:next});
+ setTimeout(renderSchedule,350);}
+function schedPreset(pawnId,preset){
+ post('/schedule',{pawn_id:pawnId,preset});
+ setTimeout(renderSchedule,350);}
+function renderSchedule(){
+ const el=document.getElementById('schedgrid'); if(!el||!snap)return;
+ const nowH=snap.time?Math.floor(snap.time.hour):-1;
+ let h='<table style="border-collapse:collapse;text-align:center;font-size:11px"><tr><th style="padding:2px 6px;text-align:left">小人</th>'
+  +Array.from({length:24},(_,i)=>`<th style="padding:1px;${i===nowH?'color:#ffd75e':''}">${i}</th>`).join('')
+  +'<th>預設</th></tr>';
+ for(const p of snap.pawns){
+  const sched=p.schedule||Array(24).fill('anything');
+  h+=`<tr><td style="padding:2px 6px;text-align:left;white-space:nowrap">${p.name.split('（')[0]}<br><small style="opacity:.7">現在：${I18N.sched[p.schedule_now]||'任意'}</small></td>`
+   +sched.map((k,i)=>`<td><button style="min-width:26px;padding:2px 0;background:${SCHED_BG[k]||'#333'};${i===nowH?'outline:2px solid #ffd75e':''}" title="${i}:00 ${I18N.sched[k]||k}（點按循環）" onclick="cycleSchedule(${p.id},${i},'${k}')">${(I18N.sched[k]||k)[0]}</button></td>`).join('')
+   +`<td style="white-space:nowrap"><button onclick="schedPreset(${p.id},'default')">一般</button><button onclick="schedPreset(${p.id},'night_owl')">夜貓子</button><button onclick="schedPreset(${p.id},'anything')">任意</button></td></tr>`;}
+ el.innerHTML=h+'</table>'
+  +'<div style="font-size:12px;margin-top:4px">'
+  +SCHED_CYCLE.map(k=>`<span style="background:${SCHED_BG[k]};padding:1px 8px;border-radius:4px">${I18N.sched[k]}</span>`).join(' ')
+  +'　黃框＝目前時刻</div>';}
+
+// ---- Assign panel: bed / outfit / diet / allowed area ----
+function assignBedUI(pawnId,val){
+ if(!val)post('/assign',{op:'bed',pawn_id:pawnId,clear:true});
+ else{const [x,y]=val.split(',').map(Number);
+  post('/assign',{op:'bed',pawn_id:pawnId,x,y});}
+ setTimeout(renderAssign,350);}
+function setPolicyUI(pawnId,which,policy){
+ post('/assign',{op:'policy',pawn_id:pawnId,which,policy});
+ setTimeout(renderAssign,350);}
+function startAllowed(pawnId){
+ bpMode='allowed:'+pawnId;
+ document.getElementById('assignwin').style.display='none';
+ const ah=document.getElementById('archhint');
+ if(ah)ah.textContent='允許區：拖曳框選該小人可活動範圍；Esc／右鍵取消';
+ document.getElementById('archmenu').style.display='block';}
+function clearAllowed(pawnId){
+ post('/assign',{op:'allowed',pawn_id:pawnId,clear:true});
+ setTimeout(renderAssign,350);}
+function setCrop(crop,x,y){
+ // apply to the whole connected growing zone (flood fill client-side
+ // to find its bounds, core applies to growing cells in the rect)
+ const cells=new Set((snap.zones||[]).filter(z=>z.kind===7)
+   .map(z=>z.x+','+z.y));
+ const seen=new Set([x+','+y]),q=[[x,y]];
+ let x1=x,x2=x,y1=y,y2=y;
+ while(q.length){const [cx,cy]=q.pop();
+  x1=Math.min(x1,cx);x2=Math.max(x2,cx);
+  y1=Math.min(y1,cy);y2=Math.max(y2,cy);
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const k=(cx+dx)+','+(cy+dy);
+   if(cells.has(k)&&!seen.has(k)){seen.add(k);q.push([cx+dx,cy+dy]);}}}
+ post('/crop',{crop,x:x1,y:y1,x2,y2});
+ setTimeout(()=>{renderObjInfo();renderObjActs();},350);}
+function renderAssign(){
+ const el=document.getElementById('assigngrid'); if(!el||!snap)return;
+ const beds=(snap.objects||[]).filter(o=>o.kind===3);
+ const outfit={anything:'任意',work:'工作服',warm:'保暖',light:'輕便'};
+ const diet={anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'};
+ let h='<table style="border-collapse:collapse;font-size:13px"><tr>'
+  +['小人','床位','服裝政策','飲食政策','允許區'].map(t=>
+    `<th style="padding:4px 8px;text-align:left">${t}</th>`).join('')+'</tr>';
+ for(const p of snap.pawns){
+  const bedVal=p.bed?p.bed.x+','+p.bed.y:'';
+  h+=`<tr><td style="padding:4px 8px">${p.name.split('（')[0]}</td>`
+   +`<td><select onchange="assignBedUI(${p.id},this.value)">`
+   +`<option value="" ${!bedVal?'selected':''}>未指派</option>`
+   +beds.map(b=>{const v=b.x+','+b.y;
+      const owner=b.bed_owner!=null&&b.bed_owner!==p.id
+        ?'（'+(snap.pawns.find(q=>q.id===b.bed_owner)?.name.split('（')[0]||'')+'）':'';
+      return `<option value="${v}" ${v===bedVal?'selected':''}>床 (${b.x},${b.y})${owner}</option>`}).join('')
+   +'</select></td>'
+   +`<td><select onchange="setPolicyUI(${p.id},'outfit',this.value)">`
+   +Object.entries(outfit).map(([k,v])=>
+      `<option value="${k}" ${p.outfit_policy===k?'selected':''}>${v}</option>`).join('')
+   +'</select></td>'
+   +`<td><select onchange="setPolicyUI(${p.id},'diet',this.value)">`
+   +Object.entries(diet).map(([k,v])=>
+      `<option value="${k}" ${p.diet_policy===k?'selected':''}>${v}</option>`).join('')
+   +'</select></td>'
+   +`<td>${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'} `
+   +`<button onclick="startAllowed(${p.id})">框選</button>`
+   +(p.allowed_area?`<button onclick="clearAllowed(${p.id})">清除</button>`:'')
+   +'</td></tr>';}
+ el.innerHTML=h+'</table>';}
 
 // ---- Work panel: per-pawn work-group priorities 1-4 / disabled ----
 function cycleWork(pawnId,group,cur){
