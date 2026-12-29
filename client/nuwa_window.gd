@@ -51,8 +51,8 @@ func apply_saved_rect(rect: Rect2) -> void:
 	var vp := get_viewport_rect().size
 	var w := clampf(rect.size.x, min_win_size.x, maxf(min_win_size.x, vp.x - 8.0))
 	var h := clampf(rect.size.y, min_win_size.y, maxf(min_win_size.y, vp.y - 8.0))
-	var x := clampf(rect.position.x, 0.0, maxf(0.0, vp.x - 80.0))
-	var y := clampf(rect.position.y, 0.0, maxf(0.0, vp.y - 60.0))
+	var x := clampf(rect.position.x, 0.0, maxf(0.0, vp.x - w))
+	var y := clampf(rect.position.y, 0.0, maxf(0.0, vp.y - h))
 	offset_left = x
 	offset_top = y
 	offset_right = x + w
