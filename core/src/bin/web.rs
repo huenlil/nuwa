@@ -6,6 +6,84 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
+// ---------- save slots (host storage; core owns the rules) ----------
+// Files under $NUWA_SAVE_DIR or ./saves: <slot>.json wrapper
+// {meta:{slot,day,population,saved_at,mode,...}, data:"<save json>"}.
+// Ironman mode: only the "ironman" slot may be written/read.
+fn save_dir() -> std::path::PathBuf {
+    // Deterministic location (Hu 2026-12-29: autosave seemed to
+    // vanish / every launch restarted). Relative ./saves depended
+    // on the cwd the server was launched from, so saves landed in
+    // different folders. Default is <core>/saves regardless of cwd;
+    // NUWA_SAVE_DIR still overrides (tests).
+    if let Ok(d) = std::env::var("NUWA_SAVE_DIR") {
+        return std::path::PathBuf::from(d);
+    }
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if manifest.exists() { manifest.join("saves") }
+    else { std::path::PathBuf::from("saves") }
+}
+fn latest_slot(mode: &str) -> Option<String> {
+    // Most recent save for boot autoload. Ironman only ever loads
+    // its single slot; free mode loads the newest slot overall
+    // (autosave or manual, whichever was written last).
+    if mode == "ironman" {
+        return slot_path("ironman").exists()
+            .then(|| "ironman".to_string());
+    }
+    list_slots().into_iter().max_by_key(|m| (
+        m["saved_at"].as_u64().unwrap_or(0),
+        m["tick"].as_u64().unwrap_or(0)))
+        .and_then(|m| m["slot"].as_str().map(|x| x.to_string()))
+}
+fn valid_slot(slot: &str) -> bool {
+    !slot.is_empty() && slot.len() <= 40
+        && slot.chars().all(|c| c.is_ascii_alphanumeric()
+                             || c == '_' || c == '-')
+}
+fn slot_path(slot: &str) -> std::path::PathBuf {
+    save_dir().join(format!("{slot}.json"))
+}
+fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+    if !valid_slot(slot) { return Err("invalid slot name".into()); }
+    if sim.save_settings.mode == "ironman" && slot != "ironman" {
+        return Err("ironman mode: only the ironman slot".into());
+    }
+    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
+    let mut meta = sim.save_meta();
+    meta["slot"] = serde_json::json!(slot);
+    meta["saved_at"] = serde_json::json!(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs()).unwrap_or(0));
+    let wrapper = serde_json::json!({"meta": meta, "data": sim.save_json()});
+    // write-then-rename so a crash mid-write cannot corrupt the slot
+    let tmp = save_dir().join(format!(".{slot}.tmp"));
+    std::fs::write(&tmp, wrapper.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, slot_path(slot)).map_err(|e| e.to_string())?;
+    Ok(meta)
+}
+fn list_slots() -> Vec<serde_json::Value> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(save_dir()) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(slot) = name.strip_suffix(".json") else { continue };
+            if !valid_slot(slot) || slot == "settings" { continue; }
+            if let Ok(text) = std::fs::read_to_string(e.path()) {
+                if let Ok(w) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let mut meta = w["meta"].clone();
+                    if meta.is_null() { meta = serde_json::json!({}); }
+                    meta["slot"] = serde_json::json!(slot);
+                    out.push(meta);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a["slot"].as_str().cmp(&b["slot"].as_str()));
+    out
+}
+
 fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8080);
     let mut sim = Sim::new(42);
@@ -33,6 +111,48 @@ fn main() {
             Err(e) => println!("AI config error: {e}"),
         }
     }
+    // restore persisted save settings (mode/autosave) if present
+    if let Ok(text) = std::fs::read_to_string(
+        save_dir().join("settings.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            let _ = sim.apply_save_cmd(&serde_json::json!(
+                {"op": "settings", "mode": v["mode"],
+                 "autosave": v["autosave"]}));
+        }
+    }
+    // Boot autoload (Hu 2026-12-29): resume the most recent save
+    // instead of restarting from scratch every launch. A corrupt
+    // save is reported and left untouched; fresh start only then.
+    if std::env::var("NUWA_NO_AUTOLOAD").is_err() {
+        if let Some(slot) = latest_slot(&sim.save_settings.mode) {
+            match std::fs::read_to_string(slot_path(&slot)) {
+                Ok(text) => {
+                    let key = sim.ai_config.api_key.clone();
+                    match sim.apply_save_cmd(&serde_json::json!(
+                        {"op": "import", "data": text})) {
+                        Ok(_) => {
+                            if sim.ai_config.api_key.is_empty() {
+                                sim.ai_config.api_key = key;
+                            }
+                            println!("autoloaded save slot {slot} \
+                                tick {} day {} population {}",
+                                sim.tick,
+                                sim.save_meta()["day"],
+                                sim.save_meta()["population"]);
+                        }
+                        Err(e) => println!(
+                            "autoload slot {slot} failed: {e} \
+                             (starting fresh, file kept)"),
+                    }
+                }
+                Err(e) => println!("autoload read {slot} failed: {e}"),
+            }
+        } else {
+            println!("no save found in {} (fresh start)",
+                save_dir().display());
+        }
+    }
+    println!("save dir: {}", save_dir().display());
     let sim = Arc::new(Mutex::new(sim));
     // L3 worker: core queues direction requests on triggers; this
     // thread performs HTTP one at a time (local models are slow)
@@ -64,10 +184,33 @@ fn main() {
       }); }
     let speed = Arc::new(Mutex::new(1u32));
     { let sim = sim.clone(); let speed = speed.clone();
-      std::thread::spawn(move || loop {
+      std::thread::spawn(move || {
+        let mut last_periodic = std::time::Instant::now();
+        let mut last_periodic_tick = 0u64;
+        loop {
         let s = *speed.lock().unwrap();
-        if s > 0 { let mut g = sim.lock().unwrap(); for _ in 0..s { g.step(); } }
+        if s > 0 { let mut g = sim.lock().unwrap(); for _ in 0..s { g.step(); }
+          // Autosave really writes (Hu 2026-12-29): core cadence
+          // (daily/half/event) PLUS a host safety write every 60s
+          // of real time whenever autosave is enabled and the
+          // world advanced -- a short session must not lose
+          // everything because the daily boundary never arrived.
+          let periodic = g.save_settings.autosave != "off"
+              && g.tick != last_periodic_tick
+              && last_periodic.elapsed()
+                  >= std::time::Duration::from_secs(60);
+          if g.take_autosave_due() || periodic {
+            last_periodic = std::time::Instant::now();
+            last_periodic_tick = g.tick;
+            let slot = if g.save_settings.mode == "ironman" {
+                "ironman" } else { "autosave" };
+            match write_slot(&g, slot) {
+                Ok(_) => println!("autosaved slot {slot} tick {}", g.tick),
+                Err(e) => println!("autosave failed: {e}"),
+            }
+          } }
         std::thread::sleep(std::time::Duration::from_millis(200));
+        }
       }); }
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     println!("nuwa web client on http://127.0.0.1:{port}");
@@ -75,9 +218,26 @@ fn main() {
         let Ok(mut stream) = stream else { continue };
         let sim = sim.clone(); let speed = speed.clone();
         std::thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            // read full request (save import bodies can be MBs)
+            let mut raw: Vec<u8> = vec![];
+            let mut buf = [0u8; 16384];
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 { break; }
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw);
+                if let Some(pos) = text.find("\r\n\r\n") {
+                    let head = &text[..pos];
+                    let want: usize = head.lines()
+                        .find_map(|l| l.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse().ok()))
+                        .unwrap_or(0);
+                    if raw.len() >= pos + 4 + want { break; }
+                }
+                if raw.len() > 32 * 1024 * 1024 { break; }
+            }
+            let req = String::from_utf8_lossy(&raw).to_string();
             let (method, path) = {
                 let mut it = req.split_whitespace();
                 (it.next().unwrap_or("").to_string(), it.next().unwrap_or("/").to_string())
@@ -298,6 +458,96 @@ fn main() {
                 ("POST", "/dialogue") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().apply_dialogue_cmd(&v);
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/save") => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let op = v["op"].as_str().unwrap_or("");
+                    let slot = v["slot"].as_str().unwrap_or("").to_string();
+                    let r: Result<serde_json::Value, String> = match op {
+                        "list" => Ok(serde_json::json!(
+                            {"slots": list_slots(),
+                             "settings": {"mode": sim.lock().unwrap()
+                                 .save_settings.mode,
+                              "autosave": sim.lock().unwrap()
+                                 .save_settings.autosave}})),
+                        "save" => write_slot(&sim.lock().unwrap(), &slot),
+                        "load" => match std::fs::read_to_string(
+                            slot_path(&slot)) {
+                            Err(_) => Err(format!("no save slot {slot}")),
+                            Ok(text) => {
+                                let mut g = sim.lock().unwrap();
+                                if g.save_settings.mode == "ironman"
+                                    && slot != "ironman" {
+                                    Err("ironman mode: only the ironman slot"
+                                        .into())
+                                } else {
+                                    g.apply_save_cmd(&serde_json::json!(
+                                        {"op": "import", "data": text}))
+                                }
+                            }
+                        },
+                        "delete" => {
+                            if !valid_slot(&slot) {
+                                Err("invalid slot name".into())
+                            } else {
+                                std::fs::remove_file(slot_path(&slot))
+                                    .map(|_| serde_json::json!(
+                                        {"deleted": slot.clone()}))
+                                    .map_err(|_| format!(
+                                        "no save slot {slot}"))
+                            }
+                        }
+                        "export" => {
+                            // slot export, or current state if no slot
+                            if slot.is_empty() {
+                                sim.lock().unwrap().apply_save_cmd(
+                                    &serde_json::json!({"op": "export"}))
+                            } else {
+                                std::fs::read_to_string(slot_path(&slot))
+                                    .map(|text| serde_json::json!(
+                                        {"slot": slot.clone(),
+                                         "file": text}))
+                                    .map_err(|_| format!(
+                                        "no save slot {slot}"))
+                            }
+                        }
+                        "import" => sim.lock().unwrap().apply_save_cmd(&v),
+                        "settings" => {
+                            let r = sim.lock().unwrap()
+                                .apply_save_cmd(&v);
+                            // persist settings host-side so a server
+                            // restart keeps mode/autosave choice
+                            if r.is_ok() {
+                                let _ = std::fs::create_dir_all(save_dir());
+                                let _ = std::fs::write(
+                                    save_dir().join("settings.json"),
+                                    serde_json::json!({
+                                        "mode": v["mode"],
+                                        "autosave": v["autosave"]})
+                                    .to_string());
+                            }
+                            r
+                        }
+                        _ => Err(format!("unknown save op {op}")),
+                    };
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/mission") => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().apply_mission_cmd(&v);
                     ("application/json", match r {
                         Ok(extra) => serde_json::json!({"ok": true,
                             "result": extra}).to_string(),

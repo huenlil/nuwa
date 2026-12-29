@@ -1,6 +1,111 @@
 [
- {"id":"comms_terminal","name_key":"tech.comms_terminal","tier":1,"cost":60,"unlocks":["terminal"]},
- {"id":"solar_power","name_key":"tech.solar_power","tier":1,"cost":80,"unlocks":["solar_panel"]},
- {"id":"relay_network","name_key":"tech.relay_network","tier":2,"cost":200,"unlocks":["relay"]},
- {"id":"advanced_medicine","name_key":"tech.advanced_medicine","tier":3,"cost":350,"unlocks":["medicine"]}
+ {
+  "id": "basic_electricity",
+  "name_key": "tech.basic_electricity",
+  "desc_key": "tech.basic_electricity.desc",
+  "category": "power",
+  "tier": 1,
+  "cost": 50,
+  "prereqs": [],
+  "unlocks": [
+   "wind_turbine",
+   "wood_generator"
+  ]
+ },
+ {
+  "id": "comms_terminal",
+  "name_key": "tech.comms_terminal",
+  "desc_key": "tech.comms_terminal.desc",
+  "category": "comms",
+  "tier": 1,
+  "cost": 60,
+  "prereqs": [],
+  "unlocks": [
+   "terminal"
+  ]
+ },
+ {
+  "id": "basic_medicine",
+  "name_key": "tech.basic_medicine",
+  "desc_key": "tech.basic_medicine.desc",
+  "category": "medicine",
+  "tier": 1,
+  "cost": 60,
+  "prereqs": [],
+  "unlocks": [
+   "make_medicine",
+   "medicine"
+  ]
+ },
+ {
+  "id": "basic_agriculture",
+  "name_key": "tech.basic_agriculture",
+  "desc_key": "tech.basic_agriculture.desc",
+  "category": "agriculture",
+  "tier": 1,
+  "cost": 50,
+  "prereqs": [],
+  "unlocks": [
+   "herb_crop",
+   "rice_crop"
+  ]
+ },
+ {
+  "id": "batteries",
+  "name_key": "tech.batteries",
+  "desc_key": "tech.batteries.desc",
+  "category": "power",
+  "tier": 2,
+  "cost": 100,
+  "prereqs": [
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "battery"
+  ]
+ },
+ {
+  "id": "solar_power",
+  "name_key": "tech.solar_power",
+  "desc_key": "tech.solar_power.desc",
+  "category": "power",
+  "tier": 2,
+  "cost": 120,
+  "prereqs": [
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "solar_panel"
+  ]
+ },
+ {
+  "id": "relay_network",
+  "name_key": "tech.relay_network",
+  "desc_key": "tech.relay_network.desc",
+  "category": "comms",
+  "tier": 2,
+  "cost": 200,
+  "prereqs": [
+   "comms_terminal",
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "relay"
+  ]
+ },
+ {
+  "id": "advanced_medicine",
+  "name_key": "tech.advanced_medicine",
+  "desc_key": "tech.advanced_medicine.desc",
+  "category": "medicine",
+  "tier": 3,
+  "cost": 350,
+  "prereqs": [
+   "basic_medicine"
+  ],
+  "unlocks": [
+   "make_advanced_medicine",
+   "advanced_medicine"
+  ]
+ }
 ]

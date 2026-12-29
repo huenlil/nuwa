@@ -51,7 +51,7 @@ function ctxStub() {
 }
 function elStub(id) {
   return {
-    id, style: {}, children: [], options: [], value: '', checked: false,
+    id, style: {}, dataset: {}, children: [], options: [], value: '', checked: false,
     textContent: '', innerHTML: '', width: 1600, height: 900,
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener() {}, removeEventListener() {},
@@ -101,7 +101,7 @@ const sandbox = {
   requestAnimationFrame: () => 0,
   addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
   innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1,
-  localStorage: { getItem: () => null, setItem() {} },
+  localStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
   location: { href: 'http://127.0.0.1/' },
   navigator: {},
   alert() {},
@@ -206,6 +206,90 @@ const waterUi = vm.runInContext(`
     deepInfo:document.getElementById('info').innerHTML,
     deepActs:document.getElementById('acts').innerHTML})
 `, sandbox);
+// Water tanks + save UI (2026-12-29): tank card level, top-bar tank
+// chip, save window renders slots/settings for both backends.
+const tankSaveUi = vm.runInContext(`
+  snap.objects.push({x:47,y:52,kind:13,durability:100,
+    max_durability:100,quantity:1,yield_item:null,yield_count:0,
+    material:null,bed_owner:null,regrow_in:null,
+    stored_item:'clean_water',stored_count:30,tank_capacity:50});
+  snap.water={...(snap.water||{}),tanks:1,tank_clean:30,tank_raw:0,
+    tank_capacity:50,tank_capacity_total:50};
+  snap.stock={...(snap.stock||{}),clean_water:30};
+  renderSurvival(); drawWaterTank(47,52,snap.objects[snap.objects.length-1]);
+  selObj={type:'object',x:47,y:52,kind:13};
+  renderObjInfo(); renderObjActs();
+  const tankInfo=document.getElementById('info').innerHTML;
+  const tankActs=document.getElementById('acts').innerHTML;
+  const surv2=document.getElementById('survival').innerHTML;
+  ({tankInfo,tankActs,surv2,
+    saveMode:snap.save&&snap.save.mode,
+    saveAutosave:snap.save&&snap.save.autosave,
+    savePop:snap.save&&snap.save.meta&&snap.save.meta.population})
+`, sandbox);
+const extraUi = vm.runInContext(`
+  // sleeping bag object card + mood sources + focus + incidents
+  snap.objects.push({x:48,y:48,kind:19,durability:40,
+    max_durability:40,quantity:1,bed_owner:null,indoor:false,
+    uses:3,uses_since_maintenance:3,fault_risk:0,burning:false,
+    broken:false});
+  selObj={type:'object',x:48,y:48,kind:19};
+  renderObjInfo(); renderObjActs();
+  const bagInfo=document.getElementById('info').innerHTML;
+  const bagActs=document.getElementById('acts').innerHTML;
+  drawSleepingBag(48,48);
+  snap.incidents=[{id:0,kind:'fire',x:51,y:50,status:'active'}];
+  snap.event_details=[{tick:1,kind:'incident_fire',x:51,y:50,
+    text:'fire'}];
+  focusCamera(51,50);
+  const camOk = camX===51.5 && camY===50.5;
+  ({bagInfo,bagActs,camOk,
+    moodSources:(snap.pawns[0].mood_sources||[]).length,
+    indoor:typeof snap.pawns[0].indoor,
+    prefabs:(snap.prefabs||[]).map(d=>d.id).join(',')})
+`, sandbox);
+
+// Physical power + RW research tree (2026-12-29): real snapshot must
+// carry entity-based power + tech defs; cards/draw/research render.
+const powerResearchUi = vm.runInContext(`
+  renderSurvival(); renderResearch(); buildArchMenu(); renderBills();
+  const survP=document.getElementById('survival').innerHTML;
+  const techHtml=document.getElementById('tech').innerHTML;
+  const solar=(snap.objects||[]).find(o=>o.kind===20);
+  const battery=(snap.objects||[]).find(o=>o.kind===23);
+  let solarInfo='',batteryInfo='';
+  if(solar){selObj={type:'object',x:solar.x,y:solar.y,kind:20};
+    renderObjInfo();renderObjActs();drawSolarPanel(solar.x,solar.y,solar);
+    solarInfo=document.getElementById('info').innerHTML;}
+  if(battery){selObj={type:'object',x:battery.x,y:battery.y,kind:23};
+    renderObjInfo();renderObjActs();drawBattery(battery.x,battery.y,battery);
+    batteryInfo=document.getElementById('info').innerHTML;}
+  drawWindTurbine(55,48,{kind:21,broken:false,power_output:10});
+  drawWoodGenerator(55,50,{kind:22,broken:false,power_output:25,fuel:1.5});
+  drawRelay(56,50,{kind:24,broken:false,powered:true});
+  drawLamp(56,48,{kind:11,powered:false});
+  drawHeater(57,48,{kind:12,powered:false});
+  const archHtml=document.getElementById('archbtns').innerHTML;
+  ({survP,techHtml,solarInfo,batteryInfo,archHtml,
+    power:snap.power,researchDefs:(snap.research&&snap.research.defs)||[],
+    blueprintDefs:snap.blueprint_defs||[],recipes:snap.recipes||[]})
+`, sandbox);
+
+// Commander missions + social capital + boot autoload (2026-12-29)
+const missionUi = vm.runInContext(`
+  snap.missions=[{id:0,title:'建造可住 4 人的房子',kind:'house',
+    target_count:4,status:'active',blueprint_done:10,
+    blueprint_total:90,goal_current:0,progress_pct:11,
+    anchors:[{x:58,y:40}],steps:['分解：2 間雙人小木屋'],
+    reward:{trust:10,kind:'social_only'}}];
+  snap.leader_id=snap.pawns[0].id;
+  snap.pawns[0].social_status=20;snap.pawns[0].social_influence=15;
+  snap.pawns[0].faction='commander_circle';snap.pawns[0].is_leader=true;
+  renderMissions();
+  ({missionHtml:document.getElementById('missionlist').innerHTML,
+    missions:snap.missions,leader:snap.leader_id})
+`, sandbox);
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -280,10 +364,64 @@ const checks = [
     && html.includes('dialoguewin') && html.includes('指揮官對話')
     && html.includes('openDialogue')],
   ['layer order: low furniture, decor y-sort, bubble overlay',
-    html.includes('[3,9,10,11].includes(t)?0.45')
+    html.includes('[3,19,9,10,11].includes(t)?0.45')
     && !html.includes('y:1e9')
     && html.includes('overlayDraws.forEach')
     && html.includes('postDraws.forEach')],
+  ['water tank card level + total capacity',
+    tankSaveUi.tankInfo.includes('水缸')
+    && tankSaveUi.tankInfo.includes('30') && tankSaveUi.tankInfo.includes('50')
+    && tankSaveUi.tankInfo.includes('總容量')
+    && tankSaveUi.surv2.includes('水缸')
+    && tankSaveUi.surv2.includes('30/50')
+    && html.includes('drawWaterTank') && html.includes('stored_item')],
+  ['save system UI + snapshot save block',
+    !!tankSaveUi.saveMode && !!tankSaveUi.saveAutosave
+    && tankSaveUi.savePop > 0
+    && html.includes('savewin') && html.includes('openSave')
+    && html.includes('鐵人') && html.includes('自動存檔')
+    && html.includes('匯出') && html.includes('匯入')
+    && (html.includes("postJson('/save'") || html.includes('nuwa_save_'))],
+  ['sleeping bag card + maintain + mood/focus/incident UI',
+    extraUi.bagInfo.includes('睡袋') && extraUi.bagActs.includes('維修')
+    && extraUi.camOk && extraUi.moodSources > 0
+    && extraUi.indoor === 'boolean'
+    && extraUi.prefabs.includes('workshop')
+    && html.includes('心情來源') && html.includes('社交焦點')
+    && html.includes('focusCamera') && html.includes('工作間')],
+  ['physical power snapshot + cards + outage UI',
+    !!powerResearchUi.power
+    && powerResearchUi.power.solar_panels >= 1
+    && powerResearchUi.power.batteries >= 1
+    && powerResearchUi.power.cap >= 200
+    && powerResearchUi.survP.includes('電力')
+    && powerResearchUi.solarInfo.includes('太陽能板')
+    && powerResearchUi.batteryInfo.includes('電池')
+    && html.includes('drawSolarPanel') && html.includes('drawWindTurbine')
+    && html.includes('drawWoodGenerator') && html.includes('drawBattery')
+    && html.includes('drawRelay') && html.includes('停電')],
+  ['RW research tree defs/prereqs/unlocks + locked UI',
+    powerResearchUi.researchDefs.length >= 8
+    && powerResearchUi.researchDefs.some(d=>d.id==='relay_network'
+      && d.prereqs.includes('comms_terminal'))
+    && powerResearchUi.techHtml.includes('基礎電力')
+    && powerResearchUi.techHtml.includes('前置')
+    && powerResearchUi.techHtml.includes('解鎖')
+    && powerResearchUi.blueprintDefs.some(d=>d.structure==='solar_panel'
+      && d.required_tech==='solar_power')
+    && powerResearchUi.recipes.some(r=>r.id==='make_medicine'
+      && r.required_tech==='basic_medicine')
+    && html.includes('renderResearch') && html.includes('需研究')],
+  ['commander missions + social capital + autoload UI',
+    missionUi.missionHtml.includes('建造可住 4 人的房子')
+    && missionUi.missionHtml.includes('組長')
+    && missionUi.missionHtml.includes('不給實體物資')
+    && html.includes('missionwin') && html.includes('openMissions')
+    && html.includes('建造四個工作間的工作室')
+    && html.includes('社會資本') && html.includes('factionZh')
+    && html.includes('開機自動載入最近存檔')
+    && (html.includes('autoloaded save slot')
+      || html.includes('missionApi'))],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
 ];
 let fail = 0;

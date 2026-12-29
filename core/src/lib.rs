@@ -5,6 +5,7 @@
 //! Utility AI (L2) job selection, structured Intents from L3 validated
 //! against the registry, and a command log whose replay reproduces the
 //! exact state hash. No LLM ever writes world state directly.
+#![recursion_limit = "256"]
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -51,7 +52,8 @@ impl Terrain {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
-    ResearchBench, Stove, CraftingBench, BerryBush, Well }
+    ResearchBench, Stove, CraftingBench, BerryBush, Well, SleepingBag,
+    SolarPanel, WindTurbine, WoodGenerator, Battery, Relay }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -60,24 +62,33 @@ impl ObjKind {
         ObjKind::Door=>8, ObjKind::Table=>9, ObjKind::Chair=>10,
         ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13,
         ObjKind::ResearchBench=>14, ObjKind::Stove=>15, ObjKind::CraftingBench=>16,
-        ObjKind::BerryBush=>17, ObjKind::Well=>18 } }
+        ObjKind::BerryBush=>17, ObjKind::Well=>18, ObjKind::SleepingBag=>19,
+        ObjKind::SolarPanel=>20, ObjKind::WindTurbine=>21,
+        ObjKind::WoodGenerator=>22, ObjKind::Battery=>23,
+        ObjKind::Relay=>24 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
         10=>Some(ObjKind::Chair), 11=>Some(ObjKind::Lamp), 12=>Some(ObjKind::Heater),
-        13=>Some(ObjKind::WaterTank), 14=>Some(ObjKind::ResearchBench),
+        13=>Some(ObjKind::WaterTank), 14=>Some(ObjKind::ResearchBench), 19=>Some(ObjKind::SleepingBag),
         15=>Some(ObjKind::Stove), 16=>Some(ObjKind::CraftingBench),
-        17=>Some(ObjKind::BerryBush), 18=>Some(ObjKind::Well), _=>None } }
+        17=>Some(ObjKind::BerryBush), 18=>Some(ObjKind::Well),
+        20=>Some(ObjKind::SolarPanel), 21=>Some(ObjKind::WindTurbine),
+        22=>Some(ObjKind::WoodGenerator), 23=>Some(ObjKind::Battery),
+        24=>Some(ObjKind::Relay), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
         ObjKind::Tree => Some(1.5), ObjKind::BerryBush => Some(1.2),
-        ObjKind::Bed => Some(1.2),
+        ObjKind::Bed => Some(1.2), ObjKind::SleepingBag => Some(1.0),
         ObjKind::Door => Some(1.1), ObjKind::Chair | ObjKind::Lamp => Some(1.0),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
         | ObjKind::ResearchBench | ObjKind::Stove
-        | ObjKind::CraftingBench | ObjKind::Well => None } }
+        | ObjKind::CraftingBench | ObjKind::Well
+        | ObjKind::SolarPanel | ObjKind::WindTurbine
+        | ObjKind::WoodGenerator | ObjKind::Battery
+        | ObjKind::Relay => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -91,6 +102,7 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
     match station {
         "tree" => Some(ObjKind::Tree), "berry_bush" => Some(ObjKind::BerryBush),
         "bed" => Some(ObjKind::Bed),
+        "sleeping_bag" => Some(ObjKind::SleepingBag),
         "workbench" => Some(ObjKind::Workbench),
         "research_bench" => Some(ObjKind::ResearchBench),
         "stove" => Some(ObjKind::Stove),
@@ -102,6 +114,9 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
 /// Can this object serve a job whose station is `station`?
 pub fn station_matches(station: &str, kind: ObjKind) -> bool {
     station_kind(station) == Some(kind)
+        // sleeping bag is a low-comfort bed (starting camp, Hu
+        // 2026-12-29: 開局睡袋不是床)
+        || (station == "bed" && kind == ObjKind::SleepingBag)
         // generic workbench fallback for production stations only
         || (kind == ObjKind::Workbench
             && matches!(station, "stove" | "crafting_bench"))
@@ -177,6 +192,30 @@ pub struct Pawn {
     /// acceptance of future requests depends on them.
     #[serde(default)] pub player_affection: f32,
     #[serde(default)] pub player_trust: f32,
+    /// Social focus (Hu 2026-12-29): the settler this pawn is
+    /// currently interacting with / attending to. Conversation,
+    /// replies and relationship changes revolve around the focus;
+    /// switching has a cooldown (params.social).
+    #[serde(default)] pub social_focus: Option<u32>,
+    #[serde(default)] pub focus_since: u64,
+    #[serde(default)] pub last_focus_switch: u64,
+    /// Mood breakdown (inspector): (source key, value) list that
+    /// sums (clamped) to mood. Recomputed every tick.
+    #[serde(default)] pub mood_sources: Vec<(String, f32)>,
+    /// Lingering sleep thought (RW): slept outdoors / in a bag /
+    /// own bed indoors, value applied until the expiry tick.
+    #[serde(default)] pub sleep_thought: Option<(String, f32, u64)>,
+    /// Social capital (Hu 2026-12-29): commander trust converts
+    /// into status/influence among settlers; jealousy/defiance
+    /// are the shadow side. Faction is emergent, not assigned by
+    /// the player. Mission reward is ONLY this social layer --
+    /// never physical goods conjured from nothing.
+    #[serde(default)] pub social_status: f32,
+    #[serde(default)] pub social_influence: f32,
+    #[serde(default)] pub jealousy: f32,
+    #[serde(default)] pub defiance: f32,
+    #[serde(default)] pub faction: Option<String>,
+    #[serde(default)] pub mission_thought: Option<(String, f32, u64)>,
 }
 
 /// One spoken line. source: "ai" | "template".
@@ -258,7 +297,8 @@ pub fn default_work_priorities() -> BTreeMap<String, u8> {
 pub fn action_work_group(action_id: &str) -> Option<&'static str> {
     Some(match action_id {
         "core:build_blueprint" | "core:deliver" | "core:build_wall"
-        | "core:demolish" | "core:move_object" => "construction",
+        | "core:demolish" | "core:move_object" | "core:extinguish"
+        | "core:repair_object" => "construction",
         "core:haul" => "hauling",
         "core:chop" | "core:gather" | "core:mine" | "core:fetch_water"
         | "core:sow" | "core:harvest" => "gathering",
@@ -328,6 +368,24 @@ pub struct ObjectState {
     #[serde(default)] pub regrow_at: Option<u64>,
     /// Building material (walls: wood | stone | metal; None = default).
     #[serde(default)] pub material: Option<String>,
+    /// Water tank contents (ONI reservoir, Hu 2026-12-29): one fluid
+    /// per tank -- raw_water OR clean_water, never mixed. An empty
+    /// tank accepts either; the type locks until it drains to zero,
+    /// so raw and clean need separate tanks (分缸). Capacity is
+    /// params.water.tank_capacity.
+    #[serde(default)] pub stored_item: Option<String>,
+    #[serde(default)] pub stored_count: i64,
+    /// Fault accumulation (Hu 2026-12-29): every use rolls against
+    /// a probability that grows with uses since maintenance;
+    /// maintenance/repair resets it. Fire (stove/heater/lamp/
+    /// stations) and tank breakage/leak are the two incidents.
+    #[serde(default)] pub uses: u64,
+    #[serde(default)] pub uses_since_maintenance: u64,
+    #[serde(default)] pub burning: bool,
+    #[serde(default)] pub broken: bool,
+    /// Wood-generator fuel buffer, in wood units. Auto-refuelled
+    /// from colony wood stock; fractional burn is deterministic.
+    #[serde(default)] pub fuel: f64,
 }
 impl ObjectState {
     fn for_kind(k: ObjKind, berry_charges: i32) -> Self {
@@ -350,11 +408,19 @@ impl ObjectState {
             ObjKind::CraftingBench => (120, 1, None, 0),
             // well: groundwater source, infinite raw water per fetch
             ObjKind::Well => (150, 1, Some("raw_water".to_string()), 4),
+            ObjKind::SleepingBag => (40, 1, None, 0),
+            ObjKind::SolarPanel => (100, 1, None, 0),
+            ObjKind::WindTurbine => (120, 1, None, 0),
+            ObjKind::WoodGenerator => (150, 1, None, 0),
+            ObjKind::Battery => (100, 1, None, 0),
+            ObjKind::Relay => (100, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
             material: if k == ObjKind::Wall {
-                Some("wood".into()) } else { None } }
+                Some("wood".into()) } else { None },
+            stored_item: None, stored_count: 0, uses: 0,
+            uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0 }
     }
 }
 
@@ -470,6 +536,8 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
         mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
         mk("core:fetch_water", "Fetch raw water from a river bank or a well; hauled back, then purified at a stove.", 25, "water_source", &[], &[("raw_water", 4)]),
+        mk("core:extinguish", "Beat out a fire on a burning object.", 30, "any", &[], &[]),
+        mk("core:repair_object", "Maintain or repair an object; resets fault risk, fixes tank leaks.", 50, "any", &[], &[]),
         mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[("clean_water", 1)], &[]),
     ]
 }
@@ -485,6 +553,78 @@ pub struct Intent {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LogEntry { pub tick: u64, pub intent: Intent }
+
+// ---------- save system settings (Hu 2026-12-29) ----------
+// Core owns the RULES (mode, autosave cadence, when an autosave is
+// due, save meta); the host owns storage (server: files under
+// saves/; Pages: localStorage + export/import JSON). Core never
+// does file I/O, so step() stays deterministic.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SaveSettings {
+    /// "free" = many slots, reload anytime.
+    /// "ironman" = commitment mode: one slot, autosave overwrites
+    /// it, no going back to an older state (RW commitment mode).
+    #[serde(default = "default_save_mode")] pub mode: String,
+    /// "off" | "daily" | "half_daily" | "event"
+    /// (event = structure completed / tech unlocked / pawn died).
+    #[serde(default = "default_autosave")] pub autosave: String,
+}
+fn default_save_mode() -> String { "free".into() }
+fn default_autosave() -> String { "daily".into() }
+impl Default for SaveSettings { fn default() -> Self {
+    SaveSettings { mode: default_save_mode(),
+                   autosave: default_autosave() } } }
+
+/// Incident / event-system skeleton (Hu 2026-12-29): fire and
+/// water-tank breakage first. Incidents carry a location so the
+/// client can jump the camera to them (camera focus, spec).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Incident {
+    pub id: u32,
+    pub kind: String, // "fire" | "tank_leak"
+    pub x: i32, pub y: i32,
+    pub started_tick: u64,
+    pub status: String, // "active" | "resolved"
+    #[serde(default)] pub resolved_tick: Option<u64>,
+}
+
+/// One detected room: enclosed region (walls/doors), purpose from
+/// furniture (ONI/RW room bonuses), for indoor/outdoor logic.
+#[derive(Clone, Debug)]
+pub struct RoomInfo {
+    pub id: i32,
+    pub label_key: String,
+    pub purpose: String, // bedroom|cabin|workshop|kitchen|dining|storage|room
+    pub cells: usize,
+    pub cx: f32, pub cy: f32,
+    pub x: i32, pub y: i32, pub w: i32, pub h: i32,
+    pub beds: usize,
+}
+
+/// Commander mission (Hu 2026-12-29): player publishes a goal in
+/// natural language or from templates; core parses it into
+/// blueprints/work decomposition, settlers execute through the
+/// normal blueprint/logistics systems, progress + completion are
+/// judged from world state. Reward is social only (trust /
+/// affection / mood / status / influence / commitment fulfilment)
+/// -- never physical goods. Campaign/story missions are a
+/// separate system (spec), not this.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Mission {
+    pub id: u32,
+    pub title: String,
+    pub kind: String, // house|workshop|beds|water_tank
+    pub target_count: i64,
+    pub status: String, // active|completed|cancelled
+    pub created_tick: u64,
+    #[serde(default)] pub completed_tick: Option<u64>,
+    #[serde(default)] pub blueprint_ids: Vec<u32>,
+    #[serde(default)] pub group_ids: Vec<u32>,
+    #[serde(default)] pub anchors: Vec<(i32, i32)>,
+    #[serde(default)] pub steps: Vec<String>,
+    #[serde(default)] pub contributions: BTreeMap<String, i64>,
+    #[serde(default)] pub reward_trust: f32,
+}
 
 // ---------- simulation ----------
 pub struct Sim {
@@ -537,6 +677,11 @@ pub struct Sim {
     pub power_stored: f64,
     pub power_gen: f64,
     pub power_use: f64,
+    pub power_cap: f64,
+    pub power_outage: bool,
+    pub power_solar: f64,
+    pub power_wind: f64,
+    pub power_wood: f64,
     /// L3 AI interface state. The core only queues requests and
     /// validates results; the host performs HTTP (web server thread
     /// or Pages browser fetch) so step() stays deterministic.
@@ -549,6 +694,24 @@ pub struct Sim {
     pub player_dialogue: Vec<DialogueEntry>,
     pub player_commitments: Vec<PlayerCommitment>,
     pub next_dialogue_id: u32,
+    pub incidents: Vec<Incident>,
+    pub next_incident_id: u32,
+    /// Derived indoor map: room id per cell, -1 = outdoors.
+    /// Recomputed when walls/doors change (rooms_dirty).
+    pub room_map: Vec<i32>,
+    pub room_infos: Vec<RoomInfo>,
+    pub rooms_dirty: bool,
+    pub save_settings: SaveSettings,
+    /// Set by step()/emit() when an autosave is due; the host
+    /// writes the slot and clears it (take_autosave_due).
+    pub autosave_due: bool,
+    pub last_autosave_tick: u64,
+    pub missions: Vec<Mission>,
+    pub next_mission_id: u32,
+    /// Elected settler leader (social capital, not player-appointed
+    /// by default): influence/status/respect/commander trust.
+    pub leader_id: Option<u32>,
+    pub last_election_tick: u64,
 }
 
 impl Sim {
@@ -640,7 +803,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -648,16 +811,24 @@ impl Sim {
         // workbench is buildable but no longer the starting bottleneck),
         // floor underneath (terrain: survives the furniture above it).
         for (x, y) in [(50, 50), (48, 48), (49, 48), (50, 48),
-                       (51, 50), (52, 50), (52, 48)] {
+                       (51, 50), (52, 50), (52, 48), (53, 48), (53, 50)] {
             sim.set_terrain(x, y, Terrain::Floor);
         }
         sim.set_zone(50, 50, Some(ZoneKind::Stockpile));
-        sim.set_object(48, 48, Some(ObjKind::Bed));
-        sim.set_object(49, 48, Some(ObjKind::Bed));
-        sim.set_object(50, 48, Some(ObjKind::Bed));
+        // starting camp sleeps in sleeping bags, not beds (Hu
+        // 2026-12-29): low comfort, movable; beds are an upgrade
+        // the player builds (cabin prefab has real beds).
+        sim.set_object(48, 48, Some(ObjKind::SleepingBag));
+        sim.set_object(49, 48, Some(ObjKind::SleepingBag));
+        sim.set_object(50, 48, Some(ObjKind::SleepingBag));
         sim.set_object(51, 50, Some(ObjKind::Stove));
         sim.set_object(52, 50, Some(ObjKind::CraftingBench));
         sim.set_object(52, 48, Some(ObjKind::ResearchBench));
+        // old-world basic power (Hu 2026-12-29): one salvaged solar
+        // panel + one battery work before the related research;
+        // research gates building MORE, not using these.
+        sim.set_object(53, 48, Some(ObjKind::SolarPanel));
+        sim.set_object(53, 50, Some(ObjKind::Battery));
         // starting tool kit (equipment, not consumable resources):
         // production bills check for these; missing tool = cannot start.
         sim.spawn_item("saw", 1, 50, 50);
@@ -729,7 +900,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -829,6 +1000,12 @@ impl Sim {
                     }
                 }
             }
+            if matches!(self.objects[i], Some(ObjKind::Wall) | Some(ObjKind::Door))
+                || matches!(k, Some(ObjKind::Wall) | Some(ObjKind::Door)) {
+                self.rooms_dirty = true;
+            }
+            // any furniture change can change a room's purpose
+            self.rooms_dirty = true;
             self.objects[i] = k;
             match k {
                 Some(kind) => { let st = ObjectState::for_kind(kind,
@@ -988,20 +1165,137 @@ impl Sim {
                 j.tx == x && j.ty == y && self.job_is_exclusive(j)))
     }
     fn stock_of(&self, k: &str) -> i64 {
-        self.items.iter().filter(|s| s.item == k).map(|s| s.count).sum()
+        // ground/stockpile stacks + water tank contents: tank water
+        // IS stock (production targets, known_stock, alerts, top bar
+        // all read this one source)
+        self.items.iter().filter(|s| s.item == k).map(|s| s.count).sum::<i64>()
+            + self.tank_stored(k)
     }
     pub fn stock_map(&self) -> BTreeMap<String, i64> {
         let mut m = BTreeMap::new();
         for s in &self.items { *m.entry(s.item.clone()).or_insert(0) += s.count; }
+        for (x, y) in self.tank_cells() {
+            if let Some(st) = self.object_state_at(x, y) {
+                if let Some(item) = &st.stored_item {
+                    if st.stored_count > 0 {
+                        *m.entry(item.clone()).or_insert(0) += st.stored_count;
+                    }
+                }
+            }
+        }
         m
     }
     fn deduct(&mut self, item: &str, mut n: i64) {
+        // water is drawn from tanks first (drink/wash/purify input),
+        // then loose stacks; other items only exist as stacks
+        if item == "raw_water" || item == "clean_water" {
+            let mut used_cells = vec![];
+            for (x, y) in self.tank_cells() {
+                if n <= 0 { break; }
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{x},{y}")) {
+                    if st.stored_item.as_deref() == Some(item)
+                        && st.stored_count > 0 {
+                        let take = st.stored_count.min(n);
+                        st.stored_count -= take; n -= take;
+                        if take > 0 { used_cells.push((x, y)); }
+                        if st.stored_count <= 0 {
+                            st.stored_count = 0;
+                            st.stored_item = None; // empty: type unlocks
+                        }
+                    }
+                }
+            }
+            for (x, y) in used_cells { self.use_object(x, y); }
+        }
         for s in &mut self.items {
             if s.item == item && n > 0 {
                 let take = s.count.min(n); s.count -= take; n -= take;
             }
         }
         self.items.retain(|s| s.count > 0);
+    }
+    // ---------- water tanks (ONI reservoir, Hu 2026-12-29) ----------
+    pub fn tank_cells(&self) -> Vec<(i32, i32)> {
+        let mut out = vec![];
+        for y in 0..self.h { for x in 0..self.w {
+            if self.object_at(x, y) == Some(ObjKind::WaterTank) {
+                out.push((x, y));
+            }
+        }}
+        out
+    }
+    pub fn tank_capacity(&self) -> i64 {
+        self.params.water.tank_capacity.max(1)
+    }
+    /// Total colony tank capacity (tanks x per-tank capacity).
+    pub fn tank_capacity_total(&self) -> i64 {
+        self.tank_cells().len() as i64 * self.tank_capacity()
+    }
+    pub fn tank_stored(&self, item: &str) -> i64 {
+        self.tank_cells().iter()
+            .filter_map(|&(x, y)| self.object_state_at(x, y))
+            .filter(|st| st.stored_item.as_deref() == Some(item))
+            .map(|st| st.stored_count.max(0)).sum()
+    }
+    /// Free space that would accept this fluid (same-type tanks +
+    /// empty tanks; a raw tank never accepts clean and vice versa).
+    pub fn tank_space_for(&self, item: &str) -> i64 {
+        self.tank_cells().iter()
+            .filter_map(|&(x, y)| self.object_state_at(x, y))
+            .filter(|st| st.stored_item.as_deref()
+                .map_or(true, |k| k == item))
+            .map(|st| (self.tank_capacity()
+                - st.stored_count.max(0)).max(0)).sum()
+    }
+    /// Nearest tank accepting this fluid (same-type first, then
+    /// empty -- keeps one fluid consolidated instead of splitting).
+    pub fn nearest_tank_for(&self, item: &str, from: (i32, i32))
+        -> Option<(i32, i32)> {
+        let mut best: Option<(u8, i32, i32, i32)> = None;
+        for (x, y) in self.tank_cells() {
+            let Some(st) = self.object_state_at(x, y) else { continue };
+            let rank = match st.stored_item.as_deref() {
+                Some(k) if k == item => 0,
+                None => 1,
+                _ => continue,
+            };
+            if st.stored_count >= self.tank_capacity() { continue; }
+            let d = (x - from.0).abs() + (y - from.1).abs();
+            if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
+                best = Some((rank, d, x, y));
+            }
+        }
+        best.map(|(_, _, x, y)| (x, y))
+    }
+    /// Deposit water into tanks (same-type first). Returns the
+    /// leftover that did not fit (caller drops it at the stockpile).
+    pub fn deposit_water(&mut self, item: &str, mut count: i64,
+                         from: (i32, i32)) -> i64 {
+        if item != "raw_water" && item != "clean_water" { return count; }
+        while count > 0 {
+            let Some((x, y)) = self.nearest_tank_for(item, from)
+                else { break };
+            let cap = self.tank_capacity();
+            let put = {
+                let st = self.object_state
+                    .entry(format!("{x},{y}"))
+                    .or_insert_with(|| ObjectState::for_kind(
+                        ObjKind::WaterTank,
+                        self.params.objects.berry_charges));
+                let put = count.min(
+                    (cap - st.stored_count.max(0)).max(0));
+                if put > 0 {
+                    st.stored_item = Some(item.to_string());
+                    st.stored_count += put;
+                }
+                put
+            };
+            if put <= 0 { break; }
+            count -= put;
+            self.use_object(x, y);
+        }
+        count
     }
 
     /// A fetchable water source cell: a well (groundwater), or a
@@ -1041,6 +1335,23 @@ impl Sim {
         if station == "water_source" {
             return self.find_water_source(from, pawn_id);
         }
+        // drink / wash draw from a clean-water tank when one holds
+        // water (deduct() already prefers tanks); else stockpile
+        if (action_id == "core:drink_water" || action_id == "core:wash")
+            && self.tank_stored("clean_water") > 0 {
+            let mut best: Option<(i32, i32, i32)> = None;
+            for (x, y) in self.tank_cells() {
+                let holds = self.object_state_at(x, y).map_or(false, |st|
+                    st.stored_item.as_deref() == Some("clean_water")
+                    && st.stored_count > 0);
+                if !holds { continue; }
+                let d = (x - from.0).abs() + (y - from.1).abs();
+                if best.map_or(true, |(bd, _, _)| d < bd) {
+                    best = Some((d, x, y));
+                }
+            }
+            if let Some((_, x, y)) = best { return Some((x, y)); }
+        }
         // (rank, dist, x, y): dedicated station (rank 0) beats the
         // generic workbench fallback (rank 1) regardless of distance.
         let mut best: Option<(u8, i32, i32, i32)> = None;
@@ -1051,6 +1362,8 @@ impl Sim {
                     && self.walkable_at(x, y) { 0 } else { continue },
                 _ => match self.object_at(x, y) {
                     Some(k) if station_kind(station) == Some(k) => 0,
+                    // real bed beats sleeping bag regardless of dist
+                    Some(ObjKind::SleepingBag) if station == "bed" => 1,
                     Some(k) if station_matches(station, k) => 1,
                     _ => continue,
                 },
@@ -1130,7 +1443,7 @@ impl Sim {
                     && self.object_state_at(x, y)
                         .map_or(false, |st| st.quantity > 0),
                 "core:fetch_water" => self.is_water_source(x, y),
-                "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed)
+                "core:sleep" => matches!(self.object_at(x, y), Some(ObjKind::Bed) | Some(ObjKind::SleepingBag))
                     && !self.pawns.iter().any(|q| q.alive
                         && q.id != intent.pawn_id && q.bed == Some((x, y))),
                 "core:sow" => self.zone_at(x, y) == Some(ZoneKind::Growing)
@@ -1152,14 +1465,21 @@ impl Sim {
             (x, y)
         } else if intent.action_id == "core:sleep"
             && self.pawns[pi].bed.map_or(false, |(bx, by)|
-                self.object_at(bx, by) == Some(ObjKind::Bed)
+                matches!(self.object_at(bx, by),
+                    Some(ObjKind::Bed) | Some(ObjKind::SleepingBag))
                 && !self.target_claimed(bx, by, intent.pawn_id)) {
             self.pawns[pi].bed.unwrap() // assigned bed first (Assign)
+        } else if intent.action_id == "core:sleep" {
+            // no bed or sleeping bag: sleep on the ground where
+            // you stand (RW), lowest comfort + outdoor thought
+            self.find_station(&def.station, from, intent.pawn_id,
+                &intent.action_id).unwrap_or(from)
         } else {
             self.find_station(&def.station, from, intent.pawn_id, &intent.action_id)
                 .ok_or_else(|| format!("no station for {}", def.station))?
         };
-        if def.station == "stockpile" {
+        if def.station == "stockpile"
+            && self.zone_at(tx, ty) == Some(ZoneKind::Stockpile) {
             let ring = [(2,0),(-2,0),(0,2),(0,-2),(2,2),(-2,-2),(2,-2),(-2,2)];
             let (dx, dy) = ring[(intent.pawn_id as usize) % ring.len()];
             tx += dx; ty += dy;
@@ -1874,6 +2194,19 @@ impl Sim {
                 else { break };
             let ready = bp.needs.iter()
                 .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
+            if ready && self.blueprint_cell_blocked(bp.x, bp.y) {
+                // clear resources first (chop/gather/mine/haul);
+                // construction never makes them vanish
+                self.designate_clearing(bp.x, bp.y);
+                // depleted berry bush: gathered out, now clear it
+                if self.object_at(bp.x, bp.y)
+                    == Some(ObjKind::BerryBush)
+                    && self.object_state_at(bp.x, bp.y)
+                        .map_or(true, |st| st.quantity <= 0) {
+                    self.set_object(bp.x, bp.y, None);
+                }
+                continue;
+            }
             if ready {
                 self.pawns[pi].job = Some(Job { action_id: "core:build_blueprint".into(),
                     tx: bp.x, ty: bp.y, work_left: bp.work_left,
@@ -1912,9 +2245,10 @@ impl Sim {
                 carrying: None, carrying_object: None, carrying_state: None,
                 phase: 0, work_acc: 0.0 });
         }
-        // haul loose items to stockpile: every idle pawn, not one per
-        // tick. No stockpile = hauling paused (zone_alerts warns).
-        while self.has_stockpile() {
+        // haul loose items: water to tanks first, rest to stockpile;
+        // every idle pawn, not one per tick. No stockpile and no
+        // accepting tank = hauling paused (zone_alerts warns).
+        loop {
             let Some(stack) = self.loose_stack().cloned() else { break };
             if let Some(pi) = self.idle_worker_for_target(Some("hauling"), Some((stack.x, stack.y)), None) {
                 let pid = self.pawns[pi].id;
@@ -1926,7 +2260,534 @@ impl Sim {
         }
     }
 
+    // ---------- incidents: fire + tank breakage ----------
+    /// Fault probability for one use of an object: grows with
+    /// uses since maintenance, capped (Hu 2026-12-29: 每次使用
+    /// 累積機率，定期維修降機率).
+    pub fn fault_probability(&self, x: i32, y: i32) -> f32 {
+        let Some(kind) = self.object_at(x, y) else { return 0.0 };
+        let e = &self.params.events;
+        let (base, per) = if kind == ObjKind::WaterTank
+            || Self::is_power_equipment(kind) {
+            (e.tank_break_base_prob, e.tank_break_prob_per_use)
+        } else if Self::is_flammable(kind)
+            || is_station_kind(kind) {
+            (e.fire_base_prob, e.fire_prob_per_use)
+        } else { return 0.0 };
+        let uses = self.object_state_at(x, y)
+            .map(|st| st.uses_since_maintenance).unwrap_or(0);
+        (base + per * uses as f32).min(e.fault_prob_cap)
+    }
+    pub fn is_flammable(kind: ObjKind) -> bool {
+        matches!(kind, ObjKind::Tree | ObjKind::Bed
+            | ObjKind::SleepingBag | ObjKind::Table
+            | ObjKind::Chair | ObjKind::Lamp | ObjKind::Heater
+            | ObjKind::Door | ObjKind::Workbench
+            | ObjKind::ResearchBench | ObjKind::Stove
+            | ObjKind::CraftingBench | ObjKind::BerryBush
+            | ObjKind::WoodGenerator)
+    }
+    pub fn is_power_equipment(kind: ObjKind) -> bool {
+        matches!(kind, ObjKind::SolarPanel | ObjKind::WindTurbine
+            | ObjKind::WoodGenerator | ObjKind::Battery
+            | ObjKind::Relay | ObjKind::Terminal)
+    }
+    pub fn break_equipment(&mut self, x: i32, y: i32) -> bool {
+        let Some(kind) = self.object_at(x, y) else { return false };
+        if !Self::is_power_equipment(kind) { return false; }
+        if let Some(st) = self.object_state.get_mut(&format!("{x},{y}")) {
+            if st.broken { return false; }
+            st.broken = true;
+        } else { return false; }
+        self.start_incident("equipment_break", x, y);
+        true
+    }
+    fn start_incident(&mut self, kind: &str, x: i32, y: i32) {
+        if self.incidents.iter().any(|i| i.status == "active"
+            && i.kind == kind && i.x == x && i.y == y) { return; }
+        let id = self.next_incident_id;
+        self.next_incident_id += 1;
+        self.incidents.push(Incident { id, kind: kind.into(),
+            x, y, started_tick: self.tick,
+            status: "active".into(), resolved_tick: None });
+        self.emit(&format!("incident_{kind}"), None,
+            &[("x", x.to_string()), ("y", y.to_string())]);
+    }
+    fn resolve_incident(&mut self, kind: &str, x: i32, y: i32) {
+        for inc in &mut self.incidents {
+            if inc.status == "active" && inc.kind == kind
+                && inc.x == x && inc.y == y {
+                inc.status = "resolved".into();
+                inc.resolved_tick = Some(self.tick);
+            }
+        }
+        self.emit(&format!("incident_{kind}_resolved"), None,
+            &[("x", x.to_string()), ("y", y.to_string())]);
+    }
+    pub fn ignite(&mut self, x: i32, y: i32) -> bool {
+        let Some(kind) = self.object_at(x, y) else { return false };
+        if !Self::is_flammable(kind)
+            && !(kind == ObjKind::Wall && self.object_state_at(x, y)
+                .and_then(|st| st.material.as_deref())
+                == Some("wood")) {
+            return false;
+        }
+        if let Some(st) = self.object_state.get_mut(&format!("{x},{y}")) {
+            if st.burning { return false; }
+            st.burning = true;
+        } else { return false; }
+        self.start_incident("fire", x, y);
+        true
+    }
+    pub fn break_tank(&mut self, x: i32, y: i32) -> bool {
+        if self.object_at(x, y) != Some(ObjKind::WaterTank) {
+            return false;
+        }
+        if let Some(st) = self.object_state.get_mut(&format!("{x},{y}")) {
+            if st.broken { return false; }
+            st.broken = true;
+        } else { return false; }
+        self.start_incident("tank_leak", x, y);
+        true
+    }
+    /// Record one use of an object and roll its fault chance.
+    /// Stove/heater/lamp/stations can catch fire; tanks can
+    /// break and leak. Maintenance resets the accumulation.
+    pub fn use_object(&mut self, x: i32, y: i32) {
+        let Some(kind) = self.object_at(x, y) else { return };
+        let prob = self.fault_probability(x, y);
+        if let Some(st) = self.object_state.get_mut(&format!("{x},{y}")) {
+            st.uses += 1;
+            st.uses_since_maintenance += 1;
+        }
+        if prob <= 0.0 { return; }
+        if (self.rng.below(10000) as f32) < prob * 10000.0 {
+            if kind == ObjKind::WaterTank {
+                self.break_tank(x, y);
+            } else if Self::is_power_equipment(kind) {
+                self.break_equipment(x, y);
+            } else {
+                self.ignite(x, y);
+            }
+        }
+    }
+    // ---------- physical power (Hu 2026-12-29) ----------
+    pub fn object_operational(&self, x: i32, y: i32) -> bool {
+        self.object_state_at(x, y)
+            .map_or(true, |st| !st.broken && !st.burning)
+    }
+    pub fn power_counts(&self) -> (usize, usize, usize, usize) {
+        let mut c = (0, 0, 0, 0);
+        for y in 0..self.h { for x in 0..self.w {
+            if !self.object_operational(x, y) { continue; }
+            match self.object_at(x, y) {
+                Some(ObjKind::SolarPanel) => c.0 += 1,
+                Some(ObjKind::WindTurbine) => c.1 += 1,
+                Some(ObjKind::WoodGenerator) => c.2 += 1,
+                Some(ObjKind::Battery) => c.3 += 1,
+                _ => {}
+            }
+        }}
+        c
+    }
+    pub fn power_capacity(&self) -> f64 {
+        self.power_counts().3 as f64
+            * self.params.power.battery_capacity
+    }
+    pub fn object_power_output(&self, x: i32, y: i32) -> f64 {
+        if !self.object_operational(x, y) { return 0.0; }
+        let p = &self.params.power;
+        match self.object_at(x, y) {
+            Some(ObjKind::SolarPanel) =>
+                p.solar_output * self.daylight(),
+            Some(ObjKind::WindTurbine) => p.wind_output
+                * (0.25 + 0.75
+                    * ((self.tick as f64) * 0.01).sin().abs()),
+            Some(ObjKind::WoodGenerator) => {
+                if self.object_state_at(x, y)
+                    .map_or(false, |st| st.fuel > 0.0) {
+                    p.wood_generator_output
+                } else { 0.0 }
+            }
+            _ => 0.0,
+        }
+    }
+    pub fn object_power_use(&self, x: i32, y: i32) -> f64 {
+        if !self.object_operational(x, y) { return 0.0; }
+        let p = &self.params.power;
+        match self.object_at(x, y) {
+            Some(ObjKind::Terminal) => p.terminal_use,
+            Some(ObjKind::Relay) => p.relay_use,
+            Some(ObjKind::Lamp) => p.lamp_use,
+            Some(ObjKind::Heater) => p.heater_use,
+            _ => 0.0,
+        }
+    }
+    pub fn object_powered(&self, x: i32, y: i32) -> bool {
+        self.object_operational(x, y) && !self.power_outage
+    }
+    /// Recompute generation/use/capacity from actual entities.
+    /// With advance=true one tick of battery charge/discharge and
+    /// wood-generator fuel burn/refuel is applied. No wiring grid:
+    /// one colony pool (basic model); outage disables consumers.
+    pub fn recompute_power(&mut self, advance: bool) {
+        // refuel wood generators from real wood stock first
+        if advance {
+            let gens: Vec<(i32, i32)> = (0..self.h)
+                .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::WoodGenerator)
+                    && self.object_operational(x, y))
+                .collect();
+            for (x, y) in gens {
+                let fuel = self.object_state_at(x, y)
+                    .map(|st| st.fuel).unwrap_or(0.0);
+                if fuel < 1.0 && self.stock_of("wood") > 0 {
+                    self.deduct("wood", 1);
+                    if let Some(st) = self.object_state
+                        .get_mut(&format!("{x},{y}")) {
+                        st.fuel += 1.0;
+                    }
+                }
+            }
+        }
+        let (mut solar, mut wind, mut wood_gen, mut use_) =
+            (0.0, 0.0, 0.0, 0.0);
+        for y in 0..self.h { for x in 0..self.w {
+            match self.object_at(x, y) {
+                Some(ObjKind::SolarPanel) =>
+                    solar += self.object_power_output(x, y),
+                Some(ObjKind::WindTurbine) =>
+                    wind += self.object_power_output(x, y),
+                Some(ObjKind::WoodGenerator) =>
+                    wood_gen += self.object_power_output(x, y),
+                _ => {}
+            }
+            use_ += self.object_power_use(x, y);
+        }}
+        let robots = self.pawns.iter().filter(|p| p.alive
+            && p.attr.as_ref().map(|a|
+                a.species == Species::Robot).unwrap_or(false))
+            .count() as f64;
+        use_ += robots * self.params.power.robot_use;
+        self.power_solar = solar;
+        self.power_wind = wind;
+        self.power_wood = wood_gen;
+        self.power_gen = solar + wind + wood_gen;
+        self.power_use = use_;
+        self.power_cap = self.power_capacity();
+        if advance {
+            let net = self.power_gen - self.power_use;
+            // stored energy covers a deficit for this tick only
+            // if there is enough of it; otherwise outage
+            self.power_outage = net < 0.0
+                && self.power_stored + net * 0.01 < 0.0;
+            self.power_stored = (self.power_stored + net * 0.01)
+                .clamp(0.0, self.power_cap);
+            // burn generator fuel while actually generating
+            let burn = self.params.power.wood_per_tick;
+            if burn > 0.0 {
+                let gens: Vec<(i32, i32)> = (0..self.h)
+                    .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                    .filter(|&(x, y)| self.object_at(x, y)
+                        == Some(ObjKind::WoodGenerator)
+                        && self.object_power_output(x, y) > 0.0)
+                    .collect();
+                for (x, y) in gens {
+                    if let Some(st) = self.object_state
+                        .get_mut(&format!("{x},{y}")) {
+                        st.fuel = (st.fuel - burn).max(0.0);
+                    }
+                }
+            }
+        } else {
+            self.power_stored = self.power_stored
+                .clamp(0.0, self.power_cap);
+            self.power_outage = self.power_gen < self.power_use
+                && self.power_stored <= 0.0;
+        }
+    }
+    pub fn comm_device_at(&self, x: i32, y: i32)
+        -> Option<&'static str> {
+        if self.power_outage { return None; }
+        let mut relay = false;
+        for yy in 0..self.h { for xx in 0..self.w {
+            if !self.object_operational(xx, yy) { continue; }
+            let d = (x - xx).abs() + (y - yy).abs();
+            match self.object_at(xx, yy) {
+                Some(ObjKind::Terminal)
+                    if d <= self.params.knowledge.terminal_radius =>
+                    return Some("terminal"),
+                Some(ObjKind::Relay)
+                    if d <= self.params.power.relay_radius =>
+                    relay = true,
+                _ => {}
+            }
+        }}
+        if relay { Some("relay") } else { None }
+    }
+    /// Per-tick incident simulation: fire damage/spread, tank
+    /// leaks, heater/lamp use accumulation, and dispatching
+    /// extinguish / repair / auto-maintenance work.
+    pub fn tick_incidents(&mut self) {
+        // powered devices + operating power equipment accumulate
+        // use periodically (same fault system as fire/tanks)
+        let interval = self.params.power.use_interval_ticks.max(1);
+        if self.tick % interval == 0 && self.tick > 0 {
+            let cells: Vec<(i32, i32)> = (0..self.h)
+                .flat_map(|y| (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let Some(kind) = self.object_at(x, y) else {
+                        return false };
+                    if self.object_state_at(x, y).map_or(false,
+                        |st| st.broken || st.burning) { return false; }
+                    match kind {
+                        ObjKind::Heater | ObjKind::Lamp
+                        | ObjKind::Terminal | ObjKind::Relay =>
+                            !self.power_outage,
+                        ObjKind::SolarPanel =>
+                            self.daylight() > 0.0,
+                        ObjKind::WindTurbine | ObjKind::Battery =>
+                            true,
+                        ObjKind::WoodGenerator =>
+                            self.object_state_at(x, y)
+                                .map_or(false, |st| st.fuel > 0.0),
+                        _ => false,
+                    }
+                }).collect();
+            for (x, y) in cells { self.use_object(x, y); }
+        }
+        // fire damage + spread
+        let burning: Vec<(i32, i32)> = self.object_state.iter()
+            .filter(|(_, st)| st.burning)
+            .filter_map(|(k, _)| {
+                let mut it = k.split(',');
+                Some((it.next()?.parse().ok()?,
+                      it.next()?.parse().ok()?))
+            }).collect();
+        for (x, y) in &burning {
+            let (x, y) = (*x, *y);
+            let destroyed = if self.tick % 10 == 0 {
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{x},{y}")) {
+                    st.durability -=
+                        self.params.events.fire_damage_per_tick;
+                    st.durability <= 0
+                } else { false }
+            } else { false };
+            if destroyed {
+                let kind = self.object_at(x, y);
+                self.set_object(x, y, None);
+                self.resolve_incident("fire", x, y);
+                self.emit("object_burned_down", None,
+                    &[("x", x.to_string()), ("y", y.to_string()),
+                      ("structure", kind.map(kind_structure)
+                          .unwrap_or("").into())]);
+                continue;
+            }
+            if self.tick % self.params.events.fire_spread_interval
+                    .max(1) == 0 {
+                for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if (self.rng.below(1000) as f32)
+                        < self.params.events.fire_spread_prob * 1000.0 {
+                        self.ignite(nx, ny);
+                    }
+                }
+            }
+        }
+        // tank leaks: stored water is lost until repaired
+        if self.tick % self.params.events.tank_leak_interval.max(1)
+            == 0 && self.tick > 0 {
+            let leaking: Vec<(i32, i32)> = self.tank_cells()
+                .into_iter().filter(|&(x, y)|
+                    self.object_state_at(x, y)
+                        .map_or(false, |st| st.broken
+                            && st.stored_count > 0))
+                .collect();
+            for (x, y) in leaking {
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{x},{y}")) {
+                    st.stored_count -= 1;
+                    if st.stored_count <= 0 {
+                        st.stored_count = 0;
+                        st.stored_item = None;
+                    }
+                }
+                self.emit("tank_leaked", None,
+                    &[("x", x.to_string()), ("y", y.to_string())]);
+            }
+        }
+        // dispatch: extinguish first, then repair broken, then
+        // auto-maintenance for high-use objects
+        let mut tasks: Vec<(&str, i32, i32, u32)> = vec![];
+        for &(x, y) in &burning {
+            if self.object_state_at(x, y)
+                .map_or(false, |st| st.burning) {
+                tasks.push(("core:extinguish", x, y,
+                    self.params.events.extinguish_work));
+            }
+        }
+        let broken_cells: Vec<(i32, i32)> = self.object_state.iter()
+            .filter(|(_, st)| st.broken && !st.burning)
+            .filter_map(|(k, _)| {
+                let mut it = k.split(',');
+                Some((it.next()?.parse().ok()?,
+                      it.next()?.parse().ok()?))
+            }).collect();
+        for (x, y) in broken_cells {
+            tasks.push(("core:repair_object", x, y,
+                self.params.events.repair_work));
+        }
+        if self.params.events.auto_maintain_uses > 0 {
+            let due: Vec<(i32, i32)> = self.object_state.iter()
+                .filter(|(_, st)| !st.burning && !st.broken
+                    && st.uses_since_maintenance
+                        >= self.params.events.auto_maintain_uses)
+                .filter_map(|(k, _)| {
+                    let mut it = k.split(',');
+                    Some((it.next()?.parse().ok()?,
+                          it.next()?.parse().ok()?))
+                }).filter(|&(x, y)| self.fault_probability(x, y) > 0.0)
+                .collect();
+            for (x, y) in due {
+                tasks.push(("core:repair_object", x, y,
+                    self.params.events.repair_work));
+            }
+        }
+        for (action, x, y, work) in tasks {
+            if self.target_claimed(x, y, u32::MAX) { continue; }
+            let Some(pi) = self.idle_worker_for_target(
+                Some("construction"), Some((x, y)), None)
+                else { break };
+            let pid = self.pawns[pi].id;
+            self.pawns[pi].job = Some(Job {
+                action_id: action.into(), tx: x, ty: y,
+                work_left: work, stack_id: None, blueprint_id: None,
+                bill_id: None, carrying: None,
+                carrying_object: None, carrying_state: None,
+                phase: 0, work_acc: 0.0 });
+            self.record_decision(pid, action, "incident");
+        }
+    }
+    /// Mood = needs base + RW thought sources (Hu 2026-12-29):
+    /// slept outdoors / own bed / sleeping bag / no dedicated bed,
+    /// indoor comfort vs outdoor activity, temperature, room
+    /// purpose, and resource crisis (no water / no food is NOT
+    /// mood-neutral). Sources are stored for the inspector
+    /// breakdown; crisis sources vanish when stock recovers.
+    pub fn compute_mood(&self, pi: usize) -> (f32, Vec<(String, f32)>) {
+        let p = &self.pawns[pi];
+        let w = &self.params.mood_weights;
+        let m = &self.params.mood;
+        let base = p.hunger * w.hunger + p.sleep * w.sleep
+            + p.belonging * w.belonging
+            + p.entertainment * w.entertainment
+            + p.hygiene * w.hygiene + p.safety * w.safety;
+        let mut sources: Vec<(String, f32)> =
+            vec![("mood.needs".into(), base)];
+        let add = |sources: &mut Vec<(String, f32)>,
+                       key: &str, v: f32| {
+            if v != 0.0 { sources.push((key.into(), v)); }
+        };
+        // dedicated bed / sleeping bag / none (persistent thought)
+        match p.bed {
+            Some((bx, by)) => match self.object_at(bx, by) {
+                Some(ObjKind::Bed) => {
+                    add(&mut sources, "mood.own_bed", m.own_bed);
+                    if self.room_at(bx, by).map_or(false, |r|
+                        r.purpose == "bedroom" || r.purpose == "cabin") {
+                        add(&mut sources, "mood.bedroom_room",
+                            m.bedroom_room);
+                    }
+                }
+                Some(ObjKind::SleepingBag) =>
+                    add(&mut sources, "mood.own_sleeping_bag",
+                        m.own_sleeping_bag),
+                _ => add(&mut sources, "mood.no_dedicated_bed",
+                         m.no_dedicated_bed),
+            },
+            None => add(&mut sources, "mood.no_dedicated_bed",
+                        m.no_dedicated_bed),
+        }
+        // lingering sleep thought (outdoors etc.)
+        if let Some((key, v, until)) = &p.sleep_thought {
+            if self.tick < *until {
+                add(&mut sources, key, *v);
+            }
+        }
+        // indoor comfort / outdoor activity + temperature
+        let indoor = self.is_indoor(p.x, p.y);
+        let working = p.job.as_ref().map_or(false, |j|
+            !matches!(j.action_id.as_str(),
+                "core:sleep" | "core:socialize" | "core:relax"));
+        if indoor {
+            add(&mut sources, "mood.indoor_comfort", m.indoor_comfort);
+            if let Some(r) = self.room_at(p.x, p.y) {
+                if (r.purpose == "dining" || r.purpose == "cabin")
+                    && p.job.as_ref().map_or(false, |j|
+                        matches!(j.action_id.as_str(),
+                            "core:eat" | "core:socialize"
+                            | "core:relax")) {
+                    add(&mut sources, "mood.room_purpose", 3.0);
+                }
+            }
+        } else if !working {
+            add(&mut sources, "mood.outdoor_activity",
+                m.outdoor_activity);
+        }
+        let temp = self.temp_at(p.x, p.y);
+        if temp < self.params.indoor.comfort_min
+            || temp > self.params.indoor.comfort_max {
+            add(&mut sources, "mood.temp_discomfort",
+                m.temp_discomfort);
+        }
+        // resource crisis: sustained shortage drags mood down
+        let pop = self.pawns.iter().filter(|q| q.alive).count()
+            as i64;
+        let clean = self.stock_of("clean_water");
+        let food = self.stock_of("food")
+            + self.stock_of("preserved_food");
+        if clean <= 0 {
+            add(&mut sources, "mood.water_shortage",
+                m.water_shortage);
+        } else if clean < pop {
+            add(&mut sources, "mood.water_low", m.water_low);
+        }
+        if food <= 0 {
+            add(&mut sources, "mood.food_shortage",
+                m.food_shortage);
+        } else if food < pop {
+            add(&mut sources, "mood.food_low", m.food_low);
+        }
+        if clean <= 0 && food <= 0 {
+            add(&mut sources, "mood.resource_crisis",
+                m.resource_crisis);
+        }
+        if let Some((key, v, until)) = &p.mission_thought {
+            if self.tick < *until { add(&mut sources, key, *v); }
+        }
+        if p.social_status >= 10.0 {
+            add(&mut sources, "mood.social_status",
+                (p.social_status * 0.08).min(6.0));
+        }
+        if p.jealousy >= 10.0 {
+            add(&mut sources, "mood.jealousy",
+                -(p.jealousy * 0.08).min(8.0));
+        }
+        if self.incidents.iter().any(|inc| inc.status == "active"
+            && inc.kind == "fire"
+            && (inc.x - p.x).abs() + (inc.y - p.y).abs() <= 8) {
+            add(&mut sources, "mood.fire_nearby", m.fire_nearby);
+        }
+        let mood = sources.iter().map(|(_, v)| v).sum::<f32>()
+            .clamp(0.0, 100.0);
+        (mood, sources)
+    }
     pub fn step(&mut self) {
+        self.ensure_rooms();
+        self.tick_incidents();
+        self.update_missions();
         // crops grow by fertility x season (out of season = dormant)
         {
             let season = self.season().to_string();
@@ -2009,19 +2870,15 @@ impl Sim {
                 .map_or(false, |(sx, sy)|
                     (self.pawns[i].x - sx).abs() + (self.pawns[i].y - sy).abs()
                         <= self.params.needs.social_radius);
-            let in_lan = self.terminals.iter().any(|(tx, ty)|
-                (self.pawns[i].x - tx).abs() + (self.pawns[i].y - ty).abs()
-                    <= self.params.knowledge.terminal_radius);
+            let in_lan = self.comm_device_at(
+                self.pawns[i].x, self.pawns[i].y).is_some();
             if near_stockpile || in_lan || !self.params.knowledge.stock_query_requires_terminal {
                 self.pawns[i].known_stock = self.stock_map();
             }
-            let p = &self.pawns[i];
-            let w = &self.params.mood_weights;
-            let mood = (p.hunger * w.hunger + p.sleep * w.sleep + p.belonging * w.belonging
-                + p.entertainment * w.entertainment + p.hygiene * w.hygiene
-                + p.safety * w.safety).clamp(0.0, 100.0);
+            let (mood, sources) = self.compute_mood(i);
             let was_ok = self.pawns[i].mood >= self.params.thresholds.mood_critical;
             self.pawns[i].mood = mood;
+            self.pawns[i].mood_sources = sources;
             if was_ok && mood < self.params.thresholds.mood_critical {
                 let pid = self.pawns[i].id;
                 self.emit("mood_critical", Some(pid), &[("mood", format!("{mood:.0}"))]);
@@ -2099,8 +2956,9 @@ impl Sim {
             let onto_target = dist == 1 && self.walkable_at(job.tx, job.ty)
                 && (job.action_id == "core:goto"
                     || (job.action_id == "core:sleep"
-                        && self.object_at(job.tx, job.ty)
-                            == Some(ObjKind::Bed)));
+                        && matches!(self.object_at(job.tx, job.ty),
+                            Some(ObjKind::Bed)
+                            | Some(ObjKind::SleepingBag))));
             if onto_target {
                 self.pawns[i].x = job.tx; self.pawns[i].y = job.ty;
             } else if dist > 1 {
@@ -2133,7 +2991,9 @@ impl Sim {
             } else if job.work_left > 0 {
                 // construction speed scales with skill: 0.5 + level*0.075
                 // work per tick (level 0 slow, level 20 = 2x base)
-                let speed = match job.action_id.as_str() {
+                let speed = self.work_efficiency_at(job.tx, job.ty,
+                        &job.action_id)
+                    * match job.action_id.as_str() {
                     "core:build_blueprint" | "core:build_wall"
                     | "core:move_object" =>
                         0.5 + self.pawns[i].skill_level("construction") as f32 * 0.075,
@@ -2164,7 +3024,27 @@ impl Sim {
                     }
                 }
                 if job.action_id == "core:sleep" {
-                    self.pawns[i].sleep = (self.pawns[i].sleep + self.params.recovery.sleep_per_tick).min(100.0);
+                    // comfort: bed > sleeping bag > ground (RW)
+                    let comfort = match self.object_at(job.tx, job.ty) {
+                        Some(ObjKind::Bed) =>
+                            self.params.mood.bed_comfort,
+                        Some(ObjKind::SleepingBag) =>
+                            self.params.mood.sleeping_bag_comfort,
+                        _ => self.params.mood.ground_comfort,
+                    };
+                    self.pawns[i].sleep = (self.pawns[i].sleep
+                        + self.params.recovery.sleep_per_tick
+                            * comfort).min(100.0);
+                    // sleep thought: outdoors hurts, indoors helps
+                    let (key, v) = if self.is_indoor(job.tx, job.ty) {
+                        ("mood.slept_indoors",
+                         self.params.mood.slept_indoors)
+                    } else {
+                        ("mood.slept_outdoors",
+                         self.params.mood.slept_outdoors)
+                    };
+                    self.pawns[i].sleep_thought = Some((key.into(), v,
+                        self.tick + self.params.mood.sleep_thought_ticks));
                 }
             } else {
                 self.complete_job(i, &job);
@@ -2172,6 +3052,15 @@ impl Sim {
             }
         }
         self.sweep_commitments();
+        // social focus expiry: stale focus clears so the next
+        // present pawn can become the focus
+        for i in 0..self.pawns.len() {
+            if self.pawns[i].social_focus.is_some()
+                && self.tick.saturating_sub(self.pawns[i].focus_since)
+                    > self.params.social.focus_expiry_ticks {
+                self.pawns[i].social_focus = None;
+            }
+        }
         // soft collision: pawns sharing a tile nudge apart (deterministic)
         for i in 0..self.pawns.len() {
             for j in (i + 1)..self.pawns.len() {
@@ -2190,20 +3079,7 @@ impl Sim {
                 }
             }
         }
-        // power: solar (day curve) + wind (variable) + fuel generator; battery buffer
-        {
-            let daylight = self.daylight(); // peak at noon, 0 at night
-            let solar = if self.unlocked_tech.contains("solar_power") { 30.0 * daylight } else { 8.0 * daylight };
-            let wind = 6.0 + 4.0 * ((self.tick as f64) * 0.01).sin().abs();
-            let fuel = if self.stock_map().get("wood").copied().unwrap_or(0) > 0 { 10.0 } else { 0.0 };
-            self.power_gen = solar + wind + fuel;
-            let robots = self.pawns.iter().filter(|p| p.alive && p.attr.as_ref().map(|a| a.species == Species::Robot).unwrap_or(false)).count() as f64;
-            let lamps = self.objects.iter().filter(|o| **o == Some(ObjKind::Lamp)).count() as f64;
-            let heaters = self.objects.iter().filter(|o| **o == Some(ObjKind::Heater)).count() as f64;
-            self.power_use = self.terminals.len() as f64 * 5.0 + robots * 3.0 + 4.0
-                + lamps * 1.0 + heaters * 3.0;
-            self.power_stored = (self.power_stored + (self.power_gen - self.power_use) * 0.01).clamp(0.0, 200.0);
-        }
+        self.recompute_power(true);
         // L3 triggers: daily morning refresh (07:00) + commitment due soon
         if self.ai_config.enabled {
             let tpd = self.params.daynight.ticks_per_day.max(1);
@@ -2222,6 +3098,21 @@ impl Sim {
             for (pid, cid) in due {
                 self.queue_ai_trigger(pid, "commitment",
                     &format!("due:{cid}"), false);
+            }
+        }
+        // daily / half-daily autosave due (host writes the slot)
+        {
+            let tpd = self.params.daynight.ticks_per_day.max(1);
+            let period = match self.save_settings.autosave.as_str() {
+                "daily" => Some(tpd),
+                "half_daily" => Some((tpd / 2).max(1)),
+                _ => None,
+            };
+            if let Some(period) = period {
+                if self.tick > 0 && self.tick % period == 0
+                    && self.last_autosave_tick != self.tick {
+                    self.autosave_due = true;
+                }
             }
         }
         self.tick += 1;
@@ -2301,6 +3192,14 @@ impl Sim {
                         let dest = if job.action_id == "core:deliver" {
                             let bp = &self.blueprints[job.blueprint_id.unwrap() as usize];
                             Some((bp.x, bp.y))
+                        } else if self.items[pos].item == "raw_water"
+                            || self.items[pos].item == "clean_water" {
+                            // water prefers a tank; full / wrong-fluid
+                            // tanks overflow to the stockpile
+                            self.nearest_tank_for(&self.items[pos].item,
+                                (self.items[pos].x, self.items[pos].y))
+                            .or_else(|| self.nearest_stockpile(
+                                (self.items[pos].x, self.items[pos].y)))
                         } else {
                             self.nearest_stockpile(
                                 (self.items[pos].x, self.items[pos].y))
@@ -2332,6 +3231,23 @@ impl Sim {
                         if count - give > 0 { self.spawn_item(item, count - give, job.tx, job.ty); }
                         self.emit("blueprint_delivered", Some(self.pawns[pi].id),
                                   &[("item", item.clone()), ("count", give.to_string())]);
+                    } else if (item == "raw_water" || item == "clean_water")
+                        && self.object_at(job.tx, job.ty)
+                            == Some(ObjKind::WaterTank) {
+                        // arrived at a tank: fill it, overflow (tank
+                        // filled meanwhile / fluid locked) goes to
+                        // the nearest stockpile as item stacks
+                        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                        let leftover = self.deposit_water(item, *count, (px, py));
+                        if leftover > 0 {
+                            let (dx, dy) = self.nearest_stockpile((px, py))
+                                .unwrap_or((px, py));
+                            self.spawn_item(item, leftover, dx, dy);
+                        }
+                        self.emit("item_hauled", Some(self.pawns[pi].id),
+                                  &[("item", item.clone()),
+                                    ("count", (count - leftover).to_string()),
+                                    ("to", "water_tank".into())]);
                     } else {
                         // target stockpile may have been deleted en route
                         // (delete_zone retargets; this is the safety net):
@@ -2354,15 +3270,21 @@ impl Sim {
         }
         if job.action_id == "core:build_blueprint" {
             let bid = job.blueprint_id.unwrap() as usize;
-            self.blueprints[bid].done = true;
             let (bx, by) = (self.blueprints[bid].x, self.blueprints[bid].y);
+            // safety net: resources are harvested, never vanish --
+            // if the cell re-blocked, requeue + designate clearing
+            if self.blueprint_cell_blocked(bx, by)
+                && blueprint_layer(&self.blueprints[bid].structure)
+                    != "zone" {
+                self.blueprints[bid].work_left =
+                    self.blueprints[bid].work_left.max(10);
+                self.designate_clearing(bx, by);
+                self.pawns[pi].job = None;
+                return;
+            }
+            self.blueprints[bid].done = true;
             match self.blueprints[bid].structure.as_str() {
-                // terrain structures replace the ground only; a tree on
-                // the cell is cleared as part of laying the floor
-                "floor" => { if matches!(self.object_at(bx, by),
-                        Some(ObjKind::Tree | ObjKind::BerryBush)) {
-                        self.set_object(bx, by, None); }
-                    self.set_terrain(bx, by, Terrain::Floor) }
+                "floor" => self.set_terrain(bx, by, Terrain::Floor),
                 "road" => self.set_terrain(bx, by, Terrain::Road),
                 // zone structures designate an area (no object)
                 "stockpile" => self.set_zone(bx, by, Some(ZoneKind::Stockpile)),
@@ -2380,6 +3302,8 @@ impl Sim {
             }
             self.emit("structure_completed", Some(self.pawns[pi].id),
                       &[("structure", self.blueprints[bid].structure.clone())]);
+            self.record_mission_contribution(bid as u32,
+                self.pawns[pi].id);
             self.pawns[pi].job = None;
             return;
         }
@@ -2406,6 +3330,7 @@ impl Sim {
                             }
                         }
                         self.bills.retain(|b| !(b.mode == "count" && b.remaining <= 0));
+                        self.use_object(job.tx, job.ty);
                         let pid = self.pawns[pi].id;
                         self.emit("bill_completed", Some(pid),
                                   &[("recipe", bill.recipe_id.clone())]);
@@ -2446,6 +3371,14 @@ impl Sim {
                     st.quantity = (st.quantity - 1).max(0);
                     st.durability = (st.durability - 1).max(0);
                     if st.quantity <= 0 { st.regrow_at = Some(regrow); }
+                }
+                // blueprint waiting on this cell: gathered out,
+                // clear the bush so construction can proceed
+                if self.object_state_at(job.tx, job.ty)
+                        .map_or(false, |st| st.quantity <= 0)
+                    && self.blueprints.iter().any(|b| !b.done
+                        && b.x == job.tx && b.y == job.ty) {
+                    self.set_object(job.tx, job.ty, None);
                 }
             }
             "core:chop" => self.set_object(job.tx, job.ty, None), // terrain remains
@@ -2522,11 +3455,45 @@ impl Sim {
                     if kind != ObjKind::Tree && kind != ObjKind::BerryBush {
                         let wall_mat = self.object_state_at(job.tx, job.ty)
                             .and_then(|st| st.material.clone());
+                        // demolishing a tank returns its water as
+                        // stacks (never silently destroyed)
+                        if kind == ObjKind::WaterTank {
+                            if let Some(st) = self.object_state_at(job.tx, job.ty).cloned() {
+                                if let Some(item) = st.stored_item {
+                                    if st.stored_count > 0 {
+                                        self.spawn_item(&item,
+                                            st.stored_count, px, py);
+                                    }
+                                }
+                            }
+                        }
+                        let fuel_left = self.object_state_at(
+                            job.tx, job.ty).map(|st| st.fuel)
+                            .unwrap_or(0.0);
                         self.set_object(job.tx, job.ty, None);
+                        if fuel_left >= 1.0 {
+                            self.spawn_item("wood",
+                                fuel_left.floor() as i64, px, py);
+                        }
                         if kind == ObjKind::Terminal {
                             self.terminals.retain(|t| *t != (job.tx, job.ty));
                             self.has_terminal = !self.terminals.is_empty();
                             self.spawn_item("parts", 1, px, py);
+                        } else if matches!(kind,
+                            ObjKind::SolarPanel | ObjKind::WindTurbine
+                            | ObjKind::WoodGenerator | ObjKind::Battery
+                            | ObjKind::Relay) {
+                            // half the parts/steel back
+                            let cost = blueprint_cost(
+                                kind_structure(kind), false);
+                            for item in ["parts", "steel"] {
+                                let refund = cost.get(item)
+                                    .copied().unwrap_or(0) / 2;
+                                if refund > 0 {
+                                    self.spawn_item(item, refund,
+                                        px, py);
+                                }
+                            }
                         } else if kind == ObjKind::Well {
                             // half the stone blocks + a plank back
                             self.spawn_item("stone_block", 2, px, py);
@@ -2578,7 +3545,36 @@ impl Sim {
                 let skill = self.pawns[pi].attr.as_ref()
                     .and_then(|a| a.skills.get("research")).map(|v| v.level).unwrap_or(0);
                 self.research_points += 1.0 + skill as f64 * 0.15;
+                self.use_object(job.tx, job.ty);
                 self.check_tech_unlock();
+            }
+            "core:extinguish" => {
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{},{}", job.tx, job.ty)) {
+                    st.burning = false;
+                }
+                self.resolve_incident("fire", job.tx, job.ty);
+            }
+            "core:repair_object" => {
+                // maintenance/repair: fix breakage, reset fault
+                // accumulation, restore some durability
+                let was_broken = self.object_state_at(job.tx, job.ty)
+                    .map_or(false, |st| st.broken);
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{},{}", job.tx, job.ty)) {
+                    st.broken = false;
+                    st.uses_since_maintenance = 0;
+                    st.durability = (st.durability
+                        + st.max_durability / 2).min(st.max_durability);
+                }
+                if was_broken {
+                    self.resolve_incident("tank_leak", job.tx, job.ty);
+                    self.resolve_incident("equipment_break",
+                        job.tx, job.ty);
+                }
+                self.emit("object_maintained", Some(self.pawns[pi].id),
+                    &[("x", job.tx.to_string()),
+                      ("y", job.ty.to_string())]);
             }
             "core:build_wall" => self.set_wall(job.tx, job.ty, "wood"),
             _ => {}
@@ -2596,29 +3592,172 @@ impl Sim {
     /// returns. Topic pool is weighted and avoids repeating the last
     /// topic, so bubbles stop being forever "old world"
     /// (Hu 2026-12-29).
+    /// Set a pawn's social focus, respecting the switch cooldown
+    /// (same focus always refreshes). Returns true if set.
+    pub fn set_social_focus(&mut self, pi: usize, target: u32) -> bool {
+        let p = &self.pawns[pi];
+        if p.id == target { return false; }
+        if p.social_focus == Some(target) {
+            self.pawns[pi].focus_since = self.tick;
+            return true;
+        }
+        if p.social_focus.is_some()
+            && self.tick.saturating_sub(p.last_focus_switch)
+                < self.params.social.focus_cooldown_ticks {
+            return false; // cooldown: focus does not flicker
+        }
+        self.pawns[pi].social_focus = Some(target);
+        self.pawns[pi].focus_since = self.tick;
+        self.pawns[pi].last_focus_switch = self.tick;
+        true
+    }
     fn socialize_completed(&mut self, pi: usize) {
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        let radius = self.params.needs.social_radius;
+        // Listener must actually be present (Hu 2026-12-29
+        // screenshot: AI talked to 老毛 who was not there). Prefer
+        // the current social focus if present, else nearest pawn
+        // inside the social radius. Nobody present = no line to a
+        // person, no AI chat, small self belonging only.
+        let focus = self.pawns[pi].social_focus;
+        let present = |sim: &Self, j: usize| sim.pawns[j].alive
+            && (sim.pawns[j].x - px).abs()
+                + (sim.pawns[j].y - py).abs() <= radius;
+        let listener = focus
+            .and_then(|fid| (0..self.pawns.len())
+                .find(|&j| j != pi && self.pawns[j].id == fid
+                    && present(self, j)))
+            .or_else(|| (0..self.pawns.len())
+                .filter(|&j| j != pi && present(self, j))
+                .min_by_key(|&j| (self.pawns[j].x - px).abs()
+                    + (self.pawns[j].y - py).abs()));
+        let Some(j) = listener else {
+            self.pawns[pi].belonging = (self.pawns[pi].belonging
+                + self.params.recovery.socialize_belonging * 0.25)
+                .min(100.0);
+            return;
+        };
+        let speaker_id = self.pawns[pi].id;
+        let listener_id = self.pawns[j].id;
+        self.set_social_focus(pi, listener_id);
+        self.set_social_focus(j, speaker_id);
         self.pawns[pi].belonging = (self.pawns[pi].belonging
             + self.params.recovery.socialize_belonging).min(100.0);
-        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
-        let listener = (0..self.pawns.len())
-            .filter(|&j| j != pi && self.pawns[j].alive)
-            .min_by_key(|&j| (self.pawns[j].x - px).abs()
-                + (self.pawns[j].y - py).abs());
-        if let Some(j) = listener {
-            self.pawns[j].belonging = (self.pawns[j].belonging
-                + self.params.recovery.socialize_other_belonging).min(100.0);
-        }
-        let topic = self.pick_social_topic(pi, listener);
+        self.pawns[j].belonging = (self.pawns[j].belonging
+            + self.params.recovery.socialize_other_belonging)
+            .min(100.0);
+        let topic = self.pick_social_topic(pi, Some(j));
         self.pawns[pi].knowledge.insert(topic.clone());
-        if let Some(j) = listener {
-            self.pawns[j].knowledge.insert(topic.clone()); // gossip
+        self.pawns[j].knowledge.insert(topic.clone()); // gossip
+        let line = self.template_line(pi, Some(j), &topic);
+        self.record_speech(pi, Some(listener_id), &topic, line,
+                           "template", "");
+        let pid = speaker_id;
+        self.emit("social_topic", Some(pid),
+                  &[("topic", topic.clone()),
+                    ("listener", listener_id.to_string())]);
+        // Two-way (Hu: 對話對象要有反應，不是假互動): the listener
+        // replies, relationships move both ways, and invitation
+        // topics can become a real joint action + commitment.
+        self.social_reply(pi, j, &topic);
+        self.queue_ai_chat(pid, Some(listener_id), &topic);
+    }
+
+    /// Listener reaction: reply line (template; AI may word the
+    /// speaker's line), relationship deltas, and -- for shortage
+    /// topics -- an invitation the listener can accept, creating
+    /// a commitment and actually sending both pawns to work.
+    fn social_reply(&mut self, pi: usize, j: usize, topic: &str) {
+        let speaker_id = self.pawns[pi].id;
+        let listener_id = self.pawns[j].id;
+        let zh = self.locale.lang.starts_with("zh");
+        let invite_action: Option<&str> = match topic {
+            "topic.water_shortage" => Some("core:fetch_water"),
+            "topic.food_shortage" => Some("core:gather"),
+            "topic.wood_shortage" => Some("core:chop"),
+            "topic.construction" => Some("core:build_blueprint"),
+            _ => None,
+        };
+        // acceptance: relationship + mood - need strain
+        let rel = self.rel(listener_id, speaker_id);
+        let lp = &self.pawns[j];
+        let score = 50.0 + rel.affection * 0.4 + rel.trust * 0.3
+            + (lp.mood - 50.0) * 0.3
+            - if lp.hunger < self.params.thresholds.hunger_eat
+                || lp.sleep < self.params.thresholds.sleep_rest {
+                35.0 } else { 0.0 };
+        let accepted = invite_action.is_some() && score >= 40.0;
+        let reply = if invite_action.is_some() {
+            if accepted {
+                if zh { "好，一起去。現在就走，別拖了。" }
+                else { "Alright, let's go together. Now." }
+            } else if zh { "我現在走不開，你先去，我隨後跟上。" }
+            else { "I can't right now; you go first." }
+        } else {
+            match (topic, zh) {
+                ("topic.tension", true) =>
+                    "……我聽到了。我們慢慢把話說開。",
+                ("topic.tension", false) =>
+                    "...I hear you. Let's talk it through.",
+                ("topic.friendship", true) => "有你這句話就夠了。",
+                ("topic.friendship", false) =>
+                    "That means a lot, truly.",
+                ("topic.lonely", true) => "我在這裡，陪你。",
+                ("topic.lonely", false) => "I'm here with you.",
+                ("topic.tired", true) => "辛苦了，找時間歇一下。",
+                ("topic.tired", false) =>
+                    "Rough day. Rest when you can.",
+                (_, true) => "嗯，我懂。我們一起撐過去。",
+                (_, false) => "Yeah, I get it. We'll get through it.",
+            }
+        };
+        self.record_speech(j, Some(speaker_id), topic,
+                           reply.into(), "template", "");
+        // relationship movement both directions (tension cools,
+        // everything else warms slightly; accepted invite more)
+        let (aff, trust, intim) = if topic == "topic.tension" {
+            (-1.0, 0.5, 0.0)
+        } else if accepted { (3.0, 2.0, 2.0) }
+        else { (1.5, 1.0, 1.0) };
+        for (a, b) in [(speaker_id, listener_id),
+                       (listener_id, speaker_id)] {
+            let r = self.rel_mut(a, b);
+            r.affection = (r.affection + aff).clamp(-100.0, 100.0);
+            r.trust = (r.trust + trust).clamp(-100.0, 100.0);
+            r.intimacy = (r.intimacy + intim).clamp(-100.0, 100.0);
         }
-        let listener_id = listener.map(|j| self.pawns[j].id);
-        let line = self.template_line(pi, listener, &topic);
-        self.record_speech(pi, listener_id, &topic, line, "template", "");
-        let pid = self.pawns[pi].id;
-        self.emit("social_topic", Some(pid), &[("topic", topic.clone())]);
-        self.queue_ai_chat(pid, listener_id, &topic);
+        if let Some(action) = invite_action {
+            if accepted {
+                // commitment: listener promises the speaker, then
+                // both actually go (idle pawns only; busy pawns
+                // keep the commitment and direction chain picks
+                // it up -- never yank a survival job)
+                let _ = self.propose_commitment(listener_id,
+                    speaker_id, action,
+                    self.params.daynight.ticks_per_day / 2);
+                self.emit("social_invite_accepted",
+                    Some(listener_id),
+                    &[("action", action.into()),
+                      ("with", speaker_id.to_string())]);
+                for pid in [listener_id, speaker_id] {
+                    let idle = self.pawns.iter()
+                        .any(|q| q.id == pid && q.alive
+                            && q.job.is_none());
+                    if idle && action != "core:build_blueprint" {
+                        let _ = self.submit_intent(Intent {
+                            pawn_id: pid,
+                            action_id: action.into(),
+                            params: serde_json::json!({}),
+                            source: "l2".into() });
+                    }
+                }
+            } else {
+                self.emit("social_invite_declined",
+                    Some(listener_id),
+                    &[("action", action.into()),
+                      ("with", speaker_id.to_string())]);
+            }
+        }
     }
 
     fn pick_social_topic(&mut self, pi: usize,
@@ -2882,13 +4021,40 @@ impl Sim {
             for b in d.x.to_le_bytes() { mix(b); }
             for b in d.y.to_le_bytes() { mix(b); }
         }
-        for (k, st) in &self.object_state {
-            for b in k.bytes() { mix(b); }
+        // Canonical object state: hash every object cell with its
+        // stored state or the kind default, ignoring stale entries.
+        // Load normalises the map (fills defaults, drops stale), so
+        // hashing the raw map made save/load hashes differ.
+        for y in 0..self.h { for x in 0..self.w {
+            let Some(kind) = self.object_at(x, y) else { continue };
+            let owned;
+            let st = match self.object_state_at(x, y) {
+                Some(st) => st,
+                None => { owned = ObjectState::for_kind(
+                    kind, self.params.objects.berry_charges);
+                    &owned }
+            };
+            for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); }
             for b in st.durability.to_le_bytes() { mix(b); }
             for b in st.quantity.to_le_bytes() { mix(b); }
             if let Some(m) = &st.material {
                 for b in m.bytes() { mix(b); }
             }
+            if let Some(m) = &st.stored_item {
+                for b in m.bytes() { mix(b); }
+            }
+            for b in st.stored_count.to_le_bytes() { mix(b); }
+            for b in st.uses.to_le_bytes() { mix(b); }
+            for b in st.uses_since_maintenance.to_le_bytes() { mix(b); }
+            for b in ((st.fuel * 1000.0) as i64).to_le_bytes() { mix(b); }
+            mix(st.burning as u8); mix(st.broken as u8);
+        }}
+        for inc in &self.incidents {
+            for b in inc.kind.bytes() { mix(b); }
+            for b in inc.x.to_le_bytes() { mix(b); }
+            for b in inc.y.to_le_bytes() { mix(b); }
+            for b in inc.status.bytes() { mix(b); }
         }
         for r in &self.resources {
             for b in r.durability.to_le_bytes() { mix(b); }
@@ -2914,6 +4080,40 @@ impl Sim {
             for b in ((c.growth * 10000.0) as i64).to_le_bytes() {
                 mix(b);
             }
+        }
+        for v in [self.power_stored, self.power_gen, self.power_use,
+                  self.power_cap, self.power_solar, self.power_wind,
+                  self.power_wood, self.research_points] {
+            for b in ((v * 1000.0) as i64).to_le_bytes() { mix(b); }
+        }
+        mix(self.power_outage as u8);
+        if let Some(t) = &self.current_tech {
+            for b in t.bytes() { mix(b); }
+        }
+        for t in &self.unlocked_tech {
+            for b in t.bytes() { mix(b); }
+        }
+        for p in &self.pawns {
+            for v in [p.player_trust, p.player_affection,
+                      p.social_status, p.social_influence,
+                      p.jealousy, p.defiance] {
+                for b in ((v * 100.0) as i64).to_le_bytes() { mix(b); }
+            }
+            if let Some(f) = &p.faction {
+                for b in f.bytes() { mix(b); }
+            }
+        }
+        for m in &self.missions {
+            for b in m.id.to_le_bytes() { mix(b); }
+            for b in m.kind.bytes() { mix(b); }
+            for b in m.status.bytes() { mix(b); }
+            for b in m.target_count.to_le_bytes() { mix(b); }
+            for id in &m.blueprint_ids {
+                for b in id.to_le_bytes() { mix(b); }
+            }
+        }
+        if let Some(id) = self.leader_id {
+            for b in id.to_le_bytes() { mix(b); }
         }
         for b in self.tick.to_le_bytes() { mix(b); }
         h
@@ -3007,6 +4207,27 @@ impl Sim {
                 "job_queue": p.job_queue,
                 "player_affection": p.player_affection,
                 "player_trust": p.player_trust,
+                "social_status": p.social_status,
+                "social_influence": p.social_influence,
+                "jealousy": p.jealousy,
+                "defiance": p.defiance,
+                "faction": p.faction,
+                "is_leader": self.leader_id == Some(p.id),
+                "mood_sources": p.mood_sources.iter().map(|(k, v)|
+                    serde_json::json!({"key": k, "value": v}))
+                    .collect::<Vec<_>>(),
+                "social_focus": p.social_focus.map(|fid|
+                    serde_json::json!({"id": fid,
+                        "name": self.pawns.iter()
+                            .find(|q| q.id == fid)
+                            .map(|q| q.name.clone()),
+                        "since": p.focus_since})),
+                "indoor": self.is_indoor(p.x, p.y),
+                "room": self.room_at(p.x, p.y).map(|r|
+                    serde_json::json!({"id": r.id,
+                        "label_key": r.label_key,
+                        "purpose": r.purpose})),
+                "temp": self.temp_at(p.x, p.y),
                 "comm_coverage": self.comm_coverage(p),
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
                     .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
@@ -3017,6 +4238,12 @@ impl Sim {
 
     /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
     pub fn snapshot(&self) -> serde_json::Value {
+        let save_block = serde_json::json!({
+            "mode": self.save_settings.mode,
+            "autosave": self.save_settings.autosave,
+            "autosave_due": self.autosave_due,
+            "last_autosave_tick": self.last_autosave_tick,
+            "meta": self.save_meta()});
         serde_json::json!({
             "tick": self.tick, "w": self.w, "h": self.h,
             "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
@@ -3046,15 +4273,38 @@ impl Sim {
                         "yield_item": st.and_then(|s| s.yield_item.clone()),
                         "yield_count": st.map(|s| s.yield_count),
                         "material": st.and_then(|s| s.material.clone()),
+                        "stored_item": st.and_then(|s| s.stored_item.clone()),
+                        "stored_count": st.map(|s| s.stored_count),
+                        "tank_capacity": if k == ObjKind::WaterTank {
+                            Some(self.tank_capacity()) } else { None },
                         "bed_owner": self.pawns.iter()
                             .find(|q| q.alive && q.bed == Some((x, y)))
                             .map(|q| q.id),
+                        "uses": st.map(|s| s.uses),
+                        "uses_since_maintenance":
+                            st.map(|s| s.uses_since_maintenance),
+                        "fault_risk": self.fault_probability(x, y),
+                        "burning": st.map(|s| s.burning),
+                        "broken": st.map(|s| s.broken),
+                        "powered": self.object_powered(x, y),
+                        "power_output": self.object_power_output(x, y),
+                        "power_use": self.object_power_use(x, y),
+                        "fuel": st.map(|s| s.fuel),
+                        "battery_capacity": if k == ObjKind::Battery {
+                            Some(self.params.power.battery_capacity)
+                        } else { None },
+                        "indoor": self.is_indoor(x, y),
                         "regrow_in": st.and_then(|s| s.regrow_at)
                             .map(|t| t.saturating_sub(self.tick))})
                 }).collect::<Vec<_>>(),
             "resources": self.resources,
             "water": {"raw": self.stock_of("raw_water"),
                 "clean": self.stock_of("clean_water"),
+                "tank_raw": self.tank_stored("raw_water"),
+                "tank_clean": self.tank_stored("clean_water"),
+                "tanks": self.tank_cells().len(),
+                "tank_capacity": self.tank_capacity(),
+                "tank_capacity_total": self.tank_capacity_total(),
                 "clean_target":
                     self.params.production.clean_water_target,
                 "fetch_yield": self.params.water.fetch_yield,
@@ -3065,13 +4315,13 @@ impl Sim {
                     .filter(|o| **o == Some(ObjKind::Well)).count()},
             "stock": self.stock_map(),
             "pawns": self.pawns_snapshot(),
-            "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
-            "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
+            "research": self.research_snapshot(),
+            "power": self.power_snapshot(),
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
             "items": self.items, "blueprints": self.blueprints,
             "blueprint_groups": self.blueprint_groups(),
-            "prefabs": prefab_defs(), "blueprint_defs": blueprint_defs(),
+            "prefabs": prefab_defs(), "blueprint_defs": self.blueprint_defs_snapshot(),
             "rooms": self.rooms(),
             "bills": self.bills.iter().map(|b| serde_json::json!({
                 "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
@@ -3082,7 +4332,7 @@ impl Sim {
                 "active": self.pawns.iter().any(|p| p.job.as_ref()
                     .map_or(false, |j| j.bill_id == Some(b.id))),
             })).collect::<Vec<_>>(),
-            "recipes": recipe_defs(),
+            "recipes": self.recipe_defs_snapshot(),
             "material_alerts": self.material_alerts(),
             "zone_alerts": self.zone_alerts(),
             "demolish_orders": self.demolish_orders.iter()
@@ -3106,6 +4356,31 @@ impl Sim {
                 .take(60).collect::<Vec<_>>(),
             "player_commitments": self.player_commitments,
             "ai": self.ai_snapshot(),
+            "incidents": self.incidents.iter()
+                .filter(|i| i.status == "active")
+                .collect::<Vec<_>>(),
+            "outdoor_temp": self.outdoor_temp(),
+            "event_details": self.events.iter().rev().take(12)
+                .map(|e| serde_json::json!({
+                    "tick": e.tick, "kind": e.kind,
+                    "pawn_id": e.pawn_id, "params": e.params,
+                    "text": self.render_event(e),
+                    "x": e.params.get("x")
+                        .and_then(|v| v.parse::<i32>().ok())
+                        .or_else(|| e.pawn_id.and_then(|pid|
+                            self.pawns.iter()
+                                .find(|q| q.id == pid)
+                                .map(|q| q.x))),
+                    "y": e.params.get("y")
+                        .and_then(|v| v.parse::<i32>().ok())
+                        .or_else(|| e.pawn_id.and_then(|pid|
+                            self.pawns.iter()
+                                .find(|q| q.id == pid)
+                                .map(|q| q.y))),
+                })).collect::<Vec<_>>(),
+            "missions": self.missions_snapshot(),
+            "leader_id": self.leader_id,
+            "save": save_block,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
     }
@@ -3386,9 +4661,16 @@ mod tests {
         let mut sim = Sim::new(3);
         sim.run(600);
         let p = &sim.pawns[0];
-        let expect = (p.hunger * 0.25 + p.sleep * 0.2 + p.belonging * 0.2
-            + p.entertainment * 0.1 + p.hygiene * 0.1 + p.safety * 0.15).clamp(0.0, 100.0);
-        assert!((p.mood - expect).abs() < 0.5, "mood {} vs computed {}", p.mood, expect);
+        // mood = needs base + thought sources (bed/crisis/etc.),
+        // and the breakdown sums to the mood value
+        let base = p.hunger * 0.25 + p.sleep * 0.2 + p.belonging * 0.2
+            + p.entertainment * 0.1 + p.hygiene * 0.1 + p.safety * 0.15;
+        assert!(!p.mood_sources.is_empty(), "mood breakdown stored");
+        assert!((p.mood_sources[0].1 - base).abs() < 1.0,
+            "needs base {} vs {}", p.mood_sources[0].1, base);
+        let expect = p.mood_sources.iter().map(|(_, v)| v)
+            .sum::<f32>().clamp(0.0, 100.0);
+        assert!((p.mood - expect).abs() < 0.5, "mood {} vs sources {}", p.mood, expect);
         assert!(sim.events.iter().any(|e| e.kind == "action_completed"
             && e.params.get("action").map_or(false, |a| a == "core:socialize" || a == "core:relax" || a == "core:wash"))
             || p.belonging > 20.0, "L2 should address social/entertainment/hygiene needs");
@@ -3597,7 +4879,7 @@ mod tests {
         let sp = sim.pawns[0].last_speech.clone().unwrap();
         assert_eq!(sp.source, "template");
         assert!(!sp.text.is_empty());
-        assert_eq!(sim.social_log.len(), 1);
+        assert_eq!(sim.social_log.len(), 2, "speaker + listener reply");
         // chat request queued with topic + listener
         let req = sim.ai_requests.iter()
             .find(|r| r.kind == "chat").expect("chat queued").clone();
@@ -4049,8 +5331,14 @@ mod tests {
         let cells = sim.blueprints.iter()
             .filter(|b| b.group_id == Some(gid)).count();
         assert_eq!(cells, 45, "15 floor + 19 wall + door + 8 furniture + 2 zone");
-        // overlapping placement is rejected atomically
-        assert!(sim.place_prefab("cabin2", 21, 20, 0).is_err());
+        // overlapping placement: earlier blueprint wins, overlap
+        // cells skip without charging (Hu 2026-12-29)
+        let gid2 = sim.place_prefab("cabin2", 21, 20, 0).unwrap();
+        let cells2 = sim.blueprints.iter()
+            .filter(|b| b.group_id == Some(gid2)).count();
+        assert!(cells2 < cells,
+            "overlap skipped: {cells2} < {cells}");
+        sim.cancel_blueprint_group(gid2).unwrap();
         for _ in 0..30000 {
             sim.step();
             if sim.blueprints.iter().all(|b| b.done) { break; }
@@ -4129,7 +5417,7 @@ mod tests {
         // cost, durability preserved, one mover (reservation).
         let mut sim = Sim::new(9);
         sim.spawn_item("food", 20, 50, 50);
-        assert_eq!(sim.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(48, 48), Some(ObjKind::SleepingBag));
         sim.object_state.get_mut("48,48").unwrap().durability = 37;
         sim.set_object(44, 44, None);
         sim.set_object(40, 40, Some(ObjKind::Wall));
@@ -4149,10 +5437,11 @@ mod tests {
         }
         assert!(sim.blueprints.iter().all(|b| b.done), "move not finished");
         assert_eq!(sim.object_at(48, 48), None, "source cell vacated");
-        assert_eq!(sim.object_at(44, 44), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(44, 44), Some(ObjKind::SleepingBag));
         assert_eq!(sim.object_state_at(44, 44).unwrap().durability, 37,
             "durability travels with the furniture");
-        assert!(sim.has_event("object_moved", Some(("structure", "bed"))));
+        assert!(sim.has_event("object_moved",
+            Some(("structure", "sleeping_bag"))));
         // terminal relocation keeps LAN bookkeeping in sync
         sim.set_object(54, 50, Some(ObjKind::Terminal));
         sim.terminals.push((54, 50)); sim.has_terminal = true;
@@ -4250,7 +5539,7 @@ mod tests {
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.state_hash(), sim.state_hash());
         assert_eq!(sim2.terrain_at(48, 48), Terrain::Floor);
-        assert_eq!(sim2.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim2.object_at(48, 48), Some(ObjKind::SleepingBag));
         assert_eq!(sim2.zone_at(50, 50), Some(ZoneKind::Stockpile));
         // v1 save (single tiles array) migrates into layers
         let mut v1 = v.clone();
@@ -4262,7 +5551,7 @@ mod tests {
         let mut sim3 = Sim::new(999);
         sim3.load_json(&v1.to_string()).unwrap();
         assert_eq!(sim3.zone_at(50, 50), Some(ZoneKind::Stockpile));
-        assert_eq!(sim3.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim3.object_at(48, 48), Some(ObjKind::SleepingBag));
         assert_eq!(sim3.object_at(52, 50), Some(ObjKind::CraftingBench));
         // documented v1 loss: ground under objects was never stored
         assert_eq!(sim3.terrain_at(48, 48), Terrain::Grass);
@@ -4810,7 +6099,7 @@ mod tests {
         sim.order_move_object(48, 48, 44, 44).unwrap();
         sim.cancel_move_object(48, 48).unwrap();
         assert!(sim.blueprints.iter().all(|b| b.done && b.cancelled));
-        assert_eq!(sim.object_at(48, 48), Some(ObjKind::Bed));
+        assert_eq!(sim.object_at(48, 48), Some(ObjKind::SleepingBag));
         assert!(sim.cancel_move_object(48, 48).is_err());
         // production orders: delete active bill stops worker + refunds,
         // clear removes the rest
@@ -5125,6 +6414,380 @@ mod tests {
     }
 
     #[test]
+    fn water_tanks_store_separate_fluids_and_overflow() {
+        // ONI reservoir (Hu 2026-12-29): one fluid per tank,
+        // capacity from params, overflow stays as stacks.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.set_object(47, 52, Some(ObjKind::WaterTank));
+        sim.set_object(48, 52, Some(ObjKind::WaterTank));
+        assert_eq!(sim.tank_capacity(), 50);
+        assert_eq!(sim.tank_capacity_total(), 100);
+        // raw fills tank 1 (50) + tank 2 (10); clean then has no
+        // accepting tank (both locked raw) -> all leftover
+        assert_eq!(sim.deposit_water("raw_water", 60, (50, 50)), 0);
+        assert_eq!(sim.tank_stored("raw_water"), 60);
+        assert_eq!(sim.stock_of("raw_water"), 60,
+            "tank contents count as stock");
+        assert_eq!(sim.deposit_water("clean_water", 5, (50, 50)), 5,
+            "raw tanks never accept clean water (分缸)");
+        // overflow: 60 more raw, only 40 space left
+        assert_eq!(sim.deposit_water("raw_water", 60, (50, 50)), 20);
+        assert_eq!(sim.tank_stored("raw_water"), 100);
+        // deduct draws tanks first; draining unlocks the fluid type
+        sim.deduct("raw_water", 100);
+        assert_eq!(sim.tank_stored("raw_water"), 0);
+        assert_eq!(sim.deposit_water("clean_water", 7, (50, 50)), 0,
+            "empty tank accepts the other fluid");
+        // drink draws from the clean tank
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:drink_water".into(),
+            params: serde_json::json!({}), source: "player".into() })
+            .unwrap();
+        assert_eq!(sim.tank_stored("clean_water"), 6);
+        assert_eq!(sim.pawns[0].job.as_ref().map(|j| (j.tx, j.ty)),
+            sim.nearest_tank_for("clean_water", (50, 50))
+                .map(|_| (sim.pawns[0].job.as_ref().unwrap().tx,
+                          sim.pawns[0].job.as_ref().unwrap().ty)));
+        // snapshot exposes level + totals for map/top bar
+        let snap = sim.snapshot();
+        assert_eq!(snap["water"]["tank_clean"], 6);
+        assert_eq!(snap["water"]["tank_capacity_total"], 100);
+        let tank = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["kind"] == 13
+                && o["stored_item"] == "clean_water").unwrap();
+        assert_eq!(tank["stored_count"], 6);
+        assert_eq!(tank["tank_capacity"], 50);
+        // save/load keeps tank contents
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new(1);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.tank_stored("clean_water"), 6);
+        assert_eq!(sim.state_hash(), sim2.state_hash());
+    }
+
+    #[test]
+    fn hauled_water_goes_to_tank_and_demolish_refunds() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.set_object(47, 52, Some(ObjKind::WaterTank));
+        // loose clean water on the ground is hauled into the tank,
+        // not the stockpile
+        sim.spawn_item("clean_water", 6, 45, 52);
+        for _ in 0..1500 {
+            sim.step();
+            if sim.tank_stored("clean_water") >= 6 { break; }
+        }
+        assert_eq!(sim.tank_stored("clean_water"), 6,
+            "hauled water deposited in tank: stock={:?}",
+            sim.stock_map());
+        // demolish returns stored water as stacks + half planks
+        sim.designate("demolish", 47, 52).unwrap();
+        for _ in 0..3000 {
+            sim.step();
+            if sim.object_at(47, 52).is_none() { break; }
+        }
+        assert_eq!(sim.object_at(47, 52), None, "tank demolished");
+        assert!(sim.stock_of("clean_water") >= 6,
+            "stored water refunded, not destroyed: {:?}",
+            sim.stock_map());
+    }
+
+    #[test]
+    fn save_system_settings_autosave_and_export_import() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(
+            include_str!("../../mods/characters/characters.json"))
+            .unwrap();
+        // settings validation
+        assert!(sim.apply_save_cmd(&serde_json::json!(
+            {"op": "settings", "mode": "ironman",
+             "autosave": "event"})).is_ok());
+        assert!(sim.apply_save_cmd(&serde_json::json!(
+            {"op": "settings", "mode": "nope",
+             "autosave": "daily"})).is_err());
+        // event autosave: structure completed sets due, ack clears
+        sim.emit("structure_completed", None,
+                 &[("structure", "wall".into())]);
+        assert!(sim.autosave_due);
+        assert!(sim.take_autosave_due());
+        assert!(!sim.take_autosave_due());
+        // daily autosave at day boundary
+        sim.apply_save_cmd(&serde_json::json!(
+            {"op": "settings", "mode": "free",
+             "autosave": "daily"})).unwrap();
+        sim.tick = sim.params.daynight.ticks_per_day;
+        sim.step();
+        assert!(sim.autosave_due, "daily autosave due at boundary");
+        sim.take_autosave_due();
+        // meta + export/import roundtrip (wrapper and raw)
+        let meta = sim.save_meta();
+        assert_eq!(meta["population"], 8);
+        assert!(meta["day"].as_u64().unwrap() >= 2);
+        let exported = sim.apply_save_cmd(
+            &serde_json::json!({"op": "export"})).unwrap();
+        let hash = sim.state_hash();
+        let mut sim2 = Sim::new(1);
+        sim2.load_mod_actions(WORKSHOP).unwrap();
+        sim2.apply_save_cmd(&serde_json::json!({"op": "import",
+            "data": serde_json::json!({"meta": exported["meta"],
+                "data": exported["data"]}).to_string()})).unwrap();
+        assert_eq!(sim2.state_hash(), hash);
+        assert_eq!(sim2.save_settings.mode, "free");
+        // snapshot carries save block for the UI
+        let snap = sim.snapshot();
+        assert_eq!(snap["save"]["mode"], "free");
+        assert_eq!(snap["save"]["autosave"], "daily");
+        assert_eq!(snap["save"]["meta"]["population"], 8);
+    }
+
+    #[test]
+    fn blueprint_clears_resources_first_and_overlap_skips() {
+        // Hu 2026-12-29: tree/berry/mineral/items on a blueprint
+        // cell are harvested/hauled first, never vanish; overlap:
+        // earlier blueprint wins, later skips without charging.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.spawn_item("plank", 20, 50, 50);
+        sim.spawn_item("wood", 20, 50, 50);
+        // wall on a tree cell -> chop designation, build gated
+        sim.set_object(44, 44, Some(ObjKind::Tree));
+        let bp = sim.place_blueprint("wall_wood", 44, 44).unwrap();
+        assert!(sim.designations.iter().any(|d|
+            d.kind == "chop" && d.x == 44 && d.y == 44),
+            "auto chop designation");
+        assert!(sim.blueprint_cell_blocked(44, 44));
+        // overlap: second blueprint same cell/layer returns first
+        let bp2 = sim.place_blueprint("wall_stone", 44, 44).unwrap();
+        assert_eq!(bp, bp2, "earlier blueprint wins");
+        assert_eq!(sim.blueprints.iter()
+            .filter(|b| !b.done && b.x == 44 && b.y == 44).count(), 1);
+        let wood_before = sim.stock_of("wood");
+        for _ in 0..4000 {
+            sim.step();
+            if sim.object_at(44, 44) == Some(ObjKind::Wall) { break; }
+        }
+        assert_eq!(sim.object_at(44, 44), Some(ObjKind::Wall),
+            "wall built after clearing");
+        assert!(sim.stock_of("wood") >= wood_before,
+            "chopped wood entered stock, not vanished: {} -> {}",
+            wood_before, sim.stock_of("wood"));
+        // berry bush + mineral + loose item clearing designations
+        sim.set_object(45, 44, Some(ObjKind::BerryBush));
+        sim.place_blueprint("floor", 45, 44).unwrap();
+        assert!(sim.designations.iter().any(|d|
+            d.kind == "gather" && d.x == 45 && d.y == 44));
+        let (nx, ny) = (42, 42); // guaranteed stone node
+        sim.set_object(nx, ny, None);
+        sim.place_blueprint("floor", nx, ny).unwrap();
+        assert!(sim.designations.iter().any(|d|
+            d.kind == "mine" && d.x == nx && d.y == ny),
+            "mineral node mined before building");
+        sim.set_object(46, 44, None);
+        sim.spawn_item("food", 3, 46, 44);
+        sim.place_blueprint("bed", 46, 44).unwrap();
+        assert!(sim.designations.iter().any(|d|
+            d.kind == "haul" && d.x == 46 && d.y == 44),
+            "loose items hauled away first");
+        // workshop prefab exists and overlaps skip
+        let g = sim.place_prefab("workshop", 62, 30, 0).unwrap();
+        let cells1 = sim.blueprints.iter()
+            .filter(|b| b.group_id == Some(g)).count();
+        assert!(cells1 > 40, "workshop cells {cells1}");
+        let g2 = sim.place_prefab("workshop", 62, 30, 0).unwrap();
+        let cells2 = sim.blueprints.iter()
+            .filter(|b| b.group_id == Some(g2)).count();
+        assert_eq!(cells2, 0, "full overlap: everything skipped");
+    }
+
+    #[test]
+    fn indoor_rooms_sleeping_bag_and_mood_sources() {
+        // Hu 2026-12-29: starting sleeping bags (not beds), indoor
+        // = enclosed space, outdoor sleep / no dedicated bed /
+        // resource crisis all enter the mood breakdown.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        assert_eq!(sim.object_at(48, 48),
+            Some(ObjKind::SleepingBag), "starting bag, not bed");
+        // enclose a 3x3 room with a bed inside
+        for x in 40..=44 { for y in 40..=44 {
+            sim.set_object(x, y, None);
+        }}
+        for x in 40..=44 {
+            sim.set_object(x, 40, Some(ObjKind::Wall));
+            sim.set_object(x, 44, Some(ObjKind::Wall));
+        }
+        for y in 41..=43 {
+            sim.set_object(40, y, Some(ObjKind::Wall));
+            sim.set_object(44, y, Some(ObjKind::Wall));
+        }
+        sim.set_object(42, 44, Some(ObjKind::Door));
+        sim.set_object(41, 41, Some(ObjKind::Bed));
+        sim.ensure_rooms();
+        assert!(sim.is_indoor(42, 42), "enclosed = indoor");
+        assert!(!sim.is_indoor(50, 50), "camp = outdoor");
+        assert_eq!(sim.room_at(42, 42).unwrap().purpose, "bedroom");
+        // mood: no bed + no water/food crisis sources present
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        let (_mood, sources) = sim.compute_mood(0);
+        let keys: Vec<&str> = sources.iter()
+            .map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"mood.no_dedicated_bed"), "{keys:?}");
+        assert!(keys.contains(&"mood.water_shortage"), "{keys:?}");
+        assert!(keys.contains(&"mood.food_shortage"), "{keys:?}");
+        assert!(keys.contains(&"mood.resource_crisis"), "{keys:?}");
+        // assign the indoor bed: own bed + bedroom bonus, crisis
+        // sources clear when stock recovers
+        sim.assign_bed(0, Some((41, 41))).unwrap();
+        sim.spawn_item("clean_water", 20, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.pawns[0].x = 42; sim.pawns[0].y = 42;
+        let (mood2, sources2) = sim.compute_mood(0);
+        let keys2: Vec<&str> = sources2.iter()
+            .map(|(k, _)| k.as_str()).collect();
+        assert!(keys2.contains(&"mood.own_bed"), "{keys2:?}");
+        assert!(keys2.contains(&"mood.bedroom_room"), "{keys2:?}");
+        assert!(keys2.contains(&"mood.indoor_comfort"), "{keys2:?}");
+        assert!(!keys2.contains(&"mood.water_shortage"));
+        assert!(mood2 > 0.0);
+        // sleeping outdoors sets the lingering thought
+        sim.pawns[1].sleep = 10.0;
+        sim.submit_intent(Intent { pawn_id: 1,
+            action_id: "core:sleep".into(),
+            params: serde_json::json!({"x": 48, "y": 48}),
+            source: "player".into() }).unwrap();
+        for _ in 0..600 {
+            sim.step();
+            if sim.pawns[1].sleep_thought.is_some() { break; }
+        }
+        let (key, v, _until) =
+            sim.pawns[1].sleep_thought.clone().unwrap();
+        assert_eq!(key, "mood.slept_outdoors");
+        assert!(v < 0.0);
+        // snapshot carries breakdown + indoor + focus fields
+        let snap = sim.snapshot();
+        assert!(snap["pawns"][0]["mood_sources"].is_array());
+        assert!(snap["pawns"][0]["indoor"].is_boolean());
+        assert!(snap["rooms"].as_array().unwrap().iter()
+            .any(|r| r["purpose"] == "bedroom"));
+    }
+
+    #[test]
+    fn social_focus_present_listener_reply_and_invite() {
+        // Hu 2026-12-29: listener must be present, reply is
+        // two-way, invitation really sends both to fetch water,
+        // focus has a switch cooldown.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(
+            include_str!("../../mods/characters/characters.json"))
+            .unwrap();
+        // nobody near pawn 0: no speech to an absent person
+        for (i, p) in sim.pawns.iter_mut().enumerate() {
+            p.x = 10 + (i as i32) * 10; p.y = 10;
+            p.job = None;
+        }
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        sim.socialize_completed(0);
+        assert!(sim.pawns[0].last_speech.is_none(),
+            "no line addressed to an absent pawn");
+        assert!(sim.social_log.is_empty());
+        // pawn 1 present, water shortage -> invite accepted,
+        // both fetch, commitment created, focus set both ways
+        sim.pawns[1].x = 51; sim.pawns[1].y = 50;
+        sim.pawns[0].mood = 80.0; sim.pawns[1].mood = 80.0;
+        sim.pawns[1].hunger = 90.0; sim.pawns[1].sleep = 90.0;
+        sim.socialize_completed(0);
+        assert_eq!(sim.pawns[0].social_focus, Some(1));
+        assert_eq!(sim.pawns[1].social_focus, Some(0));
+        assert_eq!(sim.pawns[0].last_speech.as_ref()
+            .unwrap().listener_id, Some(1));
+        assert_eq!(sim.pawns[1].last_speech.as_ref()
+            .unwrap().listener_id, Some(0),
+            "listener replies to the speaker");
+        assert!(sim.rel(0, 1).affection > 0.0
+            && sim.rel(1, 0).affection > 0.0,
+            "relationship moves both ways");
+        assert!(sim.commitments.iter().any(|c|
+            c.promiser == 1 && c.promisee == 0
+            && c.action_id == "core:fetch_water"),
+            "invitation became a commitment");
+        assert!(sim.pawns[0].job.as_ref()
+            .map_or(false, |j| j.action_id == "core:fetch_water")
+            && sim.pawns[1].job.as_ref()
+                .map_or(false, |j| j.action_id == "core:fetch_water"),
+            "both really go fetch water");
+        // focus cooldown: cannot switch immediately
+        sim.pawns[2].x = 50; sim.pawns[2].y = 51;
+        assert!(!sim.set_social_focus(0, 2),
+            "focus switch cooldown");
+        assert_eq!(sim.pawns[0].social_focus, Some(1));
+    }
+
+    #[test]
+    fn fire_tank_leak_and_fault_accumulation() {
+        // Hu 2026-12-29: incidents = fire + tank breakage; fault
+        // probability accumulates per use, maintenance resets.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        // fault accumulation on the stove
+        let p0 = sim.fault_probability(51, 50);
+        for _ in 0..50 { sim.use_object(51, 50); }
+        let p1 = sim.fault_probability(51, 50);
+        assert!(p1 > p0, "risk accumulates: {p0} -> {p1}");
+        assert_eq!(sim.object_state_at(51, 50).unwrap()
+            .uses_since_maintenance, 50);
+        // fire: ignite (may already have caught during the 50
+        // uses above -- that IS the accumulation working)
+        sim.ignite(51, 50);
+        assert!(sim.object_state_at(51, 50).unwrap().burning);
+        assert!(sim.incidents.iter().any(|i|
+            i.kind == "fire" && i.status == "active"));
+        let snap = sim.snapshot();
+        assert!(snap["incidents"].as_array().unwrap().iter()
+            .any(|i| i["kind"] == "fire" && i["x"] == 51));
+        assert!(snap["event_details"].as_array().unwrap().iter()
+            .any(|e| e["kind"] == "incident_fire" && e["x"] == 51),
+            "event carries location for camera jump");
+        for _ in 0..2000 {
+            sim.step();
+            if !sim.object_state_at(51, 50)
+                .map_or(false, |st| st.burning) { break; }
+        }
+        assert!(!sim.object_state_at(51, 50)
+            .map_or(false, |st| st.burning), "fire extinguished");
+        assert!(sim.incidents.iter().any(|i|
+            i.kind == "fire" && i.status == "resolved"));
+        // tank breakage: leaks stored water, repair fixes + resets
+        sim.set_object(47, 52, Some(ObjKind::WaterTank));
+        sim.deposit_water("clean_water", 10, (50, 50));
+        assert_eq!(sim.tank_stored("clean_water"), 10);
+        assert!(sim.break_tank(47, 52));
+        let before = sim.tank_stored("clean_water");
+        for _ in 0..400 {
+            sim.step();
+            if !sim.object_state_at(47, 52)
+                .map_or(false, |st| st.broken) { break; }
+        }
+        assert!(!sim.object_state_at(47, 52)
+            .map_or(false, |st| st.broken), "tank repaired");
+        let _ = before; // hauling may refill meanwhile
+        assert!(sim.incidents.iter().any(|i|
+            i.kind == "tank_leak" && i.status == "resolved"));
+        assert_eq!(sim.object_state_at(47, 52).unwrap()
+            .uses_since_maintenance, 0,
+            "maintenance resets fault accumulation");
+        // deterministic fault: probability 1 breaks on use
+        sim.params.events.tank_break_base_prob = 1.0;
+        sim.params.events.fault_prob_cap = 1.0;
+        sim.use_object(47, 52);
+        assert!(sim.object_state_at(47, 52).unwrap().broken);
+    }
+
+    #[test]
     fn well_buildable_and_nearest_source_wins() {
         let mut sim = Sim::new(42);
         sim.auto_l2 = false;
@@ -5434,6 +7097,329 @@ mod tests {
             a.reason == "player_dialogue" && a.status == "fallback"));
     }
 
+
+    #[test]
+    fn physical_power_entities_outage_and_wood_fuel() {
+        // Hu 2026-12-29: power is physical entities, no abstract
+        // formula; starting old solar + battery; wood generator
+        // really consumes wood; outage disables terminal/relay/
+        // lamp/heater effects.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        assert_eq!(sim.object_at(53, 48), Some(ObjKind::SolarPanel));
+        assert_eq!(sim.object_at(53, 50), Some(ObjKind::Battery));
+        sim.recompute_power(false);
+        assert_eq!(sim.power_cap, 200.0);
+        assert!(sim.power_solar > 0.0,
+            "daytime solar from entity: {}", sim.power_solar);
+        assert_eq!(sim.power_wind, 0.0, "no turbine, no wind gen");
+        assert_eq!(sim.power_wood, 0.0, "no generator, no wood gen");
+        let snap = sim.snapshot();
+        assert_eq!(snap["power"]["solar_panels"], 1);
+        assert_eq!(snap["power"]["batteries"], 1);
+        assert!(snap["objects"].as_array().unwrap().iter().any(|o|
+            o["kind"] == 20 && o["power_output"].as_f64().unwrap() > 0.0));
+        // remove entities -> generation/capacity really drop
+        sim.set_object(53, 48, None);
+        sim.set_object(53, 50, None);
+        sim.power_stored = 50.0;
+        sim.recompute_power(false);
+        assert_eq!(sim.power_gen, 0.0);
+        assert_eq!(sim.power_cap, 0.0);
+        assert_eq!(sim.power_stored, 0.0,
+            "stored clamps to actual battery capacity");
+        // outage: terminal + relay + lamp + heater all fail
+        sim.set_object(50, 46, Some(ObjKind::Terminal));
+        sim.terminals.push((50, 46));
+        sim.has_terminal = true;
+        sim.set_object(54, 46, Some(ObjKind::Relay));
+        sim.set_object(49, 46, Some(ObjKind::Lamp));
+        // enclosed room with heater for temperature check
+        for x in 40..=44 { for y in 40..=44 {
+            sim.set_object(x, y, None);
+        }}
+        for x in 40..=44 {
+            sim.set_object(x, 40, Some(ObjKind::Wall));
+            sim.set_object(x, 44, Some(ObjKind::Wall));
+        }
+        for y in 40..=44 {
+            sim.set_object(40, y, Some(ObjKind::Wall));
+            sim.set_object(44, y, Some(ObjKind::Wall));
+        }
+        sim.set_object(42, 42, Some(ObjKind::Heater));
+        sim.rooms_dirty = true;
+        sim.ensure_rooms();
+        sim.recompute_power(false);
+        assert!(sim.power_outage, "no generation/storage = outage");
+        assert!(!sim.object_powered(49, 46), "lamp unpowered");
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        assert_ne!(sim.comm_coverage(&sim.pawns[0].clone()),
+            "terminal", "terminal fails in outage");
+        assert_ne!(sim.comm_coverage(&sim.pawns[0].clone()),
+            "relay", "relay fails in outage");
+        let cold = sim.temp_at(42, 41);
+        // restore power: battery + charged storage ends outage
+        sim.set_object(53, 50, Some(ObjKind::Battery));
+        sim.power_stored = 100.0;
+        sim.recompute_power(false);
+        assert!(!sim.power_outage);
+        assert!(sim.object_powered(49, 46));
+        assert_eq!(sim.comm_coverage(&sim.pawns[0].clone()),
+            "terminal");
+        let warm = sim.temp_at(42, 41);
+        assert!(warm > cold,
+            "heater warms only when powered: {cold} -> {warm}");
+        // relay coverage beyond terminal radius
+        sim.set_object(50, 46, None);
+        sim.terminals.clear();
+        sim.has_terminal = false;
+        sim.pawns[0].x = 54; sim.pawns[0].y = 80;
+        assert_eq!(sim.comm_coverage(&sim.pawns[0].clone()),
+            "relay", "relay radius 40 covers");
+        // wood generator consumes real wood and stops without it
+        sim.set_object(55, 50, Some(ObjKind::WoodGenerator));
+        sim.spawn_item("wood", 2, 50, 50);
+        let wood0 = sim.stock_of("wood");
+        sim.recompute_power(true);
+        assert_eq!(sim.power_wood, 25.0);
+        assert_eq!(sim.stock_of("wood"), wood0 - 1,
+            "generator refuel deducts wood stock");
+        assert!(sim.object_state_at(55, 50).unwrap().fuel > 0.9);
+        // drain fuel + no wood -> output stops
+        if let Some(st) = sim.object_state.get_mut("55,50") {
+            st.fuel = 0.0;
+        }
+        sim.deduct("wood", sim.stock_of("wood"));
+        sim.recompute_power(true);
+        assert_eq!(sim.power_wood, 0.0,
+            "no wood, generator stops");
+        // fault accumulation + breakage + repair for equipment
+        sim.spawn_item("wood", 5, 50, 50);
+        sim.recompute_power(true);
+        let p0 = sim.fault_probability(55, 50);
+        assert!(p0 > 0.0);
+        for _ in 0..20 { sim.use_object(55, 50); }
+        assert!(sim.fault_probability(55, 50) > p0);
+        assert!(sim.break_equipment(55, 50));
+        sim.recompute_power(false);
+        assert_eq!(sim.power_wood, 0.0, "broken generator offline");
+        assert!(sim.incidents.iter().any(|i|
+            i.kind == "equipment_break" && i.status == "active"));
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        for _ in 0..2000 {
+            sim.step();
+            if !sim.object_state_at(55, 50)
+                .map_or(false, |st| st.broken) { break; }
+        }
+        assert!(!sim.object_state_at(55, 50)
+            .map_or(false, |st| st.broken), "equipment repaired");
+        assert!(sim.incidents.iter().any(|i|
+            i.kind == "equipment_break" && i.status == "resolved"));
+        assert_eq!(sim.object_state_at(55, 50).unwrap()
+            .uses_since_maintenance, 0);
+        // save/load preserves entities/fuel/power/tech state
+        sim.unlocked_tech.insert("basic_electricity".into());
+        if let Some(st) = sim.object_state.get_mut("55,50") {
+            st.fuel = 1.25;
+        }
+        sim.recompute_power(false);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut sim2 = Sim::new(1);
+        sim2.load_mod_actions(WORKSHOP).unwrap();
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.object_at(55, 50),
+            Some(ObjKind::WoodGenerator));
+        assert!((sim2.object_state_at(55, 50).unwrap().fuel
+            - 1.25).abs() < 0.001);
+        assert_eq!(sim2.power_cap, sim.power_cap);
+        assert!(sim2.unlocked_tech.contains("basic_electricity"));
+        assert_eq!(sim2.state_hash(), hash,
+            "power save/load reproduces state");
+    }
+
+    #[test]
+    fn rw_research_prereqs_unlock_buildings_and_recipes() {
+        // Hu 2026-12-29: RW research basics first (bench/points/
+        // prereqs/unlock buildings+recipes); skill tree later.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        // prereqs enforced
+        assert!(sim.choose_tech("solar_power").is_err());
+        assert!(sim.choose_tech("relay_network").is_err());
+        assert!(sim.choose_tech("advanced_medicine").is_err());
+        assert!(sim.choose_tech("nope").is_err());
+        // locked building/recipe rejected with tech reason
+        let e = sim.place_blueprint("solar_panel", 58, 48)
+            .unwrap_err();
+        assert_eq!(e, "locked:solar_power");
+        assert_eq!(sim.place_blueprint("terminal", 58, 50)
+            .unwrap_err(), "locked:comms_terminal");
+        assert_eq!(sim.add_bill("make_medicine", "count", 1)
+            .unwrap_err(), "locked:basic_medicine");
+        // lamp/heater remain buildable (prefabs contain them)
+        sim.set_object(58, 52, None);
+        assert!(sim.place_blueprint("lamp", 58, 52).is_ok());
+        // snapshot defs carry tree data for the UI
+        let snap = sim.snapshot();
+        let defs = snap["research"]["defs"].as_array().unwrap();
+        assert!(defs.len() >= 8);
+        let relay = defs.iter().find(|d| d["id"] == "relay_network")
+            .unwrap();
+        assert_eq!(relay["state"], "locked");
+        assert!(relay["prereqs"].as_array().unwrap().iter()
+            .any(|p| p == "comms_terminal"));
+        assert!(relay["unlocks"].as_array().unwrap().iter()
+            .any(|u| u == "relay"));
+        let bp = snap["blueprint_defs"].as_array().unwrap().iter()
+            .find(|d| d["structure"] == "solar_panel").unwrap();
+        assert_eq!(bp["required_tech"], "solar_power");
+        assert_eq!(bp["unlocked"], false);
+        let rec = snap["recipes"].as_array().unwrap().iter()
+            .find(|r| r["id"] == "make_medicine").unwrap();
+        assert_eq!(rec["required_tech"], "basic_medicine");
+        assert_eq!(rec["unlocked"], false);
+        // research basic electricity -> generators unlock,
+        // solar/batteries become available but still locked builds
+        sim.choose_tech("basic_electricity").unwrap();
+        sim.research_points = 1000.0;
+        sim.check_tech_unlock();
+        assert!(sim.unlocked_tech.contains("basic_electricity"));
+        assert!(sim.choose_tech("basic_electricity").is_err(),
+            "already unlocked rejected");
+        sim.set_object(58, 48, None);
+        assert!(sim.place_blueprint("wood_generator", 58, 48)
+            .is_ok(), "generator unlocked by basic electricity");
+        assert_eq!(sim.place_blueprint("solar_panel", 59, 48)
+            .unwrap_err(), "locked:solar_power");
+        assert!(sim.tech_available("solar_power"));
+        assert!(sim.tech_available("batteries"));
+        // solar research unlocks panel building
+        sim.choose_tech("solar_power").unwrap();
+        sim.research_points = 1000.0;
+        sim.check_tech_unlock();
+        sim.set_object(59, 48, None);
+        assert!(sim.place_blueprint("solar_panel", 59, 48).is_ok());
+        // medicine chain: research -> bill -> produced medicine
+        sim.choose_tech("basic_medicine").unwrap();
+        sim.research_points = 1000.0;
+        sim.check_tech_unlock();
+        sim.spawn_item("herb", 4, 50, 50);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        sim.add_bill("make_medicine", "count", 1).unwrap();
+        for _ in 0..3000 {
+            sim.step();
+            if sim.stock_of("medicine") >= 1 { break; }
+        }
+        assert!(sim.stock_of("medicine") >= 1,
+            "medicine produced: {:?}", sim.stock_map());
+        // advanced medicine needs basic first (now satisfied)
+        assert!(sim.tech_available("advanced_medicine"));
+        // relay needs comms + electricity
+        assert!(!sim.tech_available("relay_network"));
+        sim.choose_tech("comms_terminal").unwrap();
+        sim.research_points = 1000.0;
+        sim.check_tech_unlock();
+        assert!(sim.tech_available("relay_network"));
+        sim.choose_tech("relay_network").unwrap();
+        sim.research_points = 1000.0;
+        sim.check_tech_unlock();
+        sim.set_object(60, 50, None);
+        assert!(sim.place_blueprint("relay", 60, 50).is_ok());
+    }
+
+
+    #[test]
+    fn commander_mission_house_social_reward_and_jealousy() {
+        // Hu 2026-12-29: mission -> trust reward -> status/
+        // influence -> jealousy/factions/defiance. Reward social
+        // only, never physical goods.
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
+        let stock_before = sim.stock_map();
+        let r = sim.create_mission("建造可住4人的房子").unwrap();
+        assert_eq!(r["kind"], "house");
+        assert_eq!(r["target_count"], 4);
+        assert!(r["blueprint_total"].as_i64().unwrap() > 40,
+            "decomposed into cabin blueprints: {r}");
+        assert_eq!(r["reward"]["kind"], "social_only");
+        assert_eq!(sim.stock_map(), stock_before,
+            "publishing a mission creates no goods");
+        // parse workshop example + reject unknown
+        let (kind, n, _) = sim.parse_mission(
+            "建造四個工作間的工作室").unwrap();
+        assert_eq!((kind.as_str(), n), ("workshop", 4));
+        assert!(sim.create_mission("去月球").is_err());
+        // complete the blueprints directly (construction itself is
+        // covered by prefab tests); contribution skews reward
+        let bids = sim.missions[0].blueprint_ids.clone();
+        for (i, bid) in bids.iter().enumerate() {
+            let b = sim.blueprints[*bid as usize].clone();
+            sim.blueprints[*bid as usize].done = true;
+            match b.structure.as_str() {
+                "floor" => sim.set_terrain(b.x, b.y, Terrain::Floor),
+                "stockpile" => sim.set_zone(b.x, b.y,
+                    Some(ZoneKind::Stockpile)),
+                st => if let Some(mat) = wall_material(st) {
+                    sim.set_wall(b.x, b.y, mat);
+                } else if let Some(kind) = structure_kind(st) {
+                    sim.set_object(b.x, b.y, Some(kind));
+                },
+            }
+            // pawn 0 does most of the work
+            let worker = if i % 5 == 4 { 1 } else { 0 };
+            sim.record_mission_contribution(*bid, worker);
+        }
+        sim.rooms_dirty = true;
+        sim.ensure_rooms();
+        let trust_before: Vec<f32> = sim.pawns.iter()
+            .map(|p| p.player_trust).collect();
+        sim.update_missions();
+        assert_eq!(sim.missions[0].status, "completed",
+            "goal judged from world state: {:?}",
+            sim.mission_snapshot(0));
+        assert!(sim.pawns[0].player_trust > trust_before[0]);
+        assert!(sim.pawns[0].social_status
+            > sim.pawns[2].social_status,
+            "contributor gains more status");
+        assert!(sim.pawns[0].social_influence > 0.0);
+        assert!(sim.pawns.iter().skip(2)
+            .any(|p| p.jealousy > 0.0),
+            "unequal recognition breeds jealousy");
+        assert!(sim.leader_id.is_some(), "leader elected");
+        assert!(sim.pawns.iter().any(|p| p.faction.is_some()),
+            "factions emerge");
+        // defiance lowers commander-dialogue acceptance
+        sim.pawns[2].defiance = 90.0;
+        sim.pawns[2].jealousy = 80.0;
+        sim.pawns[2].hunger = 90.0; sim.pawns[2].sleep = 90.0;
+        sim.pawns[2].mood = 50.0; sim.pawns[2].player_trust = 0.0;
+        sim.pawns[2].player_affection = 0.0;
+        sim.pawns[2].x = 50; sim.pawns[2].y = 50;
+        let r = sim.send_player_message(2, "請去取水補淨水")
+            .unwrap();
+        assert_eq!(r["accepted"], false,
+            "defiant pawn refuses: {r}");
+        // save/load keeps missions + social capital + hash
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut sim2 = Sim::new(1);
+        sim2.load_mod_actions(WORKSHOP).unwrap();
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.missions.len(), 1);
+        assert_eq!(sim2.missions[0].status, "completed");
+        assert_eq!(sim2.leader_id, sim.leader_id);
+        assert_eq!(sim2.state_hash(), hash);
+        // snapshot exposes mission panel data
+        let snap = sim.snapshot();
+        assert_eq!(snap["missions"][0]["status"], "completed");
+        assert!(snap["pawns"][0]["social_status"].as_f64()
+            .unwrap() > 0.0);
+    }
+
     #[test]
     fn mod_action_exposed_as_ai_tool() {
         let mut sim = Sim::new(1);
@@ -5700,7 +7686,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -5756,6 +7742,12 @@ impl Sim {
             tick: self.tick, kind: kind.into(), pawn_id,
             params: params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
         });
+        // event autosave: milestones worth not losing
+        if self.save_settings.autosave == "event"
+            && matches!(kind, "structure_completed" | "tech_unlocked"
+                        | "pawn_starved") {
+            self.autosave_due = true;
+        }
         // L3 trigger wiring (five triggers, spec): mood breakdown and
         // major events queue a direction refresh. Morning / commitment
         // due are swept in step(); manual comes from the player.
@@ -5972,6 +7964,16 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "lamp" => m(&[("plank", 2)]),
             "heater" => m(&[("plank", 3)]),
             "water_tank" => m(&[("plank", 3)]),
+            "workbench" => m(&[("plank", 6)]),
+            "research_bench" => m(&[("plank", 6)]),
+            "stove" => m(&[("plank", 4)]),
+            "crafting_bench" => m(&[("plank", 6)]),
+            "sleeping_bag" => m(&[("plank", 1)]),
+            "solar_panel" => m(&[("parts", 3), ("steel", 2)]),
+            "wind_turbine" => m(&[("parts", 2), ("steel", 2), ("plank", 2)]),
+            "wood_generator" => m(&[("parts", 3), ("steel", 2), ("plank", 2)]),
+            "battery" => m(&[("parts", 2), ("steel", 1)]),
+            "relay" => m(&[("parts", 2), ("steel", 1)]),
             "stockpile" => m(&[]),
             _ => m(&[("plank", 2)]),
         };
@@ -5988,6 +7990,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "stove" => m(&[("plank", 4)]),
         "crafting_bench" => m(&[("plank", 6)]),
         "bed" => m(&[("plank", 4)]),
+        "sleeping_bag" => m(&[("plank", 1)]),
         "table" => m(&[("plank", 3)]),
         "chair" => m(&[("plank", 1)]),
         "lamp" => m(&[("plank", 2)]),
@@ -5995,6 +7998,11 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "water_tank" => m(&[("plank", 3)]),
         // well: stone-block lining + plank cover/frame (Hu 2026-12-29)
         "well" => m(&[("stone_block", 4), ("plank", 2)]),
+        "solar_panel" => m(&[("parts", 3), ("steel", 2)]),
+        "wind_turbine" => m(&[("parts", 2), ("steel", 2), ("plank", 2)]),
+        "wood_generator" => m(&[("parts", 3), ("steel", 2), ("plank", 2)]),
+        "battery" => m(&[("parts", 2), ("steel", 1)]),
+        "relay" => m(&[("parts", 2), ("steel", 1)]),
         "stockpile" | "growing" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
@@ -6007,8 +8015,10 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
         "lamp" => 40, "table" => 60, "door" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
-        "bed" => 80, "heater" => 80, "water_tank" => 80, "stove" => 80,
+        "bed" => 80, "sleeping_bag" => 30, "heater" => 80, "water_tank" => 80, "stove" => 80,
         "well" => 120,
+        "solar_panel" | "battery" | "relay" => 100,
+        "wind_turbine" | "wood_generator" => 140,
         _ => 120,
     }
 }
@@ -6023,12 +8033,14 @@ fn blueprint_layer(structure: &str) -> &'static str {
 pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
-    "bed", "table", "chair", "lamp", "heater", "water_tank", "well",
+    "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
+    "solar_panel", "wind_turbine", "wood_generator", "battery", "relay",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
         "wall" | "wall_wood" | "wall_stone" | "wall_metal" => Some(ObjKind::Wall),
         "bed" => Some(ObjKind::Bed),
+        "sleeping_bag" => Some(ObjKind::SleepingBag),
         "workbench" => Some(ObjKind::Workbench),
         "research_bench" => Some(ObjKind::ResearchBench),
         "stove" => Some(ObjKind::Stove),
@@ -6039,6 +8051,11 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "heater" => Some(ObjKind::Heater),
         "water_tank" => Some(ObjKind::WaterTank),
         "well" => Some(ObjKind::Well),
+        "solar_panel" => Some(ObjKind::SolarPanel),
+        "wind_turbine" => Some(ObjKind::WindTurbine),
+        "wood_generator" => Some(ObjKind::WoodGenerator),
+        "battery" => Some(ObjKind::Battery),
+        "relay" => Some(ObjKind::Relay),
         _ => None,
     }
 }
@@ -6046,7 +8063,8 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
     match kind {
         ObjKind::Tree => "tree", ObjKind::BerryBush => "berry_bush",
         ObjKind::Wall => "wall",
-        ObjKind::Bed => "bed", ObjKind::Workbench => "workbench",
+        ObjKind::Bed => "bed", ObjKind::SleepingBag => "sleeping_bag",
+        ObjKind::Workbench => "workbench",
         ObjKind::ResearchBench => "research_bench",
         ObjKind::Stove => "stove",
         ObjKind::CraftingBench => "crafting_bench",
@@ -6055,15 +8073,22 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Lamp => "lamp", ObjKind::Heater => "heater",
         ObjKind::WaterTank => "water_tank",
         ObjKind::Well => "well",
+        ObjKind::SolarPanel => "solar_panel",
+        ObjKind::WindTurbine => "wind_turbine",
+        ObjKind::WoodGenerator => "wood_generator",
+        ObjKind::Battery => "battery",
+        ObjKind::Relay => "relay",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
 pub fn is_movable(kind: ObjKind) -> bool {
-    matches!(kind, ObjKind::Bed | ObjKind::Workbench
+    matches!(kind, ObjKind::Bed | ObjKind::SleepingBag | ObjKind::Workbench
         | ObjKind::ResearchBench | ObjKind::Stove
         | ObjKind::CraftingBench | ObjKind::Table
         | ObjKind::Chair | ObjKind::Lamp | ObjKind::Heater
-        | ObjKind::WaterTank | ObjKind::Terminal)
+        | ObjKind::WaterTank | ObjKind::Terminal
+        | ObjKind::SolarPanel | ObjKind::WoodGenerator
+        | ObjKind::Battery | ObjKind::Relay)
 }
 /// Single-blueprint catalogue for clients (Architect menu + costs);
 /// the client renders this instead of carrying its own price list.
@@ -6072,10 +8097,12 @@ pub fn blueprint_category(structure: &str) -> &'static str {
     match structure {
         "wall_wood" | "wall_stone" | "wall_metal" | "door"
         | "floor" | "road" => "structure",
-        "bed" | "table" | "chair" => "furniture",
+        "bed" | "sleeping_bag" | "table" | "chair" => "furniture",
         "workbench" | "research_bench" | "stove" | "crafting_bench"
         | "water_tank" | "well" => "production",
-        "lamp" | "heater" | "terminal" => "power",
+        "lamp" | "heater" | "terminal" | "solar_panel"
+        | "wind_turbine" | "wood_generator" | "battery"
+        | "relay" => "power",
         "stockpile" | "growing" => "zone",
         _ => "structure",
     }
@@ -6125,22 +8152,61 @@ pub fn cabin_def() -> PrefabDef {
     cells.push((2, 3, "stockpile"));
     PrefabDef { id: "cabin2", name_key: "prefab.cabin2", w: 7, h: 5, cells }
 }
+/// Workshop prefab (Hu 2026-12-29): 9x7 enclosed workshop --
+/// crafting/research/stove/workbench stations, stockpile cells,
+/// lamps, heater, water tank, table+chair. Overlap rule: cells
+/// already built/planned are skipped, never double-charged.
+pub fn workshop_def() -> PrefabDef {
+    let mut cells = vec![];
+    for y in 0..7 { for x in 0..9 {
+        let perimeter = x == 0 || x == 8 || y == 0 || y == 6;
+        if perimeter {
+            cells.push((x, y, if x == 4 && y == 6 { "door" }
+                        else { "wall" }));
+        } else {
+            cells.push((x, y, "floor"));
+        }
+    }}
+    cells.push((1, 1, "crafting_bench"));
+    cells.push((3, 1, "research_bench"));
+    cells.push((5, 1, "stove"));
+    cells.push((7, 1, "workbench"));
+    cells.push((1, 3, "stockpile"));
+    cells.push((2, 3, "stockpile"));
+    cells.push((3, 3, "stockpile"));
+    cells.push((4, 3, "stockpile"));
+    cells.push((6, 3, "lamp"));
+    cells.push((7, 3, "water_tank"));
+    cells.push((1, 5, "table"));
+    cells.push((2, 5, "chair"));
+    cells.push((4, 5, "heater"));
+    cells.push((6, 5, "lamp"));
+    PrefabDef { id: "workshop", name_key: "prefab.workshop",
+        w: 9, h: 7, cells }
+}
 pub fn prefab_def(id: &str) -> Option<PrefabDef> {
-    match id { "cabin2" => Some(cabin_def()), _ => None }
+    match id { "cabin2" => Some(cabin_def()),
+        "workshop" => Some(workshop_def()), _ => None }
 }
 /// Prefab catalogue for clients (preview layout + total material cost).
 pub fn prefab_defs() -> serde_json::Value {
-    let d = cabin_def();
-    let mut total: BTreeMap<String, i64> = BTreeMap::new();
-    for (_, _, st) in &d.cells {
-        for (k, v) in blueprint_cost(st, true) { *total.entry(k).or_insert(0) += v; }
-    }
-    serde_json::json!([{
-        "id": d.id, "name_key": d.name_key, "w": d.w, "h": d.h,
-        "cells": d.cells.iter().map(|(x, y, st)| serde_json::json!(
-            {"dx": x, "dy": y, "structure": st})).collect::<Vec<_>>(),
-        "total_needs": total,
-    }])
+    serde_json::Value::Array(["cabin2", "workshop"].iter()
+        .filter_map(|id| prefab_def(id)).map(|d| {
+            let mut total: BTreeMap<String, i64> = BTreeMap::new();
+            for (_, _, st) in &d.cells {
+                for (k, v) in blueprint_cost(st, true) {
+                    *total.entry(k).or_insert(0) += v;
+                }
+            }
+            serde_json::json!({
+                "id": d.id, "name_key": d.name_key,
+                "w": d.w, "h": d.h,
+                "cells": d.cells.iter().map(|(x, y, st)|
+                    serde_json::json!({"dx": x, "dy": y,
+                        "structure": st})).collect::<Vec<_>>(),
+                "total_needs": total,
+            })
+        }).collect())
 }
 fn rotate_cell(dx: i32, dy: i32, w: i32, h: i32, rot: u32) -> (i32, i32, i32, i32) {
     match rot % 4 {
@@ -6164,9 +8230,19 @@ impl Sim {
                            allow_tree: bool) -> Result<bool, String> {
         // Ok(true) = place, Ok(false) = already satisfied, skip (prefab)
         if !self.in_bounds(x, y) { return Err("blueprint out of bounds".into()); }
+        // Overlap priority (Hu 2026-12-29): a blueprint already
+        // placed on this layer wins; the later one skips the cell
+        // (no double charge, no overwrite) -- same skip rule as
+        // existing floor/stockpile, generalised to every layer.
         if self.blueprints.iter().any(|b| !b.done && b.x == x && b.y == y
             && blueprint_layer(&b.structure) == blueprint_layer(structure)) {
-            return Err("blueprint already planned on this layer".into());
+            return Ok(false);
+        }
+        // already built: same object kind already stands here
+        if let Some(kind) = structure_kind(structure) {
+            if self.object_at(x, y) == Some(kind) {
+                return Ok(false);
+            }
         }
         if self.terrain_at(x, y) == Terrain::DeepWater {
             return Err("cannot build on deep water".into());
@@ -6211,16 +8287,72 @@ impl Sim {
             done: false, cancelled: false, move_from: None, group_id, prefab });
         id
     }
+    /// Blueprint ground clearing (Hu 2026-12-29): resources on a
+    /// blueprint cell are harvested first, never vanish -- tree ->
+    /// chop designation, berry bush -> gather, mineral node ->
+    /// mine, loose items -> haul. Construction waits until the
+    /// cell is clear; yields drop and are hauled into stock.
+    pub fn designate_clearing(&mut self, x: i32, y: i32) {
+        match self.object_at(x, y) {
+            Some(ObjKind::Tree) => { let _ = self.designate("chop", x, y); }
+            Some(ObjKind::BerryBush) => {
+                // gather charges first; a depleted bush is cleared
+                // by the gather completion / build gate below
+                if self.object_state_at(x, y)
+                    .map_or(false, |st| st.quantity > 0) {
+                    let _ = self.designate("gather", x, y);
+                }
+            }
+            _ => {}
+        }
+        if self.resources.iter().any(|r| r.quantity > 0
+            && r.x.floor() as i32 == x && r.y.floor() as i32 == y) {
+            let _ = self.designate("mine", x, y);
+        }
+        if self.items.iter().any(|st| st.x == x && st.y == y
+            && st.count > 0)
+            && self.zone_at(x, y) != Some(ZoneKind::Stockpile) {
+            let _ = self.designate("haul", x, y);
+        }
+    }
+    /// Is a blueprint cell still blocked by harvestable resources
+    /// or loose items? (Delivered blueprint materials are in the
+    /// blueprint record, not loose stacks, so they never block.)
+    pub fn blueprint_cell_blocked(&self, x: i32, y: i32) -> bool {
+        matches!(self.object_at(x, y),
+            Some(ObjKind::Tree) | Some(ObjKind::BerryBush))
+            || self.resources.iter().any(|r| r.quantity > 0
+                && r.x.floor() as i32 == x && r.y.floor() as i32 == y)
+            || (self.has_stockpile()
+                && self.items.iter().any(|st| st.x == x && st.y == y
+                    && st.count > 0 && st.reserved_by.is_none())
+                && self.zone_at(x, y) != Some(ZoneKind::Stockpile)
+                && self.blueprints.iter().any(|b| !b.done
+                    && b.x == x && b.y == y
+                    && blueprint_layer(&b.structure) != "zone"))
+    }
     pub fn place_blueprint(&mut self, structure: &str, x: i32, y: i32) -> Result<u32, String> {
         // legacy "wall" = wood wall (old saves/tests); Architect
         // offers wall_wood/wall_stone/wall_metal explicitly
         if !BUILDABLE.contains(&structure) && structure != "wall" {
             return Err(format!("unknown structure {structure}"));
         }
+        if let Some(tech) = self.required_tech_for_structure(structure) {
+            if !self.unlocked_tech.contains(tech) {
+                return Err(format!("locked:{tech}"));
+            }
+        }
         if !self.blueprint_cell_free(structure, x, y, true)? {
+            // overlap / already built: earlier blueprint wins,
+            // return it instead of charging again
+            if let Some(b) = self.blueprints.iter()
+                .find(|b| !b.done && b.x == x && b.y == y) {
+                return Ok(b.id);
+            }
             return Err("already there".into());
         }
         let id = self.push_blueprint(structure, x, y, None, None);
+        self.designate_clearing(x, y);
         self.emit("blueprint_placed", None, &[("structure", structure.into())]);
         Ok(id)
     }
@@ -6312,7 +8444,8 @@ impl Sim {
     pub fn assign_bed(&mut self, pawn_id: u32,
                       bed: Option<(i32, i32)>) -> Result<(), String> {
         if let Some((x, y)) = bed {
-            if self.object_at(x, y) != Some(ObjKind::Bed) {
+            if !matches!(self.object_at(x, y),
+                Some(ObjKind::Bed) | Some(ObjKind::SleepingBag)) {
                 return Err(format!("no bed at {x},{y}"));
             }
             for q in &mut self.pawns {
@@ -6495,6 +8628,42 @@ impl Sim {
                 carrying_state: None, phase: 0, work_acc: 0.0 }
         } else if bp.needs.iter()
             .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v) {
+            if self.blueprint_cell_blocked(bp.x, bp.y) {
+                // direct order: this pawn clears the cell first
+                // (chop/gather/mine/haul), then can be re-ordered
+                // to build; resources enter stock, never vanish
+                self.designate_clearing(bp.x, bp.y);
+                let (action, stack_id) =
+                    match self.object_at(bp.x, bp.y) {
+                    Some(ObjKind::Tree) => ("core:chop", None),
+                    Some(ObjKind::BerryBush) => ("core:gather", None),
+                    _ if self.resources.iter().any(|r|
+                        r.quantity > 0
+                        && r.x.floor() as i32 == bp.x
+                        && r.y.floor() as i32 == bp.y) =>
+                        ("core:mine", None),
+                    _ => ("core:haul", self.items.iter()
+                        .find(|st| st.x == bp.x && st.y == bp.y
+                            && st.count > 0)
+                        .map(|st| st.id)),
+                };
+                if let Some(sid) = stack_id {
+                    if let Some(st) = self.items.iter_mut()
+                        .find(|st| st.id == sid) {
+                        st.reserved_by = Some(pawn_id);
+                    }
+                }
+                let work = self.registry.get(action)
+                    .map(|d| d.work_ticks).unwrap_or(25);
+                self.release_job_holds(pi);
+                self.pawns[pi].job = Some(Job {
+                    action_id: action.into(), tx: bp.x, ty: bp.y,
+                    work_left: work, stack_id,
+                    blueprint_id: None, bill_id: None,
+                    carrying: None, carrying_object: None,
+                    carrying_state: None, phase: 0, work_acc: 0.0 });
+                return Ok(());
+            }
             Job { action_id: "core:build_blueprint".into(), tx: bp.x, ty: bp.y,
                 work_left: bp.work_left, stack_id: None,
                 blueprint_id: Some(bp.id), bill_id: None, carrying: None,
@@ -6667,6 +8836,11 @@ impl Sim {
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
             "fetch_water" => self.is_water_source(x, y),
+            "maintain" | "repair" => self.object_at(x, y)
+                .map_or(false, |k| k != ObjKind::Tree
+                    && k != ObjKind::BerryBush),
+            "extinguish" => self.object_state_at(x, y)
+                .map_or(false, |st| st.burning),
             _ => false,
         }
     }
@@ -6675,7 +8849,8 @@ impl Sim {
     pub fn designate(&mut self, kind: &str, x: i32, y: i32)
         -> Result<u32, String> {
         if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
-                     | "demolish" | "build" | "fetch_water") {
+                     | "demolish" | "build" | "fetch_water"
+                     | "maintain" | "repair" | "extinguish") {
             return Err(format!("unknown designation {kind}"));
         }
         if !self.designation_target_ok(kind, x, y) {
@@ -6767,6 +8942,10 @@ impl Sim {
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
             "fetch_water" => Some(base("core:fetch_water", d.x, d.y,
                 self.params.water.fetch_work)),
+            "maintain" | "repair" => Some(base("core:repair_object",
+                d.x, d.y, self.params.events.repair_work)),
+            "extinguish" => Some(base("core:extinguish", d.x, d.y,
+                self.params.events.extinguish_work)),
             "sow" => Some(base("core:sow", d.x, d.y,
                 self.params.agriculture.sow_work)),
             "harvest" => Some(base("core:harvest", d.x, d.y,
@@ -6818,6 +8997,7 @@ impl Sim {
             if self.target_claimed(d.x, d.y, u32::MAX) { continue; }
             let group = match d.kind.as_str() {
                 "haul" => "hauling",
+                "maintain" | "repair" | "extinguish" => "construction",
                 _ => "gathering",
             };
             let Some(pi) = self.idle_worker_for_target(Some(group), Some((d.x, d.y)), None) else {
@@ -7116,6 +9296,7 @@ impl Sim {
             .filter_map(|b| b.group_id).max().map(|g| g + 1).unwrap_or(0);
         for (cx, cy, st) in &plan {
             self.push_blueprint(st, *cx, *cy, Some(group_id), Some(prefab.into()));
+            self.designate_clearing(*cx, *cy);
         }
         self.emit("prefab_placed", None, &[("prefab", prefab.into()),
             ("cells", plan.len().to_string())]);
@@ -7210,29 +9391,43 @@ impl Sim {
         }
         serde_json::Value::Array(groups.into_values().collect())
     }
-    /// Room detection (simple): flood-fill areas enclosed by walls/doors.
-    /// A region that does not touch the map edge is a room; its label
-    /// comes from the furniture inside (2 beds + living gear = cabin).
-    pub fn rooms(&self) -> serde_json::Value {
+    /// Indoor/outdoor + rooms (RW, Hu 2026-12-29): flood-fill
+    /// regions enclosed by walls/doors; a region that does not
+    /// touch the map edge is indoors. Purpose comes from the
+    /// furniture inside (bedroom / workshop / kitchen / dining /
+    /// storage / cabin) and drives mood + work-efficiency bonuses.
+    /// Cached in room_map/room_infos, recomputed when objects change.
+    pub fn ensure_rooms(&mut self) {
+        if !self.rooms_dirty { return; }
+        self.rooms_dirty = false;
+        let (map, infos) = self.compute_rooms();
+        self.room_map = map;
+        self.room_infos = infos;
+    }
+    fn compute_rooms(&self) -> (Vec<i32>, Vec<RoomInfo>) {
+        let mut map = vec![-1i32; (self.w * self.h) as usize];
+        let mut infos: Vec<RoomInfo> = vec![];
+        let enclosed = |sim: &Self, x: i32, y: i32|
+            matches!(sim.object_at(x, y),
+                Some(ObjKind::Wall) | Some(ObjKind::Door));
         let mut seen = vec![false; (self.w * self.h) as usize];
-        let mut out = vec![];
-        let enclosed = |x: i32, y: i32| matches!(self.object_at(x, y),
-            Some(ObjKind::Wall) | Some(ObjKind::Door));
         for sy in 0..self.h { for sx in 0..self.w {
-            if seen[self.idx(sx, sy)] || enclosed(sx, sy) { continue; }
+            if seen[self.idx(sx, sy)] || enclosed(self, sx, sy) {
+                continue;
+            }
             let mut stack = vec![(sx, sy)];
             seen[self.idx(sx, sy)] = true;
             let mut cells = vec![];
             let mut touches_edge = false;
             while let Some((x, y)) = stack.pop() {
                 cells.push((x, y));
-                if x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
-                    touches_edge = true;
-                }
+                if x == 0 || y == 0 || x == self.w - 1
+                    || y == self.h - 1 { touches_edge = true; }
                 for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
                     let (nx, ny) = (x + dx, y + dy);
-                    if self.in_bounds(nx, ny) && !seen[self.idx(nx, ny)]
-                        && !enclosed(nx, ny) {
+                    if self.in_bounds(nx, ny)
+                        && !seen[self.idx(nx, ny)]
+                        && !enclosed(self, nx, ny) {
                         seen[self.idx(nx, ny)] = true;
                         stack.push((nx, ny));
                     }
@@ -7240,33 +9435,128 @@ impl Sim {
             }
             if touches_edge || cells.is_empty() { continue; }
             let count = |k: ObjKind| cells.iter()
-                .filter(|&&(x, y)| self.object_at(x, y) == Some(k)).count();
-            let beds = count(ObjKind::Bed);
-            let label = if beds >= 2 && count(ObjKind::Table) >= 1 { "room.cabin" }
-                else if beds >= 1 { "room.bedroom" }
-                else if count(ObjKind::Workbench) + count(ObjKind::CraftingBench)
-                    + count(ObjKind::Stove) + count(ObjKind::ResearchBench) >= 1 {
-                    "room.workshop" }
-                else { "room.room" };
-            let cx = cells.iter().map(|c| c.0).sum::<i32>() as f32 / cells.len() as f32;
-            let cy = cells.iter().map(|c| c.1).sum::<i32>() as f32 / cells.len() as f32;
-            out.push(serde_json::json!({
-                "label_key": label, "cells": cells.len(), "beds": beds,
-                "cx": cx, "cy": cy,
-                "x": cells.iter().map(|c| c.0).min().unwrap(),
-                "y": cells.iter().map(|c| c.1).min().unwrap(),
-                "w": cells.iter().map(|c| c.0).max().unwrap()
+                .filter(|&&(x, y)| self.object_at(x, y) == Some(k))
+                .count();
+            let beds = count(ObjKind::Bed)
+                + count(ObjKind::SleepingBag);
+            let stations = count(ObjKind::Workbench)
+                + count(ObjKind::CraftingBench)
+                + count(ObjKind::ResearchBench);
+            let purpose = if beds >= 2 && count(ObjKind::Table) >= 1 {
+                    "cabin"
+                } else if beds >= 1 { "bedroom" }
+                else if count(ObjKind::Stove) >= 1 { "kitchen" }
+                else if stations >= 1 { "workshop" }
+                else if count(ObjKind::Table) >= 1
+                    && count(ObjKind::Chair) >= 1 { "dining" }
+                else if cells.iter().any(|&(x, y)|
+                    self.zone_at(x, y) == Some(ZoneKind::Stockpile)) {
+                    "storage"
+                } else { "room" };
+            let id = infos.len() as i32;
+            for &(x, y) in &cells { map[self.idx(x, y)] = id; }
+            infos.push(RoomInfo { id,
+                label_key: format!("room.{purpose}"),
+                purpose: purpose.into(), cells: cells.len(),
+                cx: cells.iter().map(|c| c.0).sum::<i32>() as f32
+                    / cells.len() as f32,
+                cy: cells.iter().map(|c| c.1).sum::<i32>() as f32
+                    / cells.len() as f32,
+                x: cells.iter().map(|c| c.0).min().unwrap(),
+                y: cells.iter().map(|c| c.1).min().unwrap(),
+                w: cells.iter().map(|c| c.0).max().unwrap()
                     - cells.iter().map(|c| c.0).min().unwrap() + 1,
-                "h": cells.iter().map(|c| c.1).max().unwrap()
+                h: cells.iter().map(|c| c.1).max().unwrap()
                     - cells.iter().map(|c| c.1).min().unwrap() + 1,
-            }));
+                beds });
         }}
-        serde_json::Value::Array(out)
+        (map, infos)
+    }
+    pub fn room_id_at(&self, x: i32, y: i32) -> i32 {
+        if self.in_bounds(x, y) && (self.idx(x, y)) < self.room_map.len() {
+            self.room_map[self.idx(x, y)]
+        } else { -1 }
+    }
+    pub fn is_indoor(&self, x: i32, y: i32) -> bool {
+        self.room_id_at(x, y) >= 0
+    }
+    pub fn room_at(&self, x: i32, y: i32) -> Option<&RoomInfo> {
+        let id = self.room_id_at(x, y);
+        if id < 0 { None } else {
+            self.room_infos.iter().find(|r| r.id == id) }
+    }
+    /// Outdoor temperature: seasonal + day/night swing.
+    pub fn outdoor_temp(&self) -> f32 {
+        let p = &self.params.indoor;
+        let season_offset = match self.season() {
+            "summer" => p.seasonal_temp_swing,
+            "winter" => -p.seasonal_temp_swing,
+            _ => 0.0,
+        };
+        p.outdoor_base_temp + season_offset
+            + (self.daylight() as f32 - 0.5) * 2.0 * p.day_temp_swing
+    }
+    /// Temperature at a cell: indoors is buffered toward comfort,
+    /// a heater in the room warms it further.
+    pub fn temp_at(&self, x: i32, y: i32) -> f32 {
+        let out = self.outdoor_temp();
+        let Some(room) = self.room_at(x, y) else { return out };
+        let p = &self.params.indoor;
+        let comfort = (p.comfort_min + p.comfort_max) / 2.0;
+        let mut t = out + (comfort - out) * p.indoor_buffer;
+        let heaters = (room.y..room.y + room.h)
+            .flat_map(|yy| (room.x..room.x + room.w)
+                .map(move |xx| (xx, yy)))
+            .filter(|&(xx, yy)| self.room_id_at(xx, yy) == room.id
+                && self.object_at(xx, yy) == Some(ObjKind::Heater)
+                && self.object_powered(xx, yy))
+            .count();
+        if heaters > 0 { t += p.heater_warmth; }
+        t
+    }
+    /// Work-efficiency multiplier at a cell for a job action:
+    /// workshop/kitchen rooms speed their work, outdoors is a
+    /// little slower (RW indoor design, Hu 2026-12-29).
+    pub fn work_efficiency_at(&self, x: i32, y: i32,
+                              action: &str) -> f32 {
+        let p = &self.params.indoor;
+        match self.room_at(x, y) {
+            None => p.outdoor_work_efficiency,
+            Some(r) if r.purpose == "workshop"
+                && matches!(action, "core:bill" | "core:research"
+                    | "core:build_blueprint") =>
+                p.workshop_efficiency,
+            Some(r) if r.purpose == "kitchen"
+                && action == "core:bill" => p.kitchen_efficiency,
+            Some(_) => 1.0,
+        }
+    }
+    pub fn rooms(&self) -> serde_json::Value {
+        let (_map, infos) = self.compute_rooms();
+        serde_json::Value::Array(infos.iter().map(|r|
+            serde_json::json!({
+                "id": r.id, "label_key": r.label_key,
+                "purpose": r.purpose, "cells": r.cells,
+                "beds": r.beds, "cx": r.cx, "cy": r.cy,
+                "x": r.x, "y": r.y, "w": r.w, "h": r.h,
+                "temp": self.temp_at(r.cx as i32, r.cy as i32),
+            })).collect())
     }
     fn loose_stack(&self) -> Option<&ItemStack> {
-        // tools stay at the stockpile; never haul the tool kit around
-        self.items.iter().find(|s| s.reserved_by.is_none()
-            && self.zone_at(s.x, s.y) != Some(ZoneKind::Stockpile) && s.count > 0)
+        // A stack is haulable only if it has a destination: water
+        // goes to an accepting tank first (even out of the stockpile
+        // zone -- tanks are the water store), everything else to a
+        // stockpile. Tools in the stockpile stay put.
+        self.items.iter().find(|s| {
+            if s.reserved_by.is_some() || s.count <= 0 { return false; }
+            let in_stockpile =
+                self.zone_at(s.x, s.y) == Some(ZoneKind::Stockpile);
+            if (s.item == "raw_water" || s.item == "clean_water")
+                && self.tank_space_for(&s.item) > 0 {
+                return true; // into the tank, wherever it sits now
+            }
+            !in_stockpile && self.has_stockpile()
+        })
     }
 }
 
@@ -7314,12 +9604,15 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         // wall material chain: mine stone -> cut blocks; mine iron -> smelt steel
         "cut_stone_block" => r("cut_stone_block", "crafting_bench", 60, None, vec![("stone", 1)], vec![("stone_block", 1)]),
         "smelt_steel" => r("smelt_steel", "stove", 80, None, vec![("iron_ore", 2)], vec![("steel", 1)]),
+        "make_medicine" => r("make_medicine", "crafting_bench", 70, None, vec![("herb", 2)], vec![("medicine", 1)]),
+        "make_advanced_medicine" => r("make_advanced_medicine", "crafting_bench", 100, None, vec![("herb", 1), ("clean_water", 1), ("parts", 1)], vec![("advanced_medicine", 1)]),
         _ => return None,
     })
 }
 pub fn recipe_defs() -> serde_json::Value {
     ["make_plank", "purify_water", "preserve_food", "repair_machine",
-     "make_saw", "make_pot", "cut_stone_block", "smelt_steel"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+     "make_saw", "make_pot", "cut_stone_block", "smelt_steel",
+     "make_medicine", "make_advanced_medicine"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -7331,6 +9624,11 @@ impl Sim {
     pub fn add_bill(&mut self, recipe_id: &str, mode: &str, amount: i64)
         -> Result<u32, String> {
         recipe_def(recipe_id).ok_or_else(|| format!("unknown recipe {recipe_id}"))?;
+        if let Some(tech) = self.required_tech_for_recipe(recipe_id) {
+            if !self.unlocked_tech.contains(tech) {
+                return Err(format!("locked:{tech}"));
+            }
+        }
         if !matches!(mode, "count" | "until" | "forever") {
             return Err(format!("unknown bill mode {mode}"));
         }
@@ -7374,6 +9672,11 @@ impl Sim {
     pub fn bill_blocked(&self, b: &Bill) -> Option<String> {
         if b.suspended { return Some("suspended".into()); }
         let recipe = recipe_def(&b.recipe_id)?;
+        if let Some(tech) = self.required_tech_for_recipe(&b.recipe_id) {
+            if !self.unlocked_tech.contains(tech) {
+                return Some(format!("locked:{tech}"));
+            }
+        }
         if b.mode == "count" && b.remaining <= 0 { return Some("done".into()); }
         if b.mode == "until" {
             if let Some((item, _)) = recipe.produces.first() {
@@ -7542,10 +9845,8 @@ impl Sim {
 // message simply does not get through.
 impl Sim {
     pub fn comm_coverage(&self, p: &Pawn) -> &'static str {
-        if self.terminals.iter().any(|(tx, ty)|
-            (p.x - tx).abs() + (p.y - ty).abs()
-                <= self.params.knowledge.terminal_radius) {
-            return "terminal";
+        if let Some(kind) = self.comm_device_at(p.x, p.y) {
+            return kind;
         }
         let (cx, cy) = self.nearest_stockpile((p.x, p.y))
             .unwrap_or((50, 50));
@@ -7631,13 +9932,20 @@ impl Sim {
             .unwrap_or((0.0, 0.0, 0.0));
         let mut score = 50.0 + p.player_trust * 0.3
             + p.player_affection * 0.2 + (p.mood - 50.0) * 0.3
-            + compassion * 0.15 + diligence * 0.1 - caution * 0.05;
+            + compassion * 0.15 + diligence * 0.1 - caution * 0.05
+            - p.defiance * 0.35 - p.jealousy * 0.08;
         let mut refuse_reason = "";
         if matches!(kind, "request" | "promise" | "direction") {
             if (p.hunger < self.params.thresholds.hunger_eat
                 || p.sleep < self.params.thresholds.sleep_rest)
                 && action.as_deref() != Some("core:sleep") {
                 score -= 35.0; refuse_reason = "needs";
+            }
+            if p.defiance >= 45.0 {
+                score -= 18.0;
+                if refuse_reason.is_empty() {
+                    refuse_reason = "defiance";
+                }
             }
             if p.direction.as_ref().map_or(false, |d|
                 d.source == "l3"
@@ -8200,6 +10508,15 @@ impl Sim {
         -> Option<u32> {
         if !self.ai_config.enabled { return None; }
         let pi = self.pawns.iter().position(|p| p.id == pawn_id)?;
+        // listener must be actually present (social radius):
+        // never generate a line addressed to an absent pawn
+        let listener_id = listener_id?;
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        let present = self.pawns.iter().any(|q| q.id == listener_id
+            && q.alive && (q.x - px).abs() + (q.y - py).abs()
+                <= self.params.needs.social_radius);
+        if !present { return None; }
+        let listener_id = Some(listener_id);
         if self.tick.saturating_sub(self.pawns[pi].last_chat_tick)
             < self.params.ai.chat_cooldown_ticks
             && self.pawns[pi].last_chat_tick != 0 { return None; }
@@ -8494,8 +10811,18 @@ impl Sim {
             Ok(line) => {
                 if let Some(pi) = self.pawns.iter()
                     .position(|p| p.id == req.pawn_id) {
-                    self.record_speech(pi, req.listener_id,
-                        &req.topic, line.clone(), "ai", model);
+                    // listener walked away while the model thought:
+                    // drop the addressed line, template stands
+                    let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                    let present = req.listener_id.map_or(false, |lid|
+                        self.pawns.iter().any(|q| q.id == lid
+                            && q.alive
+                            && (q.x - px).abs() + (q.y - py).abs()
+                                <= self.params.needs.social_radius));
+                    if present {
+                        self.record_speech(pi, req.listener_id,
+                            &req.topic, line.clone(), "ai", model);
+                    }
                 }
                 self.ai_audit.push(AiAudit { tick: self.tick,
                     pawn_id: req.pawn_id, reason: "socialize".into(),
@@ -8575,6 +10902,524 @@ impl Sim {
             other => Err(format!("unknown ai op {other}")),
         }
     }
+
+    // ---------- commander missions + social capital ----------
+    // Hu 2026-12-29 plan: commander mission -> trust reward ->
+    // social status/influence -> jealousy / factions / defiance /
+    // conflict. Reward is ONLY settler<->commander social state
+    // (trust, affection, mood, status, influence, commitment
+    // fulfilment). No physical goods are created. Campaign/story
+    // missions are a separate system (docs/spec.md).
+    fn parse_mission_number(text: &str) -> Option<i64> {
+        let mut num = String::new();
+        for c in text.chars() {
+            if c.is_ascii_digit() { num.push(c); }
+            else if !num.is_empty() { break; }
+        }
+        if let Ok(n) = num.parse::<i64>() { return Some(n); }
+        for (word, n) in [("十二",12),("十一",11),("十",10),
+            ("九",9),("八",8),("七",7),("六",6),("五",5),
+            ("四",4),("三",3),("兩",2),("二",2),("一",1)] {
+            if text.contains(word) { return Some(n); }
+        }
+        None
+    }
+    pub fn parse_mission(&self, text: &str)
+        -> Result<(String, i64, String), String> {
+        let t = text.trim();
+        if t.is_empty() { return Err("empty mission".into()); }
+        let n = Self::parse_mission_number(t).unwrap_or(1)
+            .clamp(1, 24);
+        let lower = t.to_lowercase();
+        if t.contains("工作間") || t.contains("工作室")
+            || t.contains("工坊") || lower.contains("workshop") {
+            Ok(("workshop".into(), n,
+                format!("建造 {n} 個工作間（工作站＋儲物＋燈）")))
+        } else if t.contains("水缸") || t.contains("儲水")
+            || lower.contains("water tank") {
+            Ok(("water_tank".into(), n,
+                format!("建造 {n} 個水缸")))
+        } else if t.contains("床") || lower.contains("bed") {
+            Ok(("beds".into(), n, format!("建造 {n} 張床")))
+        } else if t.contains("房子") || t.contains("住所")
+            || t.contains("小木屋") || t.contains("可住")
+            || lower.contains("house") || lower.contains("cabin") {
+            // 「可住4人」: number is capacity; bare 房子 defaults 2
+            let cap = if t.contains("人") || lower.contains("people")
+                { n } else { n * 2 };
+            Ok(("house".into(), cap,
+                format!("建造可住 {cap} 人的房子")))
+        } else {
+            Err("無法解析任務：目前支援房子（可住N人）、工作間/工作室、水缸、床；例「建造可住4人的房子」「建造四個工作間的工作室」".into())
+        }
+    }
+    fn mission_candidates(&self) -> Vec<(i32, i32)> {
+        let mut out = vec![];
+        for y in (30..=66).step_by(4) {
+            for x in (34..=70).step_by(4) {
+                out.push((x, y));
+            }
+        }
+        out.sort_by_key(|&(x, y): &(i32, i32)| {
+            let d: i32 = (x - 50).abs() + (y - 50).abs();
+            // prefer near camp but not on top of it
+            if d < 8 { d + 100 } else { d }
+        });
+        out
+    }
+    fn place_mission_prefab(&mut self, prefab: &str,
+        mission: &mut Mission) -> Result<(), String> {
+        for (x, y) in self.mission_candidates() {
+            if mission.anchors.iter().any(|&(ax, ay)|
+                (ax - x).abs() < 10 && (ay - y).abs() < 8) {
+                continue;
+            }
+            let before = self.blueprints.len();
+            if let Ok(gid) = self.place_prefab(prefab, x, y, 0) {
+                let new_ids: Vec<u32> = self.blueprints[before..]
+                    .iter().map(|b| b.id).collect();
+                if !new_ids.is_empty() {
+                    mission.blueprint_ids.extend(new_ids);
+                    mission.group_ids.push(gid);
+                    mission.anchors.push((x, y));
+                    return Ok(());
+                }
+            }
+        }
+        Err(format!("找不到可放置 {prefab} 的空地"))
+    }
+    fn place_mission_structure(&mut self, structure: &str,
+        mission: &mut Mission) -> Result<(), String> {
+        for (x, y) in self.mission_candidates() {
+            if self.object_at(x, y).is_some() { continue; }
+            if let Ok(id) = self.place_blueprint(structure, x, y) {
+                if !mission.blueprint_ids.contains(&id) {
+                    mission.blueprint_ids.push(id);
+                    mission.anchors.push((x, y));
+                    return Ok(());
+                }
+            }
+        }
+        Err(format!("找不到可放置 {structure} 的空地"))
+    }
+    pub fn create_mission(&mut self, text: &str)
+        -> Result<serde_json::Value, String> {
+        let (kind, target, title) = self.parse_mission(text)?;
+        let id = self.next_mission_id;
+        let mut mission = Mission {
+            id, title: title.clone(), kind: kind.clone(),
+            target_count: target, status: "active".into(),
+            created_tick: self.tick, completed_tick: None,
+            blueprint_ids: vec![], group_ids: vec![],
+            anchors: vec![], steps: vec![], contributions:
+                BTreeMap::new(),
+            reward_trust: match kind.as_str() {
+                "house" => 6.0 + target as f32,
+                "workshop" => 6.0 + target as f32 * 2.0,
+                _ => 4.0 + target as f32,
+            },
+        };
+        // Work decomposition: goal -> prefabs/structures ->
+        // blueprints (clearing, material delivery, construction
+        // and hauling then run through the normal systems).
+        let result = (|| -> Result<(), String> {
+            match kind.as_str() {
+                "house" => {
+                    let cabins = ((target + 1) / 2).max(1);
+                    mission.steps.push(format!(
+                        "分解：{cabins} 間雙人小木屋（床位 ≥ {target}）"));
+                    for _ in 0..cabins {
+                        self.place_mission_prefab("cabin2",
+                            &mut mission)?;
+                    }
+                }
+                "workshop" => {
+                    mission.steps.push(format!(
+                        "分解：{target} 間工作間預製（工作站＋儲物＋燈＋水缸）"));
+                    for _ in 0..target {
+                        self.place_mission_prefab("workshop",
+                            &mut mission)?;
+                    }
+                }
+                "beds" => {
+                    let have = self.objects.iter()
+                        .filter(|o| **o == Some(ObjKind::Bed)).count()
+                        as i64;
+                    let need = (target - have).max(0);
+                    mission.steps.push(format!(
+                        "分解：現有床 {have}，再建 {need} 張"));
+                    for _ in 0..need {
+                        self.place_mission_structure("bed",
+                            &mut mission)?;
+                    }
+                }
+                "water_tank" => {
+                    let have = self.tank_cells().len() as i64;
+                    let need = (target - have).max(0);
+                    mission.steps.push(format!(
+                        "分解：現有水缸 {have}，再建 {need} 個"));
+                    for _ in 0..need {
+                        self.place_mission_structure("water_tank",
+                            &mut mission)?;
+                    }
+                }
+                _ => return Err(format!("unknown mission {kind}")),
+            }
+            mission.steps.push(
+                "清地採集 → 材料交付 → 小人施工 → 完成判定".into());
+            mission.steps.push(
+                "獎勵：指揮官信任/好感/心情/地位/影響力（不給實體物資）".into());
+            Ok(())
+        })();
+        if let Err(e) = result {
+            // roll back blueprints placed for this failed mission
+            for bid in &mission.blueprint_ids {
+                if let Some(b) = self.blueprints.get_mut(*bid as usize) {
+                    b.done = true; b.cancelled = true;
+                }
+            }
+            return Err(e);
+        }
+        self.next_mission_id += 1;
+        self.missions.push(mission);
+        self.emit("mission_created", None,
+            &[("mission", title.clone()),
+              ("kind", kind.clone())]);
+        Ok(self.mission_snapshot(id).unwrap_or_default())
+    }
+    pub fn cancel_mission(&mut self, id: u32)
+        -> Result<serde_json::Value, String> {
+        let m = self.missions.iter_mut().find(|m| m.id == id)
+            .ok_or_else(|| format!("no mission {id}"))?;
+        if m.status != "active" {
+            return Err(format!("mission {id} already {}", m.status));
+        }
+        m.status = "cancelled".into();
+        let bids = m.blueprint_ids.clone();
+        for bid in bids {
+            if let Some(b) = self.blueprints.get_mut(bid as usize) {
+                if !b.done { b.done = true; b.cancelled = true; }
+            }
+        }
+        Ok(serde_json::json!({"cancelled": id}))
+    }
+    pub fn apply_mission_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        match v["op"].as_str().unwrap_or("create") {
+            "create" => self.create_mission(
+                v["text"].as_str().unwrap_or("")),
+            "cancel" => self.cancel_mission(
+                v["id"].as_u64().unwrap_or(0) as u32),
+            "list" => Ok(serde_json::json!({
+                "missions": self.missions_snapshot(),
+                "leader_id": self.leader_id})),
+            op => Err(format!("unknown mission op {op}")),
+        }
+    }
+    fn mission_goal_current(&self, m: &Mission) -> i64 {
+        match m.kind.as_str() {
+            "house" => {
+                let mut beds = 0;
+                for y in 0..self.h { for x in 0..self.w {
+                    if self.object_at(x, y) == Some(ObjKind::Bed)
+                        && self.is_indoor(x, y) { beds += 1; }
+                }}
+                beds
+            }
+            "workshop" => self.room_infos.iter()
+                .filter(|r| r.purpose == "workshop").count() as i64,
+            "beds" => self.objects.iter()
+                .filter(|o| **o == Some(ObjKind::Bed)).count() as i64,
+            "water_tank" => self.tank_cells().len() as i64,
+            _ => 0,
+        }
+    }
+    fn mission_progress(&self, m: &Mission) -> (i64, i64, i64) {
+        let total = m.blueprint_ids.len() as i64;
+        let done = m.blueprint_ids.iter().filter(|id|
+            self.blueprints.get(**id as usize)
+                .map_or(false, |b| b.done && !b.cancelled))
+            .count() as i64;
+        (done, total, self.mission_goal_current(m))
+    }
+    pub fn mission_snapshot(&self, id: u32)
+        -> Option<serde_json::Value> {
+        self.missions.iter().find(|m| m.id == id).map(|m| {
+            let (done, total, goal) = self.mission_progress(m);
+            serde_json::json!({
+                "id": m.id, "title": m.title, "kind": m.kind,
+                "target_count": m.target_count,
+                "status": m.status,
+                "created_tick": m.created_tick,
+                "completed_tick": m.completed_tick,
+                "blueprint_done": done, "blueprint_total": total,
+                "goal_current": goal,
+                "progress_pct": if total > 0 {
+                    done * 100 / total } else { 100 },
+                "anchors": m.anchors.iter().map(|&(x, y)|
+                    serde_json::json!({"x": x, "y": y}))
+                    .collect::<Vec<_>>(),
+                "steps": m.steps,
+                "contributions": m.contributions,
+                "reward": {"trust": m.reward_trust,
+                    "kind": "social_only",
+                    "note": "信任/好感/心情/地位/影響力，不給實體物資"},
+            })
+        })
+    }
+    pub fn missions_snapshot(&self) -> Vec<serde_json::Value> {
+        self.missions.iter().rev()
+            .filter_map(|m| self.mission_snapshot(m.id)).collect()
+    }
+    pub fn record_mission_contribution(&mut self,
+        blueprint_id: u32, pawn_id: u32) {
+        for m in &mut self.missions {
+            if m.status == "active"
+                && m.blueprint_ids.contains(&blueprint_id) {
+                *m.contributions.entry(pawn_id.to_string())
+                    .or_insert(0) += 1;
+            }
+        }
+    }
+    fn complete_mission(&mut self, idx: usize) {
+        let mission = self.missions[idx].clone();
+        self.missions[idx].status = "completed".into();
+        self.missions[idx].completed_tick = Some(self.tick);
+        let total_contrib: i64 = mission.contributions.values()
+            .sum();
+        let alive: Vec<usize> = self.pawns.iter().enumerate()
+            .filter(|(_, p)| p.alive).map(|(i, _)| i).collect();
+        let mut top: Option<(u32, i64)> = None;
+        for (pid, n) in &mission.contributions {
+            if let Ok(pid) = pid.parse::<u32>() {
+                if top.map_or(true, |(_, tn)| *n > tn) {
+                    top = Some((pid, *n));
+                }
+            }
+        }
+        for &i in &alive {
+            let pid = self.pawns[i].id;
+            let share = if total_contrib > 0 {
+                *mission.contributions.get(&pid.to_string())
+                    .unwrap_or(&0) as f32 / total_contrib as f32
+            } else { 1.0 / alive.len().max(1) as f32 };
+            // Social-only reward: trust/affection/mood/status/
+            // influence. Contributors gain more status; everyone
+            // shares commander trust in the colony's success.
+            self.pawns[i].player_trust = (self.pawns[i].player_trust
+                + mission.reward_trust * (0.5 + share))
+                .clamp(-100.0, 100.0);
+            self.pawns[i].player_affection =
+                (self.pawns[i].player_affection
+                    + mission.reward_trust * 0.4)
+                    .clamp(-100.0, 100.0);
+            self.pawns[i].social_status = (self.pawns[i]
+                .social_status + 2.0 + share * 14.0)
+                .clamp(0.0, 100.0);
+            self.pawns[i].social_influence = (self.pawns[i]
+                .social_influence + 1.5 + share * 12.0
+                + self.pawns[i].player_trust.max(0.0) * 0.03)
+                .clamp(0.0, 100.0);
+            self.pawns[i].mission_thought = Some((
+                "mood.mission_completed".into(), 8.0,
+                self.tick + self.params.daynight.ticks_per_day));
+        }
+        // Shadow side: unequal recognition breeds jealousy,
+        // factions and defiance -- the social cost of favour.
+        if let Some((top_id, _)) = top {
+            let top_status = self.pawns.iter()
+                .find(|p| p.id == top_id)
+                .map(|p| p.social_status).unwrap_or(0.0);
+            for &i in &alive {
+                let pid = self.pawns[i].id;
+                if pid == top_id { continue; }
+                let gap = (top_status
+                    - self.pawns[i].social_status).max(0.0);
+                let envy = (gap * 0.35
+                    + if self.pawns[i].player_trust < 0.0 {
+                        4.0 } else { 0.0 }).min(18.0);
+                self.pawns[i].jealousy = (self.pawns[i].jealousy
+                    + envy).clamp(0.0, 100.0);
+                let rel = self.rel_mut(pid, top_id);
+                rel.affection = (rel.affection - envy * 0.25)
+                    .clamp(-100.0, 100.0);
+                rel.respect = (rel.respect + envy * 0.1)
+                    .clamp(-100.0, 100.0);
+            }
+        }
+        self.update_social_capital(true);
+        self.emit("mission_completed", top.map(|(id, _)| id),
+            &[("mission", mission.title.clone()),
+              ("reward", "social_only".into())]);
+    }
+    /// Status/influence/faction/leader/defiance from commander
+    /// trust + peer respect. Called on mission completion and
+    /// daily (election). Factions are emergent labels settlers
+    /// fall into; the player does not assign them.
+    pub fn update_social_capital(&mut self, elect: bool) {
+        let alive: Vec<u32> = self.pawns.iter()
+            .filter(|p| p.alive).map(|p| p.id).collect();
+        if alive.is_empty() { return; }
+        for &pid in &alive {
+            let peer: f32 = alive.iter().filter(|&&q| q != pid)
+                .map(|&q| { let r = self.rel(q, pid);
+                    r.respect * 0.6 + r.trust * 0.4 })
+                .sum::<f32>() / (alive.len() - 1).max(1) as f32;
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == pid) {
+                // commander trust is social capital among peers
+                p.social_influence = (p.social_influence * 0.92
+                    + p.player_trust.max(0.0) * 0.08
+                    + peer.max(0.0) * 0.05).clamp(0.0, 100.0);
+                p.social_status = (p.social_status * 0.96
+                    + p.social_influence * 0.04).clamp(0.0, 100.0);
+                p.jealousy = (p.jealousy * 0.94).clamp(0.0, 100.0);
+                p.defiance = (p.jealousy * 0.55
+                    + (-p.player_trust).max(0.0) * 0.45
+                    + (50.0 - p.mood).max(0.0) * 0.25
+                    - p.social_status * 0.08).clamp(0.0, 100.0);
+            }
+        }
+        // leader election: influence + status + peer respect +
+        // commander trust; ties keep the incumbent
+        let mut best: Option<(u32, f32)> = None;
+        for &pid in &alive {
+            let p = self.pawns.iter().find(|p| p.id == pid)
+                .unwrap();
+            let peer: f32 = alive.iter().filter(|&&q| q != pid)
+                .map(|&q| self.rel(q, pid).respect)
+                .sum::<f32>() / (alive.len() - 1).max(1) as f32;
+            let score = p.social_influence + p.social_status
+                + peer * 0.5 + p.player_trust.max(0.0) * 0.25;
+            if best.map_or(true, |(_, bs)| score > bs + 0.01) {
+                best = Some((pid, score));
+            }
+        }
+        if elect {
+            if let Some((leader, _)) = best {
+                if self.leader_id != Some(leader) {
+                    self.leader_id = Some(leader);
+                    self.emit("leader_elected", Some(leader),
+                        &[("leader", self.pawns.iter()
+                            .find(|p| p.id == leader)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_default())]);
+                }
+                self.last_election_tick = self.tick;
+            }
+        }
+        // emergent factions around the leader / against favour
+        if let Some(leader) = self.leader_id {
+            for &pid in &alive {
+                let rel = self.rel(pid, leader);
+                let (jealousy, trust, influence) = self.pawns
+                    .iter().find(|p| p.id == pid)
+                    .map(|p| (p.jealousy, p.player_trust,
+                              p.social_influence))
+                    .unwrap_or((0.0, 0.0, 0.0));
+                let faction = if pid == leader
+                    || (rel.affection >= 8.0 && trust >= 0.0) {
+                    Some("commander_circle".to_string())
+                } else if jealousy >= 18.0 || trust <= -15.0 {
+                    Some("autonomists".to_string())
+                } else if influence >= 12.0 {
+                    Some("independents".to_string())
+                } else { None };
+                if let Some(p) = self.pawns.iter_mut()
+                    .find(|p| p.id == pid) {
+                    p.faction = faction;
+                }
+            }
+        }
+    }
+    pub fn update_missions(&mut self) {
+        // daily election / social-capital drift
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        if self.tick >= self.last_election_tick + tpd
+            && self.pawns.iter().any(|p| p.alive) {
+            self.update_social_capital(true);
+        }
+        for idx in 0..self.missions.len() {
+            if self.missions[idx].status != "active" { continue; }
+            let m = self.missions[idx].clone();
+            let (done, total, goal) = self.mission_progress(&m);
+            let blueprints_done = total == 0 || done >= total;
+            if blueprints_done && goal >= m.target_count {
+                self.complete_mission(idx);
+            }
+        }
+    }
+
+    /// Save-slot metadata shown in the save UI (host adds saved_at
+    /// wall-clock + slot name; core supplies game state facts).
+    pub fn save_meta(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tick": self.tick,
+            "day": self.tick / self.params.daynight.ticks_per_day.max(1) + 1,
+            "hour": self.hour_of_day(),
+            "season": self.season(),
+            "population": self.pawns.iter().filter(|q| q.alive).count(),
+            "mode": self.save_settings.mode,
+            "autosave": self.save_settings.autosave,
+            "save_version": 3,
+        })
+    }
+    /// Host polls this after stepping; true once per due autosave.
+    pub fn take_autosave_due(&mut self) -> bool {
+        if self.autosave_due {
+            self.autosave_due = false;
+            self.last_autosave_tick = self.tick;
+            true
+        } else { false }
+    }
+    /// Save-system command entry shared by web server + Pages WASM.
+    /// Storage itself is host-side; core handles settings, autosave
+    /// acknowledgement, export (returns save JSON) and import
+    /// (loads save JSON, preserving the host-supplied AI api_key).
+    pub fn apply_save_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        match v["op"].as_str().unwrap_or("") {
+            "settings" => {
+                let mode = v["mode"].as_str().unwrap_or("free");
+                let autosave = v["autosave"].as_str().unwrap_or("daily");
+                if !matches!(mode, "free" | "ironman") {
+                    return Err(format!("unknown save mode {mode}"));
+                }
+                if !matches!(autosave,
+                             "off" | "daily" | "half_daily" | "event") {
+                    return Err(format!("unknown autosave {autosave}"));
+                }
+                self.save_settings.mode = mode.into();
+                self.save_settings.autosave = autosave.into();
+                Ok(serde_json::json!({"mode": mode,
+                                      "autosave": autosave}))
+            }
+            "ack_autosave" => Ok(serde_json::json!(
+                {"due": self.take_autosave_due()})),
+            "meta" => Ok(self.save_meta()),
+            "export" => Ok(serde_json::json!(
+                {"meta": self.save_meta(), "data": self.save_json()})),
+            "import" => {
+                let data = v["data"].as_str()
+                    .ok_or("import needs data string")?;
+                // accept wrapper {meta, data:{...}|"..."} or raw save
+                let inner: String = match serde_json::from_str::<serde_json::Value>(data) {
+                    Ok(w) if w.get("data").is_some() => match &w["data"] {
+                        serde_json::Value::String(t) => t.clone(),
+                        other => other.to_string(),
+                    },
+                    _ => data.to_string(),
+                };
+                let key = self.ai_config.api_key.clone();
+                self.load_json(&inner)?;
+                if self.ai_config.api_key.is_empty() {
+                    self.ai_config.api_key = key;
+                }
+                Ok(serde_json::json!({"meta": self.save_meta()}))
+            }
+            op => Err(format!("unknown save op {op}")),
+        }
+    }
     pub fn save_json(&self) -> String {
         serde_json::to_string(&serde_json::json!({
             // v2: three layers. v1 (single tiles array) still loads via
@@ -8596,7 +11441,7 @@ impl Sim {
             "designations": self.designations,
             "next_designation_id": self.next_designation_id,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
-            "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": 200},
+            "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": self.power_cap, "outage": self.power_outage, "solar": self.power_solar, "wind": self.power_wind, "wood": self.power_wood},
             "terminals": self.terminals, "has_terminal": self.has_terminal,
             "commitments": self.commitments,
             "relationships": self.relationships.iter().map(|(k, v)| (k.0, k.1, v)).collect::<Vec<_>>(),
@@ -8609,6 +11454,14 @@ impl Sim {
             "player_dialogue": self.player_dialogue,
             "player_commitments": self.player_commitments,
             "next_dialogue_id": self.next_dialogue_id,
+            "incidents": self.incidents,
+            "next_incident_id": self.next_incident_id,
+            "save_settings": self.save_settings,
+            "last_autosave_tick": self.last_autosave_tick,
+            "missions": self.missions,
+            "next_mission_id": self.next_mission_id,
+            "leader_id": self.leader_id,
+            "last_election_tick": self.last_election_tick,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -8749,6 +11602,29 @@ impl Sim {
                         k, self.params.objects.berry_charges));
             }
         }}
+        // Restore saved power exactly when present: recomputing at
+        // load time uses the load tick's daylight and made
+        // save/load state hashes differ. Next step recomputes from
+        // entities anyway. Old saves without power fields fall
+        // back to recompute.
+        if v["power"].is_object() {
+            self.power_gen = v["power"]["gen"].as_f64().unwrap_or(0.0);
+            self.power_use = v["power"]["use"].as_f64().unwrap_or(0.0);
+            self.power_cap = v["power"]["cap"].as_f64()
+                .unwrap_or_else(|| self.power_capacity());
+            self.power_outage = v["power"]["outage"].as_bool()
+                .unwrap_or(false);
+            self.power_solar = v["power"]["solar"].as_f64()
+                .unwrap_or(0.0);
+            self.power_wind = v["power"]["wind"].as_f64()
+                .unwrap_or(0.0);
+            self.power_wood = v["power"]["wood"].as_f64()
+                .unwrap_or(0.0);
+            self.power_stored = self.power_stored
+                .clamp(0.0, self.power_cap.max(0.0));
+        } else {
+            self.recompute_power(false);
+        }
         self.resources = serde_json::from_value(v["resources"].clone()).unwrap_or_default();
         self.growing_crop = serde_json::from_value(
             v["growing_crop"].clone()).unwrap_or_default();
@@ -8776,8 +11652,31 @@ impl Sim {
             v["player_commitments"].clone()).unwrap_or_default();
         self.next_dialogue_id = v["next_dialogue_id"].as_u64()
             .unwrap_or(self.player_dialogue.len() as u64) as u32;
+        if let Ok(cfg) = serde_json::from_value::<SaveSettings>(
+            v["save_settings"].clone()) {
+            self.save_settings = cfg;
+        }
+        self.last_autosave_tick =
+            v["last_autosave_tick"].as_u64().unwrap_or(0);
+        self.incidents = serde_json::from_value(
+            v["incidents"].clone()).unwrap_or_default();
+        self.next_incident_id = v["next_incident_id"].as_u64()
+            .unwrap_or(self.incidents.len() as u64) as u32;
+        self.missions = serde_json::from_value(
+            v["missions"].clone()).unwrap_or_default();
+        self.next_mission_id = v["next_mission_id"].as_u64()
+            .unwrap_or(self.missions.len() as u64) as u32;
+        self.leader_id = v["leader_id"].as_u64().map(|x| x as u32);
+        self.last_election_tick = v["last_election_tick"].as_u64()
+            .unwrap_or(0);
+        self.rooms_dirty = true;
+        self.autosave_due = false;
         self.ai_requests.clear();
         self.dirty_tiles.clear();
+        self.events.clear();
+        self.decisions.clear();
+        self.diff_event_cursor = 0;
+        self.diff_decision_cursor = 0;
         Ok(())
     }
 }
@@ -8853,6 +11752,13 @@ mod wasm {
         out.as_ptr()
     }
     #[no_mangle] pub extern "C" fn nuwa_snapshot_len() -> usize { OUT.lock().unwrap().len() }
+    /// Last command result (save export/import/settings) for Pages JS.
+    #[no_mangle] pub extern "C" fn nuwa_out_ptr() -> *const u8 {
+        OUT.lock().unwrap().as_ptr()
+    }
+    #[no_mangle] pub extern "C" fn nuwa_out_len() -> usize {
+        OUT.lock().unwrap().len()
+    }
     #[no_mangle] pub extern "C" fn nuwa_alloc(len: usize) -> *mut u8 {
         let mut buf = Vec::with_capacity(len);
         let ptr = buf.as_mut_ptr();
@@ -8880,7 +11786,7 @@ mod wasm {
                 v["pawn_id"].as_u64().unwrap_or(0) as u32,
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
-            Some("tech") => { sim.choose_tech(v["id"].as_str().unwrap_or("")); }
+            Some("tech") => { let _ = sim.choose_tech(v["id"].as_str().unwrap_or("")); }
             Some("blueprint") => {
                 let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
                               v["y"].as_i64().unwrap_or(0) as i32);
@@ -8933,6 +11839,26 @@ mod wasm {
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
             Some("ai") => { let _ = sim.apply_ai_cmd(&v); }
+            Some("save") => {
+                // result (export data / meta / error) goes to OUT;
+                // Pages JS reads it via nuwa_out_ptr/len
+                let r = sim.apply_save_cmd(&v);
+                *OUT.lock().unwrap() = match r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+            }
+            Some("mission") => {
+                let r = sim.apply_mission_cmd(&v);
+                *OUT.lock().unwrap() = match r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+            }
             Some("dialogue") => { let _ = sim.apply_dialogue_cmd(&v); }
             Some("cancel_blueprint") => {
                 if let Some(g) = v["group_id"].as_u64() {
@@ -8991,7 +11917,120 @@ pub struct Params {
     #[serde(default)] pub agriculture: AgricultureParams,
     #[serde(default)] pub ai: AiParams,
     #[serde(default)] pub water: WaterParams,
+    #[serde(default)] pub mood: MoodParams,
+    #[serde(default)] pub indoor: IndoorParams,
+    #[serde(default)] pub events: EventParams,
+    #[serde(default)] pub power: PowerParams,
 }
+/// Physical power (Hu 2026-12-29): generation/capacity come from
+/// actual solar/wind/wood-generator/battery entities. No abstract
+/// formula and no wiring grid in the basic model; outage disables
+/// terminals/relays/lamps/heaters. params.json "power".
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct PowerParams {
+    pub solar_output: f64,
+    pub wind_output: f64,
+    pub wood_generator_output: f64,
+    pub battery_capacity: f64,
+    pub terminal_use: f64,
+    pub relay_use: f64,
+    pub lamp_use: f64,
+    pub heater_use: f64,
+    pub robot_use: f64,
+    pub wood_per_tick: f64,
+    pub relay_radius: i32,
+    pub use_interval_ticks: u64,
+}
+impl Default for PowerParams { fn default() -> Self { PowerParams {
+    solar_output: 30.0, wind_output: 18.0,
+    wood_generator_output: 25.0, battery_capacity: 200.0,
+    terminal_use: 5.0, relay_use: 3.0, lamp_use: 1.0,
+    heater_use: 3.0, robot_use: 3.0,
+    wood_per_tick: 1.0 / 600.0, relay_radius: 40,
+    use_interval_ticks: 300 } } }
+/// Mood sources beyond needs (RW thoughts): sleeping outdoors,
+/// no dedicated bed, sleeping bag, room purpose, resource crisis.
+/// All tunable (params.json "mood").
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct MoodParams {
+    pub slept_outdoors: f32,
+    pub slept_indoors: f32,
+    pub own_bed: f32,
+    pub own_sleeping_bag: f32,
+    pub no_dedicated_bed: f32,
+    pub shared_bed: f32,
+    pub bedroom_room: f32,
+    pub outdoor_activity: f32,
+    pub indoor_comfort: f32,
+    pub temp_discomfort: f32,
+    pub water_shortage: f32,
+    pub water_low: f32,
+    pub food_shortage: f32,
+    pub food_low: f32,
+    pub resource_crisis: f32,
+    pub fire_nearby: f32,
+    pub sleep_thought_ticks: u64,
+    pub bed_comfort: f32,
+    pub sleeping_bag_comfort: f32,
+    pub ground_comfort: f32,
+}
+impl Default for MoodParams { fn default() -> Self { MoodParams {
+    slept_outdoors: -12.0, slept_indoors: 4.0, own_bed: 6.0,
+    own_sleeping_bag: -3.0, no_dedicated_bed: -8.0,
+    shared_bed: -5.0, bedroom_room: 4.0, outdoor_activity: 2.0,
+    indoor_comfort: 3.0, temp_discomfort: -6.0,
+    water_shortage: -14.0, water_low: -6.0,
+    food_shortage: -14.0, food_low: -6.0, resource_crisis: -8.0,
+    fire_nearby: -10.0, sleep_thought_ticks: 1800,
+    bed_comfort: 1.0, sleeping_bag_comfort: 0.65,
+    ground_comfort: 0.4 } } }
+/// Indoor/outdoor (RW): enclosed space = indoors. Temperature is
+/// buffered indoors (heater warms), work efficiency and mood
+/// depend on room purpose. params.json "indoor".
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct IndoorParams {
+    pub outdoor_base_temp: f32,
+    pub seasonal_temp_swing: f32,
+    pub day_temp_swing: f32,
+    pub indoor_buffer: f32,
+    pub heater_warmth: f32,
+    pub comfort_min: f32,
+    pub comfort_max: f32,
+    pub workshop_efficiency: f32,
+    pub kitchen_efficiency: f32,
+    pub outdoor_work_efficiency: f32,
+}
+impl Default for IndoorParams { fn default() -> Self { IndoorParams {
+    outdoor_base_temp: 18.0, seasonal_temp_swing: 10.0,
+    day_temp_swing: 5.0, indoor_buffer: 0.55, heater_warmth: 6.0,
+    comfort_min: 12.0, comfort_max: 28.0,
+    workshop_efficiency: 1.15, kitchen_efficiency: 1.15,
+    outdoor_work_efficiency: 0.95 } } }
+/// Incidents + fault accumulation (params.json "events"): each
+/// use rolls base + uses_since_maintenance * step (capped);
+/// maintenance resets the counter.
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct EventParams {
+    pub fire_base_prob: f32,
+    pub fire_prob_per_use: f32,
+    pub tank_break_base_prob: f32,
+    pub tank_break_prob_per_use: f32,
+    pub fault_prob_cap: f32,
+    pub auto_maintain_uses: u64,
+    pub fire_damage_per_tick: i32,
+    pub fire_spread_prob: f32,
+    pub fire_spread_interval: u64,
+    pub tank_leak_interval: u64,
+    pub extinguish_work: u32,
+    pub repair_work: u32,
+}
+impl Default for EventParams { fn default() -> Self { EventParams {
+    fire_base_prob: 0.0001, fire_prob_per_use: 0.00005,
+    tank_break_base_prob: 0.0001, tank_break_prob_per_use: 0.00005,
+    fault_prob_cap: 0.01, auto_maintain_uses: 40,
+    fire_damage_per_tick: 1, fire_spread_prob: 0.25,
+    fire_spread_interval: 40, tank_leak_interval: 60,
+    extinguish_work: 30, repair_work: 50 } } }
 /// L3 direction strength + AI chat throttling (params.json "ai").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AiParams {
@@ -9038,9 +12077,15 @@ pub struct WaterParams {
     /// Raw-water buffer the colony tries to keep while clean water
     /// is below its production target.
     pub raw_water_target: i64,
+    /// Capacity of one water tank (ONI reservoir). Colony capacity
+    /// is tanks x this; overflow stays as stockpile item stacks.
+    #[serde(default = "default_tank_capacity")]
+    pub tank_capacity: i64,
 }
+fn default_tank_capacity() -> i64 { 50 }
 impl Default for WaterParams { fn default() -> Self { WaterParams {
-    fetch_work: 25, fetch_yield: 4, raw_water_target: 8 } } }
+    fetch_work: 25, fetch_yield: 4, raw_water_target: 8,
+    tank_capacity: 50 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct DayNightParams { pub ticks_per_day: u64, pub night_start_hour: f32,
     pub night_end_hour: f32, pub night_sleep_threshold: f32,
@@ -9077,7 +12122,14 @@ pub struct ProductionParams { pub clean_water_target: i64, pub preserved_food_ta
     pub food_target: i64, pub wood_target: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct SocialParams { pub commitment_fulfill_trust: i16,
-    pub commitment_breach_trust: i16, pub commitment_breach_affection: i16 }
+    pub commitment_breach_trust: i16, pub commitment_breach_affection: i16,
+    /// Social focus switch cooldown + expiry (ticks).
+    #[serde(default = "default_focus_cooldown")]
+    pub focus_cooldown_ticks: u64,
+    #[serde(default = "default_focus_expiry")]
+    pub focus_expiry_ticks: u64 }
+fn default_focus_cooldown() -> u64 { 300 }
+fn default_focus_expiry() -> u64 { 1200 }
 
 impl Default for Params { fn default() -> Self {
     serde_json::from_str(include_str!("../../mods/core-params/params.json"))
@@ -9125,7 +12177,8 @@ impl Default for ObjectParams { fn default() -> Self { ObjectParams {
     mineral_quantity: 5, stone_node_quantity: 8 } } }
 impl Default for SocialParams { fn default() -> Self { SocialParams {
     commitment_fulfill_trust: 10, commitment_breach_trust: -25,
-    commitment_breach_affection: -10 } } }
+    commitment_breach_affection: -10, focus_cooldown_ticks: 300,
+    focus_expiry_ticks: 1200 } } }
 
 impl Sim {
     /// Load parameter overrides from a mod JSON (partial allowed).
@@ -9173,16 +12226,68 @@ impl Sim {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct TechDef { pub id: String, pub name_key: String, pub tier: u32,
-    pub cost: f64, #[serde(default)] pub unlocks: Vec<String> }
+pub struct TechDef {
+    pub id: String,
+    pub name_key: String,
+    #[serde(default)] pub desc_key: Option<String>,
+    #[serde(default)] pub category: Option<String>,
+    pub tier: u32,
+    pub cost: f64,
+    #[serde(default)] pub prereqs: Vec<String>,
+    #[serde(default)] pub unlocks: Vec<String>,
+}
 pub fn tech_defs() -> Vec<TechDef> {
-    serde_json::from_str(include_str!("../../mods/tech/tech.json")).unwrap_or_default()
+    serde_json::from_str(include_str!("../../mods/tech/tech.json"))
+        .unwrap_or_default()
 }
 impl Sim {
+    pub fn tech_available(&self, id: &str) -> bool {
+        if self.unlocked_tech.contains(id) { return false; }
+        tech_defs().iter().find(|t| t.id == id).map_or(false, |t|
+            t.prereqs.iter().all(|p| self.unlocked_tech.contains(p)))
+    }
+    pub fn tech_missing_prereqs(&self, id: &str) -> Vec<String> {
+        tech_defs().iter().find(|t| t.id == id).map(|t|
+            t.prereqs.iter()
+                .filter(|p| !self.unlocked_tech.contains(*p))
+                .cloned().collect()).unwrap_or_default()
+    }
+    pub fn required_tech_for_structure(&self, structure: &str)
+        -> Option<&'static str> {
+        // Lamp/heater stay buildable from the start (cabin/workshop
+        // prefabs contain them); basic electricity gates generators.
+        match structure {
+            "wind_turbine" | "wood_generator" =>
+                Some("basic_electricity"),
+            "battery" => Some("batteries"),
+            "solar_panel" => Some("solar_power"),
+            "terminal" => Some("comms_terminal"),
+            "relay" => Some("relay_network"),
+            _ => None,
+        }
+    }
+    pub fn required_tech_for_recipe(&self, recipe_id: &str)
+        -> Option<&'static str> {
+        match recipe_id {
+            "make_medicine" => Some("basic_medicine"),
+            "make_advanced_medicine" => Some("advanced_medicine"),
+            _ => None,
+        }
+    }
     pub fn choose_tech(&mut self, id: &str) -> Result<(), String> {
-        if tech_defs().iter().any(|t| t.id == id) {
-            self.current_tech = Some(id.into()); Ok(())
-        } else { Err(format!("unknown tech {id}")) }
+        let Some(t) = tech_defs().into_iter().find(|t| t.id == id)
+            else { return Err(format!("unknown tech {id}")) };
+        if self.unlocked_tech.contains(id) {
+            return Err(format!("tech already unlocked {id}"));
+        }
+        let missing = self.tech_missing_prereqs(id);
+        if !missing.is_empty() {
+            return Err(format!("locked:{}",
+                missing.join(",")));
+        }
+        let _ = t;
+        self.current_tech = Some(id.into());
+        Ok(())
     }
     fn check_tech_unlock(&mut self) {
         if let Some(id) = self.current_tech.clone() {
@@ -9191,9 +12296,101 @@ impl Sim {
                     self.research_points -= t.cost;
                     self.unlocked_tech.insert(id.clone());
                     self.current_tech = None;
-                    self.emit("tech_unlocked", None, &[("tech", id)]);
+                    self.emit("tech_unlocked", None,
+                        &[("tech", id)]);
                 }
             }
         }
+    }
+    pub fn research_snapshot(&self) -> serde_json::Value {
+        let defs: Vec<serde_json::Value> = tech_defs().iter()
+            .map(|t| {
+                let state = if self.unlocked_tech.contains(&t.id) {
+                    "unlocked"
+                } else if self.current_tech.as_deref()
+                    == Some(t.id.as_str()) {
+                    "current"
+                } else if self.tech_available(&t.id) {
+                    "available"
+                } else { "locked" };
+                serde_json::json!({
+                    "id": t.id, "name_key": t.name_key,
+                    "desc_key": t.desc_key,
+                    "category": t.category,
+                    "tier": t.tier, "cost": t.cost,
+                    "prereqs": t.prereqs,
+                    "missing_prereqs":
+                        self.tech_missing_prereqs(&t.id),
+                    "unlocks": t.unlocks,
+                    "state": state,
+                    "progress": if state == "current" {
+                        (self.research_points / t.cost.max(1.0))
+                            .clamp(0.0, 1.0)
+                    } else if state == "unlocked" { 1.0 }
+                      else { 0.0 },
+                })
+            }).collect();
+        serde_json::json!({
+            "points": self.research_points,
+            "current": self.current_tech,
+            "unlocked": self.unlocked_tech,
+            "defs": defs,
+        })
+    }
+    pub fn power_snapshot(&self) -> serde_json::Value {
+        let (solar, wind, wood, batteries) = self.power_counts();
+        serde_json::json!({
+            "stored": self.power_stored,
+            "gen": self.power_gen,
+            "use": self.power_use,
+            "net": self.power_gen - self.power_use,
+            "cap": self.power_cap,
+            "outage": self.power_outage,
+            "powered": !self.power_outage,
+            "solar_gen": self.power_solar,
+            "wind_gen": self.power_wind,
+            "wood_gen": self.power_wood,
+            "solar_panels": solar,
+            "wind_turbines": wind,
+            "wood_generators": wood,
+            "batteries": batteries,
+        })
+    }
+    pub fn blueprint_defs_snapshot(&self) -> serde_json::Value {
+        serde_json::Value::Array(BUILDABLE.iter().map(|st| {
+            let required = self.required_tech_for_structure(st);
+            serde_json::json!({
+                "structure": st, "layer": blueprint_layer(st),
+                "category": blueprint_category(st),
+                "material": wall_material(st),
+                "durability": wall_material(st).map(wall_durability),
+                "needs": blueprint_cost(st, false),
+                "work": blueprint_work(st),
+                "required_tech": required,
+                "unlocked": required.map_or(true, |t|
+                    self.unlocked_tech.contains(t)),
+            })
+        }).collect())
+    }
+    pub fn recipe_defs_snapshot(&self) -> serde_json::Value {
+        ["make_plank", "purify_water", "preserve_food",
+         "repair_machine", "make_saw", "make_pot",
+         "cut_stone_block", "smelt_steel", "make_medicine",
+         "make_advanced_medicine"].iter()
+            .filter_map(|id| recipe_def(id)).map(|r| {
+                let required =
+                    self.required_tech_for_recipe(r.id);
+                serde_json::json!({
+                    "id": r.id, "station": r.station,
+                    "work_ticks": r.work_ticks, "tool": r.tool,
+                    "consumes": r.consumes.iter().cloned()
+                        .collect::<BTreeMap<_, _>>(),
+                    "produces": r.produces.iter().cloned()
+                        .collect::<BTreeMap<_, _>>(),
+                    "required_tech": required,
+                    "unlocked": required.map_or(true, |t|
+                        self.unlocked_tech.contains(t)),
+                })
+            }).collect::<Vec<_>>().into()
     }
 }

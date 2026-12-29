@@ -52,7 +52,9 @@
   "social": {
     "commitment_fulfill_trust": 10,
     "commitment_breach_trust": -25,
-    "commitment_breach_affection": -10
+    "commitment_breach_affection": -10,
+    "focus_cooldown_ticks": 300,
+    "focus_expiry_ticks": 1200
   },
   "knowledge": {
     "stock_query_requires_terminal": true,
@@ -103,6 +105,69 @@
   "water": {
     "fetch_work": 25,
     "fetch_yield": 4,
-    "raw_water_target": 8
+    "raw_water_target": 8,
+    "tank_capacity": 50
+  },
+  "mood": {
+    "slept_outdoors": -12,
+    "slept_indoors": 4,
+    "own_bed": 6,
+    "own_sleeping_bag": -3,
+    "no_dedicated_bed": -8,
+    "shared_bed": -5,
+    "bedroom_room": 4,
+    "outdoor_activity": 2,
+    "indoor_comfort": 3,
+    "temp_discomfort": -6,
+    "water_shortage": -14,
+    "water_low": -6,
+    "food_shortage": -14,
+    "food_low": -6,
+    "resource_crisis": -8,
+    "fire_nearby": -10,
+    "sleep_thought_ticks": 1800,
+    "bed_comfort": 1.0,
+    "sleeping_bag_comfort": 0.65,
+    "ground_comfort": 0.4
+  },
+  "indoor": {
+    "outdoor_base_temp": 18,
+    "seasonal_temp_swing": 10,
+    "day_temp_swing": 5,
+    "indoor_buffer": 0.55,
+    "heater_warmth": 6,
+    "comfort_min": 12,
+    "comfort_max": 28,
+    "workshop_efficiency": 1.15,
+    "kitchen_efficiency": 1.15,
+    "outdoor_work_efficiency": 0.95
+  },
+  "events": {
+    "fire_base_prob": 0.0001,
+    "fire_prob_per_use": 5e-05,
+    "tank_break_base_prob": 0.0001,
+    "tank_break_prob_per_use": 5e-05,
+    "fault_prob_cap": 0.01,
+    "auto_maintain_uses": 40,
+    "fire_damage_per_tick": 1,
+    "fire_spread_prob": 0.25,
+    "fire_spread_interval": 40,
+    "tank_leak_interval": 60,
+    "extinguish_work": 30,
+    "repair_work": 50
+  },
+  "power": {
+    "solar_output": 30,
+    "wind_output": 18,
+    "wood_generator_output": 25,
+    "battery_capacity": 200,
+    "terminal_use": 5,
+    "relay_use": 3,
+    "lamp_use": 1,
+    "heater_use": 3,
+    "robot_use": 3,
+    "wood_per_tick": 0.0016666666666666668,
+    "relay_radius": 40,
+    "use_interval_ticks": 300
   }
 }
