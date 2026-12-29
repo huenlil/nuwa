@@ -249,8 +249,8 @@ skill:{gathering:'採集',farming:'農耕',construction:'建造',crafting:'製�
 skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:'種植與收穫作物的速度與產量。',construction:'施工速度：每 tick 工作量 = 0.5 + 等級×0.075（20 級約 2 倍速）。',crafting:'在工作台生產物品的速度與品質。',cooking:'料理與保存食物的速度與品質。',medical:'治療傷病與手術的成功率。',research:'研究點累積速度（每完成一次研究 +1 + 等級×0.15）。',engineering:'維修機器、終端與電力設備的能力。',shooting:'遠程武器命中率。',melee:'近戰命中與傷害。',social:'說服、調解與建立關係的效果。',art:'創作藝術品的品質與美觀。'},
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
-action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養'},
-item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛'},
+action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養','core:hunt':'狩獵','core:slaughter':'屠宰','core:rescue':'救援','core:irrigate':'灌溉'},
+item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
@@ -456,7 +456,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
-const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',raw_water:'🪣 生水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',medicine:'💊 藥品',advanced_medicine:'💊 進階藥品'};
+const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',raw_water:'🪣 生水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',medicine:'💊 藥品',advanced_medicine:'💊 進階藥品',meal:'🍲 熟食',cheese:'🧀 起司',meat:'🥩 肉',leather:'皮革',cloth:'🧵 布料',clothing:'👕 衣物'};
 
 // Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
 // including at zero. Root cause of "no drinking water in the table":
@@ -640,10 +640,13 @@ function renderObjInfo(){
    +'<br>刪除區域只移除標記，物品保留在地面並改搬到其他儲物區；無儲物區時搬運暫停。</div>';
  }else if(o.type==='zone'&&o.kind===7){
    const z=(snap.zones||[]).find(z=>z.x===o.x&&z.y===o.y)||{};
+   const cr=(snap.crops||[]).find(c=>c.x===o.x&&c.y===o.y)||{};
    const def=(snap.crop_defs||[]).find(c=>c.id===z.crop);
    const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'—';
    extra=`<div>作物：${I18N.crop[z.crop]||z.crop||'馬鈴薯'}${def?'（生長 '+def.grow_days+' 天，適季 '+def.seasons.map(sn=>I18N.season[sn]).join('／')+'，最低肥力 '+def.min_fertility+'）':''}<br>`
     +`肥力：${(z.fertility??0).toFixed(2)}　季節：${season}<br>`
+    +((z.moisture??cr.moisture)!=null||z.irrigated!=null
+      ?`土壤濕度：${(z.moisture??cr.moisture)!=null?Math.round((z.moisture??cr.moisture)*100)+'%':'—'}${cr.moisture!=null&&z.moisture!=null?'（作物 '+Math.round(cr.moisture*100)+'%）':''}　灌溉狀態：${z.irrigated?'💧 已灌溉':'未灌溉'}<br>`:'')
     +(z.plant_crop?`生長進度：${Math.round((z.growth||0)*100)}%${z.mature?'（已成熟，可收穫）':''}`:'尚未播種（小人會自動播種；非適季或肥力不足不播）')
     +'<br>刪除區域只移除種植標記，已種作物保留可收穫。</div>';
  }else if(o.type==='object'&&o.kind===6){
@@ -1812,6 +1815,8 @@ async function loopOnce(){
        bar('衛生',p.hygiene)+bar('安全',p.safety)+
        (p.health&&p.health.conditions&&p.health.conditions.length?
          `<div style="font-size:12px;color:var(--vermillion-ink)">🩺 ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
+       (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b>🆘 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
+       `<div style="font-size:12px">👕 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
        (p.speech?`<div>${p.speech.source==='ai'?'🤖':'💬'}「${esc(p.speech.text)}」</div>`:'')+
        `<div style="font-size:12px">${p.indoor?'🏠 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):'🌳 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
        ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+
@@ -2409,11 +2414,42 @@ function openSystems(mode){sysMode=mode;
  document.getElementById('syswin').style.display='block';
  renderSystems();}
 async function sysCmd(path,body){window._sysBusy=true;
+ const msg=t=>{const m=document.getElementById('sysmsg');
+  if(m)m.textContent=t;};
  try{const r=await postJson(path,body);
-  document.getElementById('sysmsg').textContent=r.ok
-   ?'完成':'失敗：'+(r.error||'未知錯誤');
- }catch(e){document.getElementById('sysmsg').textContent='失敗：'+e;}
- window._sysBusy=false;renderSystems();}
+  msg(r&&r.ok?'完成':'失敗：'+((r&&r.error)||'未知錯誤'));
+ }catch(e){msg('失敗：'+e);}
+ window._sysBusy=false;renderSystems();
+ const mw=document.getElementById('missionwin');
+ if(mw&&mw.style.display==='block')renderMissions();}
+// Leader (組長): snap.leader {id,name,mode,appointed_id,votes,
+// work_bonus} with leader_id fallback for older snapshots. All
+// fields optional-chained: core may not emit them yet.
+function leaderHtml(){
+ if(!snap)return '';
+ const L=snap.leader||null;
+ const lid=(L&&L.id!=null)?L.id:snap.leader_id;
+ const lp=(snap.pawns||[]).find(p=>p.id===lid);
+ const name=(L&&L.name)||(lp&&lp.name)||null;
+ const mode=(L&&L.mode)||'elected';
+ const votes=((L&&L.votes)||[]).slice()
+  .sort((a,b)=>(b.votes||0)-(a.votes||0));
+ const appt=(L&&L.appointed_id!=null)
+  ?(snap.pawns||[]).find(p=>p.id===L.appointed_id):null;
+ let h=`<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0">`
+  +`<b>👑 組長（${mode==='appointed'?'指定':'推選'}）</b>：${name?esc(name):'（尚無）'}`
+  +(lp?`　地位 ${(lp.social_status??0).toFixed(0)}／影響 ${(lp.social_influence??0).toFixed(0)}／派系 ${factionZh(lp.faction)}`:'')
+  +(L&&L.work_bonus!=null?`　工作加成 ${L.work_bonus}`:'')
+  +(mode==='appointed'&&appt?`　指定對象：${esc(appt.name.split('（')[0])}`:'')
+  +`<div style="font-size:12px;margin:4px 0">得票：${votes.length
+    ?votes.map(v=>`${esc((v.name||('#'+v.pawn_id)).split('（')[0])} ${v.votes??0} 票（分數 ${typeof v.score==='number'?v.score.toFixed(1):(v.score??'—')}）`).join('、')
+    :'（尚無推選紀錄）'}</div>`
+  +`<div style="font-size:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">`
+  +(snap.pawns||[]).filter(p=>p.alive!==false).map(p=>
+    `<span>${esc(p.name.split('（')[0])} <button onclick="sysCmd('/leader',{op:'appoint',pawn_id:${p.id}})">指定組長</button></span>`).join('')
+  +`<button onclick="sysCmd('/leader',{op:'clear_appointment'})">恢復推選</button>`
+  +`<button onclick="sysCmd('/leader',{op:'elect'})">立即推選</button></div></div>`;
+ return h;}
 function renderSystems(){if(!snap)return;
  const el=document.getElementById('sysbody');
  const title={animals:'動物（已馴養）',wildlife:'野生動物',
@@ -2430,22 +2466,66 @@ function renderSystems(){if(!snap)return;
      ?(a.pet?'❤️ 寵物':'🏠 畜牧')+' 主人：'+(a.owner_id!=null?pawnName(a.owner_id):'無')
        +(a.product?' 產出 '+itemZh(a.product):'')
      :'馴養進度 '+Math.round((a.tame_progress||0)*100)+'%'
-       +(a.tame_designated?'（已指定）':'')}</span>
+       +(a.tame_designated?'（已指定）':'')}${(a.meat_yield!=null||a.leather_yield!=null)?` 產量：肉 ${a.meat_yield??0}／皮革 ${a.leather_yield??0}`:''}${a.hunt_designated?' 🎯 已指定狩獵':''}${a.slaughter_designated?' 🔪 已指定屠宰':''}</span>
    ${a.tamed
      ?`<select onchange="sysCmd('/animal',{op:'set_owner',animal_id:${a.id},pawn_id:+this.value})">
         ${(snap.pawns||[]).filter(p=>p.alive).map(p=>`<option value="${p.id}" ${p.id===a.owner_id?'selected':''}>${esc(p.name.split('（')[0])}</option>`).join('')}</select>
        <button onclick="sysCmd('/animal',{op:'release',animal_id:${a.id}})">放生</button>`
-     :a.tame_designated
+       +(a.slaughter_designated
+         ?`<button onclick="sysCmd('/animal',{op:'cancel_slaughter',animal_id:${a.id}})">取消屠宰</button>`
+         :`<button onclick="sysCmd('/animal',{op:'designate_slaughter',animal_id:${a.id}})">指定屠宰</button>`)
+     :(a.tame_designated
        ?`<button onclick="sysCmd('/animal',{op:'cancel_tame',animal_id:${a.id}})">取消馴養</button>`
-       :`<button onclick="sysCmd('/animal',{op:'designate_tame',animal_id:${a.id}})">指定馴養（耗食物）</button>`}
+       :`<button onclick="sysCmd('/animal',{op:'designate_tame',animal_id:${a.id}})">指定馴養（耗食物）</button>`)
+      +(a.hunt_designated
+       ?`<button onclick="sysCmd('/animal',{op:'cancel_hunt',animal_id:${a.id}})">取消狩獵</button>`
+       :`<button onclick="sysCmd('/animal',{op:'designate_hunt',animal_id:${a.id}})">指定狩獵</button>`)}
    </div>`).join('')
    :'<div>（無）</div>')
-   +`<div style="font-size:12px;opacity:.85;margin-top:6px">雞產蛋、山羊產奶、兔子產羊毛；兔子與狐狸是寵物，會跟隨主人並提升歸屬感。馴養由「動物」工作組派工，每次嘗試耗 1 食物。</div>`;
+   +`<div style="font-size:12px;opacity:.85;margin-top:6px">雞產蛋、山羊產奶、兔子產羊毛；兔子與狐狸是寵物，會跟隨主人並提升歸屬感。馴養由「動物」工作組派工，每次嘗試耗 1 食物。野生可指定狩獵、已馴養可指定屠宰，產出肉與皮革。</div>`;
   return;}
  if(sysMode==='trade'){
   const t=snap.trade||{}, c=t.caravan;
-  if(!c){el.innerHTML=`<div>商隊未到。下次抵達約 tick ${t.next_arrival_tick??'—'}（目前 ${snap.tick}）。</div>
-   <div style="font-size:12px;opacity:.85">持有標準電池：${t.batteries??0}。標準電池可在製作台以零件+鋼材製作，也是貿易結算貨幣。</div>`;return;}
+  // Remote ordering (遠端訂購) is always shown, caravan or not.
+  // comm_*/remote_* are optional: absent = no comms coverage yet.
+  const orders=t.remote_orders||[];
+  const orderStatusZh={pending:'待送',in_transit:'運送中',
+   shipped:'已出貨',delivered:'已送達',cancelled:'已取消',
+   completed:'已完成'};
+  const orderRows=orders.length?orders.map(o=>
+   `<div style="font-size:13px;margin:3px 0">#${o.id} ${itemZh(o.item)} ×${o.count}`
+   +`　費用 ${o.cost} 標準電池　狀態 ${orderStatusZh[o.status]||o.status||'待送'}`
+   +`　ETA tick ${o.eta_tick??'—'}`
+   +(o.eta_tick!=null&&snap.tick!=null
+     ?`（約 ${Math.max(0,o.eta_tick-snap.tick)} tick 後）`:'')
+   +(['delivered','cancelled','completed'].includes(o.status)?''
+     :` <button onclick="sysCmd('/trade',{op:'cancel_order',order_id:${o.id}})">取消訂單</button>`)
+   +`</div>`).join('')
+   :'<div style="font-size:12px;opacity:.85">（無待送訂單）</div>';
+  let remote=`<h4 style="margin:12px 0 4px">📡 遠端訂購</h4>`;
+  if(!t.comm_available){
+   remote+=`<div style="font-size:13px">尚無通訊覆蓋：需建造通訊終端或中繼（中繼網路）並供電，才能遠端訂購。</div>`
+    +(orders.length?orderRows:'');
+  }else{
+   const commZh={terminal:'通訊終端',relay:'中繼',comms_terminal:'通訊終端',
+    relay_network:'中繼網路'}[t.comm_kind]||t.comm_kind||'可用';
+   remote+=`<div style="font-size:13px">通訊：${esc(commZh)}`
+    +`　遠端加價係數 ${t.remote_markup??'—'}`
+    +`　運費 ${t.remote_fee??0} 標準電池`
+    +`　送達約 ${t.remote_delivery_ticks??'—'} tick</div>`
+    +`<table style="width:100%;font-size:13px"><tr><th style="text-align:left">物品</th><th>單價（標準電池）</th><th>我方庫存</th><th></th></tr>`
+    +(t.remote_catalogue||[]).map(e=>
+      `<tr><td>${itemZh(e.item)}</td>`
+      +`<td style="text-align:center">${e.price}</td>`
+      +`<td style="text-align:center">${(snap.stock||{})[e.item]??0}</td>`
+      +`<td style="white-space:nowrap"><button onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:1})">訂購1</button>`
+      +` <button onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:5})">訂購5</button></td></tr>`).join('')
+    +`</table><div style="font-size:12px;opacity:.85">下單即扣標準電池（含運費），送達後入庫；待送訂單可取消退款。</div>`
+    +`<div style="margin-top:6px"><b>待送訂單</b></div>`+orderRows;
+  }
+  if(!c){el.innerHTML=`<div>商隊未到。下次抵達約 tick ${t.next_arrival_tick??'—'}（目前 ${snap.tick}）。</div>`
+   +`<div style="font-size:12px;opacity:.85">持有標準電池：${t.batteries??0}。標準電池可在製作台以零件+鋼材製作，也是貿易結算貨幣。</div>`
+   +remote;return;}
   el.innerHTML=`<div>商隊停留至 tick ${c.leaves_tick}（目前 ${snap.tick}）　持有標準電池：<b>${t.batteries??0}</b></div>`
    +`<table style="width:100%;font-size:13px"><tr><th style="text-align:left">物品</th><th>商隊庫存</th><th>買價</th><th>賣價</th><th>我方庫存</th><th></th></tr>`
    +Object.keys(c.prices||{}).sort().map(item=>{const pr=c.prices[item];
@@ -2456,13 +2536,14 @@ function renderSystems(){if(!snap)return;
       <button onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:5})">買5</button>
       <button onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:1})">賣1</button>
       <button onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:5})">賣5</button></td></tr>`;}).join('')
-   +`</table><div style="font-size:12px;opacity:.85">價格每趟浮動 ±30%，賣價為買價 60%。以標準電池結算。</div>`;
+   +`</table><div style="font-size:12px;opacity:.85">價格每趟浮動 ±30%，賣價為買價 60%。以標準電池結算。</div>`
+   +remote;
   return;}
  // factions
  const f=snap.factions||{};
  const demandZh={medical_care:'醫療照護',water_security:'飲水保障',
   food_security:'糧食保障',rest:'休息保障',recognition:'認可與地位'};
- el.innerHTML=(f.groups||[]).map(g=>`<div style="font-size:13px;margin:4px 0"><b>${factionZh(g.faction)}</b> 成員 ${g.members.map(pawnName).join('、')}　不滿 ${Math.round(g.grievance)}</div>`).join('')
+ el.innerHTML=leaderHtml()+(f.groups||[]).map(g=>`<div style="font-size:13px;margin:4px 0"><b>${factionZh(g.faction)}</b> 成員 ${g.members.map(pawnName).join('、')}　不滿 ${Math.round(g.grievance)}</div>`).join('')
   +((f.demands||[]).length?(f.demands||[]).map(d=>`<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0">
     <b>${factionZh(d.faction)}：${demandZh[d.kind]||d.kind}</b>
     <span style="font-size:12px">狀態 ${{pending:'待回應',accepted:'已接受',met:'已滿足',fulfilled:'已滿足',refused:'已拒絕',expired:'已逾期'}[d.status]||d.status}　期限 tick ${d.deadline_tick}</span>
@@ -2493,8 +2574,7 @@ async function cancelMissionUI(id){
 function renderMissions(){
  const el=document.getElementById('missionlist');if(!el)return;
  const ms=(snap&&snap.missions)||[];
- const leader=snap&&snap.pawns&&snap.pawns.find(p=>p.id===snap.leader_id);
- el.innerHTML=(leader?`<div style="font-size:12px;margin:6px 0">👑 組長（推選）：${esc(leader.name)}　地位 ${(leader.social_status??0).toFixed(0)}／影響 ${(leader.social_influence??0).toFixed(0)}／派系 ${factionZh(leader.faction)}</div>`:'')
+ el.innerHTML=leaderHtml()
   +(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:12px;margin:6px 0;background:var(--washi-bright)">
    <b>${esc(m.title)}</b>　${{active:'進行中',completed:'✅ 已完成',cancelled:'已取消'}[m.status]||m.status}
    <div style="height:10px;background:var(--track);border-radius:5px;margin:6px 0"><div style="height:10px;width:${m.progress_pct||0}%;background:${m.status==='completed'?'var(--moss)':'var(--warn)'};border-radius:5px"></div></div>

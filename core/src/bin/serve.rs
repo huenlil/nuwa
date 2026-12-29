@@ -366,11 +366,16 @@ fn main() {
                             );
                             reply_cmd(&writer_r, "goto", r);
                         }
-                        "trade" | "animal" | "faction" => {
+                        "trade" | "animal" | "faction" | "leader" | "rescue" => {
                             let mut g = sim_r.lock().unwrap();
                             let r = match msg_type {
                                 "trade" => g.apply_trade_cmd(&v),
                                 "animal" => g.apply_animal_cmd(&v),
+                                "leader" => g.apply_leader_cmd(&v),
+                                "rescue" => g.apply_pawn_cmd(
+                                    &serde_json::json!({"type": "rescue",
+                                        "pawn_id": v["pawn_id"],
+                                        "rescuer_id": v["rescuer_id"]})),
                                 _ => g.apply_faction_cmd(&v),
                             };
                             let reply = match r {

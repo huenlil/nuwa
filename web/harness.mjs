@@ -340,6 +340,85 @@ const systemsUi = vm.runInContext(`
     recipes:snap.recipes||[]})
 `, sandbox);
 
+// Hunt/slaughter + remote trade + leader + clothing/rescue +
+// soil moisture (2026-12-29): core fields may not be in the real
+// snapshot yet, so inject fakes; also render once with the fields
+// absent to prove defensive optional chaining does not throw.
+const batchUi = vm.runInContext(`
+  const savedAnimals=snap.animals, savedTrade=snap.trade,
+        savedLeader=snap.leader;
+  delete snap.leader;
+  snap.trade={batteries:3,next_arrival_tick:9999,caravan:null};
+  openSystems('trade');
+  const tradeNoComm=document.getElementById('sysbody').innerHTML;
+  openSystems('factions');
+  const factionNoLeader=document.getElementById('sysbody').innerHTML;
+  snap.animals=[
+   {id:901,species:'deer',x:40,y:40,tamed:false,pet:false,owner_id:null,
+    tame_progress:0.2,tame_designated:false,hunt_designated:true,
+    slaughter_designated:false,meat_yield:12,leather_yield:4},
+   {id:902,species:'goat',x:41,y:41,tamed:true,pet:false,
+    owner_id:snap.pawns[0].id,product:'milk',tame_progress:1,
+    tame_designated:false,hunt_designated:false,
+    slaughter_designated:false,meat_yield:8,leather_yield:3},
+   {id:903,species:'chicken',x:42,y:42,tamed:true,pet:false,
+    owner_id:null,product:'egg',tame_progress:1,tame_designated:false,
+    slaughter_designated:true,meat_yield:2,leather_yield:0}];
+  openSystems('wildlife');
+  const wildHunt=document.getElementById('sysbody').innerHTML;
+  openSystems('animals');
+  const tamedSlaughter=document.getElementById('sysbody').innerHTML;
+  snap.trade={batteries:20,next_arrival_tick:9999,caravan:null,
+   comm_available:true,comm_kind:'terminal',remote_markup:1.5,
+   remote_delivery_ticks:600,remote_fee:2,
+   remote_catalogue:[{item:'medicine',price:9},{item:'meal',price:3}],
+   remote_orders:[{id:7,item:'cloth',count:5,cost:17,status:'pending',
+     eta_tick:snap.tick+600}]};
+  openSystems('trade');
+  const tradeRemote=document.getElementById('sysbody').innerHTML;
+  snap.leader={id:snap.pawns[0].id,name:snap.pawns[0].name,
+   mode:'appointed',appointed_id:snap.pawns[0].id,work_bonus:0.1,
+   votes:snap.pawns.map((p,i)=>({pawn_id:p.id,name:p.name,
+     votes:snap.pawns.length-i,score:10-i}))};
+  snap.leader_id=snap.pawns[0].id;
+  openSystems('factions');
+  const factionLeader=document.getElementById('sysbody').innerHTML;
+  renderMissions();
+  const missionLeader=document.getElementById('missionlist').innerHTML;
+  snap.zones.push({x:43,y:43,kind:7,crop:'rice',fertility:0.9,
+   growth:0.5,plant_crop:'rice',mature:false,moisture:0.65,
+   irrigated:true});
+  snap.crops.push({x:43,y:43,crop:'rice',growth:0.5,moisture:0.6});
+  selObj={type:'zone',x:43,y:43,kind:7};
+  renderObjInfo();
+  const zoneMoisture=document.getElementById('info').innerHTML;
+  selObj=null;
+  const i18n={meal:itemZh('meal'),cheese:itemZh('cheese'),
+   meat:itemZh('meat'),leather:itemZh('leather'),cloth:itemZh('cloth'),
+   clothing:itemZh('clothing'),hunt:jobZh('core:hunt'),
+   slaughter:jobZh('core:slaughter'),rescue:jobZh('core:rescue'),
+   irrigate:jobZh('core:irrigate')};
+  snap.animals=savedAnimals; snap.trade=savedTrade;
+  if(savedLeader===undefined)delete snap.leader;
+  else snap.leader=savedLeader;
+  ({tradeNoComm,factionNoLeader,wildHunt,tamedSlaughter,tradeRemote,
+    factionLeader,missionLeader,zoneMoisture,i18n})
+`, sandbox);
+// Inspector clothing/rescue: the index client refetches /snapshot
+// in loop(), so stub fetch to return the mutated snap; the pages
+// client reads its WASM snapshot (cannot inject), so there the
+// checks assert the wiring strings instead.
+let inspectorHtml = '';
+if (!htmlPath.includes('pages')) {
+  await vm.runInContext(`
+    snap.pawns[0].clothing='clothing';
+    snap.pawns[0].needs_rescue=true;
+    fetch=async()=>({json:async()=>snap});
+    sel=snap.pawns[0].id; selObj=null;
+    loop()`, sandbox);
+  inspectorHtml = els.get('info')?.innerHTML || '';
+}
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -522,6 +601,79 @@ const checks = [
     weatherUi.rainMode === 'rain' && weatherUi.rainParts > 0
     && weatherUi.snowMode === 'snow' && weatherUi.afterClear === null
     && html.includes('id="wxfx"') && html.includes('pointer-events:none')],
+  ['wild hunt designate/cancel + meat/leather yield',
+    batchUi.wildHunt.includes('已指定狩獵')
+    && batchUi.wildHunt.includes('取消狩獵')
+    && batchUi.wildHunt.includes('肉 12')
+    && batchUi.wildHunt.includes('皮革 4')
+    && html.includes("op:'designate_hunt'")
+    && html.includes("op:'cancel_hunt'")],
+  ['tamed slaughter designate/cancel + yield',
+    batchUi.tamedSlaughter.includes('指定屠宰')
+    && batchUi.tamedSlaughter.includes('取消屠宰')
+    && batchUi.tamedSlaughter.includes('已指定屠宰')
+    && batchUi.tamedSlaughter.includes('肉 8')
+    && batchUi.tamedSlaughter.includes('皮革 3')
+    && html.includes("op:'designate_slaughter'")
+    && html.includes("op:'cancel_slaughter'")],
+  ['remote trade without comms explains terminal/relay',
+    batchUi.tradeNoComm.includes('商隊未到')
+    && batchUi.tradeNoComm.includes('遠端訂購')
+    && batchUi.tradeNoComm.includes('通訊終端或中繼')],
+  ['remote trade catalogue order + pending order cancel/ETA',
+    batchUi.tradeRemote.includes('遠端訂購')
+    && batchUi.tradeRemote.includes('通訊終端')
+    && batchUi.tradeRemote.includes('訂購1')
+    && batchUi.tradeRemote.includes('訂購5')
+    && batchUi.tradeRemote.includes('藥品')
+    && batchUi.tradeRemote.includes('熟食')
+    && batchUi.tradeRemote.includes('待送訂單')
+    && batchUi.tradeRemote.includes('布料')
+    && batchUi.tradeRemote.includes('費用 17')
+    && batchUi.tradeRemote.includes('ETA tick')
+    && batchUi.tradeRemote.includes('取消訂單')
+    && html.includes("sysCmd('/trade',{op:'order'")
+    && html.includes("op:'cancel_order'")],
+  ['leader appointed mode/votes/appoint buttons (factions+missions)',
+    batchUi.factionLeader.includes('組長（指定）')
+    && batchUi.factionLeader.includes('得票')
+    && batchUi.factionLeader.includes('指定組長')
+    && batchUi.factionLeader.includes('恢復推選')
+    && batchUi.factionLeader.includes('立即推選')
+    && batchUi.factionLeader.includes('工作加成')
+    && batchUi.missionLeader.includes('組長（指定）')
+    && batchUi.missionLeader.includes('指定組長')
+    && html.includes("sysCmd('/leader',{op:'appoint'")
+    && html.includes("op:'clear_appointment'")
+    && html.includes("op:'elect'")],
+  ['leader absent falls back to leader_id elected (defensive)',
+    batchUi.factionNoLeader.includes('組長（推選）')
+    && batchUi.factionNoLeader.includes('指定組長')],
+  ['growing zone soil moisture + irrigation status',
+    batchUi.zoneMoisture.includes('土壤濕度：65%')
+    && batchUi.zoneMoisture.includes('作物 60%')
+    && batchUi.zoneMoisture.includes('已灌溉')],
+  ['new item/action i18n',
+    batchUi.i18n.meal === '熟食' && batchUi.i18n.cheese === '起司'
+    && batchUi.i18n.meat === '肉' && batchUi.i18n.leather === '皮革'
+    && batchUi.i18n.cloth === '布料' && batchUi.i18n.clothing === '衣物'
+    && batchUi.i18n.hunt === '狩獵' && batchUi.i18n.slaughter === '屠宰'
+    && batchUi.i18n.rescue === '救援' && batchUi.i18n.irrigate === '灌溉'],
+  ['inspector clothing + needs_rescue rescue button',
+    htmlPath.includes('pages')
+      ? html.includes("sysCmd('/rescue',{pawn_id:")
+        && html.includes('needs_rescue') && html.includes('p.clothing')
+        && html.includes('需救援')
+      : inspectorHtml.includes('衣物：衣物')
+        && inspectorHtml.includes('需救援')
+        && inspectorHtml.includes('救援</button>')
+        && inspectorHtml.includes("sysCmd('/rescue',{pawn_id:")],
+  ['pages sysCmd routes animal/trade/leader/rescue',
+    !htmlPath.includes('pages')
+    || (html.includes("'/animal':'animal'")
+      && html.includes("'/trade':'trade'")
+      && html.includes("'/leader':'leader'")
+      && html.includes("'/rescue':'rescue'"))],
 ];
 let fail = 0;
 for (const [name, ok] of checks) {

@@ -73,6 +73,12 @@ const ITEMS_ZH := {
 	"iron_ore": "鐵礦石",
 	"gold_ore": "金礦石",
 	"scrap_metal": "廢金屬",
+	"meal": "餐點",
+	"cheese": "起司",
+	"meat": "肉",
+	"leather": "皮革",
+	"cloth": "布料",
+	"clothing": "衣物",
 }
 
 const ACTIONS_ZH := {
@@ -112,6 +118,14 @@ const ACTIONS_ZH := {
 	"core:tame": "馴養",
 	"core:extinguish": "滅火",
 	"core:repair_object": "維修保養",
+	"core:hunt": "獵殺",
+	"hunt": "獵殺",
+	"core:slaughter": "屠宰",
+	"slaughter": "屠宰",
+	"core:rescue": "救援",
+	"rescue": "救援",
+	"core:irrigate": "灌溉",
+	"irrigate": "灌溉",
 }
 
 const ACTION_ICONS := {
@@ -142,6 +156,14 @@ const ACTION_ICONS := {
 	"example.survival_workshop:purify_water": "💧",
 	"example.survival_workshop:preserve_food": "🥫",
 	"example.survival_workshop:repair_machine": "🔧",
+	"core:hunt": "🏹",
+	"hunt": "🏹",
+	"core:slaughter": "🔪",
+	"slaughter": "🔪",
+	"core:rescue": "🆘",
+	"rescue": "🆘",
+	"core:irrigate": "💧",
+	"irrigate": "💧",
 }
 
 const SKILL_ORDER := [

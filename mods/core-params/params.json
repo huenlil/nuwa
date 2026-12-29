@@ -54,7 +54,10 @@
     "commitment_breach_trust": -25,
     "commitment_breach_affection": -10,
     "focus_cooldown_ticks": 300,
-    "focus_expiry_ticks": 1200
+    "focus_expiry_ticks": 1200,
+    "leader_work_bonus": 0.08,
+    "leader_radius": 12,
+    "leader_appoint_jealousy": 6
   },
   "knowledge": {
     "stock_query_requires_terminal": true,
@@ -93,7 +96,14 @@
     "fertility_road": 0.0,
     "fertility_sand": 0.25,
     "fertility_shallow_water": 0.9,
-    "fertility_deep_water": 0.0
+    "fertility_deep_water": 0.0,
+    "irrigation_work": 30,
+    "irrigation_water_cost": 1,
+    "irrigation_radius": 2,
+    "moisture_decay_per_day": 0.55,
+    "irrigation_growth_bonus": 0.6,
+    "dry_growth_factor": 0.55,
+    "irrigation_reserve_clean_water": 4
   },
   "ai": {
     "direction_target_multiplier": 4,
@@ -230,7 +240,14 @@
       "standard_battery": 0.5,
       "egg": 0.1,
       "milk": 0.5,
-      "wool": 0.3
+      "wool": 0.3,
+      "meal": 0.5,
+      "cheese": 0.4,
+      "meat": 0.6,
+      "leather": 0.8,
+      "cloth": 0.4,
+      "clothing": 1.0,
+      "leather_clothing": 1.2
     }
   },
   "skills": {
@@ -255,14 +272,20 @@
     "herb_quality_bonus": 0.08,
     "medicine_quality_bonus": 0.22,
     "advanced_quality_bonus": 0.38,
-    "pain_mood_per_severity": 18
+    "pain_mood_per_severity": 18,
+    "rescue_work": 20
   },
   "trade": {
     "first_arrival_ticks": 1800,
     "interval_ticks": 10800,
     "stay_ticks": 3600,
     "sell_price_factor": 0.6,
-    "price_fluctuation": 0.3
+    "price_fluctuation": 0.3,
+    "remote_markup": 1.35,
+    "remote_fee": 2,
+    "remote_delivery_ticks": 3600,
+    "relay_delivery_factor": 0.6,
+    "relay_fee_factor": 0.6
   },
   "animals": {
     "move_interval_ticks": 45,
@@ -270,7 +293,11 @@
     "tame_work": 60,
     "tame_food_cost": 1,
     "pet_belonging_per_tick": 0.01,
-    "pet_radius": 4
+    "pet_radius": 4,
+    "hunt_work": 45,
+    "slaughter_work": 50,
+    "hunt_base_damage": 38,
+    "hunt_base_hit_chance": 0.62
   },
   "factions": {
     "check_interval_ticks": 3600,

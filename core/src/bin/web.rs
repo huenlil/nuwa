@@ -469,13 +469,19 @@ fn main() {
                     })
                 }
                 ("POST", "/trade") | ("POST", "/animal")
-                | ("POST", "/faction") => {
+                | ("POST", "/faction") | ("POST", "/leader")
+                | ("POST", "/rescue") => {
                     let v: serde_json::Value =
                         serde_json::from_str(body).unwrap_or_default();
                     let mut g = sim.lock().unwrap();
                     let r = match path.as_str() {
                         "/trade" => g.apply_trade_cmd(&v),
                         "/animal" => g.apply_animal_cmd(&v),
+                        "/leader" => g.apply_leader_cmd(&v),
+                        "/rescue" => g.apply_pawn_cmd(
+                            &serde_json::json!({"type": "rescue",
+                                "pawn_id": v["pawn_id"],
+                                "rescuer_id": v["rescuer_id"]})),
                         _ => g.apply_faction_cmd(&v),
                     };
                     ("application/json", match r {

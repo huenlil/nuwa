@@ -22,8 +22,9 @@ const WAREHOUSE_CATS := [
 	["基礎原料", ["wood", "stone", "iron", "gold", "coal", "scrap", "wreck",
 		"rice", "potato", "herb", "dirty_water"]],
 	["加工建材與物資", ["plank", "stone_brick", "steel", "parts", "saw",
-		"pot", "wrench", "clean_water"]],
-	["生活消費品", ["food", "preserved_food", "beer"]],
+		"pot", "wrench", "clean_water", "leather", "cloth", "clothing"]],
+	["生活消費品", ["food", "preserved_food", "beer", "meal", "cheese",
+		"meat", "egg", "milk", "wool"]],
 ]
 const WEATHER_NAMES := {"clear": "晴", "rain": "雨", "snow": "雪", "wind": "微風"}
 const WEATHER_ICONS := {"clear": "☀️", "rain": "🌧", "snow": "🌨", "wind": "🍃"}
@@ -207,6 +208,7 @@ var debug_cleared_before_tick := -1
 # Fast per-snapshot lookup maps (rebuilt on _apply_snapshot)
 var obj_map: Dictionary = {}       # Vector2i -> Dictionary
 var zone_map: Dictionary = {}      # Vector2i -> int
+var zone_info_map: Dictionary = {} # Vector2i -> Dictionary (moisture/irrigated)
 var bp_map: Dictionary = {}        # Vector2i -> Dictionary (pending)
 
 # Toast
@@ -387,6 +389,9 @@ var conditions_box: VBoxContainer
 var conditions_sig := ""
 var opt_medical: OptionButton
 var lbl_gear: Label
+var rescue_row: HBoxContainer
+var lbl_rescue: Label
+var btn_rescue: Button
 var bar_load: ProgressBar
 var lbl_load: Label
 var drafted_override: Dictionary = {}   # pid -> bool (until snapshot agrees)
@@ -1720,6 +1725,26 @@ func _setup_hud() -> void:
 	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
 	draft_row.add_child(lbl_draft_state)
 
+	# Rescue row — visible only when pawn.needs_rescue (downed / immobile).
+	rescue_row = HBoxContainer.new()
+	rescue_row.add_theme_constant_override("separation", 6)
+	rescue_row.visible = false
+	insp_pawn_box.add_child(rescue_row)
+	lbl_rescue = Label.new()
+	lbl_rescue.text = "🆘 需救援"
+	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
+	rescue_row.add_child(lbl_rescue)
+	btn_rescue = Button.new()
+	btn_rescue.text = "指定救援"
+	btn_rescue.focus_mode = Control.FOCUS_NONE
+	btn_rescue.pressed.connect(func() -> void:
+		if not _send_json_line({"type": "rescue", "pawn_id": selected}):
+			_show_toast("未連線：救援指令未送出", true)
+		else:
+			_show_toast("已指定救援")
+		hud_dirty = true)
+	rescue_row.add_child(btn_rescue)
+
 	# Health & medical (spec 6.2.1): capacities, bleeding, condition
 	# progress vs immunity race bars, medical policy dropdown.
 	var health_hdr := Label.new()
@@ -2245,7 +2270,7 @@ func _setup_systems_window(root: Control) -> void:
 	var tabs := HBoxContainer.new()
 	v.add_child(tabs)
 	for tab in [["animals", "動物"], ["wildlife", "野生"],
-			["trade", "貿易商隊"], ["factions", "派系訴求"]]:
+			["trade", "貿易"], ["factions", "派系訴求"]]:
 		var tb := Button.new()
 		tb.text = tab[1]
 		tb.focus_mode = Control.FOCUS_NONE
@@ -2280,6 +2305,10 @@ func _sys_row(text: String, buttons: Array) -> void:
 		b.text = str(bdef[0])
 		b.focus_mode = Control.FOCUS_NONE
 		var cmd: Dictionary = bdef[1]
+		if bdef.size() > 2:
+			b.disabled = bool(bdef[2])
+		if bdef.size() > 3:
+			b.tooltip_text = str(bdef[3])
 		b.pressed.connect(func() -> void: _sys_cmd(cmd))
 		row.add_child(b)
 	sys_box.add_child(row)
@@ -2294,7 +2323,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	for ch in sys_box.get_children():
 		ch.queue_free()
 	sys_title.text = {"animals": "動物（已馴養）",
-		"wildlife": "野生動物", "trade": "貿易商隊（標準電池結算）",
+		"wildlife": "野生動物", "trade": "貿易（商隊／遠端訂購・標準電池結算）",
 		"factions": "派系訴求"}.get(sys_mode, "系統")
 	var pawn_name := func(pid: int) -> String:
 		var q := _find_pawn(pid)
@@ -2314,6 +2343,21 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var head := "%s #%d（%d,%d）" % [
 				str(ANIMAL_NAMES.get(sp, sp)), aid,
 				int(a.get("x", 0)), int(a.get("y", 0))]
+			# Yield / designation fields may not exist yet (defensive).
+			var yield_parts: Array[String] = []
+			if a.get("meat_yield", null) != null:
+				yield_parts.append("肉×" + _fmt_num(a.get("meat_yield")))
+			if a.get("leather_yield", null) != null:
+				yield_parts.append("皮×" + _fmt_num(a.get("leather_yield")))
+			var yield_text := ("　屠宰產出 " + " ".join(yield_parts)) \
+				if not yield_parts.is_empty() else ""
+			var hunt_des := bool(a.get("hunt_designated", false))
+			var slaughter_des := bool(a.get("slaughter_designated", false))
+			var des_text := ""
+			if hunt_des:
+				des_text += "【獵殺指定】"
+			if slaughter_des:
+				des_text += "【屠宰指定】"
 			if tamed:
 				var owner = a.get("owner_id", null)
 				var extra := "寵物" if bool(a.get("pet", false)) \
@@ -2321,65 +2365,204 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				if str(a.get("product", "")) != "":
 					extra += " 產出 " + I18n.item_name(
 						str(a.get("product", "")))
+				var tbuttons: Array = []
+				if slaughter_des:
+					tbuttons.append(["取消屠宰", {"type": "animal",
+						"op": "cancel_slaughter", "animal_id": aid}])
+				else:
+					tbuttons.append(["指定屠宰", {"type": "animal",
+						"op": "designate_slaughter", "animal_id": aid}])
+				tbuttons.append(["放生", {"type": "animal",
+					"op": "release", "animal_id": aid}])
 				_sys_row(head + " " + extra + " 主人：" + (
 					pawn_name.call(int(owner))
-					if owner != null else "無"),
-					[["放生", {"type": "animal", "op": "release",
-						"animal_id": aid}]])
-			elif bool(a.get("tame_designated", false)):
-				_sys_row(head + " 馴養進度 %d%%（已指定）" % int(
-					round(float(a.get("tame_progress", 0.0))
-						* 100.0)),
-					[["取消馴養", {"type": "animal",
-						"op": "cancel_tame",
-						"animal_id": aid}]])
+					if owner != null else "無") + yield_text + des_text,
+					tbuttons)
 			else:
-				_sys_row(head + " 馴養進度 %d%%" % int(round(
-					float(a.get("tame_progress", 0.0)) * 100.0)),
-					[["指定馴養（耗食物）", {"type": "animal",
-						"op": "designate_tame",
-						"animal_id": aid}]])
+				var wbuttons: Array = []
+				if hunt_des:
+					wbuttons.append(["取消獵殺", {"type": "animal",
+						"op": "cancel_hunt", "animal_id": aid}])
+				else:
+					wbuttons.append(["指定獵殺", {"type": "animal",
+						"op": "designate_hunt", "animal_id": aid}])
+				var tame_text := ""
+				if bool(a.get("tame_designated", false)):
+					tame_text = " 馴養進度 %d%%（已指定）" % int(
+						round(float(a.get("tame_progress", 0.0))
+							* 100.0))
+					wbuttons.append(["取消馴養", {"type": "animal",
+						"op": "cancel_tame", "animal_id": aid}])
+				else:
+					tame_text = " 馴養進度 %d%%" % int(round(
+						float(a.get("tame_progress", 0.0)) * 100.0))
+					wbuttons.append(["指定馴養（耗食物）",
+						{"type": "animal", "op": "designate_tame",
+						"animal_id": aid}])
+				_sys_row(head + tame_text + yield_text + des_text,
+					wbuttons)
 		if not any:
 			_sys_row("（無）", [])
-		_sys_row("雞產蛋、山羊產奶、兔子產羊毛；兔/狐為寵物跟隨主人。", [])
+		_sys_row("雞產蛋、山羊產奶、兔子產羊毛；兔/狐為寵物跟隨主人。野生可指定獵殺，已馴養可指定屠宰（產出肉/皮）。", [])
 		return
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
 			if snap.get("trade") is Dictionary else {}
 		var caravan = trade.get("caravan", null)
+		var batteries := int(trade.get("batteries", 0))
+		_sys_row("— 商隊 —", [])
 		if not (caravan is Dictionary):
 			_sys_row("商隊未到。下次抵達約 tick %d（目前 %d）。持有標準電池：%d" % [
 				int(trade.get("next_arrival_tick", 0)),
-				int(snap.get("tick", 0)),
-				int(trade.get("batteries", 0))], [])
-			return
-		_sys_row("商隊停留至 tick %d（目前 %d）　持有標準電池：%d" % [
-			int(caravan.get("leaves_tick", 0)),
-			int(snap.get("tick", 0)),
-			int(trade.get("batteries", 0))], [])
-		var prices: Dictionary = caravan.get("prices", {}) \
-			if caravan.get("prices") is Dictionary else {}
-		var cstock: Dictionary = caravan.get("stock", {}) \
-			if caravan.get("stock") is Dictionary else {}
-		var stock: Dictionary = snap.get("stock", {}) \
-			if snap.get("stock") is Dictionary else {}
-		var items := prices.keys()
-		items.sort()
-		for item in items:
-			var pr: Dictionary = prices[item]
-			_sys_row("%s　商隊 %d　買價 %d　賣價 %d　我方 %d" % [
-				I18n.item_name(str(item)),
-				int(cstock.get(item, 0)), int(pr.get("buy", 0)),
-				int(pr.get("sell", 0)), int(stock.get(item, 0))],
-				[["買1", {"type": "trade", "op": "buy",
-					"item": str(item), "amount": 1}],
-				 ["買5", {"type": "trade", "op": "buy",
-					"item": str(item), "amount": 5}],
-				 ["賣1", {"type": "trade", "op": "sell",
-					"item": str(item), "amount": 1}],
-				 ["賣5", {"type": "trade", "op": "sell",
-					"item": str(item), "amount": 5}]])
+				int(snap.get("tick", 0)), batteries], [])
+		else:
+			_sys_row("商隊停留至 tick %d（目前 %d）　持有標準電池：%d" % [
+				int(caravan.get("leaves_tick", 0)),
+				int(snap.get("tick", 0)), batteries], [])
+			var prices: Dictionary = caravan.get("prices", {}) \
+				if caravan.get("prices") is Dictionary else {}
+			var cstock: Dictionary = caravan.get("stock", {}) \
+				if caravan.get("stock") is Dictionary else {}
+			var stock: Dictionary = snap.get("stock", {}) \
+				if snap.get("stock") is Dictionary else {}
+			var items := prices.keys()
+			items.sort()
+			for item in items:
+				var pr: Dictionary = prices[item] \
+					if prices[item] is Dictionary else {}
+				_sys_row("%s　商隊 %d　買價 %d　賣價 %d　我方 %d" % [
+					I18n.item_name(str(item)),
+					int(cstock.get(item, 0)), int(pr.get("buy", 0)),
+					int(pr.get("sell", 0)), int(stock.get(item, 0))],
+					[["買1", {"type": "trade", "op": "buy",
+						"item": str(item), "amount": 1}],
+					 ["買5", {"type": "trade", "op": "buy",
+						"item": str(item), "amount": 5}],
+					 ["賣1", {"type": "trade", "op": "sell",
+						"item": str(item), "amount": 1}],
+					 ["賣5", {"type": "trade", "op": "sell",
+						"item": str(item), "amount": 5}]])
+		# Remote ordering: shown with or without a caravan. All fields
+		# defensive — comm_* / remote_* may not exist in older cores.
+		_sys_row("— 遠端訂購 —", [])
+		var comm_avail := bool(trade.get("comm_available", false))
+		var comm_kind := str(trade.get("comm_kind", ""))
+		var comm_name := str({"terminal": "通訊終端機",
+			"relay": "中繼站", "none": "無", "": "無"}.get(
+			comm_kind, comm_kind))
+		if comm_avail:
+			_sys_row("通訊可用（%s）：可遠端訂購，貨到付款/扣電池。" % comm_name, [])
+		else:
+			_sys_row("遠端訂購需通訊：先研究「通訊終端」並建造終端機，或建造中繼站（中繼網路）後即可訂購。", [])
+		var rmeta: Array[String] = []
+		if trade.get("remote_markup", null) != null:
+			rmeta.append("遠端加價 " + _markup_text(
+				float(trade.get("remote_markup", 0.0))))
+		if trade.get("remote_delivery_ticks", null) != null:
+			rmeta.append("配送約 %d tick" % int(
+				trade.get("remote_delivery_ticks", 0)))
+		if trade.get("remote_fee", null) != null:
+			rmeta.append("每筆運費 %s 電池" % _fmt_num(
+				trade.get("remote_fee")))
+		rmeta.append("持有標準電池：%d" % batteries)
+		_sys_row("　".join(rmeta), [])
+		var catalogue: Array = trade.get("remote_catalogue", []) \
+			if trade.get("remote_catalogue") is Array else []
+		if catalogue.is_empty():
+			_sys_row("遠端目錄：（尚無/core 未提供）", [])
+		for entry in catalogue:
+			if not (entry is Dictionary):
+				continue
+			var ritem := str(entry.get("item", ""))
+			if ritem == "":
+				continue
+			var rprice := _fmt_num(entry.get("price", null))
+			_sys_row("%s　遠端價 %s 電池" % [
+				I18n.item_name(ritem), rprice],
+				[["訂購1", {"type": "trade", "op": "order",
+					"item": ritem, "amount": 1, "count": 1},
+					not comm_avail, "需終端機/中繼站"],
+				 ["訂購5", {"type": "trade", "op": "order",
+					"item": ritem, "amount": 5, "count": 5},
+					not comm_avail, "需終端機/中繼站"]])
+		var orders: Array = trade.get("remote_orders", []) \
+			if trade.get("remote_orders") is Array else []
+		_sys_row("進行中訂單：%d 筆" % orders.size(), [])
+		for o in orders:
+			if not (o is Dictionary):
+				continue
+			var oid := int(o.get("id", -1))
+			var ostatus := str(o.get("status", ""))
+			var ostatus_zh := str({"pending": "待處理",
+				"ordered": "已下單", "in_transit": "配送中",
+				"shipping": "配送中", "delivered": "已送達",
+				"arrived": "已送達", "completed": "已完成",
+				"cancelled": "已取消", "canceled": "已取消",
+				"failed": "失敗"}.get(ostatus, ostatus))
+			var eta := int(o.get("eta_tick", 0))
+			var eta_text := "預計 tick %d（剩 %d）" % [eta,
+				maxi(0, eta - int(snap.get("tick", 0)))] \
+				if eta > 0 else "預計 tick —"
+			var obuttons: Array = []
+			if ostatus not in ["delivered", "arrived", "completed",
+					"cancelled", "canceled", "failed"]:
+				obuttons.append(["取消訂單", {"type": "trade",
+					"op": "cancel_order", "order_id": oid}])
+			_sys_row("#%d %s ×%d　費用 %s 電池　%s　%s" % [
+				oid, I18n.item_name(str(o.get("item", ""))),
+				int(o.get("count", 0)), _fmt_num(o.get("cost", null)),
+				ostatus_zh, eta_text], obuttons)
 		return
+	# Colony leader (snap.leader) — defensive: may be absent/null.
+	_sys_row("— 組長 —", [])
+	var leader: Dictionary = snap.get("leader", {}) \
+		if snap.get("leader") is Dictionary else {}
+	var leader_id := int(leader.get("id", -1)) \
+		if leader.get("id", null) != null else -1
+	var leader_name := str(leader.get("name", ""))
+	if leader_name == "" or leader_name == "<null>":
+		leader_name = pawn_name.call(leader_id) if leader_id >= 0 else "（尚無）"
+	var leader_mode := str(leader.get("mode", ""))
+	var leader_mode_zh := str({"appointed": "指定", "appointment": "指定",
+		"manual": "指定", "elected": "推選", "election": "推選",
+		"vote": "推選", "voting": "推選", "none": "尚未產生",
+		"": "尚未產生"}.get(leader_mode, leader_mode))
+	var appointed_id := int(leader.get("appointed_id", -1)) \
+		if leader.get("appointed_id", null) != null else -1
+	var leader_line := "組長：%s　模式：%s" % [leader_name, leader_mode_zh]
+	if appointed_id >= 0:
+		leader_line += "　指定對象：" + pawn_name.call(appointed_id)
+	if leader.get("work_bonus", null) != null:
+		leader_line += "　工作加成 " + _bonus_text(
+			float(leader.get("work_bonus", 0.0)))
+	if leader.is_empty():
+		leader_line += "（core 未提供組長資料）"
+	_sys_row(leader_line,
+		[["恢復推選", {"type": "leader", "op": "clear_appointment"},
+			appointed_id < 0 and leader_mode != "appointed",
+			"目前非指定模式"],
+		 ["立即推選", {"type": "leader", "op": "elect"}]])
+	var votes: Array = leader.get("votes", []) \
+		if leader.get("votes") is Array else []
+	if votes.is_empty():
+		_sys_row("得票：（尚無推選紀錄）", [])
+	for v in votes:
+		if not (v is Dictionary):
+			continue
+		var vpid := int(v.get("pawn_id", -1))
+		var vname := str(v.get("name", ""))
+		if vname == "" or vname == "<null>":
+			vname = pawn_name.call(vpid)
+		var vmark := "★ " if vpid >= 0 and vpid == leader_id else ""
+		var vline := "%s%s　得票 %s" % [vmark, vname,
+			_fmt_num(v.get("votes", null))]
+		if v.get("score", null) != null:
+			vline += "（分數 %s）" % _fmt_num(v.get("score"))
+		_sys_row(vline,
+			[["指定為組長", {"type": "leader", "op": "appoint",
+				"pawn_id": vpid}, vpid < 0 or vpid == appointed_id,
+				"已指定" if vpid == appointed_id else ""]])
+	_sys_row("— 派系 —", [])
 	var factions: Dictionary = snap.get("factions", {}) \
 		if snap.get("factions") is Dictionary else {}
 	for g in factions.get("groups", []):
@@ -2449,6 +2632,12 @@ func _draw_animal(a: Dictionary) -> void:
 			clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	elif bool(a.get("tame_designated", false)):
 		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1), "🧺",
+			HORIZONTAL_ALIGNMENT_LEFT, -1,
+			clampi(content_font_size - 2, 10, 22), Color.WHITE)
+	if bool(a.get("hunt_designated", false)) \
+			or bool(a.get("slaughter_designated", false)):
+		draw_string(ui_font, c + Vector2(-r * 1.5, -r * 1.1),
+			"🏹" if bool(a.get("hunt_designated", false)) else "🔪",
 			HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	if cam.zoom.x >= 0.85:
@@ -3983,6 +4172,7 @@ func _load_fallback_snapshot() -> void:
 func _rebuild_lookup_maps() -> void:
 	obj_map.clear()
 	zone_map.clear()
+	zone_info_map.clear()
 	bp_map.clear()
 	var objs = snap.get("objects", [])
 	if objs is Array:
@@ -3993,7 +4183,9 @@ func _rebuild_lookup_maps() -> void:
 	if zones is Array:
 		for z in zones:
 			if z is Dictionary:
-				zone_map[Vector2i(int(z.get("x", 0)), int(z.get("y", 0)))] = int(z.get("kind", 5))
+				var zcell := Vector2i(int(z.get("x", 0)), int(z.get("y", 0)))
+				zone_map[zcell] = int(z.get("kind", 5))
+				zone_info_map[zcell] = z
 	var bps = snap.get("blueprints", [])
 	if bps is Array:
 		for b in bps:
@@ -4702,11 +4894,11 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
 		var jzh := I18n.action_name(jraw)
 		var jicon := I18n.action_icon(jraw)
-		lname.text = ("🧭" if has_dir else "") + pname
+		lname.text = ("🆘" if bool(p.get("needs_rescue", false)) else "") + ("🧭" if has_dir else "") + pname
 		ljob.text = "%s %s" % [jicon, jzh]
 		var mood := float(p.get("mood", 50.0))
 		mbar_c.value = mood
-		btn_c.tooltip_text = "%s\n工作：%s\n心情：%d" % [pname, jzh, int(mood)]
+		btn_c.tooltip_text = "%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", jzh, int(mood)]
 		if pid == selected and inspect_cell.x < 0:
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
 		else:
@@ -4727,7 +4919,8 @@ func _refresh_tile_info() -> void:
 	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
 	var parts: Array[String] = ["(%d, %d) %s" % [hover_cell.x, hover_cell.y, I18n.terrain_name(tcode)]]
 	if zone_map.has(hover_cell):
-		parts.append(I18n.zone_name(int(zone_map[hover_cell])))
+		parts.append(I18n.zone_name(int(zone_map[hover_cell]))
+			+ _zone_moisture_text(hover_cell))
 	if obj_map.has(hover_cell):
 		var o: Dictionary = obj_map[hover_cell]
 		var oname := I18n.object_name(int(o.get("kind", 0)))
@@ -4841,6 +5034,90 @@ func _refresh_pawn_inspector() -> void:
 # pawn.gear{clothing,weapon,carrying,carrying_count,load_kg,capacity_kg}.
 # Values may arrive as 0..1 or 0..100; _pct normalises. Missing blocks
 # render as "—" placeholders instead of errors.
+func _fmt_num(v: Variant) -> String:
+	if v == null:
+		return "—"
+	var f := float(v)
+	if absf(f - roundf(f)) < 0.001:
+		return str(int(roundf(f)))
+	var txt := "%.2f" % f
+	while txt.ends_with("0"):
+		txt = txt.left(txt.length() - 1)
+	return txt.trim_suffix(".")
+
+# Markup may arrive as multiplier (1.5), fraction (0.5) or percent (50).
+func _markup_text(f: float) -> String:
+	if f <= 0.0:
+		return "無"
+	if f <= 1.0:
+		return "+%d%%" % int(round(f * 100.0))
+	if f <= 10.0:
+		return "×%s（+%d%%）" % [_fmt_num(f), int(round((f - 1.0) * 100.0))]
+	return "+%d%%" % int(round(f))
+
+# Bonus may arrive as fraction (0.1) or percent (10).
+func _bonus_text(f: float) -> String:
+	if f == 0.0:
+		return "無"
+	if absf(f) <= 1.0:
+		return "+%d%%" % int(round(f * 100.0))
+	return "+%s%%" % _fmt_num(f)
+
+# pawn.clothing may be a string id, a dict {item/kind/name,quality,...},
+# an array of those, or absent (fall back to gear.clothing).
+func _clothing_text(p: Dictionary, gear: Dictionary) -> String:
+	var v = p.get("clothing", null)
+	if v == null or (v is String and str(v) in ["", "<null>"]) \
+			or (v is Array and v.is_empty()) \
+			or (v is Dictionary and v.is_empty()):
+		v = gear.get("clothing", "")
+	return _value_name_text(v)
+
+func _value_name_text(v: Variant) -> String:
+	if v == null:
+		return "—"
+	if v is Dictionary:
+		var nm := ""
+		for k in ["name", "item", "kind", "id", "type"]:
+			if str(v.get(k, "")) not in ["", "<null>"]:
+				nm = str(v.get(k, ""))
+				break
+		var out := I18n.item_name(nm) if nm != "" else "衣物"
+		var q = v.get("quality", null)
+		if q is String and str(q) not in ["", "<null>"]:
+			out += "（%s）" % str(q)
+		elif q != null:
+			out += "（品質 %d%%）" % int(round(_pct(q)))
+		var cond = v.get("condition", null)
+		if cond != null and not (cond is String):
+			out += "（耐久 %d%%）" % int(round(_pct(cond)))
+		return out
+	if v is Array:
+		var names: Array[String] = []
+		for e in v:
+			names.append(_value_name_text(e))
+		return "、".join(names) if not names.is_empty() else "—"
+	if v is bool:
+		return "有" if bool(v) else "—"
+	var txt := str(v)
+	if txt == "" or txt == "<null>":
+		return "—"
+	return I18n.item_name(txt)
+
+# "（土壤濕度 62%，已灌溉）" or "" when core provides neither field.
+func _zone_moisture_text(cell: Vector2i) -> String:
+	var z = zone_info_map.get(cell, {})
+	if not (z is Dictionary) or z.is_empty():
+		return ""
+	var parts: Array[String] = []
+	if z.get("moisture", null) != null:
+		parts.append("土壤濕度 %d%%" % int(round(_pct(z.get("moisture")))))
+	if z.get("irrigated", null) != null:
+		parts.append("已灌溉" if bool(z.get("irrigated", false)) else "未灌溉")
+	if parts.is_empty():
+		return ""
+	return "（" + "，".join(parts) + "）"
+
 func _pct(v: Variant) -> float:
 	if v == null:
 		return -1.0
@@ -4979,15 +5256,20 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	# Gear.
 	var gear: Dictionary = sel_p.get("gear", {}) \
 		if sel_p.get("gear") is Dictionary else {}
-	var clothing := str(gear.get("clothing", ""))
 	var weapon := str(gear.get("weapon", ""))
 	var carrying := str(gear.get("carrying", ""))
 	var carry_n := int(gear.get("carrying_count", 0))
-	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s" % [
-		clothing if clothing != "" else "—",
-		weapon if weapon != "" else "—",
+	var needs_rescue := has_pawn and bool(sel_p.get("needs_rescue", false))
+	if rescue_row:
+		rescue_row.visible = needs_rescue
+		btn_rescue.disabled = not needs_rescue or not live_connected
+		lbl_rescue.text = "🆘 需救援（倒地/無法行動）"
+	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s\n救援：%s" % [
+		_clothing_text(sel_p, gear) if has_pawn else "—",
+		I18n.item_name(weapon) if weapon not in ["", "<null>"] else "—",
 		("%s ×%d" % [I18n.item_name(carrying), carry_n])
-			if carrying != "" else "—"]
+			if carrying != "" else "—",
+		"🆘 需救援" if needs_rescue else "無需"]
 	var load_kg := float(gear.get("load_kg", -1.0))
 	var cap_kg := float(gear.get("capacity_kg", -1.0))
 	if load_kg >= 0.0 and cap_kg > 0.0:
@@ -5072,6 +5354,11 @@ func _refresh_cell_inspector() -> void:
 	if zone_map.has(inspect_cell):
 		var zk := int(zone_map[inspect_cell])
 		lines.append("區域：%s" % I18n.zone_name(zk))
+		var moist_text := _zone_moisture_text(inspect_cell)
+		if moist_text != "":
+			lines.append("種植區濕度" + moist_text)
+		elif zk == 7:
+			lines.append("土壤濕度：—（core 未提供）")
 		if zk == 5:
 			var stock: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
 			var sparts: Array[String] = []
@@ -5511,8 +5798,16 @@ func _draw() -> void:
 				draw_rect(r, Color(0.85, 0.72, 0.25, 0.22))
 				draw_rect(r, Color(0.92, 0.78, 0.30, 0.68), false, 1.0)
 			elif zkind == 7:
-				draw_rect(r, Color(0.28, 0.76, 0.34, 0.22))
+				var moist := _pct(z.get("moisture", null))
+				var wet := clampf(moist / 100.0, 0.0, 1.0) \
+					if moist >= 0.0 else 0.0
+				draw_rect(r, Color(0.28 - 0.10 * wet, 0.76 - 0.22 * wet,
+					0.34 + 0.38 * wet, 0.22 + 0.26 * wet))
 				draw_rect(r, Color(0.36, 0.85, 0.42, 0.68), false, 1.0)
+				if bool(z.get("irrigated", false)) and cam.zoom.x >= 0.75:
+					draw_string(ui_font,
+						Vector2(zx * TILE + 3, zy * TILE + 13), "💧",
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
 	# Layer 4a: Blueprints
 	var has_missing_alert := false
