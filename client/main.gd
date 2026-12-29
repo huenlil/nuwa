@@ -692,8 +692,11 @@ func _apply_content_font_size(sz: int) -> void:
 	if lbl_traits_body: lbl_traits_body.add_theme_font_size_override("font_size", detail_sz)
 	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
 	_syncing_font_controls = true
+	var prev_fill := _filling_settings
+	_filling_settings = true
 	if slider_content_font_size: slider_content_font_size.value = sz
 	if spin_content_font_size: spin_content_font_size.value = sz
+	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh: Control.GrowDirection, gv: Control.GrowDirection) -> void:
@@ -820,7 +823,7 @@ func _apply_font_size(sz: int) -> void:
 
 	var centered_modals := [
 		[warehouse_win, Vector2(clampf(roundf(560.0 * sc), 520.0, 760.0), 0.0)],
-		[menu_win, Vector2(clampf(roundf(410.0 * sc), 390.0, 580.0), 0.0)],
+		[menu_win, Vector2(clampf(roundf(640.0 * sc), 600.0, 860.0), clampf(roundf(520.0 * sc), 480.0, 680.0))],
 		[arch_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 660.0), 0.0)],
 		[prefab_win, Vector2(clampf(roundf(420.0 * sc), 400.0, 600.0), 0.0)],
 		[work_win, Vector2(clampf(roundf(580.0 * sc), 540.0, 860.0), 0.0)],
@@ -854,8 +857,11 @@ func _apply_font_size(sz: int) -> void:
 		tutorial_panel.custom_minimum_size = Vector2(300, 0)
 
 	_syncing_font_controls = true
+	var prev_fill := _filling_settings
+	_filling_settings = true
 	if slider_font_size: slider_font_size.value = sz
 	if spin_font_size: spin_font_size.value = sz
+	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _parse_user_args() -> void:
@@ -1256,6 +1262,11 @@ func _update_particles() -> void:
 		dust_particles.amount_ratio *= density
 	if firefly_particles:
 		firefly_particles.amount_ratio *= density
+	for sk in smoke_pool.keys():
+		var sgp: GPUParticles2D = smoke_pool[sk]
+		if is_instance_valid(sgp):
+			sgp.visible = density > 0.01
+			sgp.amount_ratio = density
 	var wth := _weather()
 	var wkind := str(wth["kind"])
 	var precip := float(wth["precipitation"])
@@ -1348,6 +1359,9 @@ func _sync_smoke() -> void:
 		ramp_tex.gradient = ramp
 		mat.color_ramp = ramp_tex
 		gp.process_material = mat
+		var d := clampf(float(settings.get("particle_density", 1.0)), 0.0, 1.0)
+		gp.visible = d > 0.01
+		gp.amount_ratio = d
 		smoke_root.add_child(gp)
 		smoke_pool[key] = gp
 
@@ -4453,6 +4467,8 @@ func _load_settings() -> void:
 				for k in settings.keys():
 					if parsed.has(k):
 						settings[k] = parsed[k]
+	if str(settings.get("autosave", "")) == "half":
+		settings["autosave"] = "half_daily"
 	pending_settings = settings.duplicate()
 
 func _save_settings_disk() -> void:
@@ -4482,7 +4498,15 @@ func _apply_settings(persist: bool) -> void:
 	if paper_mat:
 		paper_mat.set_shader_parameter("noise_alpha",
 			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
-	save_settings["autosave"] = str(settings.get("autosave", "daily"))
+	var auto_val := str(settings.get("autosave", "daily"))
+	if auto_val == "half":
+		auto_val = "half_daily"
+		settings["autosave"] = auto_val
+	save_settings["autosave"] = auto_val
+	if persist:
+		_send_json_line({"type": "save", "op": "settings",
+			"mode": str(save_settings.get("mode", "free")),
+			"autosave": auto_val})
 	if DisplayServer.get_name() != "headless" and not screenshot_requested:
 		if bool(settings.get("fullscreen", false)):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -4748,7 +4772,7 @@ func _setup_menu_window(root: Control) -> void:
 	controls.add_child(bind_grid)
 	for bind_def in [
 			["平移鏡頭", "WASD / 方向鍵"], ["縮放", "滾輪 / Q・E"],
-			["暫停 / 繼續", "Space"], ["倍速 1x / 2x / 3x", "1 / 2 / 3"],
+			["暫停 / 繼續", "Space"], ["倍速 1x / 3x / 6x", "1 / 2 / 3"],
 			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
 			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
 			["回到營地", "C / Home"], ["關閉視窗 / 暫停選單", "ESC"]]:
@@ -4764,7 +4788,7 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Gameplay (+ AI merged in) ---
 	var gameplay := _settings_tab_page("遊戲性")
 	_add_set_option(gameplay, "autosave", "自動存檔頻率",
-		["每日", "半日", "事件", "關閉"], ["daily", "half", "event", "off"])
+		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
 	_add_set_slider(gameplay, "pan_speed", "鏡頭平移速度", 0.5, 2.0, 0.1, "%.1fx")
 	_add_set_check(gameplay, "edge_scroll", "邊緣捲動")
 	_add_set_option(gameplay, "language", "語言 Language",
@@ -4841,6 +4865,7 @@ func _setup_menu_window(root: Control) -> void:
 		saved_win_rects.clear()
 		for w in all_windows:
 			w.clear_custom_rect()
+		_apply_font_size(ui_font_size)
 		_save_ui_settings_disk()
 		_show_toast("視窗佈局已重設"))
 	foot.add_child(b_reset_layout)
@@ -5336,7 +5361,7 @@ func _setup_save_window(root: Control) -> void:
 	b_apply.focus_mode = Control.FOCUS_NONE
 	b_apply.pressed.connect(func() -> void:
 		var mode := "ironman" if opt_save_mode.selected == 1 else "free"
-		var auto: String = ["daily", "half", "event", "off"][opt_save_autosave.selected]
+		var auto: String = ["daily", "half_daily", "event", "off"][opt_save_autosave.selected]
 		_send_json_line({"type": "save", "op": "settings",
 			"mode": mode, "autosave": auto}))
 	set_row.add_child(b_apply)
@@ -5405,7 +5430,7 @@ func _refresh_save_list() -> void:
 	if opt_save_mode:
 		opt_save_mode.selected = 1 if str(save_settings.get("mode", "free")) == "ironman" else 0
 	if opt_save_autosave:
-		var autos := ["daily", "half", "event", "off"]
+		var autos := ["daily", "half_daily", "event", "off"]
 		opt_save_autosave.selected = maxi(0,
 			autos.find(str(save_settings.get("autosave", "daily"))))
 
@@ -5455,6 +5480,7 @@ func _handle_save_reply(v: Dictionary) -> void:
 					save_slots = res["slots"]
 				if res.get("settings") is Dictionary:
 					save_settings = res["settings"]
+					settings["autosave"] = str(save_settings.get("autosave", "daily"))
 			_refresh_save_list()
 			if save_status_label:
 				save_status_label.text = "共 %d 個存檔（core/saves，與 Web 共用）" % save_slots.size()
@@ -5865,6 +5891,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
 	if move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
 			and not _any_modal_visible() \
+			and not (quit_confirm_overlay and quit_confirm_overlay.visible) \
 			and not (main_menu_overlay and main_menu_overlay.visible) \
 			and not (pause_overlay and pause_overlay.visible):
 		var mp := get_viewport().get_mouse_position()
