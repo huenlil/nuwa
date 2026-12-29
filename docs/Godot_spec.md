@@ -16,10 +16,10 @@
 ### 1.1 狀態同步規格：方案 D（ADR-27 已實作完成，ADR-28 轉 250×250 壓測）
 方案 D 核心（`SyncSession`、唯一 mutator dirty log、`pawns_hot`/`pawns_cold`、typed JSON 直序列化、客戶端 O(1) index 增量 merge 與 2,000 tick `dirty-merge == full` 零誤差驗證）**已完成實作並通過 109/109 測試**，重心轉為 **250×250 規模壓力驗證**與渲染／UI 落地。
 
-實測基準（release、seed 42、暖機 3,600 tick）：
-- **100×100**（1,211 靜態物件、80 資源、26 動物）：`step` `1.099 ms`、`sync+ser` `1.541 ms`、`optd cycle` `2.410 ms`、`speed6` `7.651 ms`、diff `16,945 B`（p50 `15,381 B`）、`2,000 tick` **0 mismatches**。
-- **250×250**（7,606 靜態物件、501 資源、163 動物）：`step` `6.612 ms`、`sync+ser` `6.591 ms`、`optd cycle` `12.036 ms`（相對舊版 `41.564 ms` 快 3.45×）、`speed6` `39.724 ms`、diff `57,814 B`（p50 `56,452 B`）、`2,000 tick` **0 mismatches**。
-- **250×250 Phase 2 優化目標**：將 `animals`（163 隻 ≈ 50 KB）與 `resources`（501 處 ≈ 63 KB）比照 pawns/objects 拆分 dirty-tracking／hot-cold，並優化 `step()` 內隨動物數與 62,500 格線性放大之掃描，使 250×250 達到 `serve cycle ≤ 5 ms`、`diff < 10 KB`。
+實測基準（release、seed 42、暖機 3,600 tick；經空間索引與 `AnimalSyncSig` 最佳化後）：
+- **100×100**（1,211 靜態物件、80 資源、26 動物）：`step` **`0.029 ms`**、`sync+ser` **`0.556 ms`**、`optd cycle` **`0.587 ms`**、`speed6` **`0.743 ms`**、diff **`9,097 B`**（p50 `7,361 B`）、`2,000 tick` **0 mismatches**。
+- **250×250**（7,606 靜態物件、501 資源、163 動物）：`step` **`0.037 ms`**（由 `6.612 ms` 降 178.7×）、`sync+ser` **`0.569 ms`**（由 `6.591 ms` 降 11.6×）、`optd cycle` **`0.612 ms`**（相對舊版 `41.564 ms` 快 **67.9×**）、`speed6` **`0.844 ms`**（由 `39.724 ms` 降 47.1×）、diff **`8,633 B`**（p50 `6,037 B`，降 85%）、`2,000 tick` **0 mismatches**。
+- **結論**：250×250 模擬與同步已近乎與地圖面積無關（`0.612 ms` vs `0.587 ms`），Core 端與同步協議已遠超 `≤ 5 ms`、`diff < 10 KB` 目標（`save_json` 25.9 ms 僅於存檔時觸發）。
 
 既有方案 D 契約：
 
@@ -239,9 +239,9 @@
 ---
 
 ## 9. 驗收清單 (Acceptance Criteria)
-- [x] **方案 D 同步實作與 100×100 驗收完成**：已分離靜態 `defs`、刪除 legacy `tiles` 與重複建構欄位、實作 `objects`/`terrain` dirty set、`pawns_hot`/`pawns_cold` 拆分、直序列化 JSON 字串及客戶端增量 merge；100×100 實測 `optd cycle = 2.410 ms`（`sync+ser = 1.541 ms`）。
-- [x] **防漏標校驗通過（100×100 與 250×250）**：2,000 tick `dirty-merge == full` 驗證兩者皆 **0 mismatches**（已修正 `social_log` 滿 100 筆上限後 `.len()` 不變之漏送問題），並保留首包 full 與每 300 tick 週期性 resync 兜底。
-- [ ] **250×250 壓測達標（Phase 2 優化目標）**：標準 RW 規模（250×250、7,606 靜態物件）下，`serve cycle` ≤ `5 ms`、diff `<10 KB`（目前實測基線：`optd cycle = 12.036 ms`、`sync+ser = 6.591 ms`、diff `57,814 B`；瓶頸為 `animals`/`resources` 尚未 dirty-track 與 `step() = 6.612 ms`）。
+- [x] **方案 D 同步實作與 100×100 驗收完成**：已分離靜態 `defs`、刪除 legacy `tiles` 與重複建構欄位、實作 `objects`/`terrain` dirty set、`pawns_hot`/`pawns_cold` 拆分、`AnimalSyncSig` 零配置增量 diff、空間索引、直序列化 JSON 字串及客戶端增量 merge；100×100 實測 `optd cycle = 0.587 ms`（`sync+ser = 0.556 ms`）。
+- [x] **防漏標校驗通過（100×100 與 250×250）**：2,000 tick `dirty-merge == full` 驗證兩者皆 **0 mismatches**，並保留首包 full 與每 300 tick 週期性 resync 兜底。
+- [x] **250×250 Core 壓測達標**：標準 RW 規模（250×250、7,606 靜態物件、501 資源、163 動物）實測 `step = 0.037 ms`、`optd cycle = 0.612 ms`（`≤ 5 ms`）、`diff = 8,633 B`（p50 `6,037 B`，`< 10 KB`）、`speed6 = 0.844 ms`。
 - [ ] **2.5D 與 Sprite 管線（Godot 主線）**：採用高角度正交（55°–65°）+ `Sprite3D` Billboard + 單一鏡頭朝向 + Texture Atlas 打包；靜態物件啟用 `MultiMeshInstance3D` 合批；禁用大範圍即時 Shadow Map；Web 維持 Phase 1 Canvas 2D／Phase 2 WebGL 2 Instancing。
 - [ ] **355 內顯 1080p 60 FPS**：在 250×250 規模與 32×32 Chunk（64 塊）快取下，拉遠俯瞰與拉近微觀動態 LOD 皆穩定 60 FPS，且每 200 ms 同步無週期性掉幀。
 - [ ] **離屏快取與低頻寬光影**：地形採離屏 Chunk 快取（僅 dirty cell 重繪），局部暖光採 1/4 解析度 Light Buffer 混合，無全螢幕高斯模糊或 Shader 點光源迴圈。
@@ -257,10 +257,10 @@
 
 | 指標 | 100×100（1,211 物件、80 資源、26 動物） | 250×250（7,606 物件、501 資源、163 動物） |
 |---|---|---|
-| `step (1 tick)` | `1.099 ms`（p50 `1.104`） | `6.612 ms`（p50 `6.404`） |
-| `snapshot_v2 full bytes` | `308,953 B` | `1,581,592 B` |
-| `optd cycle step+sync+ser` | **`2.410 ms`**（p50 `2.311`） | `12.036 ms`（vs legacy `41.564 ms`，3.45×） |
-| `optd sync+ser only` | **`1.541 ms`**（p50 `1.520`） | `6.591 ms`（p50 `7.093`） |
-| `optd diff bytes` | `16,945 B`（p50 `15,381 B`） | `57,814 B`（vs legacy `86,192 B`） |
-| `optd cycle speed6` | `7.651 ms` | `39.724 ms` |
+| `step (1 tick)` | **`0.029 ms`**（p50 `0.027`） | **`0.037 ms`**（p50 `0.032`，原 `6.612 ms`） |
+| `snapshot_v2 full bytes` | `308,663 B` | `1,579,484 B` |
+| `optd cycle step+sync+ser` | **`0.587 ms`**（p50 `0.565`） | **`0.612 ms`**（原 `12.036 ms`，vs legacy `41.564 ms` 快 67.9×） |
+| `optd sync+ser only` | **`0.556 ms`**（p50 `0.533`） | **`0.569 ms`**（原 `6.591 ms`，快 11.6×） |
+| `optd diff bytes` | **`9,097 B`**（p50 `7,361 B`） | **`8,633 B`**（p50 `6,037 B`，原 `57,814 B`） |
+| `optd cycle speed6` | **`0.743 ms`** | **`0.844 ms`**（原 `39.724 ms`，快 47.1×） |
 | `2,000 tick dirty-merge == full` | **0 mismatches** | **0 mismatches** |

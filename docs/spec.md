@@ -435,7 +435,7 @@ L3→L2：Intent（第 24 章）。L2→L1：Job（目標、步驟、保留資�
 
 - 地圖渲染用 tilemap + 實體圖層分離；建築／區域變更只重繪受影響區塊（dirty region），禁止全圖重繪。
 
-- **硬體效能基準與同步目標（ADR-27/28）：**以 Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）為目標，1080p 穩定 **60 FPS**；目標地圖規模上調為 **250×250（62,500 格，5,000–8,000 靜態物件）**，地形採 **32×32 tiles Chunk（64 塊）**。方案 D 已於 100×100 達成 `optd cycle 2.410 ms`；250×250 基線為 `12.036 ms`／diff `57.8 KB`（目標 Phase 2 優化至 `≤ 5 ms`、`< 10 KB`）。Godot 主走高角度正交 2.5D（55°–65° + `Sprite3D` + `MultiMeshInstance3D` + Texture Atlas + 禁即時大範圍 Shadow Map）；Web 端 Phase 1 維持 Canvas 2D（DPR ≤ 1.25），Phase 2 視需求遷 WebGL 2 Instancing。細節與壓測數據見文末 ADR-27/28 與 `docs/Godot_spec.md`。
+- **硬體效能基準與同步目標（ADR-27/28）：**以 Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）為目標，1080p 穩定 **60 FPS**；目標地圖規模上調為 **250×250（62,500 格，5,000–8,000 靜態物件）**，地形採 **32×32 tiles Chunk（64 塊）**。經空間索引與 `AnimalSyncSig` 最佳化後，方案 D 實測於 100×100 達成 `optd cycle 0.587 ms`、250×250 達成 **`optd cycle 0.612 ms`／diff `8,633 B`（p50 `6,037 B`）**，已全面超額達標。Godot 主走高角度正交 2.5D（55°–65° + `Sprite3D` + `MultiMeshInstance3D` + Texture Atlas + 禁即時大範圍 Shadow Map）；Web 端 Phase 1 維持 Canvas 2D（DPR ≤ 1.25），Phase 2 視需求遷 WebGL 2 Instancing。細節與壓測數據見文末 ADR-27/28 與 `docs/Godot_spec.md`。
 
 ### 04A .6 錯誤處理 UX
 
@@ -3843,21 +3843,21 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
 5. **客戶端增量 Merge**：Godot `_merge_snapshot_diff` 與 Web `applySnapDiff` 維護持久 index `Dictionary / Map`（upsert 覆寫、remove 刪鍵），`_rebuild_lookup_maps` 僅於結構性變更時執行。
 6. **防漏標兜底與自動化校驗**：保留 `full snapshot` 作為首包與每 300 tick 週期性 resync 兜底；已通過 100×100 與 250×250 各 2,000 tick `dirty-merge == full` **0 mismatches** 驗證。
 
-### 實測數據：100×100 vs 250×250（release、seed 42、暖機 3,600 tick）
+### 實測數據：100×100 vs 250×250（release、seed 42、暖機 3,600 tick；經空間索引與 `AnimalSyncSig` 最佳化）
 
 | 指標 | 100×100（1,211 物件、80 資源、26 動物） | 250×250（7,606 物件、501 資源、163 動物） |
 |---|---|---|
-| `step (1 tick)` | `1.099 ms`（p50 `1.104`） | `6.612 ms`（p50 `6.404`） |
-| `rooms` | `0.060 ms` | `0.370 ms` |
-| `save_json` | `4.380 ms` | `25.929 ms` |
-| `snapshot_v2 full bytes` | `308,953 B` | `1,581,592 B` |
-| `optd cycle step+sync+ser` | **`2.410 ms`**（p50 `2.311`） | `12.036 ms`（vs legacy `41.564 ms`，3.45×） |
-| `optd sync+ser only` | **`1.541 ms`**（p50 `1.520`） | `6.591 ms`（p50 `7.093`） |
-| `optd diff bytes` | `16,945 B`（p50 `15,381 B`） | `57,814 B`（vs legacy `86,192 B`） |
-| `optd cycle speed6` | `7.651 ms` | `39.724 ms` |
+| `step (1 tick)` | **`0.029 ms`**（p50 `0.027`） | **`0.037 ms`**（p50 `0.032`，原 `6.612 ms`） |
+| `rooms` | `0.064 ms` | `0.382 ms` |
+| `save_json` | `4.521 ms` | `25.884 ms` |
+| `snapshot_v2 full bytes` | `308,663 B` | `1,579,484 B` |
+| `optd cycle step+sync+ser` | **`0.587 ms`**（p50 `0.565`） | **`0.612 ms`**（原 `12.036 ms`，vs legacy `41.564 ms` 快 67.9×） |
+| `optd sync+ser only` | **`0.556 ms`**（p50 `0.533`） | **`0.569 ms`**（原 `6.591 ms`，快 11.6×） |
+| `optd diff bytes` | **`9,097 B`**（p50 `7,361 B`） | **`8,633 B`**（p50 `6,037 B`，原 `57,814 B`） |
+| `optd cycle speed6` | **`0.743 ms`** | **`0.844 ms`**（原 `39.724 ms`，快 47.1×） |
 | `2,000 tick dirty-merge == full` | **0 mismatches** | **0 mismatches** |
 
-**250×250 Phase 2 優化焦點**：`animals`（163 隻 ≈ 50 KB）與 `resources`（501 處 ≈ 63 KB）尚未做 hot/cold 或 dirty-tracking；且 `step()` 隨動物數與 62,500 格線性放大，後續補齊可壓向 `≤ 5 ms`、`< 10 KB` 目標。
+**最佳化成果摘要**：補齊 row-major 空間索引（`structure_cells`／`zone_cells`／`shallow_water_cells`／`river_cells_count`／`burning_cells`／`regrow_cells`）消除 62,500 格全圖掃描，並以 `AnimalSyncSig`＋顯示值整數化消除動物浮點微變動 diff；250×250 已與 100×100 效能幾近相同，全面達標 `≤ 5 ms`、`< 10 KB`。
 
 ### 4 Xe3 內顯 2.5D + 250×250 渲染管線與資源預算（ADR-28）
 - **基準**：Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬），250×250 地圖 1080p 穩定 60 FPS。

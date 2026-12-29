@@ -71,10 +71,10 @@ Hu 指出角色屬性未定案，逐項拍板六項，全照建議：
 
 - **方案 D 狀態更新**：已完成實作並通過 `109/109` 單元測試及 100×100／250×250 各 2,000 tick `dirty-merge == full` **0 mismatches** 驗證（已修補 `social_log` 滿 100 筆上限後 `.len()` 不變之漏送問題）。重心轉向 **250×250 壓測優化**與渲染落地。
 - **目標地圖規模上調**：驗收基準由 `100×100` 上調為標準 RimWorld **250×250**（62,500 格，約 5,000–8,000 靜態物件），`Terrain Chunk` 尺寸定案為 **32×32 tiles（共 64 張）**。
-- **250×250 Core 實測基線（release、seed 42、暖機 3,600 tick）**：
-  - 100×100（1,211 物件、80 資源、26 動物）：`step 1.099 ms`、`sync+ser 1.541 ms`、`optd cycle 2.410 ms`、`speed6 7.651 ms`、diff `16,945 B`、`0 mismatches`。
-  - 250×250（7,606 物件、501 資源、163 動物）：`step 6.612 ms`、`sync+ser 6.591 ms`、`optd cycle 12.036 ms`（vs legacy `41.564 ms`，3.45×）、`speed6 39.724 ms`、diff `57,814 B`（vs legacy `86,192 B`）、`0 mismatches`。
-  - **待優化瓶頸（Phase 2）**：`animals`（≈50 KB）與 `resources`（≈63 KB）仍以完整 keyed object 參與 diff，且 `step()` 隨 163 隻動物與 62,500 格放大；須補動物／資源 dirty-tracking 才能將 250×250 壓進 `≤ 5 ms` / `< 10 KB`。
+- **250×250 Core 實測（release、seed 42、暖機 3,600 tick；經空間索引＋`AnimalSyncSig` 最佳化）**：
+  - 100×100（1,211 物件、80 資源、26 動物）：`step 0.029 ms`、`sync+ser 0.556 ms`、`optd cycle 0.587 ms`、`speed6 0.743 ms`、diff `9,097 B`（p50 `7,361 B`）、`0 mismatches`。
+  - 250×250（7,606 物件、501 資源、163 動物）：`step 0.037 ms`（原 `6.612 ms`，快 178.7×）、`sync+ser 0.569 ms`（原 `6.591 ms`，快 11.6×）、`optd cycle 0.612 ms`（原 `12.036 ms`、legacy `41.564 ms`，快 67.9×）、`speed6 0.844 ms`（原 `39.724 ms`，快 47.1×）、diff `8,633 B`（p50 `6,037 B`，原 `57,814 B`，-85%）、`0 mismatches`。
+  - **已達標**：250×250 Core 模擬與同步已與地圖面積幾乎無關，全面超額達成 `≤ 5 ms` / `< 10 KB`；109 項單元測試執行時間由 `58.9s` 縮短至 `9.5s`。
 - **渲染路線調整（雙端分工）**：
   - **Godot 主線**：高角度正交 **2.5D（55°–65° + Orthographic + 鎖定單一鏡頭朝向 + `Sprite3D` Billboard）**；保留純 2D 作遠景／效能折衷。
   - **Web 端**：Phase 1 維持 Canvas 2D＋Chunk 快取，Phase 2 視大圖實測遷 **WebGL 2 Instanced Rendering**，避免阻塞 Web 開發。
