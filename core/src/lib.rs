@@ -666,7 +666,7 @@ pub struct Job {
 /// Berry bushes: durability == remaining gather charges; gather
 /// consumes one charge and depleted bushes regrow. Trees only yield
 /// wood when chopped -- they are NOT a food source (Hu 2026-12-29).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectState {
     pub durability: i32,
     pub max_durability: i32,
@@ -7528,129 +7528,250 @@ impl Sim {
             "prosthetics": p.prosthetics })
     }
 
-    fn pawns_snapshot(&self) -> Vec<serde_json::Value> {
-        self.pawns.iter().map(|p| serde_json::json!({
-                "id": p.id, "name": p.name, "x": p.x, "y": p.y,
-                "hunger": p.hunger, "sleep": p.sleep, "belonging": p.belonging, "entertainment": p.entertainment, "hygiene": p.hygiene, "safety": p.safety, "mood": p.mood, "alive": p.alive,
-                "job": p.job.as_ref().map(|j| j.action_id.clone()),
-                // expected-action target line (RimWorld-style): current leg + expected next leg
-                "job_target": p.job.as_ref().map(|j| serde_json::json!({
-                    "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
-                    "via_direction": (p.direction.as_ref()
-                        .and_then(|d| d.focus_action.as_ref())
-                        .map_or(false, |a| a == &j.action_id)
-                        || self.direction_chain(p).map_or(false,
-                            |(step, _)| step == j.action_id))
-                        && self.decisions.iter().rev()
-                            .find(|d| d.pawn_id == p.id
-                                && d.action_id == j.action_id)
-                            .map_or(false, |d| d.direction_influence),
-                    "direction_goal": p.direction.as_ref()
-                        .map(|d| self.locale.tr(&d.goal_key)),
-                    "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
-                    "then": self.job_then(j),
-                })),
-                "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
-                "background": p.attr.as_ref().map(|a| a.background.clone()),
-                "traits": p.attr.as_ref().map(|a| a.traits.clone()),
-                "personality": p.attr.as_ref().map(|a| a.personality.summary()),
-                "direction": p.direction.as_ref().map(|d| serde_json::json!({
-                    "goal": self.locale.tr(&d.goal_key), "focus": d.focus_action,
-                    "source": d.source, "set_tick": d.set_tick,
-                    "rationale": d.rationale, "raw_summary": d.raw_summary,
-                    "trigger": d.trigger, "model": d.model})),
-                "direction_effect": self.direction_effect(p),
-                "speech": p.last_speech.as_ref().filter(|sp|
-                    self.tick.saturating_sub(sp.tick)
-                        <= self.params.ai.speech_ttl_ticks),
-                "knowledge": p.knowledge,
-                "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
-                "work_priorities": p.work_priorities,
-                "schedule": p.schedule,
-                "schedule_now": self.current_schedule(p),
-                "bed": p.bed.map(|(x, y)|
-                    serde_json::json!({"x": x, "y": y})),
-                "outfit_policy": p.outfit_policy,
-                "diet_policy": p.diet_policy,
-                "allowed_area": p.allowed_area.map(|(x1, y1, x2, y2)|
-                    serde_json::json!({"x1": x1, "y1": y1,
-                        "x2": x2, "y2": y2})),
-                "job_queue": p.job_queue,
-                "drafted": p.drafted,
-                "weapon": p.weapon,
+    fn build_object_json(&self, x: i32, y: i32, k: ObjKind,
+                         networks: &[PowerNetwork],
+                         cell_network: &BTreeMap<(i32, i32), usize>,
+                         bed_owners: &BTreeMap<(i32, i32), u32>)
+                         -> serde_json::Value {
+        let st = self.object_state_at(x, y);
+        let mut m = serde_json::Map::with_capacity(10);
+        let put = |m: &mut serde_json::Map<String, serde_json::Value>,
+                       key: &str, v: serde_json::Value| {
+            m.insert(key.into(), v);
+        };
+        put(&mut m, "x", x.into());
+        put(&mut m, "y", y.into());
+        put(&mut m, "kind", k.code().into());
+        if let Some(st) = st {
+            put(&mut m, "durability", st.durability.into());
+            put(&mut m, "max_durability", st.max_durability.into());
+            put(&mut m, "quantity", st.quantity.into());
+            if let Some(v) = &st.yield_item {
+                put(&mut m, "yield_item", v.clone().into());
+                put(&mut m, "yield_count", st.yield_count.into());
+            }
+            if let Some(v) = &st.material {
+                put(&mut m, "material", v.clone().into());
+            }
+            if let Some(v) = &st.species {
+                put(&mut m, "species", v.clone().into());
+            }
+            if st.footprint > 1 {
+                put(&mut m, "footprint", st.footprint.into());
+            }
+            if let Some((ax, ay)) = st.anchor {
+                put(&mut m, "anchor", serde_json::json!([ax, ay]));
+            }
+            if let Some(v) = &st.stored_item {
+                put(&mut m, "stored_item", v.clone().into());
+                put(&mut m, "stored_count", st.stored_count.into());
+            }
+            if st.uses > 0 {
+                put(&mut m, "uses", st.uses.into());
+                put(&mut m, "uses_since_maintenance",
+                    st.uses_since_maintenance.into());
+            }
+            if st.burning { put(&mut m, "burning", true.into()); }
+            if st.broken { put(&mut m, "broken", true.into()); }
+            if st.fuel > 0.0 { put(&mut m, "fuel", st.fuel.into()); }
+            if let Some(t) = st.regrow_at {
+                put(&mut m, "regrow_in", t.saturating_sub(self.tick).into());
+            }
+        }
+        if k == ObjKind::WaterTank {
+            put(&mut m, "tank_capacity", self.tank_capacity().into());
+        }
+        if let Some(id) = bed_owners.get(&(x, y)) {
+            put(&mut m, "bed_owner", (*id).into());
+        }
+        let fr = self.fault_probability(x, y);
+        if fr > 0.0 { put(&mut m, "fault_risk", fr.into()); }
+        let powered = match cell_network.get(&(x, y)) {
+            Some(id) if Self::is_power_device(k) =>
+                networks.iter().find(|n| n.id == *id)
+                    .map(|n| self.object_operational(x, y)
+                        && !n.outage
+                        && (n.gen > 0.0 || n.stored > 0.0
+                            || n.use_ <= 0.0))
+                    .unwrap_or(false),
+            _ => self.object_powered(x, y),
+        };
+        if !powered { put(&mut m, "powered", false.into()); }
+        if let Some(id) = cell_network.get(&(x, y)) {
+            put(&mut m, "network_id", (*id).into());
+        }
+        if k == ObjKind::Battery {
+            put(&mut m, "charge",
+                st.map(|s| s.charge).unwrap_or(0.0).into());
+            put(&mut m, "battery_capacity",
+                self.params.power.battery_capacity.into());
+        }
+        let po = self.object_power_output(x, y);
+        if po != 0.0 { put(&mut m, "power_output", po.into()); }
+        let pu = self.object_power_use(x, y);
+        if pu != 0.0 { put(&mut m, "power_use", pu.into()); }
+        if k == ObjKind::Sprinkler {
+            put(&mut m, "sprinkler_radius",
+                self.params.agriculture.sprinkler_radius.into());
+            put(&mut m, "sprinkler_active",
+                self.sprinkler_active(x, y).into());
+        }
+        if self.is_indoor(x, y) {
+            put(&mut m, "indoor", true.into());
+        }
+        serde_json::Value::Object(m)
+    }
+
+    fn pawn_hot_json(&self, p: &Pawn) -> serde_json::Value {
+        serde_json::json!({
+            "id": p.id, "x": p.x, "y": p.y,
+            "hunger": p.hunger, "sleep": p.sleep,
+            "belonging": p.belonging, "entertainment": p.entertainment,
+            "hygiene": p.hygiene, "safety": p.safety,
+            "mood": p.mood, "alive": p.alive,
+            "job": p.job.as_ref().map(|j| j.action_id.clone()),
+            "job_target": p.job.as_ref().map(|j| serde_json::json!({
+                "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
+                "via_direction": (p.direction.as_ref()
+                    .and_then(|d| d.focus_action.as_ref())
+                    .map_or(false, |a| a == &j.action_id)
+                    || self.direction_chain(p).map_or(false,
+                        |(step, _)| step == j.action_id))
+                    && self.decisions.iter().rev()
+                        .find(|d| d.pawn_id == p.id
+                            && d.action_id == j.action_id)
+                        .map_or(false, |d| d.direction_influence),
+                "direction_goal": p.direction.as_ref()
+                    .map(|d| self.locale.tr(&d.goal_key)),
+                "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
+                "then": self.job_then(j),
+            })),
+            "speech": p.last_speech.as_ref().filter(|sp|
+                self.tick.saturating_sub(sp.tick)
+                    <= self.params.ai.speech_ttl_ticks),
+            "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
+            "schedule_now": self.current_schedule(p),
+            "combat": {
                 "ammo": p.ammo,
-                "combat": {
+                "quiver": self.params.combat.bow_quiver,
+                "cover": self.hostiles.iter()
+                    .min_by_key(|h| ((h.x - p.x).abs()
+                        + (h.y - p.y).abs(), h.id))
+                    .map(|h| self.cover_value(
+                        p.x, p.y, h.x, h.y))
+                    .unwrap_or_else(||
+                        self.cover_at_best(p.x, p.y)),
+            },
+            "attack_target": p.attack_target,
+            "downed": self.pawn_downed(p),
+            "away": p.away,
+            "expedition_id": p.expedition_id,
+            "needs_rescue": self.needs_rescue(p),
+            "health": self.pawn_health(p),
+            "indoor": self.is_indoor(p.x, p.y),
+            "room": self.room_at(p.x, p.y).map(|r|
+                serde_json::json!({"id": r.id,
+                    "label_key": r.label_key,
+                    "purpose": r.purpose})),
+            "temp": self.temp_at(p.x, p.y),
+            "comm_coverage": self.comm_coverage(p),
+        })
+    }
+
+    fn pawn_cold_json(&self, p: &Pawn) -> serde_json::Value {
+        serde_json::json!({
+            "id": p.id, "name": p.name,
+            "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
+            "background": p.attr.as_ref().map(|a| a.background.clone()),
+            "traits": p.attr.as_ref().map(|a| a.traits.clone()),
+            "personality": p.attr.as_ref().map(|a| a.personality.summary()),
+            "direction": p.direction.as_ref().map(|d| serde_json::json!({
+                "goal": self.locale.tr(&d.goal_key), "focus": d.focus_action,
+                "source": d.source, "set_tick": d.set_tick,
+                "rationale": d.rationale, "raw_summary": d.raw_summary,
+                "trigger": d.trigger, "model": d.model})),
+            "direction_effect": self.direction_effect(p),
+            "knowledge": p.knowledge,
+            "work_priorities": p.work_priorities,
+            "schedule": p.schedule,
+            "bed": p.bed.map(|(x, y)| serde_json::json!({"x": x, "y": y})),
+            "outfit_policy": p.outfit_policy,
+            "diet_policy": p.diet_policy,
+            "allowed_area": p.allowed_area.map(|(x1, y1, x2, y2)|
+                serde_json::json!({"x1": x1, "y1": y1,
+                    "x2": x2, "y2": y2})),
+            "job_queue": p.job_queue,
+            "drafted": p.drafted,
+            "weapon": p.weapon,
+            "ammo": p.ammo,
+            "weapon_detail": p.weapon.as_ref().map(|w| {
+                let (range, damage, cooldown, skill) =
+                    self.weapon_stats(Some(w));
+                serde_json::json!({"id": w, "range": range,
+                    "damage": damage,
+                    "cooldown_ticks": cooldown,
+                    "skill": skill,
                     "ammo": p.ammo,
-                    "quiver": self.params.combat.bow_quiver,
-                    // cover vs nearest hostile, else best
-                    // adjacent cover
-                    "cover": self.hostiles.iter()
-                        .min_by_key(|h| ((h.x - p.x).abs()
-                            + (h.y - p.y).abs(), h.id))
-                        .map(|h| self.cover_value(
-                            p.x, p.y, h.x, h.y))
-                        .unwrap_or_else(||
-                            self.cover_at_best(p.x, p.y)),
-                },
-                "weapon_detail": p.weapon.as_ref().map(|w| {
-                    let (range, damage, cooldown, skill) =
-                        self.weapon_stats(Some(w));
-                    serde_json::json!({"id": w, "range": range,
-                        "damage": damage,
-                        "cooldown_ticks": cooldown,
-                        "skill": skill,
-                        "ammo": p.ammo,
-                        "quiver": self.params.combat
-                            .bow_quiver}) }),
-                "attack_target": p.attack_target,
-                "downed": self.pawn_downed(p),
-                "clothing": p.clothing,
-                "prosthetics": p.prosthetics,
-                "away": p.away,
-                "expedition_id": p.expedition_id,
-                "leader_assignment": p.leader_assignment,
-                "needs_rescue": self.needs_rescue(p),
-                "health": self.pawn_health(p),
-                "gear": self.pawn_gear(p),
-                "player_affection": p.player_affection,
-                "player_trust": p.player_trust,
-                "social_status": p.social_status,
-                "social_influence": p.social_influence,
-                "jealousy": p.jealousy,
-                "defiance": p.defiance,
-                "faction": p.faction,
-                "is_leader": self.leader_id == Some(p.id),
-                "mood_sources": p.mood_sources.iter().map(|(k, v)|
-                    serde_json::json!({"key": k, "value": v}))
-                    .collect::<Vec<_>>(),
-                "social_focus": p.social_focus.map(|fid|
-                    serde_json::json!({"id": fid,
-                        "name": self.pawns.iter()
-                            .find(|q| q.id == fid)
-                            .map(|q| q.name.clone()),
-                        "since": p.focus_since})),
-                "indoor": self.is_indoor(p.x, p.y),
-                "room": self.room_at(p.x, p.y).map(|r|
-                    serde_json::json!({"id": r.id,
-                        "label_key": r.label_key,
-                        "purpose": r.purpose})),
-                "temp": self.temp_at(p.x, p.y),
-                "comm_coverage": self.comm_coverage(p),
-                "skills": p.attr.as_ref().map(|a| a.skills.iter()
-                    .map(|(k, v)| (k.clone(), serde_json::json!({
-                        "level": v.level, "passion": v.passion,
-                        "xp": v.xp,
-                        "xp_needed": self.skill_xp_needed(v.level),
-                        "xp_progress": if v.level >= 20 { 1.0 }
-                            else { (v.xp / self.skill_xp_needed(
-                                v.level)).clamp(0.0, 1.0) } })))
-                    .collect::<std::collections::BTreeMap<_, _>>()),
-            }))
-        .collect()
+                    "quiver": self.params.combat.bow_quiver}) }),
+            "clothing": p.clothing,
+            "prosthetics": p.prosthetics,
+            "leader_assignment": p.leader_assignment,
+            "gear": self.pawn_gear(p),
+            "player_affection": p.player_affection,
+            "player_trust": p.player_trust,
+            "social_status": p.social_status,
+            "social_influence": p.social_influence,
+            "jealousy": p.jealousy,
+            "defiance": p.defiance,
+            "faction": p.faction,
+            "is_leader": self.leader_id == Some(p.id),
+            "mood_sources": p.mood_sources.iter().map(|(k, v)|
+                serde_json::json!({"key": k, "value": v}))
+                .collect::<Vec<_>>(),
+            "social_focus": p.social_focus.map(|fid|
+                serde_json::json!({"id": fid,
+                    "name": self.pawns.iter()
+                        .find(|q| q.id == fid)
+                        .map(|q| q.name.clone()),
+                    "since": p.focus_since})),
+            "skills": p.attr.as_ref().map(|a| a.skills.iter()
+                .map(|(k, v)| (k.clone(), serde_json::json!({
+                    "level": v.level, "passion": v.passion,
+                    "xp": v.xp,
+                    "xp_needed": self.skill_xp_needed(v.level),
+                    "xp_progress": if v.level >= 20 { 1.0 }
+                        else { (v.xp / self.skill_xp_needed(
+                            v.level)).clamp(0.0, 1.0) } })))
+                .collect::<std::collections::BTreeMap<_, _>>()),
+        })
+    }
+
+    fn pawn_full_json(&self, p: &Pawn) -> serde_json::Value {
+        let mut out = match self.pawn_hot_json(p) {
+            serde_json::Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        };
+        if let serde_json::Value::Object(cold) = self.pawn_cold_json(p) {
+            for (k, v) in cold { out.insert(k, v); }
+        }
+        serde_json::Value::Object(out)
+    }
+
+    fn pawns_snapshot(&self) -> Vec<serde_json::Value> {
+        self.pawns.iter().map(|p| self.pawn_full_json(p)).collect()
     }
 
     /// Batched snapshot for the Godot client (spec ch.4A: diff/snapshot, no per-entity calls).
     pub fn snapshot(&self) -> serde_json::Value {
+        self.snapshot_inner(true)
+    }
+
+    /// Option D snapshot: omits legacy derived `tiles` array.
+    pub fn snapshot_v2(&self) -> serde_json::Value {
+        self.snapshot_inner(false)
+    }
+
+    fn snapshot_inner(&self, include_tiles: bool) -> serde_json::Value {
         // power topology once per snapshot: cell -> network
         let networks = self.power_networks();
         let mut cell_network: BTreeMap<(i32, i32), usize> =
@@ -7680,7 +7801,13 @@ impl Sim {
             "autosave_due": self.autosave_due,
             "last_autosave_tick": self.last_autosave_tick,
             "meta": self.save_meta()});
-        serde_json::json!({
+        let objects: Vec<serde_json::Value> = self.objects.iter().enumerate()
+            .filter_map(|(i, o)| o.map(|k| (i, k)))
+            .map(|(i, k)| {
+                let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
+                self.build_object_json(x, y, k, &networks, &cell_network, &bed_owners)
+            }).collect();
+        let mut out = serde_json::json!({
             "version": VERSION,
             "tick": self.tick, "w": self.w, "h": self.h,
             "world_seed": self.world_seed,
@@ -7690,9 +7817,6 @@ impl Sim {
             "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
                 "hour": self.hour_of_day(), "phase": self.day_phase(),
                 "daylight": self.daylight(), "is_night": self.is_night()},
-            // legacy derived single-code view (object > zone > grass)
-            "tiles": (0..self.h).flat_map(|y| (0..self.w)
-                .map(move |x| self.legacy_code(x, y))).collect::<Vec<_>>(),
             // three layers: terrain codes per cell, object entities, zones
             "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
             "zones": self.zones_snapshot(),
@@ -7703,104 +7827,7 @@ impl Sim {
                 "days_per_season":
                     self.params.agriculture.days_per_season},
             "weather": self.weather_snapshot(),
-            // Slim objects: omit null/default fields (clients use
-            // .get(k, default); powered defaults true, burning/
-            // broken/indoor false, numerics 0). This was 657KB of
-            // the 786KB snapshot and most of snapshot() build time.
-            "objects": self.objects.iter().enumerate()
-                .filter_map(|(i, o)| o.map(|k| (i, k)))
-                .map(|(i, k)| {
-                    let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
-                    let st = self.object_state_at(x, y);
-                    let mut m = serde_json::Map::with_capacity(10);
-                    let put = |m: &mut serde_json::Map<String, serde_json::Value>,
-                                   key: &str, v: serde_json::Value| {
-                        m.insert(key.into(), v);
-                    };
-                    put(&mut m, "x", x.into());
-                    put(&mut m, "y", y.into());
-                    put(&mut m, "kind", k.code().into());
-                    if let Some(st) = st {
-                        put(&mut m, "durability", st.durability.into());
-                        put(&mut m, "max_durability", st.max_durability.into());
-                        put(&mut m, "quantity", st.quantity.into());
-                        if let Some(v) = &st.yield_item {
-                            put(&mut m, "yield_item", v.clone().into());
-                            put(&mut m, "yield_count", st.yield_count.into());
-                        }
-                        if let Some(v) = &st.material {
-                            put(&mut m, "material", v.clone().into());
-                        }
-                        if let Some(v) = &st.species {
-                            put(&mut m, "species", v.clone().into());
-                        }
-                        if st.footprint > 1 {
-                            put(&mut m, "footprint", st.footprint.into());
-                        }
-                        if let Some((ax, ay)) = st.anchor {
-                            put(&mut m, "anchor",
-                                serde_json::json!([ax, ay]));
-                        }
-                        if let Some(v) = &st.stored_item {
-                            put(&mut m, "stored_item", v.clone().into());
-                            put(&mut m, "stored_count", st.stored_count.into());
-                        }
-                        if st.uses > 0 {
-                            put(&mut m, "uses", st.uses.into());
-                            put(&mut m, "uses_since_maintenance",
-                                st.uses_since_maintenance.into());
-                        }
-                        if st.burning { put(&mut m, "burning", true.into()); }
-                        if st.broken { put(&mut m, "broken", true.into()); }
-                        if st.fuel > 0.0 { put(&mut m, "fuel", st.fuel.into()); }
-                        if let Some(t) = st.regrow_at {
-                            put(&mut m, "regrow_in",
-                                t.saturating_sub(self.tick).into());
-                        }
-                    }
-                    if k == ObjKind::WaterTank {
-                        put(&mut m, "tank_capacity", self.tank_capacity().into());
-                    }
-                    if let Some(id) = bed_owners.get(&(x, y)) {
-                        put(&mut m, "bed_owner", (*id).into());
-                    }
-                    let fr = self.fault_probability(x, y);
-                    if fr > 0.0 { put(&mut m, "fault_risk", fr.into()); }
-                    let powered = match cell_network.get(&(x, y)) {
-                        Some(id) if Self::is_power_device(k) =>
-                            networks.iter().find(|n| n.id == *id)
-                                .map(|n| self.object_operational(x, y)
-                                    && !n.outage
-                                    && (n.gen > 0.0 || n.stored > 0.0
-                                        || n.use_ <= 0.0))
-                                .unwrap_or(false),
-                        _ => self.object_powered(x, y),
-                    };
-                    if !powered { put(&mut m, "powered", false.into()); }
-                    if let Some(id) = cell_network.get(&(x, y)) {
-                        put(&mut m, "network_id", (*id).into());
-                    }
-                    if k == ObjKind::Battery {
-                        put(&mut m, "charge",
-                            st.map(|s| s.charge).unwrap_or(0.0).into());
-                        put(&mut m, "battery_capacity",
-                            self.params.power.battery_capacity.into());
-                    }
-                    let po = self.object_power_output(x, y);
-                    if po != 0.0 { put(&mut m, "power_output", po.into()); }
-                    let pu = self.object_power_use(x, y);
-                    if pu != 0.0 { put(&mut m, "power_use", pu.into()); }
-                    if k == ObjKind::Sprinkler {
-                        put(&mut m, "sprinkler_radius",
-                            self.params.agriculture.sprinkler_radius.into());
-                        put(&mut m, "sprinkler_active",
-                            self.sprinkler_active(x, y).into());
-                    }
-                    if self.is_indoor(x, y) {
-                        put(&mut m, "indoor", true.into());
-                    }
-                    serde_json::Value::Object(m)
-                }).collect::<Vec<_>>(),
+            "objects": objects,
             "resources": self.resources,
             "water": {"raw": self.stock_of("raw_water"),
                 "clean": self.stock_of("clean_water"),
@@ -7831,32 +7858,12 @@ impl Sim {
             "blueprint_groups": self.blueprint_groups(),
             "prefabs": prefab_defs(), "blueprint_defs": self.blueprint_defs_snapshot(),
             "rooms": self.rooms(),
-            "bills": self.bills.iter().map(|b| serde_json::json!({
-                "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
-                "amount": b.amount, "remaining": b.remaining,
-                "done_count": b.done_count, "suspended": b.suspended, "auto": b.auto,
-                "station": recipe_def(&b.recipe_id).map(|r| r.station),
-                "blocked": self.bill_blocked(b),
-                "active": self.pawns.iter().any(|p| p.job.as_ref()
-                    .map_or(false, |j| j.bill_id == Some(b.id))),
-            })).collect::<Vec<_>>(),
+            "bills": self.bills_snapshot(),
             "recipes": self.recipe_defs_snapshot(),
             "material_alerts": self.material_alerts(),
             "zone_alerts": self.zone_alerts(),
-            "demolish_orders": self.demolish_orders.iter()
-                .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
-                .collect::<Vec<_>>(),
-            // unified designation view: chop/gather/mine/haul +
-            // demolish orders + pending blueprints as build
-            "designations": self.designations.iter()
-                .map(|d| serde_json::json!({"id": d.id, "kind": d.kind,
-                    "x": d.x, "y": d.y, "stack_id": d.stack_id}))
-                .chain(self.demolish_orders.iter().map(|&(x, y)|
-                    serde_json::json!({"kind": "demolish", "x": x, "y": y})))
-                .chain(self.blueprints.iter().filter(|b| !b.done)
-                    .map(|b| serde_json::json!({"kind": "build",
-                        "x": b.x, "y": b.y, "structure": b.structure})))
-                .collect::<Vec<_>>(),
+            "demolish_orders": self.demolish_orders_snapshot(),
+            "designations": self.designations_snapshot(),
             "work_groups": WORK_GROUPS,
             "social_log": self.social_log.iter().rev().take(30)
                 .collect::<Vec<_>>(),
@@ -7864,39 +7871,109 @@ impl Sim {
                 .take(60).collect::<Vec<_>>(),
             "player_commitments": self.player_commitments,
             "ai": self.ai_snapshot(),
-            "incidents": self.incidents.iter()
-                .filter(|i| i.status == "active"
-                    || i.status == "pending")
-                .collect::<Vec<_>>(),
+            "incidents": self.incidents_snapshot(),
             "expeditions": self.expeditions_snapshot(),
             "maps": self.maps,
             "outdoor_temp": self.outdoor_temp(),
-            "event_details": self.events.iter().rev().take(12)
-                .map(|e| serde_json::json!({
-                    "tick": e.tick, "kind": e.kind,
-                    "pawn_id": e.pawn_id, "params": e.params,
-                    "text": self.render_event(e),
-                    "x": e.params.get("x")
-                        .and_then(|v| v.parse::<i32>().ok())
-                        .or_else(|| e.pawn_id.and_then(|pid|
-                            self.pawns.iter()
-                                .find(|q| q.id == pid)
-                                .map(|q| q.x))),
-                    "y": e.params.get("y")
-                        .and_then(|v| v.parse::<i32>().ok())
-                        .or_else(|| e.pawn_id.and_then(|pid|
-                            self.pawns.iter()
-                                .find(|q| q.id == pid)
-                                .map(|q| q.y))),
-                })).collect::<Vec<_>>(),
+            "event_details": self.event_details_snapshot(),
             "missions": self.missions_snapshot(),
-            "animals": self.animals_snapshot(),
-            "trade": self.trade_snapshot(),
-            "factions": self.factions_snapshot(),
             "leader_id": self.leader_id,
             "leader": self.leader_snapshot(),
             "save": save_block,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
+        });
+        if include_tiles {
+            let tiles: Vec<u8> = (0..self.h).flat_map(|y| (0..self.w)
+                .map(move |x| self.legacy_code(x, y))).collect();
+            out.as_object_mut().unwrap()
+                .insert("tiles".into(), serde_json::json!(tiles));
+        }
+        out
+    }
+
+    fn bills_snapshot(&self) -> Vec<serde_json::Value> {
+        self.bills.iter().map(|b| serde_json::json!({
+            "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
+            "amount": b.amount, "remaining": b.remaining,
+            "done_count": b.done_count, "suspended": b.suspended, "auto": b.auto,
+            "station": recipe_def(&b.recipe_id).map(|r| r.station),
+            "blocked": self.bill_blocked(b),
+            "active": self.pawns.iter().any(|p| p.job.as_ref()
+                .map_or(false, |j| j.bill_id == Some(b.id))),
+        })).collect()
+    }
+
+    fn demolish_orders_snapshot(&self) -> Vec<serde_json::Value> {
+        self.demolish_orders.iter()
+            .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
+            .collect()
+    }
+
+    fn designations_snapshot(&self) -> Vec<serde_json::Value> {
+        self.designations.iter()
+            .map(|d| serde_json::json!({"id": d.id, "kind": d.kind,
+                "x": d.x, "y": d.y, "stack_id": d.stack_id}))
+            .chain(self.demolish_orders.iter().map(|&(x, y)|
+                serde_json::json!({"kind": "demolish", "x": x, "y": y})))
+            .chain(self.blueprints.iter().filter(|b| !b.done)
+                .map(|b| serde_json::json!({"kind": "build",
+                    "x": b.x, "y": b.y, "structure": b.structure})))
+            .collect()
+    }
+
+    fn incidents_snapshot(&self) -> Vec<serde_json::Value> {
+        self.incidents.iter()
+            .filter(|i| i.status == "active" || i.status == "pending")
+            .map(|i| serde_json::to_value(i).unwrap_or(serde_json::Value::Null))
+            .collect()
+    }
+
+    fn event_details_snapshot(&self) -> Vec<serde_json::Value> {
+        self.events.iter().rev().take(12)
+            .map(|e| serde_json::json!({
+                "tick": e.tick, "kind": e.kind,
+                "pawn_id": e.pawn_id, "params": e.params,
+                "text": self.render_event(e),
+                "x": e.params.get("x")
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .or_else(|| e.pawn_id.and_then(|pid|
+                        self.pawns.iter()
+                            .find(|q| q.id == pid)
+                            .map(|q| q.x))),
+                "y": e.params.get("y")
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .or_else(|| e.pawn_id.and_then(|pid|
+                        self.pawns.iter()
+                            .find(|q| q.id == pid)
+                            .map(|q| q.y))),
+            })).collect()
+    }
+
+    fn water_snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "raw": self.stock_of("raw_water"),
+            "clean": self.stock_of("clean_water"),
+            "tank_raw": self.tank_stored("raw_water"),
+            "tank_clean": self.tank_stored("clean_water"),
+            "tanks": self.tank_cells().len(),
+            "tank_capacity": self.tank_capacity(),
+            "tank_capacity_total": self.tank_capacity_total(),
+            "clean_target": self.params.production.clean_water_target,
+            "fetch_yield": self.params.water.fetch_yield,
+            "river_cells": self.terrain.iter().filter(|t|
+                matches!(t, Terrain::ShallowWater | Terrain::DeepWater)).count(),
+            "wells": self.objects.iter()
+                .filter(|o| **o == Some(ObjKind::Well)).count(),
+        })
+    }
+
+    fn save_snapshot_block(&self) -> serde_json::Value {
+        serde_json::json!({
+            "mode": self.save_settings.mode,
+            "autosave": self.save_settings.autosave,
+            "autosave_due": self.autosave_due,
+            "last_autosave_tick": self.last_autosave_tick,
+            "meta": self.save_meta(),
         })
     }
 
@@ -8735,7 +8812,7 @@ mod tests {
         // snapshot carries durability/quantity/yield for objects + minerals
         let snap = sim.snapshot();
         let tree = snap["objects"].as_array().unwrap().iter()
-            .find(|o| o["kind"] == 1 && o["footprint"] == 1)
+            .find(|o| o["kind"] == 1 && o["footprint"].as_u64().unwrap_or(1) == 1)
             .unwrap().clone();
         assert_eq!(tree["yield_item"], "wood", "trees yield no food");
         assert_eq!(tree["yield_count"], 3);
@@ -20319,6 +20396,467 @@ pub fn snapshot_payload(prev: Option<&serde_json::Value>,
     (cur.clone(), false)
 }
 
+/// Option D stateful sync session (ADR-27).
+/// Avoids rebuilding the full snapshot Value tree and diffing unchanged
+/// static objects/defs on every 200ms serve cycle.
+pub struct SyncSession {
+    initialized: bool,
+    last_w: i32,
+    last_h: i32,
+    last_seed: u64,
+    last_tick: u64,
+    last_unlocked_tech_len: usize,
+    last_power_outage: bool,
+    last_terrain: Vec<u8>,
+    last_objects: Vec<Option<ObjKind>>,
+    last_object_state: BTreeMap<(i32, i32), ObjectState>,
+    last_room_map: Vec<i32>,
+    last_cell_network: BTreeMap<(i32, i32), usize>,
+    last_bed_owners: BTreeMap<(i32, i32), u32>,
+    last_obj_json: BTreeMap<(i32, i32), serde_json::Value>,
+    last_pawn_hot: BTreeMap<u32, serde_json::Value>,
+    last_pawn_cold: BTreeMap<u32, serde_json::Value>,
+    last_keyed: BTreeMap<String, Vec<serde_json::Value>>,
+    last_top: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for SyncSession {
+    fn default() -> Self { Self::new() }
+}
+
+impl SyncSession {
+    pub fn new() -> Self {
+        Self {
+            initialized: false,
+            last_w: 0, last_h: 0, last_seed: 0, last_tick: 0,
+            last_unlocked_tech_len: 0,
+            last_power_outage: false,
+            last_terrain: vec![],
+            last_objects: vec![],
+            last_object_state: BTreeMap::new(),
+            last_room_map: vec![],
+            last_cell_network: BTreeMap::new(),
+            last_bed_owners: BTreeMap::new(),
+            last_obj_json: BTreeMap::new(),
+            last_pawn_hot: BTreeMap::new(),
+            last_pawn_cold: BTreeMap::new(),
+            last_keyed: BTreeMap::new(),
+            last_top: serde_json::Map::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    fn keyed_diff(field: &str, prev: &[serde_json::Value],
+                  cur: &[serde_json::Value])
+                  -> Option<serde_json::Value> {
+        let pmap: BTreeMap<String, &serde_json::Value> = prev.iter()
+            .filter_map(|e| Some((diff_identity(field, e)?, e)))
+            .collect();
+        let cids: std::collections::BTreeSet<String> = cur.iter()
+            .filter_map(|e| diff_identity(field, e))
+            .collect();
+        let upsert: Vec<serde_json::Value> = cur.iter()
+            .filter(|e| match diff_identity(field, e) {
+                Some(id) => pmap.get(&id) != Some(e),
+                None => false,
+            })
+            .cloned().collect();
+        let remove: Vec<serde_json::Value> = pmap.keys()
+            .filter(|id| !cids.contains(*id))
+            .map(|id| serde_json::json!(id)).collect();
+        if upsert.is_empty() && remove.is_empty() {
+            None
+        } else {
+            Some(serde_json::json!({"upsert": upsert, "remove": remove}))
+        }
+    }
+
+    fn obj_map_diff(prev: &serde_json::Value, cur: &serde_json::Value)
+                    -> Option<serde_json::Map<String, serde_json::Value>> {
+        let (Some(po), Some(co)) = (prev.as_object(), cur.as_object())
+            else { return None };
+        let mut patch = serde_json::Map::new();
+        for (k, cv) in co {
+            if po.get(k) != Some(cv) {
+                patch.insert(k.clone(), cv.clone());
+            }
+        }
+        if patch.is_empty() { None } else { Some(patch) }
+    }
+
+    fn is_computed_obj(k: ObjKind, st: Option<&ObjectState>) -> bool {
+        if Sim::is_power_device(k) { return true; }
+        if matches!(k, ObjKind::WaterTank | ObjKind::Bed
+            | ObjKind::SleepingBag | ObjKind::Sprinkler) { return true; }
+        if let Some(st) = st {
+            if st.regrow_at.is_some() || st.uses > 0 { return true; }
+        }
+        false
+    }
+
+    /// Returns `(payload, is_diff)`. When `is_diff` is false, `payload`
+    /// is a full `snapshot_v2()` with `"speed"` set.
+    pub fn next_payload(&mut self, sim: &Sim, speed: u32)
+                        -> (serde_json::Value, bool) {
+        let need_full = !self.initialized
+            || sim.w != self.last_w
+            || sim.h != self.last_h
+            || sim.world_seed != self.last_seed
+            || sim.tick < self.last_tick;
+        if need_full {
+            let mut full = sim.snapshot_v2();
+            full["speed"] = serde_json::json!(speed);
+            self.seed_from_sim(sim, &full, speed);
+            return (full, false);
+        }
+
+        let mut set = serde_json::Map::new();
+        let mut arr = serde_json::Map::new();
+        let mut keyed = serde_json::Map::new();
+
+        // Terrain diff (code vec compared directly without building JSON array).
+        let cur_terrain: Vec<u8> = sim.terrain.iter().map(|t| t.code()).collect();
+        if cur_terrain != self.last_terrain {
+            let changes: Vec<serde_json::Value> = self.last_terrain.iter()
+                .zip(cur_terrain.iter()).enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .map(|(i, (_, b))| serde_json::json!([i, *b]))
+                .collect();
+            if !changes.is_empty() {
+                arr.insert("terrain".into(), serde_json::Value::Array(changes));
+            }
+            self.last_terrain = cur_terrain;
+        }
+
+        // Static defs: resend only when unlocked_tech count changes.
+        let tech_len = sim.unlocked_tech.len();
+        if tech_len != self.last_unlocked_tech_len {
+            let bdefs = sim.blueprint_defs_snapshot();
+            let rdefs = sim.recipe_defs_snapshot();
+            set.insert("blueprint_defs".into(), bdefs);
+            set.insert("recipes".into(), rdefs);
+            self.last_unlocked_tech_len = tech_len;
+        }
+
+        // Power topology & bed owners once per cycle.
+        let networks = sim.power_networks();
+        let mut cell_network: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+        for n in &networks {
+            for cell in &n.cells { cell_network.insert(*cell, n.id); }
+        }
+        let bed_owners: BTreeMap<(i32, i32), u32> = sim.pawns.iter()
+            .filter(|q| q.alive).filter_map(|q| q.bed.map(|b| (b, q.id)))
+            .collect();
+
+        // Objects incremental diff: skip unchanged static objects completely.
+        let w = sim.w;
+        let outage_flipped = sim.power_outage != self.last_power_outage;
+        let mut obj_upsert: Vec<serde_json::Value> = vec![];
+        let mut obj_remove: Vec<serde_json::Value> = vec![];
+        let mut changed_cells: std::collections::BTreeSet<(i32, i32)> =
+            std::collections::BTreeSet::new();
+
+        for (i, cur_o) in sim.objects.iter().enumerate() {
+            let prev_o = self.last_objects.get(i).copied().flatten();
+            let (x, y) = ((i as i32) % w, (i as i32) / w);
+            match (prev_o, *cur_o) {
+                (Some(_), None) => {
+                    obj_remove.push(serde_json::json!(format!("{x},{y}")));
+                    self.last_obj_json.remove(&(x, y));
+                }
+                (None, Some(_)) => {
+                    changed_cells.insert((x, y));
+                }
+                (Some(pk), Some(ck)) => {
+                    if pk != ck
+                        || outage_flipped
+                        || self.last_room_map.get(i) != sim.room_map.get(i)
+                        || self.last_cell_network.get(&(x, y)) != cell_network.get(&(x, y))
+                        || self.last_bed_owners.get(&(x, y)) != bed_owners.get(&(x, y))
+                        || self.last_object_state.get(&(x, y)) != sim.object_state.get(&(x, y))
+                        || Self::is_computed_obj(ck, sim.object_state.get(&(x, y)))
+                    {
+                        changed_cells.insert((x, y));
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        for (x, y) in changed_cells {
+            let i = (y * w + x) as usize;
+            let Some(k) = sim.objects.get(i).copied().flatten() else { continue };
+            let j = sim.build_object_json(x, y, k, &networks, &cell_network, &bed_owners);
+            if self.last_obj_json.get(&(x, y)) != Some(&j) {
+                obj_upsert.push(j.clone());
+                self.last_obj_json.insert((x, y), j);
+            }
+        }
+        if !obj_upsert.is_empty() || !obj_remove.is_empty() {
+            keyed.insert("objects".into(), serde_json::json!({
+                "upsert": obj_upsert, "remove": obj_remove}));
+        }
+        self.last_power_outage = sim.power_outage;
+        self.last_objects.clone_from(&sim.objects);
+        self.last_object_state.clone_from(&sim.object_state);
+        self.last_room_map.clone_from(&sim.room_map);
+        self.last_cell_network = cell_network.clone();
+        self.last_bed_owners = bed_owners;
+
+        // Pawns hot/cold per-key diff + removal.
+        let mut cur_ids: std::collections::BTreeSet<u32> =
+            std::collections::BTreeSet::new();
+        let mut pawns_hot = serde_json::Map::new();
+        let mut pawns_cold = serde_json::Map::new();
+        for p in &sim.pawns {
+            cur_ids.insert(p.id);
+            let hot = sim.pawn_hot_json(p);
+            let cold = sim.pawn_cold_json(p);
+            let id_key = p.id.to_string();
+            match self.last_pawn_hot.get(&p.id) {
+                Some(prev) => {
+                    if let Some(patch) = Self::obj_map_diff(prev, &hot) {
+                        pawns_hot.insert(id_key.clone(), serde_json::Value::Object(patch));
+                    }
+                }
+                None => {
+                    pawns_hot.insert(id_key.clone(), hot.clone());
+                }
+            }
+            match self.last_pawn_cold.get(&p.id) {
+                Some(prev) => {
+                    if let Some(patch) = Self::obj_map_diff(prev, &cold) {
+                        pawns_cold.insert(id_key, serde_json::Value::Object(patch));
+                    }
+                }
+                None => {
+                    pawns_cold.insert(id_key, cold.clone());
+                }
+            }
+            self.last_pawn_hot.insert(p.id, hot);
+            self.last_pawn_cold.insert(p.id, cold);
+        }
+        let pawns_remove: Vec<serde_json::Value> = self.last_pawn_hot.keys()
+            .filter(|id| !cur_ids.contains(*id))
+            .copied().collect::<Vec<_>>().into_iter()
+            .map(|id| {
+                self.last_pawn_hot.remove(&id);
+                self.last_pawn_cold.remove(&id);
+                serde_json::json!(id)
+            }).collect();
+
+        // Keyed entity arrays.
+        let keyed_entries: [(&str, Vec<serde_json::Value>); 11] = [
+            ("zones", serde_json::to_value(sim.zones_snapshot())
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("crops", serde_json::to_value(&sim.crops)
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("resources", serde_json::to_value(&sim.resources)
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("items", serde_json::to_value(&sim.items)
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("blueprints", serde_json::to_value(&sim.blueprints)
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("animals", serde_json::to_value(sim.animals_snapshot())
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("hostiles", serde_json::to_value(sim.hostiles_snapshot())
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("bills", sim.bills_snapshot()),
+            ("incidents", sim.incidents_snapshot()),
+            ("expeditions", serde_json::to_value(sim.expeditions_snapshot())
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+            ("missions", serde_json::to_value(sim.missions_snapshot())
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
+        ];
+        for (name, cur_vec) in keyed_entries {
+            let prev_vec = self.last_keyed.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
+            if let Some(d) = Self::keyed_diff(name, prev_vec, &cur_vec) {
+                keyed.insert(name.into(), d);
+            }
+            self.last_keyed.insert(name.into(), cur_vec);
+        }
+
+        // Dynamic top-level fields compared against cached last_top.
+        let wires_snapshot: Vec<serde_json::Value> = sim.wires
+            .iter().map(|&(x, y)| {
+                let nid = cell_network.get(&(x, y)).copied();
+                let powered = nid.and_then(|id|
+                    networks.iter().find(|n| n.id == id))
+                    .map(|n| !n.outage && (n.gen > 0.0 || n.stored > 0.0))
+                    .unwrap_or(false);
+                serde_json::json!({"x": x, "y": y,
+                    "network_id": nid, "powered": powered})
+            }).collect();
+        let top_entries: Vec<(&str, serde_json::Value)> = vec![
+            ("speed", serde_json::json!(speed)),
+            ("share_code", serde_json::json!(sim.share_code())),
+            ("tutorial", sim.tutorial_snapshot()),
+            ("time", serde_json::json!({
+                "day": sim.tick / sim.params.daynight.ticks_per_day + 1,
+                "hour": sim.hour_of_day(), "phase": sim.day_phase(),
+                "daylight": sim.daylight(), "is_night": sim.is_night()})),
+            ("season", serde_json::json!({
+                "name": sim.season(),
+                "day": sim.day_of_season(),
+                "days_per_season": sim.params.agriculture.days_per_season})),
+            ("weather", sim.weather_snapshot()),
+            ("water", sim.water_snapshot()),
+            ("stock", serde_json::to_value(sim.stock_map()).unwrap_or_default()),
+            ("research", sim.research_snapshot()),
+            ("power", sim.power_snapshot_with(&networks)),
+            ("wires", serde_json::Value::Array(wires_snapshot)),
+            ("commitments", serde_json::to_value(&sim.commitments).unwrap_or_default()),
+            ("decisions", serde_json::to_value(
+                sim.decisions.iter().rev().take(12).collect::<Vec<_>>()).unwrap_or_default()),
+            ("trade", sim.trade_snapshot()),
+            ("factions", sim.factions_snapshot()),
+            ("blueprint_groups", serde_json::to_value(sim.blueprint_groups()).unwrap_or_default()),
+            ("rooms", sim.rooms()),
+            ("material_alerts", serde_json::to_value(sim.material_alerts()).unwrap_or_default()),
+            ("zone_alerts", serde_json::to_value(sim.zone_alerts()).unwrap_or_default()),
+            ("demolish_orders", serde_json::Value::Array(sim.demolish_orders_snapshot())),
+            ("designations", serde_json::Value::Array(sim.designations_snapshot())),
+            ("social_log", serde_json::to_value(
+                sim.social_log.iter().rev().take(30).collect::<Vec<_>>()).unwrap_or_default()),
+            ("player_dialogue", serde_json::to_value(
+                sim.player_dialogue.iter().rev().take(60).collect::<Vec<_>>()).unwrap_or_default()),
+            ("player_commitments", serde_json::to_value(&sim.player_commitments).unwrap_or_default()),
+            ("ai", sim.ai_snapshot()),
+            ("maps", serde_json::to_value(&sim.maps).unwrap_or_default()),
+            ("outdoor_temp", serde_json::json!(sim.outdoor_temp())),
+            ("event_details", serde_json::Value::Array(sim.event_details_snapshot())),
+            ("leader_id", serde_json::json!(sim.leader_id)),
+            ("leader", sim.leader_snapshot()),
+            ("save", sim.save_snapshot_block()),
+            ("events", serde_json::json!(
+                sim.events.iter().rev().take(12).map(|e| sim.render_event(e)).collect::<Vec<_>>())),
+        ];
+        for (k, v) in top_entries {
+            if self.last_top.get(k) != Some(&v) {
+                set.insert(k.into(), v.clone());
+                self.last_top.insert(k.into(), v);
+            }
+        }
+
+        let base_tick = self.last_tick;
+        self.last_tick = sim.tick;
+        (serde_json::json!({
+            "diff": true,
+            "base_tick": base_tick,
+            "tick": sim.tick,
+            "set": set,
+            "unset": serde_json::json!([]),
+            "arr": arr,
+            "keyed": keyed,
+            "pawns_hot": pawns_hot,
+            "pawns_cold": pawns_cold,
+            "pawns_remove": pawns_remove,
+        }), true)
+    }
+
+    fn seed_from_sim(&mut self, sim: &Sim, full: &serde_json::Value, speed: u32) {
+        self.initialized = true;
+        self.last_w = sim.w;
+        self.last_h = sim.h;
+        self.last_seed = sim.world_seed;
+        self.last_tick = sim.tick;
+        self.last_unlocked_tech_len = sim.unlocked_tech.len();
+        self.last_power_outage = sim.power_outage;
+        self.last_terrain = sim.terrain.iter().map(|t| t.code()).collect();
+        self.last_objects.clone_from(&sim.objects);
+        self.last_object_state.clone_from(&sim.object_state);
+        self.last_room_map.clone_from(&sim.room_map);
+        let networks = sim.power_networks();
+        let mut cell_network: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+        for n in &networks {
+            for cell in &n.cells { cell_network.insert(*cell, n.id); }
+        }
+        self.last_cell_network = cell_network;
+        self.last_bed_owners = sim.pawns.iter()
+            .filter(|q| q.alive).filter_map(|q| q.bed.map(|b| (b, q.id)))
+            .collect();
+        self.last_obj_json.clear();
+        if let Some(objs) = full.get("objects").and_then(|v| v.as_array()) {
+            for o in objs {
+                if let (Some(x), Some(y)) = (o["x"].as_i64(), o["y"].as_i64()) {
+                    self.last_obj_json.insert((x as i32, y as i32), o.clone());
+                }
+            }
+        }
+        self.last_pawn_hot.clear();
+        self.last_pawn_cold.clear();
+        for p in &sim.pawns {
+            self.last_pawn_hot.insert(p.id, sim.pawn_hot_json(p));
+            self.last_pawn_cold.insert(p.id, sim.pawn_cold_json(p));
+        }
+        self.last_keyed.clear();
+        for name in ["zones", "crops", "resources", "items", "blueprints",
+                     "animals", "hostiles", "bills", "incidents",
+                     "expeditions", "missions"] {
+            let v = full.get(name).and_then(|x| x.as_array()).cloned()
+                .unwrap_or_default();
+            self.last_keyed.insert(name.into(), v);
+        }
+        self.last_top.clear();
+        if let Some(obj) = full.as_object() {
+            for k in ["speed", "share_code", "tutorial", "time", "season",
+                      "weather", "water", "stock", "research", "power",
+                      "wires", "commitments", "decisions", "trade", "factions",
+                      "blueprint_groups", "rooms", "material_alerts",
+                      "zone_alerts", "demolish_orders", "designations",
+                      "social_log", "player_dialogue", "player_commitments",
+                      "ai", "maps", "outdoor_temp", "event_details",
+                      "leader_id", "leader", "save", "events"] {
+                if let Some(v) = obj.get(k) {
+                    self.last_top.insert(k.into(), v.clone());
+                }
+            }
+        }
+        self.last_top.insert("speed".into(), serde_json::json!(speed));
+    }
+}
+
+/// Merge an Option D diff produced by `SyncSession::next_payload` into a
+/// retained `snapshot_v2()` base. Reference implementation for tests.
+pub fn apply_option_d_diff(base: &serde_json::Value,
+                           diff: &serde_json::Value) -> serde_json::Value {
+    let mut out = apply_snapshot_diff(base, diff);
+    let Some(obj) = out.as_object_mut() else { return out };
+    let pawns_entry = obj.entry("pawns".to_string())
+        .or_insert_with(|| serde_json::Value::Array(vec![]));
+    if let Some(pawns) = pawns_entry.as_array_mut() {
+        if let Some(rm) = diff.get("pawns_remove").and_then(|v| v.as_array()) {
+            let rm_ids: std::collections::BTreeSet<u64> = rm.iter()
+                .filter_map(|v| v.as_u64()).collect();
+            pawns.retain(|p| p.get("id").and_then(|v| v.as_u64())
+                .map_or(true, |id| !rm_ids.contains(&id)));
+        }
+        for channel in ["pawns_hot", "pawns_cold"] {
+            if let Some(map) = diff.get(channel).and_then(|v| v.as_object()) {
+                for (id_str, patch_v) in map {
+                    let Ok(pid) = id_str.parse::<u64>() else { continue };
+                    let Some(patch) = patch_v.as_object() else { continue };
+                    if let Some(slot) = pawns.iter_mut()
+                        .find(|p| p.get("id").and_then(|v| v.as_u64()) == Some(pid))
+                    {
+                        if let Some(pm) = slot.as_object_mut() {
+                            for (k, v) in patch { pm.insert(k.clone(), v.clone()); }
+                        }
+                    } else {
+                        let mut fresh = patch.clone();
+                        fresh.entry("id".to_string())
+                            .or_insert_with(|| serde_json::json!(pid));
+                        pawns.push(serde_json::Value::Object(fresh));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 // ---------- tunable parameters (data, not code) ----------
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Params {
@@ -21251,5 +21789,80 @@ impl Sim {
                         self.unlocked_tech.contains(t)),
                 })
             }).collect::<Vec<_>>().into()
+    }
+}
+
+#[cfg(test)]
+mod option_d_tests {
+    use super::*;
+
+    fn normalize_keyed(mut v: serde_json::Value) -> serde_json::Value {
+        if let Some(obj) = v.as_object_mut() {
+            for k in ["objects", "zones", "resources", "crops",
+                      "pawns", "items", "blueprints", "animals",
+                      "hostiles", "bills", "incidents",
+                      "expeditions", "missions"] {
+                if let Some(arr) = obj.get_mut(k).and_then(|x| x.as_array_mut()) {
+                    arr.sort_by_key(|e| diff_identity(k, e).unwrap_or_default());
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn test_option_d_sync_matches_full_snapshot() {
+        let mut sim = Sim::new(42);
+        sim.locale = Locale::new("zh-Hant");
+        let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
+        let _ = sim.locale.load_fallback(include_str!("../locales/en.json"));
+        for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+        let _ = sim.place_blueprint("wall", 48, 48);
+        let _ = sim.place_blueprint("bed", 49, 48);
+        let _ = sim.apply_designation_cmd(&serde_json::json!({
+            "type": "designate", "kind": "chop", "x": 52, "y": 52
+        }));
+
+        let mut sync = SyncSession::new();
+        let (full0, is_diff0) = sync.next_payload(&sim, 1);
+        assert!(!is_diff0);
+        let mut expected0 = sim.snapshot_v2();
+        expected0["speed"] = serde_json::json!(1);
+        assert_eq!(normalize_keyed(full0.clone()), normalize_keyed(expected0));
+
+        let mut state = full0;
+        for step_i in 0..150 {
+            let sp = if step_i % 3 == 0 { 6 } else { 1 };
+            sim.step();
+            if step_i == 40 {
+                let _ = sim.place_blueprint("wire", 50, 50);
+            }
+            if step_i == 80 {
+                let _ = sim.choose_tech("comms_terminal");
+            }
+            let (diff, is_diff) = sync.next_payload(&sim, sp);
+            assert!(is_diff, "step {step_i} should emit diff");
+            state = apply_option_d_diff(&state, &diff);
+            let mut full = sim.snapshot_v2();
+            full["speed"] = serde_json::json!(sp);
+            let a = normalize_keyed(state.clone());
+            let b = normalize_keyed(full);
+            if a != b {
+                let ao = a.as_object().unwrap();
+                let bo = b.as_object().unwrap();
+                for k in bo.keys() {
+                    if ao.get(k) != bo.get(k) {
+                        panic!("step {step_i} mismatch at field '{k}':\n  merged={}\n  full={}",
+                            ao.get(k).unwrap_or(&serde_json::Value::Null),
+                            bo.get(k).unwrap());
+                    }
+                }
+                for k in ao.keys() {
+                    if !bo.contains_key(k) {
+                        panic!("step {step_i} extra field '{k}' in merged");
+                    }
+                }
+            }
+        }
     }
 }

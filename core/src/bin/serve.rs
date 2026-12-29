@@ -39,6 +39,12 @@ fn send_line(writer: &Arc<Mutex<TcpStream>>, line: &str) -> bool {
     writeln!(w, "{line}").is_ok()
 }
 
+fn notify_gen(tick_gen: &(Mutex<u64>, Condvar)) {
+    let (lock, cvar) = tick_gen;
+    *lock.lock().unwrap() += 1;
+    cvar.notify_all();
+}
+
 fn reply_cmd(writer: &Arc<Mutex<TcpStream>>, cmd: &str, r: Result<(), String>) {
     let msg = match r {
         Ok(()) => serde_json::json!({"type": "cmd_reply", "cmd": cmd, "ok": true}),
@@ -274,11 +280,7 @@ fn main() {
                               prepare_slot(&g, slot)))
                     } else { None }
                 };
-                {
-                    let (lock, cvar) = &*tick_gen;
-                    *lock.lock().unwrap() += 1;
-                    cvar.notify_all();
-                }
+                notify_gen(&tick_gen);
                 if let Some((slot, tick, prep)) = prepared {
                     match prep.and_then(|(_, text)|
                         write_prepared(&slot, &text)) {
@@ -319,6 +321,7 @@ fn main() {
             let sim_r = sim.clone();
             let speed_r = speed.clone();
             let writer_r = writer.clone();
+            let tick_gen_r = tick_gen_w.clone();
             std::thread::spawn(move || {
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
@@ -337,14 +340,17 @@ fn main() {
                                 source: "player".into(),
                             };
                             let r = sim_r.lock().unwrap().submit_intent(intent);
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "intent", r);
                         }
                         "speed" => {
                             *speed_r.lock().unwrap() = v["value"].as_u64().unwrap_or(1) as u32;
+                            notify_gen(&tick_gen_r);
                         }
                         "clear_direction" => {
                             let pid = v["pawn_id"].as_u64().unwrap_or(0) as u32;
                             let r = sim_r.lock().unwrap().clear_direction(pid);
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "clear_direction", r);
                         }
                         "blueprint" => {
@@ -358,6 +364,8 @@ fn main() {
                                 g.place_blueprint(v["structure"].as_str().unwrap_or("wall"), x, y)
                                     .map(|_| ())
                             };
+                            drop(g);
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "blueprint", r);
                         }
                         "work" => {
@@ -366,6 +374,7 @@ fn main() {
                                 v["group"].as_str().unwrap_or(""),
                                 v["priority"].as_u64().unwrap_or(3) as u8,
                             );
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "work", r);
                         }
                         "tech" => {
@@ -373,6 +382,7 @@ fn main() {
                                 .lock()
                                 .unwrap()
                                 .choose_tech(v["id"].as_str().unwrap_or(""));
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "tech", r);
                         }
                         "cancel_blueprint" => {
@@ -392,6 +402,8 @@ fn main() {
                             } else {
                                 g.cancel_blueprint(v["id"].as_u64().unwrap_or(0) as u32)
                             };
+                            drop(g);
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "cancel_blueprint", r);
                         }
                         "goto" => {
@@ -400,6 +412,7 @@ fn main() {
                                 v["x"].as_i64().unwrap_or(0) as i32,
                                 v["y"].as_i64().unwrap_or(0) as i32,
                             );
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "goto", r);
                         }
                         "seed" => {
@@ -416,6 +429,8 @@ fn main() {
                                     *g = new;
                                 }
                             }
+                            drop(g);
+                            notify_gen(&tick_gen_r);
                             let reply = match r {
                                 Ok(res) => serde_json::json!({
                                     "type": "cmd_reply",
@@ -446,6 +461,8 @@ fn main() {
                                 "pawn" => g.apply_pawn_cmd(&v),
                                 _ => g.apply_faction_cmd(&v),
                             };
+                            drop(g);
+                            notify_gen(&tick_gen_r);
                             let reply = match r {
                                 Ok(res) => serde_json::json!({
                                     "type": "cmd_reply",
@@ -462,6 +479,7 @@ fn main() {
                         "draft" | "medical_policy" => {
                             let r = sim_r.lock().unwrap()
                                 .apply_pawn_cmd(&v).map(|_| ());
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, msg_type, r);
                         }
                         "cancel_job" => {
@@ -470,6 +488,7 @@ fn main() {
                                 .unwrap()
                                 .cancel_pawn_job(v["pawn_id"].as_u64().unwrap_or(0) as u32)
                                 .map(|_| ());
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "cancel_job", r);
                         }
                         "delete_zone" => {
@@ -481,6 +500,7 @@ fn main() {
                                     v["y"].as_i64().unwrap_or(0) as i32,
                                 )
                                 .map(|_| ());
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "delete_zone", r);
                         }
                         "erase" => {
@@ -490,14 +510,17 @@ fn main() {
                                 v["x2"].as_i64().unwrap_or(0) as i32,
                                 v["y2"].as_i64().unwrap_or(0) as i32,
                             );
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "erase", Ok(()));
                         }
                         "designate" | "cancel_designation" | "prioritize" => {
                             let r = sim_r.lock().unwrap().apply_designation_cmd(&v).map(|_| ());
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, msg_type, r);
                         }
                         "bill" => {
                             let r = sim_r.lock().unwrap().apply_bill_cmd(&v).map(|_| ());
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "bill", r);
                         }
                         "ai_config" => {
@@ -506,6 +529,7 @@ fn main() {
                                 "config": normalize_ai_config(v["config"].clone()),
                             });
                             let r = sim_r.lock().unwrap().apply_ai_cmd(&cmd);
+                            notify_gen(&tick_gen_r);
                             let reply = match r {
                                 Ok(res) => serde_json::json!({
                                     "type": "ai_reply",
@@ -528,6 +552,7 @@ fn main() {
                                 "pawn_id": v["pawn_id"],
                             });
                             let r = sim_r.lock().unwrap().apply_ai_cmd(&cmd);
+                            notify_gen(&tick_gen_r);
                             let reply = match r {
                                 Ok(res) => serde_json::json!({
                                     "type": "ai_reply",
@@ -637,6 +662,9 @@ fn main() {
                                 }
                                 _ => Err(format!("unknown save op {op}")),
                             };
+                            if matches!(op.as_str(), "load" | "import" | "settings") && r.is_ok() {
+                                notify_gen(&tick_gen_r);
+                            }
                             let reply = match r {
                                 Ok(res) => serde_json::json!({"type": "save_reply",
                                     "op": op, "ok": true, "result": res}),
@@ -649,6 +677,8 @@ fn main() {
                             let seed = v["seed"].as_u64().unwrap_or(42);
                             let mut g = sim_r.lock().unwrap();
                             *g = fresh_sim(seed, Some(&g));
+                            drop(g);
+                            notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "new_game", Ok(()));
                         }
                         _ => {}
@@ -656,16 +686,14 @@ fn main() {
                 }
             });
 
-            // writer loop: full snapshot first (and whenever the
-            // diff would not be smaller: load/new game), then
-            // field-level diffs against what THIS client last got
-            // (~580KB full -> ~5% diff in steady state).
-            let mut prev: Option<serde_json::Value> = None;
+            // writer loop: Option D SyncSession (snapshot_v2 + hot/cold pawn
+            // diffs + incremental static objects). Release sim lock before
+            // serializing and writing to TCP.
+            let mut sync = nuwa_core::SyncSession::new();
+            let mut initialized = false;
             let mut last_gen = u64::MAX;
             let mut last_sp = u32::MAX;
             loop {
-                // Wait for the next tick (or a speed change /
-                // 1s heartbeat while paused), then push at once.
                 {
                     let (lock, cvar) = &*tick_gen_w;
                     let mut gen = lock.lock().unwrap();
@@ -675,23 +703,20 @@ fn main() {
                             std::time::Duration::from_millis(250))
                             .unwrap();
                         gen = g2;
-                        if prev.is_none() { break; }
+                        if !initialized { break; }
                     }
                     last_gen = *gen;
                 }
                 let sp = *speed.lock().unwrap();
                 last_sp = sp;
-                let snap = {
+                let (mut payload, is_diff) = {
                     let s = sim.lock().unwrap();
-                    let mut cur = s.snapshot();
-                    cur["speed"] = serde_json::json!(sp);
-                    let (mut payload, is_diff) =
-                        nuwa_core::snapshot_payload(prev.as_ref(), &cur);
-                    payload["type"] = serde_json::json!(
-                        if is_diff { "snapshot_diff" } else { "snapshot" });
-                    prev = Some(cur);
-                    payload.to_string()
+                    sync.next_payload(&s, sp)
                 };
+                initialized = true;
+                payload["type"] = serde_json::json!(
+                    if is_diff { "snapshot_diff" } else { "snapshot" });
+                let snap = payload.to_string();
                 if !send_line(&writer, &snap) {
                     break;
                 }

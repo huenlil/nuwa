@@ -58,6 +58,17 @@ const COL_WARM_LIGHT := Color(1.0, 0.816, 0.541, 1.0)     # #FFD08A
 const COL_MUTED := Color(0.45, 0.40, 0.35, 1.0)
 const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}  # kind -> radius in tiles
 
+class _TerrainChunkCanvas:
+	extends Node2D
+	var chunk: Node2D
+	func _draw() -> void:
+		if chunk and chunk.host and chunk.map_w > 0:
+			chunk.host._draw_terrain_into(get_canvas_item(), chunk.terrain,
+				chunk.has_terrain, chunk.map_w, chunk.map_h,
+				maxi(chunk.cx0 - 1, 0), maxi(chunk.cy0 - 1, 0),
+				mini(chunk.cx1 + 1, chunk.map_w - 1), mini(chunk.cy1 + 1, chunk.map_h - 1),
+				chunk.snow_cover)
+
 class TerrainChunk:
 	extends Node2D
 	var host: Node2D
@@ -70,11 +81,117 @@ class TerrainChunk:
 	var map_w := 0
 	var map_h := 0
 	var snow_cover := 0.0
+	var vp: SubViewport
+	var canvas: _TerrainChunkCanvas
+	var sprite: Sprite2D
+	func setup(p_host: Node2D, x0: int, y0: int, x1: int, y1: int) -> void:
+		host = p_host
+		cx0 = x0
+		cy0 = y0
+		cx1 = x1
+		cy1 = y1
+		z_as_relative = false
+		z_index = -10
+		var t: int = int(p_host.TILE)
+		vp = SubViewport.new()
+		vp.world_2d = World2D.new()
+		vp.disable_3d = true
+		vp.transparent_bg = false
+		vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR
+		vp.size = Vector2i((x1 - x0 + 1) * t, (y1 - y0 + 1) * t)
+		canvas = _TerrainChunkCanvas.new()
+		canvas.chunk = self
+		canvas.position = Vector2(-x0 * t, -y0 * t)
+		vp.add_child(canvas)
+		add_child(vp)
+		sprite = Sprite2D.new()
+		sprite.centered = false
+		sprite.position = Vector2(x0 * t, y0 * t)
+		sprite.texture = vp.get_texture()
+		add_child(sprite)
+	func bake() -> void:
+		if canvas and vp:
+			canvas.queue_redraw()
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+class _StaticObjChunkCanvas:
+	extends Node2D
+	var chunk: Node2D
 	func _draw() -> void:
-		if host and map_w > 0:
-			host._draw_terrain_into(get_canvas_item(), terrain,
-				has_terrain, map_w, map_h, cx0, cy0, cx1, cy1,
-				snow_cover)
+		if not chunk or not chunk.host:
+			return
+		var t: float = chunk.host.TILE
+		var list: Array = []
+		for res_node in chunk.resources:
+			if res_node is Dictionary:
+				list.append({"sort_y": (float(res_node.get("y", 0.0)) + 0.85) * t, "type": "res", "data": res_node})
+		for obj in chunk.objs:
+			if obj is Dictionary:
+				var ox := int(obj.get("x", 0))
+				var oy := int(obj.get("y", 0))
+				var okind := int(obj.get("kind", 0))
+				if okind == 1 and obj.get("anchor", null) is Array:
+					continue
+				var sy := float(oy + (2 if int(obj.get("footprint", 1)) >= 2 else 1)) * t
+				if okind in [3, 9, 10, 11, 19]: sy = float(oy) * t + 4.0
+				list.append({"sort_y": sy, "type": "obj", "x": ox, "y": oy, "data": obj})
+		list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["sort_y"]) < float(b["sort_y"]))
+		for d in list:
+			if str(d["type"]) == "res":
+				chunk.host._draw_resource_on(self, d["data"], false)
+			else:
+				chunk.host._draw_object_on(self, int(d["x"]), int(d["y"]), d["data"], true)
+
+class StaticObjectChunk:
+	extends Node2D
+	const PAD_L := 64
+	const PAD_R := 96
+	const PAD_T := 160
+	const PAD_B := 64
+	var host: Node2D
+	var cx0 := 0
+	var cy0 := 0
+	var cx1 := 0
+	var cy1 := 0
+	var objs: Array = []
+	var resources: Array = []
+	var vp: SubViewport
+	var canvas: _StaticObjChunkCanvas
+	var sprite: Sprite2D
+	func setup(p_host: Node2D, x0: int, y0: int, x1: int, y1: int) -> void:
+		host = p_host
+		cx0 = x0
+		cy0 = y0
+		cx1 = x1
+		cy1 = y1
+		z_as_relative = false
+		z_index = -2
+		var t: int = int(p_host.TILE)
+		vp = SubViewport.new()
+		vp.world_2d = World2D.new()
+		vp.disable_3d = true
+		vp.transparent_bg = true
+		vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR
+		vp.size = Vector2i((x1 - x0 + 1) * t + PAD_L + PAD_R, (y1 - y0 + 1) * t + PAD_T + PAD_B)
+		canvas = _StaticObjChunkCanvas.new()
+		canvas.chunk = self
+		canvas.position = Vector2(-x0 * t + PAD_L, -y0 * t + PAD_T)
+		vp.add_child(canvas)
+		add_child(vp)
+		sprite = Sprite2D.new()
+		sprite.centered = false
+		sprite.position = Vector2(x0 * t - PAD_L, y0 * t - PAD_T)
+		sprite.texture = vp.get_texture()
+		add_child(sprite)
+	func bake() -> void:
+		if canvas and vp:
+			canvas.queue_redraw()
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 const TERRAIN_COLORS := {
 	0: Color(0.32, 0.42, 0.24),  # Grass (moss-warm)
@@ -503,6 +620,22 @@ var terrain_cache: Array = []
 var terrain_cache_has := false
 var terrain_cache_snow := -1.0
 var terrain_cache_w := 0
+# Option D incremental sync + static object chunk cache (ADR-27).
+const DYNAMIC_OBJ_KINDS := {4: true, 6: true, 8: true, 12: true, 14: true, 15: true, 16: true, 21: true, 22: true, 24: true, 25: true}
+const KEYED_SYNC_FIELDS := ["objects", "zones", "resources", "crops", "pawns", "items", "blueprints", "animals", "hostiles", "bills", "incidents", "expeditions", "missions"]
+var snap_key_idx: Dictionary = {}      # field -> {id_str -> Array index}
+var dynamic_objs: Dictionary = {}      # Vector2i -> Dictionary
+var burning_objs: Dictionary = {}      # Vector2i -> Dictionary
+var net_objs: Dictionary = {}          # Vector2i -> network_id
+var water_cells: Array[Vector3i] = []  # (x, y, terrain_code) for animated crests
+var bp_id_cell: Dictionary = {}        # int(id) -> Vector2i
+var terrain_dirty_flag := true
+var object_chunks: Array = []
+var obj_chunk_map: Dictionary = {}     # Vector2i(ci, cj) -> StaticObjectChunk
+var obj_chunks_dirty_all := true
+var dirty_obj_chunks: Dictionary = {}  # Vector2i(ci, cj) -> true
+var obj_chunks_w := 0
+var obj_chunks_h := 0
 var terrain_cache_h := 0
 var minimap_rebuild_timer := 99.0
 var minimap_last_counts := ""
@@ -3047,13 +3180,6 @@ func _draw_wires(x0: int, y0: int, x1: int, y1: int) -> void:
 	for w in wires:
 		if w is Dictionary:
 			wire_map[Vector2i(int(w.get("x", 0)), int(w.get("y", 0)))] = w
-	var obj_net: Dictionary = {}
-	var objs = snap.get("objects", [])
-	if objs is Array:
-		for o in objs:
-			if o is Dictionary and o.get("network_id", null) != null:
-				obj_net[Vector2i(int(o.get("x", 0)),
-					int(o.get("y", 0)))] = o.get("network_id")
 	for w in wires:
 		if not (w is Dictionary):
 			continue
@@ -3070,8 +3196,8 @@ func _draw_wires(x0: int, y0: int, x1: int, y1: int) -> void:
 				Vector2i(0, 1), Vector2i(0, -1)]:
 			var nk: Vector2i = Vector2i(wx, wy) + d
 			var to_wire := wire_map.has(nk)
-			var to_obj := obj_net.has(nk) and w.get("network_id", null) != null \
-				and str(obj_net[nk]) == str(w.get("network_id"))
+			var to_obj := net_objs.has(nk) and w.get("network_id", null) != null \
+				and str(net_objs[nk]) == str(w.get("network_id"))
 			if not to_wire and not to_obj:
 				continue
 			linked = true
@@ -5906,14 +6032,26 @@ func _load_fallback_snapshot() -> void:
 
 func _rebuild_lookup_maps() -> void:
 	obj_map.clear()
+	dynamic_objs.clear()
+	burning_objs.clear()
+	net_objs.clear()
 	zone_map.clear()
 	zone_info_map.clear()
 	bp_map.clear()
+	bp_id_cell.clear()
 	var objs = snap.get("objects", [])
 	if objs is Array:
 		for o in objs:
 			if o is Dictionary:
-				obj_map[Vector2i(int(o.get("x", 0)), int(o.get("y", 0)))] = o
+				var cell := Vector2i(int(o.get("x", 0)), int(o.get("y", 0)))
+				obj_map[cell] = o
+				var okind := int(o.get("kind", 0))
+				if DYNAMIC_OBJ_KINDS.has(okind):
+					dynamic_objs[cell] = o
+				if bool(o.get("burning", false)):
+					burning_objs[cell] = o
+				if o.get("network_id", null) != null:
+					net_objs[cell] = o.get("network_id")
 	var zones = snap.get("zones", [])
 	if zones is Array:
 		for z in zones:
@@ -5925,9 +6063,40 @@ func _rebuild_lookup_maps() -> void:
 	if bps is Array:
 		for b in bps:
 			if b is Dictionary and not bool(b.get("done", false)) and not bool(b.get("cancelled", false)):
-				bp_map[Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))] = b
+				var bcell := Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
+				bp_map[bcell] = b
+				if b.has("id"):
+					bp_id_cell[int(b["id"])] = bcell
 
-# Field-level snapshot diff merge (core snapshot_diff_from format).
+func _rebuild_key_idx_for(field: String) -> void:
+	var idx := {}
+	var a = snap.get(field, [])
+	if a is Array:
+		for i in range(a.size()):
+			if a[i] is Dictionary:
+				var id := _diff_identity(field, a[i])
+				if id != "":
+					idx[id] = i
+	snap_key_idx[field] = idx
+
+func _rebuild_all_key_idx() -> void:
+	snap_key_idx.clear()
+	for field in KEYED_SYNC_FIELDS:
+		_rebuild_key_idx_for(field)
+
+func _mark_obj_chunk_dirty(x: int, y: int, with_neighbors: bool = false) -> void:
+	var ci := int(floor(float(x) / float(TERRAIN_CHUNK)))
+	var cj := int(floor(float(y) / float(TERRAIN_CHUNK)))
+	dirty_obj_chunks[Vector2i(ci, cj)] = true
+	if with_neighbors:
+		for d in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+			var nx: int = x + d.x
+			var ny: int = y + d.y
+			var nci := int(floor(float(nx) / float(TERRAIN_CHUNK)))
+			var ncj := int(floor(float(ny) / float(TERRAIN_CHUNK)))
+			dirty_obj_chunks[Vector2i(nci, ncj)] = true
+
+# Field-level snapshot diff merge (core snapshot_diff_from + Option D format).
 # Identity mirrors core diff_identity: cell fields key by x,y,
 # entity lists key by id.
 func _diff_identity(field: String, e: Dictionary) -> String:
@@ -5937,12 +6106,20 @@ func _diff_identity(field: String, e: Dictionary) -> String:
 		return str(int(e["id"]))
 	return ""
 
+func _parse_cell_id(id_str: String) -> Vector2i:
+	var parts := id_str.split(",")
+	if parts.size() == 2:
+		return Vector2i(int(parts[0]), int(parts[1]))
+	return Vector2i(-1, -1)
+
 func _merge_snapshot_diff(d: Dictionary) -> bool:
 	if snap.is_empty() or int(d.get("base_tick", -1)) != int(snap.get("tick", -2)):
 		return false
 	var set_d: Dictionary = d.get("set", {}) if d.get("set") is Dictionary else {}
 	for k in set_d:
 		snap[k] = set_d[k]
+		if str(k) == "terrain":
+			terrain_dirty_flag = true
 	for k in (d.get("unset", []) if d.get("unset") is Array else []):
 		snap.erase(str(k))
 	var arr_d: Dictionary = d.get("arr", {}) if d.get("arr") is Dictionary else {}
@@ -5953,40 +6130,179 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 				if c is Array and c.size() >= 2 and int(c[0]) < a.size():
 					a[int(c[0])] = c[1]
 			snap[k] = a
+		if str(k) == "terrain":
+			terrain_dirty_flag = true
 	var keyed_d: Dictionary = d.get("keyed", {}) if d.get("keyed") is Dictionary else {}
-	for k in keyed_d:
+	for k_v in keyed_d:
+		var k := str(k_v)
 		var a: Array = snap.get(k, []) if snap.get(k) is Array else []
-		var kd: Dictionary = keyed_d[k]
-		var rm := {}
+		if not snap_key_idx.has(k):
+			_rebuild_key_idx_for(k)
+		var idx: Dictionary = snap_key_idx[k]
+		var kd: Dictionary = keyed_d[k_v]
 		for r in (kd.get("remove", []) if kd.get("remove") is Array else []):
-			rm[str(r)] = true
-		if not rm.is_empty():
-			a = a.filter(func(e): return not (e is Dictionary
-				and rm.has(_diff_identity(k, e))))
-		var idx := {}
-		for i in range(a.size()):
-			if a[i] is Dictionary:
-				idx[_diff_identity(k, a[i])] = i
+			var rid := str(r)
+			if not idx.has(rid):
+				continue
+			var r_i := int(idx[rid])
+			var removed_e = a[r_i]
+			# Incremental side-index cleanup
+			if k == "objects" and removed_e is Dictionary:
+				var cell := Vector2i(int(removed_e.get("x", 0)), int(removed_e.get("y", 0)))
+				var old_k := int(removed_e.get("kind", 0))
+				obj_map.erase(cell)
+				dynamic_objs.erase(cell)
+				burning_objs.erase(cell)
+				net_objs.erase(cell)
+				_mark_obj_chunk_dirty(cell.x, cell.y, old_k == 2 or old_k == 8)
+			elif k == "resources" and removed_e is Dictionary:
+				_mark_obj_chunk_dirty(int(removed_e.get("x", 0)), int(removed_e.get("y", 0)))
+			elif k == "zones" and removed_e is Dictionary:
+				var zcell := Vector2i(int(removed_e.get("x", 0)), int(removed_e.get("y", 0)))
+				zone_map.erase(zcell)
+				zone_info_map.erase(zcell)
+			elif k == "blueprints" and removed_e is Dictionary and removed_e.has("id"):
+				var bid := int(removed_e["id"])
+				if bp_id_cell.has(bid):
+					var bc: Vector2i = bp_id_cell[bid]
+					bp_id_cell.erase(bid)
+					var cur_b = bp_map.get(bc, null)
+					if cur_b is Dictionary and int(cur_b.get("id", -1)) == bid:
+						bp_map.erase(bc)
+			# O(1) swap-remove
+			var last_i := a.size() - 1
+			if r_i != last_i:
+				var last_e = a[last_i]
+				a[r_i] = last_e
+				if last_e is Dictionary:
+					var last_id := _diff_identity(k, last_e)
+					if last_id != "":
+						idx[last_id] = r_i
+			a.pop_back()
+			idx.erase(rid)
 		for e in (kd.get("upsert", []) if kd.get("upsert") is Array else []):
-			if e is Dictionary:
-				var id := _diff_identity(k, e)
-				if idx.has(id):
-					a[int(idx[id])] = e
+			if not (e is Dictionary):
+				continue
+			var id := _diff_identity(k, e)
+			var old_e: Dictionary = {}
+			if idx.has(id):
+				var ei := int(idx[id])
+				if a[ei] is Dictionary:
+					old_e = a[ei]
+				a[ei] = e
+			else:
+				idx[id] = a.size()
+				a.append(e)
+			# Incremental side-index update
+			if k == "objects":
+				var cell := Vector2i(int(e.get("x", 0)), int(e.get("y", 0)))
+				var old_k := int(old_e.get("kind", 0)) if not old_e.is_empty() else 0
+				var new_k := int(e.get("kind", 0))
+				obj_map[cell] = e
+				if DYNAMIC_OBJ_KINDS.has(new_k):
+					dynamic_objs[cell] = e
 				else:
-					idx[id] = a.size()
-					a.append(e)
+					dynamic_objs.erase(cell)
+				if bool(e.get("burning", false)):
+					burning_objs[cell] = e
+				else:
+					burning_objs.erase(cell)
+				if e.get("network_id", null) != null:
+					net_objs[cell] = e.get("network_id")
+				else:
+					net_objs.erase(cell)
+				_mark_obj_chunk_dirty(cell.x, cell.y, old_k == 2 or old_k == 8 or new_k == 2 or new_k == 8)
+			elif k == "resources":
+				_mark_obj_chunk_dirty(int(e.get("x", 0)), int(e.get("y", 0)))
+			elif k == "zones":
+				var zcell := Vector2i(int(e.get("x", 0)), int(e.get("y", 0)))
+				zone_map[zcell] = int(e.get("kind", 5))
+				zone_info_map[zcell] = e
+			elif k == "blueprints":
+				var bid := int(e.get("id", -1))
+				if bool(e.get("done", false)) or bool(e.get("cancelled", false)):
+					if bp_id_cell.has(bid):
+						var bc: Vector2i = bp_id_cell[bid]
+						bp_id_cell.erase(bid)
+						var cur_b = bp_map.get(bc, null)
+						if cur_b is Dictionary and int(cur_b.get("id", -1)) == bid:
+							bp_map.erase(bc)
+				else:
+					var bcell := Vector2i(int(e.get("x", 0)), int(e.get("y", 0)))
+					bp_map[bcell] = e
+					if bid >= 0:
+						bp_id_cell[bid] = bcell
 		snap[k] = a
+		snap_key_idx[k] = idx
+	# Option D pawn hot/cold delta merge
+	var p_rm = d.get("pawns_remove", [])
+	var p_hot = d.get("pawns_hot", {})
+	var p_cold = d.get("pawns_cold", {})
+	if (p_rm is Array and not p_rm.is_empty()) \
+			or (p_hot is Dictionary and not p_hot.is_empty()) \
+			or (p_cold is Dictionary and not p_cold.is_empty()):
+		var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+		if not snap_key_idx.has("pawns"):
+			_rebuild_key_idx_for("pawns")
+		var pidx: Dictionary = snap_key_idx["pawns"]
+		if p_rm is Array:
+			for rv in p_rm:
+				var rid := str(int(rv))
+				if not pidx.has(rid):
+					continue
+				var ri := int(pidx[rid])
+				var last_i := pawns.size() - 1
+				if ri != last_i:
+					var last_p = pawns[last_i]
+					pawns[ri] = last_p
+					if last_p is Dictionary and last_p.has("id"):
+						pidx[str(int(last_p["id"]))] = ri
+				pawns.pop_back()
+				pidx.erase(rid)
+		for channel in [p_hot, p_cold]:
+			if not (channel is Dictionary):
+				continue
+			for id_k in channel:
+				var patch = channel[id_k]
+				if not (patch is Dictionary):
+					continue
+				var id_str := str(id_k)
+				if pidx.has(id_str):
+					var pslot = pawns[int(pidx[id_str])]
+					if pslot is Dictionary:
+						for pk in patch:
+							pslot[pk] = patch[pk]
+				else:
+					var fresh := (patch as Dictionary).duplicate()
+					if not fresh.has("id"):
+						fresh["id"] = int(id_str)
+					pidx[id_str] = pawns.size()
+					pawns.append(fresh)
+		snap["pawns"] = pawns
+		snap_key_idx["pawns"] = pidx
 	snap["tick"] = d.get("tick", snap.get("tick", 0))
 	return true
 
-func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
-	snap = v
-	_sync_terrain_chunks()
-	_rebuild_lookup_maps()
+func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> void:
+	if not is_diff:
+		snap = v
+		terrain_dirty_flag = true
+		obj_chunks_dirty_all = true
+		_rebuild_all_key_idx()
+		_rebuild_lookup_maps()
+		_sync_terrain_chunks()
+		_sync_object_chunks()
+	else:
+		var wth := _weather()
+		var snow := float(wth["precipitation"]) if str(wth["kind"]) == "snow" else 0.0
+		if terrain_dirty_flag or snappedf(snow, 0.1) != terrain_cache_snow:
+			_sync_terrain_chunks()
+			terrain_dirty_flag = false
+		_sync_object_chunks()
 	if is_live:
 		live_snapshot_received = true
-		if v.has("speed"):
-			current_speed = int(v.speed)
+		if snap.has("speed"):
+			current_speed = int(snap.speed)
 			if current_speed > 0:
 				last_nonzero_speed = current_speed
 	var w := int(snap.get("w", 0))
@@ -6187,6 +6503,7 @@ func _process(delta: float) -> void:
 			var lines := buf.split("\n")
 			buf = lines[lines.size() - 1]
 			var latest: Dictionary = {}
+			var got_full := false
 			var diff_desync := false
 			for i in range(lines.size() - 1):
 				var line := lines[i].strip_edges()
@@ -6197,6 +6514,7 @@ func _process(delta: float) -> void:
 						if msg_t == "snapshot":
 							latest = v
 							snap = v
+							got_full = true
 						elif msg_t == "snapshot_diff":
 							# diffs chain on the retained snapshot;
 							# apply in order, render once at the end
@@ -6220,7 +6538,7 @@ func _process(delta: float) -> void:
 				live_connected = false
 				reconnect_timer = 0.0
 			elif not latest.is_empty():
-				_apply_snapshot(latest, true)
+				_apply_snapshot(latest, true, not got_full)
 	else:
 		if live_connected:
 			live_connected = false
@@ -7616,20 +7934,24 @@ func _tile_hash(x: int, y: int) -> float:
 	return float(n) / 65535.0
 
 func _draw_ellipse_shadow(center: Vector2, rx: float, alpha: float = 0.32) -> void:
+	_draw_ellipse_shadow_on(self, center, rx, alpha)
+
+func _draw_ellipse_shadow_on(canvas: Node2D, center: Vector2, rx: float, alpha: float = 0.32) -> void:
 	var pts := PackedVector2Array()
 	for i in range(20):
 		var a := TAU * float(i) / 20.0
 		pts.append(center + Vector2(cos(a) * rx, sin(a) * rx * 0.35))
-	draw_colored_polygon(pts, Color(0.10, 0.08, 0.05, alpha))
+	canvas.draw_colored_polygon(pts, Color(0.10, 0.08, 0.05, alpha))
 
 func _draw_resource(res_node: Dictionary) -> void:
+	_draw_resource_on(self, res_node, true)
+
+func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = true) -> void:
 	var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
 	var kind := str(res_node.get("kind", "scrap"))
 	var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
 	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
-	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
-	# Rock cluster (was a small flat circle, easy to miss): three
-	# faceted boulders, kind colour on the main face + nugget dots.
+	_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
 	var rh := _tile_hash(int(rx), int(ry))
 	var rock := Color(0.52, 0.50, 0.48)
 	var rock_d := rock.darkened(0.30)
@@ -7643,21 +7965,27 @@ func _draw_resource(res_node: Dictionary) -> void:
 			var rr := br * (0.78 + 0.30 * _tile_hash(
 				int(rx) * 7 + i, int(ry) * 7 + i))
 			pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
-		draw_colored_polygon(pts, rock)
-		draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
-		draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
+		canvas.draw_colored_polygon(pts, rock)
+		canvas.draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
+		canvas.draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
 			bc + Vector2(br * 0.15, -br * 0.55), rock_l, 2.2)
-	# Kind-colour nuggets so iron/gold/parts read at a glance.
 	for i in range(4):
 		var nh := _tile_hash(int(rx) + i * 13, int(ry) + i * 29)
 		var np := c + Vector2((nh - 0.5) * TILE * 0.85,
 			(fmod(nh * 5.0, 1.0) - 0.62) * TILE * 0.55)
-		draw_circle(np, TILE * 0.085, col)
-		draw_circle(np + Vector2(-1.2, -1.2), TILE * 0.035,
+		canvas.draw_circle(np, TILE * 0.085, col)
+		canvas.draw_circle(np + Vector2(-1.2, -1.2), TILE * 0.035,
 			Color(1, 1, 1, 0.75))
-	# Mineral sparkle: 3 staggered four-point glints, ~2.8s cycle,
-	# brief flash, phase from node coords. Client-only; core stays
-	# deterministic. Same logic as web mineralGlints().
+	if draw_glint:
+		_draw_resource_glint(res_node)
+	var fs := clampi(content_font_size - 3, 9, 22)
+	canvas.draw_string_outline(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0.16, 0.13, 0.10, 0.85))
+	canvas.draw_string(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
+
+func _draw_resource_glint(res_node: Dictionary) -> void:
+	var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
+	var kind := str(res_node.get("kind", "scrap"))
+	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
 	var glint_cfg: Array = RESOURCE_GLINT.get(kind, [Color.WHITE, 0.4])
 	for i in range(3):
 		var h := _tile_hash(int(rx) + i * 31, int(ry) + i * 17)
@@ -7679,10 +8007,6 @@ func _draw_resource(res_node: Dictionary) -> void:
 		draw_line(gc + Vector2(-q, q), gc + Vector2(q, -q), gcol, lw, true)
 		draw_circle(gc, maxf(1.0, TILE * 0.035),
 			Color(1, 1, 1, minf(1.0, alpha * 1.1)))
-	if cam.zoom.x >= 0.85:
-		var fs := clampi(content_font_size - 3, 9, 22)
-		draw_string_outline(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0.16, 0.13, 0.10, 0.85))
-		draw_string(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 func _draw_pawn(p: Dictionary) -> void:
 	var pid := int(p.get("id", -1))
@@ -8121,13 +8445,7 @@ func _sync_terrain_chunks() -> void:
 			var cx := 0
 			while cx < w:
 				var ch := TerrainChunk.new()
-				ch.host = self
-				ch.cx0 = cx
-				ch.cy0 = cy
-				ch.cx1 = mini(cx + TERRAIN_CHUNK - 1, w - 1)
-				ch.cy1 = mini(cy + TERRAIN_CHUNK - 1, h - 1)
-				ch.z_as_relative = false
-				ch.z_index = -10
+				ch.setup(self, cx, cy, mini(cx + TERRAIN_CHUNK - 1, w - 1), mini(cy + TERRAIN_CHUNK - 1, h - 1))
 				add_child(ch)
 				terrain_chunks.append(ch)
 				cx += TERRAIN_CHUNK
@@ -8137,6 +8455,18 @@ func _sync_terrain_chunks() -> void:
 	if not size_changed and not snow_changed and not has_changed \
 			and terrain == terrain_cache:
 		return
+	# Rebuild cached water_cells list when terrain changes.
+	if has_terrain and (size_changed or has_changed or terrain != terrain_cache):
+		water_cells.clear()
+		for wy in range(h):
+			var wrow := wy * w
+			for wx in range(w):
+				var widx := wrow + wx
+				var wcode := int(terrain[widx]) if widx < terrain.size() else 0
+				if wcode == 5 or wcode == 6:
+					water_cells.append(Vector3i(wx, wy, wcode))
+	elif not has_terrain:
+		water_cells.clear()
 	# Dirty chunks: any terrain cell changed inside (plus 1-cell
 	# border for edge blending), or snow/has flipped (all).
 	for ch_v in terrain_chunks:
@@ -8164,14 +8494,99 @@ func _sync_terrain_chunks() -> void:
 			ch.map_w = w
 			ch.map_h = h
 			ch.snow_cover = snow_bucket
-			ch.queue_redraw()
+			ch.bake()
 	terrain_cache = terrain.duplicate()
 	terrain_cache_has = has_terrain
 	terrain_cache_snow = snow_bucket
 	_update_chunk_visibility()
 
+func _sync_object_chunks() -> void:
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	if w <= 0 or h <= 0:
+		return
+	var size_changed := w != obj_chunks_w or h != obj_chunks_h
+	if size_changed:
+		for ch in object_chunks:
+			(ch as Node).queue_free()
+		object_chunks.clear()
+		obj_chunk_map.clear()
+		obj_chunks_w = w
+		obj_chunks_h = h
+		var cy := 0
+		var cj := 0
+		while cy < h:
+			var cx := 0
+			var ci := 0
+			while cx < w:
+				var ch := StaticObjectChunk.new()
+				ch.setup(self, cx, cy, mini(cx + TERRAIN_CHUNK - 1, w - 1), mini(cy + TERRAIN_CHUNK - 1, h - 1))
+				add_child(ch)
+				object_chunks.append(ch)
+				obj_chunk_map[Vector2i(ci, cj)] = ch
+				cx += TERRAIN_CHUNK
+				ci += 1
+			cy += TERRAIN_CHUNK
+			cj += 1
+		obj_chunks_dirty_all = true
+	if obj_chunks_dirty_all:
+		for ch_v in object_chunks:
+			var ch: StaticObjectChunk = ch_v
+			ch.objs.clear()
+			ch.resources.clear()
+		for cell_v in obj_map:
+			var obj = obj_map[cell_v]
+			if not (obj is Dictionary): continue
+			var okind := int(obj.get("kind", 0))
+			if DYNAMIC_OBJ_KINDS.has(okind): continue
+			var cell: Vector2i = cell_v
+			var ck := Vector2i(int(floor(float(cell.x) / float(TERRAIN_CHUNK))), int(floor(float(cell.y) / float(TERRAIN_CHUNK))))
+			if obj_chunk_map.has(ck):
+				(obj_chunk_map[ck] as StaticObjectChunk).objs.append(obj)
+		var res_arr = snap.get("resources", [])
+		if res_arr is Array:
+			for res_node in res_arr:
+				if not (res_node is Dictionary): continue
+				var rx := int(res_node.get("x", 0))
+				var ry := int(res_node.get("y", 0))
+				var ck := Vector2i(int(floor(float(rx) / float(TERRAIN_CHUNK))), int(floor(float(ry) / float(TERRAIN_CHUNK))))
+				if obj_chunk_map.has(ck):
+					(obj_chunk_map[ck] as StaticObjectChunk).resources.append(res_node)
+		for ch_v in object_chunks:
+			(ch_v as StaticObjectChunk).bake()
+		obj_chunks_dirty_all = false
+		dirty_obj_chunks.clear()
+		_update_chunk_visibility()
+		return
+	if dirty_obj_chunks.is_empty():
+		return
+	var res_arr = snap.get("resources", [])
+	for ck_v in dirty_obj_chunks.keys():
+		var ck: Vector2i = ck_v
+		if not obj_chunk_map.has(ck):
+			continue
+		var ch: StaticObjectChunk = obj_chunk_map[ck]
+		ch.objs.clear()
+		ch.resources.clear()
+		for yy in range(ch.cy0, ch.cy1 + 1):
+			for xx in range(ch.cx0, ch.cx1 + 1):
+				var o = obj_map.get(Vector2i(xx, yy), null)
+				if o is Dictionary and not DYNAMIC_OBJ_KINDS.has(int(o.get("kind", 0))):
+					ch.objs.append(o)
+		if res_arr is Array:
+			for res_node in res_arr:
+				if not (res_node is Dictionary): continue
+				var rx := int(res_node.get("x", 0))
+				var ry := int(res_node.get("y", 0))
+				if rx >= ch.cx0 and rx <= ch.cx1 and ry >= ch.cy0 and ry <= ch.cy1:
+					ch.resources.append(res_node)
+		ch.bake()
+	dirty_obj_chunks.clear()
+
 func _update_chunk_visibility() -> void:
-	if terrain_chunks.is_empty() or not cam:
+	if not cam:
+		return
+	if terrain_chunks.is_empty() and object_chunks.is_empty():
 		return
 	var vp_size := get_viewport_rect().size
 	var half_world := vp_size * 0.5 / cam.zoom.x
@@ -8185,40 +8600,47 @@ func _update_chunk_visibility() -> void:
 			and float(ch.cx0) * TILE <= vx1 \
 			and float(ch.cy1 + 1) * TILE >= vy0 \
 			and float(ch.cy0) * TILE <= vy1
+	for ch_v in object_chunks:
+		var ch: StaticObjectChunk = ch_v
+		ch.visible = float(ch.cx1 + 1) * TILE + StaticObjectChunk.PAD_R >= vx0 \
+			and float(ch.cx0) * TILE - StaticObjectChunk.PAD_L <= vx1 \
+			and float(ch.cy1 + 1) * TILE + StaticObjectChunk.PAD_B >= vy0 \
+			and float(ch.cy0) * TILE - StaticObjectChunk.PAD_T <= vy1
 
-# Animated water crests over the static terrain chunks (visible
-# water tiles only; river is a thin band so this stays cheap).
-func _draw_water_anim(terrain: Array, has_terrain: bool, w: int,
-		h: int, x0: int, y0: int, x1: int, y1: int) -> void:
-	if not has_terrain:
+# Animated water crests over the static terrain chunks (iterates cached
+# water_cells only instead of scanning the entire viewport grid).
+func _draw_water_anim(_terrain: Array, has_terrain: bool, _w: int,
+		_h: int, x0: int, y0: int, x1: int, y1: int) -> void:
+	if not has_terrain or water_cells.is_empty():
 		return
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			var code := _terrain_at(terrain, w, h, x, y, 0)
-			if code != 5 and code != 6:
-				continue
-			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
-			var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
-			if code == 6:
-				for row_i in range(3):
-					var wy := 7.0 + float(row_i) * 8.0 \
-						+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
-						+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
-					var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
-						+ float(row_i) * 9.0, 14.0)
-					for seg in range(-1, 2):
-						var sx := off + float(seg) * 14.0
-						draw_line(rect.position + Vector2(sx, wy),
-							rect.position + Vector2(sx + 8.0, wy - 1.5),
-							Color(0.42, 0.62, 0.84, 0.55), 1.2)
-			else:
-				var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
-				var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
+	for wc in water_cells:
+		var x := wc.x
+		var y := wc.y
+		if x < x0 or x > x1 or y < y0 or y > y1:
+			continue
+		var code := wc.z
+		var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
+		var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
+		if code == 6:
+			for row_i in range(3):
+				var wy := 7.0 + float(row_i) * 8.0 \
+					+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
+					+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
+				var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
+					+ float(row_i) * 9.0, 14.0)
 				for seg in range(-1, 2):
-					var sx2 := soff + float(seg) * 16.0
-					draw_line(rect.position + Vector2(sx2, 14.0 + so),
-						rect.position + Vector2(sx2 + 9.0, 12.8 + so),
-						Color(0.72, 0.86, 0.96, 0.5), 1.1)
+					var sx := off + float(seg) * 14.0
+					draw_line(rect.position + Vector2(sx, wy),
+						rect.position + Vector2(sx + 8.0, wy - 1.5),
+						Color(0.42, 0.62, 0.84, 0.55), 1.2)
+		else:
+			var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
+			var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
+			for seg in range(-1, 2):
+				var sx2 := soff + float(seg) * 16.0
+				draw_line(rect.position + Vector2(sx2, 14.0 + so),
+					rect.position + Vector2(sx2 + 9.0, 12.8 + so),
+					Color(0.72, 0.86, 0.96, 0.5), 1.1)
 
 func _draw() -> void:
 	var _perf_t0 := Time.get_ticks_usec() if perf_enabled else 0
@@ -8335,30 +8757,25 @@ func _draw() -> void:
 			if rk != "":
 				draw_string(ui_font, Vector2(cx * TILE - 18, cy * TILE), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.70))
 
-	# Layer 3: Y-sorted resources / objects / pawns with contact shadows
-	# (Godot_spec.md 2.1). Low furniture sorts early so a pawn standing on
-	# or behind it is drawn over it; walls/trees sort by their base.
-	var drawables: Array = []
+	# Layer 3: Static objects/resources live in StaticObjectChunk (z -2).
+	# Here we draw only cheap mineral glints, dynamic objects, entities,
+	# and burning flames/smoke.
 	if snap.has("resources") and (snap.get("resources") is Array):
 		for res_node in snap.get("resources"):
 			if not (res_node is Dictionary): continue
 			var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
 			if rx < x0 - 1 or rx > x1 + 1 or ry < y0 - 1 or ry > y1 + 1: continue
-			drawables.append({"sort_y": (ry + 0.85) * TILE, "type": "res", "data": res_node})
-	if snap.has("objects") and (snap.get("objects") is Array):
-		for obj in snap.get("objects"):
-			if not (obj is Dictionary): continue
-			var ox := int(obj.get("x", 0)); var oy := int(obj.get("y", 0))
-			if ox < x0 - 1 or ox > x1 + 1 or oy < y0 - 1 or oy > y1 + 1: continue
-			var okind := int(obj.get("kind", 0))
-			# big-tree member: anchor draws the whole 2x2 entity
-			if okind == 1 and obj.get("anchor", null) is Array:
-				continue
-			var sy := float(oy + (2 if int(obj.get("footprint", 1)) >= 2 else 1)) * TILE
-			if okind == 8: sy = float(oy) * TILE            # door: flat
-			elif okind in [3, 9, 10, 11, 19]: sy = float(oy) * TILE + 4.0  # low furniture
-			drawables.append({"sort_y": sy, "type": "obj", "x": ox, "y": oy, "data": obj})
-	elif not has_terrain:
+			_draw_resource_glint(res_node)
+	var drawables: Array = []
+	for cell_v in dynamic_objs:
+		var cell: Vector2i = cell_v
+		if cell.x < x0 - 1 or cell.x > x1 + 1 or cell.y < y0 - 1 or cell.y > y1 + 1: continue
+		var obj: Dictionary = dynamic_objs[cell_v]
+		var okind := int(obj.get("kind", 0))
+		var sy := float(cell.y + 1) * TILE
+		if okind == 8: sy = float(cell.y) * TILE
+		drawables.append({"sort_y": sy, "type": "obj", "x": cell.x, "y": cell.y, "data": obj})
+	if (not snap.has("objects")) and (not has_terrain):
 		for y in range(y0, y1 + 1):
 			for x in range(x0, x1 + 1):
 				var code := int(terrain[y * w + x])
@@ -8393,21 +8810,20 @@ func _draw() -> void:
 		return float(a["sort_y"]) < float(b["sort_y"]))
 	for d in drawables:
 		match str(d["type"]):
-			"res": _draw_resource(d["data"])
-			"obj": _draw_object(int(d["x"]), int(d["y"]), d["data"])
+			"obj": _draw_object_on(self, int(d["x"]), int(d["y"]), d["data"], false)
 			"pawn": _draw_pawn(d["data"])
 			"animal": _draw_animal(d["data"])
 			"caravan": _draw_caravan(d["data"])
 			"hostile": _draw_hostile(d["data"])
 
-	# Burning objects: layered flames + dark smoke (web parity).
-	for obj in snap.get("objects", []):
-		if obj is Dictionary and bool(obj.get("burning", false)):
-			var bx := int(obj.get("x", 0)); var by := int(obj.get("y", 0))
-			_draw_flames((float(bx) + 0.5) * TILE, (float(by) + 0.82) * TILE,
-				_tile_hash(bx, by), 1.15)
-			_draw_smoke_puffs((float(bx) + 0.5) * TILE, (float(by) + 0.1) * TILE,
-				_tile_hash(bx, by), 1.25, true)
+	# Burning objects: layered flames + dark smoke (tracked incrementally).
+	for cell_v in burning_objs:
+		var bcell: Vector2i = cell_v
+		if bcell.x < x0 - 1 or bcell.x > x1 + 1 or bcell.y < y0 - 1 or bcell.y > y1 + 1: continue
+		_draw_flames((float(bcell.x) + 0.5) * TILE, (float(bcell.y) + 0.82) * TILE,
+			_tile_hash(bcell.x, bcell.y), 1.15)
+		_draw_smoke_puffs((float(bcell.x) + 0.5) * TILE, (float(bcell.y) + 0.1) * TILE,
+			_tile_hash(bcell.x, bcell.y), 1.25, true)
 
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
@@ -8584,15 +9000,18 @@ func _tree_name(obj: Dictionary) -> String:
 	return nm
 
 func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
+	_draw_object_on(self, ox, oy, obj, false)
+
+func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_pass: bool = false) -> void:
 	var kind := int(obj.get("kind", 0))
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
 	var c := r.position + r.size * 0.5
 	if kind not in [2, 5, 8]:
 		if kind == 1 and int(obj.get("footprint", 1)) >= 2:
-			_draw_ellipse_shadow(Vector2((ox + 1) * TILE,
+			_draw_ellipse_shadow_on(canvas, Vector2((ox + 1) * TILE,
 				(oy + 2) * TILE - TILE * 0.12), TILE * 0.9, 0.30)
 		else:
-			_draw_ellipse_shadow(c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
+			_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
 	match kind:
 		1: # Tree species (Hu 2026-12-29): pine 松 / cedar 杉 /
 			# bamboo 竹叢 (multi-cell grove, per-cell culm cluster) /
@@ -8605,10 +9024,10 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 				species = ["pine", "cedar", "broadleaf", "dead"][
 					(ox * 31 + oy * 17) % 4]
 			var big := int(obj.get("footprint", 1)) >= 2
-			var sway := sin(elapsed_total / 0.95 + th * TAU) \
+			var sway := 0.0 if static_pass else (sin(elapsed_total / 0.95 + th * TAU) \
 				* 2.2 * _wind_amt() \
 				* (1.5 if species == "bamboo" \
-					else 0.3 if species == "dead" else 1.0)
+					else 0.3 if species == "dead" else 1.0))
 			var base := Vector2((ox + 1) * TILE, (oy + 2) * TILE) \
 				if big else Vector2(c.x, r.position.y + TILE * 0.92)
 			var ts := (0.88 + th * 0.30) * (1.8 if big else 1.0)
@@ -8623,7 +9042,7 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 					var top := base.y - TILE * (1.7 \
 						+ _tile_hash(ox + i, oy * 11) * 0.9)
 					var lean := sway * (0.5 + hh)
-					draw_line(Vector2(ox2, base.y),
+					canvas.draw_line(Vector2(ox2, base.y),
 						Vector2(ox2 + lean, top),
 						Color(0.37, 0.56, 0.24) if i % 2 == 0 \
 							else Color(0.44, 0.64, 0.29),
@@ -8631,7 +9050,7 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 					for seg in range(1, 5):
 						var sy2 := lerpf(base.y, top, float(seg) / 5.0)
 						var sx2 := ox2 + lean * float(seg) / 5.0
-						draw_line(Vector2(sx2 - TILE * 0.05, sy2),
+						canvas.draw_line(Vector2(sx2 - TILE * 0.05, sy2),
 							Vector2(sx2 + TILE * 0.05, sy2),
 							Color(0.18, 0.29, 0.13, 0.85), 1.2)
 					for lf in range(4):
@@ -8639,26 +9058,26 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 							0.62 + float(lf) * 0.1)
 						var lx := ox2 + lean * (0.62 + float(lf) * 0.1)
 						var dir := 1.0 if lf % 2 == 0 else -1.0
-						draw_line(Vector2(lx, ly),
+						canvas.draw_line(Vector2(lx, ly),
 							Vector2(lx + dir * TILE * 0.34,
 								ly + TILE * 0.03),
 							Color(0.50, 0.71, 0.35), 1.6)
 			elif species == "dead":
 				var grey := Color(0.48, 0.45, 0.41)
-				draw_line(base, base + Vector2(sway * 0.3,
+				canvas.draw_line(base, base + Vector2(sway * 0.3,
 					-TILE * 1.7 * ts), grey, maxf(2.5, TILE * 0.11 * ts))
 				for br in [[0.0, -1.1, -0.55, -1.55],
 						[0.0, -1.35, 0.5, -1.8],
 						[-0.03, -1.6, -0.35, -2.05],
 						[0.0, -0.8, 0.42, -1.15]]:
-					draw_line(base + Vector2(br[0] * TILE * ts,
+					canvas.draw_line(base + Vector2(br[0] * TILE * ts,
 							br[1] * TILE * ts),
 						base + Vector2(br[2] * TILE * ts + sway * 0.4,
 							br[3] * TILE * ts),
 						grey, maxf(1.6, TILE * 0.06 * ts))
 			elif species == "cedar":
 				# 杉木: tall narrow, drooping layered fronds
-				draw_rect(Rect2(base.x - TILE * 0.05 * ts,
+				canvas.draw_rect(Rect2(base.x - TILE * 0.05 * ts,
 					base.y - TILE * 1.15 * ts, TILE * 0.1 * ts,
 					TILE * 1.15 * ts), Color(0.42, 0.29, 0.20))
 				for i in range(5):
@@ -8666,14 +9085,14 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 					var fy := base.y - TILE * (0.55 + fi * 0.42) * ts
 					var hw := TILE * (0.62 - fi * 0.1) * ts
 					var cx2 := base.x + sway * (0.3 + fi * 0.18)
-					draw_colored_polygon(PackedVector2Array([
+					canvas.draw_colored_polygon(PackedVector2Array([
 						Vector2(cx2 - hw, fy),
 						Vector2(cx2, fy + TILE * 0.34 * ts),
 						Vector2(cx2 + hw, fy),
 						Vector2(cx2, fy - TILE * 0.3 * ts)]),
 						Color(0.14, 0.29, 0.18) if i % 2 == 0 \
 							else Color(0.18, 0.36, 0.23))
-				draw_colored_polygon(PackedVector2Array([
+				canvas.draw_colored_polygon(PackedVector2Array([
 					base + Vector2(-TILE * 0.16 * ts + sway,
 						-TILE * 2.35 * ts),
 					base + Vector2(TILE * 0.16 * ts + sway,
@@ -8682,13 +9101,13 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 					Color(0.21, 0.42, 0.26))
 			else:
 				# pine (stacked triangles) / broadleaf (round canopy)
-				draw_rect(Rect2(base.x - 3.0 * ts,
+				canvas.draw_rect(Rect2(base.x - 3.0 * ts,
 					base.y - TILE * 0.55 * ts, 6.0 * ts,
 					TILE * 0.55 * ts), Color(0.36, 0.24, 0.14))
-				draw_line(base + Vector2(0, -TILE * 0.30 * ts),
+				canvas.draw_line(base + Vector2(0, -TILE * 0.30 * ts),
 					base + Vector2(-TILE * 0.22 * ts,
 						-TILE * 0.62 * ts), Color(0.36, 0.24, 0.14), 3.0)
-				draw_line(base + Vector2(0, -TILE * 0.38 * ts),
+				canvas.draw_line(base + Vector2(0, -TILE * 0.38 * ts),
 					base + Vector2(TILE * 0.20 * ts,
 						-TILE * 0.70 * ts), Color(0.36, 0.24, 0.14), 3.0)
 				if species == "pine":
@@ -8698,29 +9117,29 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 						var yb := base.y - TILE * (0.42 + fi * 0.42) * ts
 						var yt := yb - TILE * 0.78 * ts
 						var cx3 := base.x + sway * (0.4 + fi * 0.35)
-						draw_colored_polygon(PackedVector2Array([
+						canvas.draw_colored_polygon(PackedVector2Array([
 							Vector2(cx3 - hw, yb),
 							Vector2(cx3 + hw, yb),
 							Vector2(cx3, yt)]),
 							dark if i == 0 else mid)
-						draw_line(Vector2(cx3, yt),
+						canvas.draw_line(Vector2(cx3, yt),
 							Vector2(cx3 + hw * 0.55,
 								yb - TILE * 0.06), lite, 2.0)
 				else:  # broadleaf round canopy
 					var cc := base + Vector2(sway, -TILE * 1.05 * ts)
-					draw_circle(cc + Vector2(0, TILE * 0.18 * ts),
+					canvas.draw_circle(cc + Vector2(0, TILE * 0.18 * ts),
 						TILE * 0.72 * ts, dark)
-					draw_circle(cc, TILE * 0.66 * ts, mid)
-					draw_circle(cc + Vector2(-TILE * 0.30 * ts,
+					canvas.draw_circle(cc, TILE * 0.66 * ts, mid)
+					canvas.draw_circle(cc + Vector2(-TILE * 0.30 * ts,
 						TILE * 0.10 * ts), TILE * 0.40 * ts, mid)
-					draw_circle(cc + Vector2(TILE * 0.32 * ts,
+					canvas.draw_circle(cc + Vector2(TILE * 0.32 * ts,
 						TILE * 0.08 * ts), TILE * 0.38 * ts, mid)
-					draw_circle(cc + Vector2(-TILE * 0.18 * ts,
+					canvas.draw_circle(cc + Vector2(-TILE * 0.18 * ts,
 						-TILE * 0.22 * ts), TILE * 0.34 * ts, lite)
-					draw_arc(cc, TILE * 0.66 * ts, PI * 0.9, PI * 1.9,
+					canvas.draw_arc(cc, TILE * 0.66 * ts, PI * 0.9, PI * 1.9,
 						18, dark, 2.0)
 			if big:
-				draw_rect(Rect2(ox * TILE + 1, oy * TILE + 1,
+				canvas.draw_rect(Rect2(ox * TILE + 1, oy * TILE + 1,
 					TILE * 2 - 2, TILE * 2 - 2),
 					Color(0.35, 0.29, 0.23, 0.35), false, 1.5)
 		2: # Wall (material + simple N/E/S/W autotile)
@@ -8728,43 +9147,43 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			var wcol := Color(0.52, 0.38, 0.24)
 			if mat == "stone": wcol = Color(0.56, 0.56, 0.58)
 			elif mat == "metal": wcol = Color(0.42, 0.48, 0.54)
-			draw_rect(r.grow(-0.5), wcol)
+			canvas.draw_rect(r.grow(-0.5), wcol)
 			var bcol := wcol.darkened(0.42)
-			if not _is_wall_connect(ox, oy - 1): draw_line(r.position, r.position + Vector2(TILE, 0), bcol, 2.0)
-			if not _is_wall_connect(ox, oy + 1): draw_line(r.position + Vector2(0, TILE), r.position + Vector2(TILE, TILE), bcol, 2.0)
-			if not _is_wall_connect(ox - 1, oy): draw_line(r.position, r.position + Vector2(0, TILE), bcol, 2.0)
-			if not _is_wall_connect(ox + 1, oy): draw_line(r.position + Vector2(TILE, 0), r.position + Vector2(TILE, TILE), bcol, 2.0)
+			if not _is_wall_connect(ox, oy - 1): canvas.draw_line(r.position, r.position + Vector2(TILE, 0), bcol, 2.0)
+			if not _is_wall_connect(ox, oy + 1): canvas.draw_line(r.position + Vector2(0, TILE), r.position + Vector2(TILE, TILE), bcol, 2.0)
+			if not _is_wall_connect(ox - 1, oy): canvas.draw_line(r.position, r.position + Vector2(0, TILE), bcol, 2.0)
+			if not _is_wall_connect(ox + 1, oy): canvas.draw_line(r.position + Vector2(TILE, 0), r.position + Vector2(TILE, TILE), bcol, 2.0)
 		3: # Bed: top-down 0.85x1.5 tile, long axis north-south,
 			# pillow at the north end (same geometry as web drawBed;
 			# sleep sprite rotates to align with this axis).
 			var bw := TILE * 0.85
 			var bh := TILE * 1.5
 			var bp := Vector2(c.x - bw * 0.5, r.position.y + TILE - bh)
-			draw_rect(Rect2(bp + Vector2(1, 1.5), Vector2(bw, bh)), Color(0, 0, 0, 0.25))
-			draw_rect(Rect2(bp, Vector2(bw, bh)), Color(0.42, 0.29, 0.18))  # frame
-			draw_rect(Rect2(bp, Vector2(bw, TILE * 0.14)), Color(0.35, 0.24, 0.15))  # headboard
+			canvas.draw_rect(Rect2(bp + Vector2(1, 1.5), Vector2(bw, bh)), Color(0, 0, 0, 0.25))
+			canvas.draw_rect(Rect2(bp, Vector2(bw, bh)), Color(0.42, 0.29, 0.18))  # frame
+			canvas.draw_rect(Rect2(bp, Vector2(bw, TILE * 0.14)), Color(0.35, 0.24, 0.15))  # headboard
 			var mp := bp + Vector2(TILE * 0.07, TILE * 0.06)
 			var ms := Vector2(bw - TILE * 0.14, bh - TILE * 0.12)
-			draw_rect(Rect2(mp, ms), Color(0.81, 0.78, 0.72))  # mattress
-			draw_rect(Rect2(mp + Vector2(TILE * 0.05, TILE * 0.04),
+			canvas.draw_rect(Rect2(mp, ms), Color(0.81, 0.78, 0.72))  # mattress
+			canvas.draw_rect(Rect2(mp + Vector2(TILE * 0.05, TILE * 0.04),
 				Vector2(ms.x - TILE * 0.1, TILE * 0.2)), Color(0.93, 0.90, 0.83))  # pillow
-			draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, ms.y * 0.66),
+			canvas.draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, ms.y * 0.66),
 				Color(0.36, 0.49, 0.60))  # blanket
-			draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, TILE * 0.05),
+			canvas.draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, TILE * 0.05),
 				Color(1, 1, 1, 0.18))  # blanket fold
 		4: # Workbench (tool slides + sparks while operating)
-			draw_rect(r.grow(-2.5), Color(0.56, 0.36, 0.16))
-			draw_rect(r.grow(-2.5), Color(0.28, 0.18, 0.08), false, 1.0)
+			canvas.draw_rect(r.grow(-2.5), Color(0.56, 0.36, 0.16))
+			canvas.draw_rect(r.grow(-2.5), Color(0.28, 0.18, 0.08), false, 1.0)
 			if _station_active(ox, oy):
 				var slide := sin(elapsed_total / 0.13 + float(ox * 2 + oy)) * TILE * 0.14
-				draw_rect(Rect2(c.x - TILE * 0.15 + slide, c.y - 2, TILE * 0.3, 3),
+				canvas.draw_rect(Rect2(c.x - TILE * 0.15 + slide, c.y - 2, TILE * 0.3, 3),
 					Color(0.78, 0.80, 0.82))
 				_draw_sparks(c.x + TILE * 0.12, c.y - 2, _tile_hash(ox, oy))
 		5: # Legacy Stockpile
-			draw_rect(r.grow(-1.0), Color(0.85, 0.72, 0.25, 0.25))
+			canvas.draw_rect(r.grow(-1.0), Color(0.85, 0.72, 0.25, 0.25))
 		6: # Terminal
-			draw_rect(r.grow(-4.0), Color(0.22, 0.28, 0.34))
-			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 8)), Color(0.28, 0.86, 0.92))
+			canvas.draw_rect(r.grow(-4.0), Color(0.22, 0.28, 0.34))
+			canvas.draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 8)), Color(0.28, 0.86, 0.92))
 		8: # Door (panel swings open when a pawn is near)
 			var near := false
 			for p in snap.get("pawns", []):
@@ -8778,123 +9197,123 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			if absf(open_amt - (1.0 if near else 0.0)) < 0.02:
 				open_amt = 1.0 if near else 0.0
 			door_open[dkey] = open_amt
-			draw_rect(Rect2(r.position.x, r.position.y, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
-			draw_rect(Rect2(r.position.x, r.position.y + TILE * 0.82, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
-			draw_rect(Rect2(r.position.x + TILE * 0.1, r.position.y + TILE * 0.18,
+			canvas.draw_rect(Rect2(r.position.x, r.position.y, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
+			canvas.draw_rect(Rect2(r.position.x, r.position.y + TILE * 0.82, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
+			canvas.draw_rect(Rect2(r.position.x + TILE * 0.1, r.position.y + TILE * 0.18,
 				TILE * 0.8, TILE * 0.64), Color(0, 0, 0, 0.18))
 			var hinge := r.position + Vector2(TILE * 0.1, TILE * 0.18)
-			draw_set_transform(hinge, -1.15 * open_amt, Vector2.ONE)
+			canvas.draw_set_transform(hinge, -1.15 * open_amt, Vector2.ONE)
 			var panel_h := TILE * 0.64 * (1.0 - open_amt * 0.78)
-			draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.54, 0.41, 0.27))
-			draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.25, 0.18, 0.10), false, 1.0)
-			draw_circle(Vector2(TILE * 0.68, panel_h * 0.5), 1.8, Color(0.85, 0.78, 0.57))
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			canvas.draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.54, 0.41, 0.27))
+			canvas.draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.25, 0.18, 0.10), false, 1.0)
+			canvas.draw_circle(Vector2(TILE * 0.68, panel_h * 0.5), 1.8, Color(0.85, 0.78, 0.57))
+			canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		9: # Table
-			draw_rect(r.grow(-3.0), Color(0.58, 0.42, 0.26))
+			canvas.draw_rect(r.grow(-3.0), Color(0.58, 0.42, 0.26))
 		10: # Chair
-			draw_rect(r.grow(-7.0), Color(0.50, 0.36, 0.22))
+			canvas.draw_rect(r.grow(-7.0), Color(0.50, 0.36, 0.22))
 		11: # Lamp / lantern (warm glow via PointLight2D pool)
-			draw_rect(Rect2(c.x - 4, c.y - 6, 8, 12), Color(0.35, 0.27, 0.20))
-			draw_circle(c, 4.2, COL_WARM_LIGHT)
-			draw_arc(c, 4.2, 0.0, TAU, 12, Color(0.55, 0.42, 0.24), 1.2)
+			canvas.draw_rect(Rect2(c.x - 4, c.y - 6, 8, 12), Color(0.35, 0.27, 0.20))
+			canvas.draw_circle(c, 4.2, COL_WARM_LIGHT)
+			canvas.draw_arc(c, 4.2, 0.0, TAU, 12, Color(0.55, 0.42, 0.24), 1.2)
 		12: # Heater (flame flicker + smoke when powered)
-			draw_rect(r.grow(-5.0), Color(0.76, 0.36, 0.20))
-			draw_circle(c, 4.0, Color(1.0, 0.65, 0.25))
+			canvas.draw_rect(r.grow(-5.0), Color(0.76, 0.36, 0.20))
+			canvas.draw_circle(c, 4.0, Color(1.0, 0.65, 0.25))
 			if bool(obj.get("powered", true)):
 				_draw_flames(c.x, c.y + TILE * 0.2, _tile_hash(ox, oy), 0.5)
 				_draw_smoke_puffs(c.x, r.position.y + 2, _tile_hash(ox, oy), 0.7, false)
 		13: # WaterTank
-			draw_circle(c, TILE * 0.38, Color(0.28, 0.54, 0.72))
-			draw_arc(c, TILE * 0.38, 0.0, TAU, 16, Color(0.72, 0.86, 0.96), 1.5)
+			canvas.draw_circle(c, TILE * 0.38, Color(0.28, 0.54, 0.72))
+			canvas.draw_arc(c, TILE * 0.38, 0.0, TAU, 16, Color(0.72, 0.86, 0.96), 1.5)
 		14: # ResearchBench (screen flicker + scan while operating)
-			draw_rect(r.grow(-2.5), Color(0.28, 0.34, 0.54))
-			draw_rect(r.grow(-2.5), Color(0.18, 0.22, 0.34), false, 1.0)
+			canvas.draw_rect(r.grow(-2.5), Color(0.28, 0.34, 0.54))
+			canvas.draw_rect(r.grow(-2.5), Color(0.18, 0.22, 0.34), false, 1.0)
 			var r_active := _station_active(ox, oy)
 			var flick := 0.85 + 0.15 * sin(elapsed_total * 11.0 + float(ox)) if r_active else 1.0
-			draw_rect(Rect2(r.position.x + 6, r.position.y + 6, r.size.x - 12, 8),
+			canvas.draw_rect(Rect2(r.position.x + 6, r.position.y + 6, r.size.x - 12, 8),
 				Color(0.42, 0.80, 0.96, flick))
 			if r_active:
 				var scan := fmod(elapsed_total / 1.4 + _tile_hash(ox, oy), 1.0)
 				var sx := r.position.x + 6 + scan * (r.size.x - 12)
-				draw_line(Vector2(sx, r.position.y + 6), Vector2(sx, r.position.y + 14),
+				canvas.draw_line(Vector2(sx, r.position.y + 6), Vector2(sx, r.position.y + 14),
 					Color(0.9, 0.98, 1.0, 0.9), 1.6)
 		15: # Stove (flames + smoke while operating; smoke particles
 			# also pooled in _sync_smoke)
-			draw_rect(r.grow(-2.5), Color(0.36, 0.38, 0.42))
-			draw_rect(r.grow(-2.5), Color(0.20, 0.22, 0.25), false, 1.0)
-			draw_circle(c + Vector2(0, 1), 5.0, Color(0.96, 0.46, 0.20))
-			draw_circle(c + Vector2(0, 1), 2.5, Color(1.0, 0.82, 0.34))
+			canvas.draw_rect(r.grow(-2.5), Color(0.36, 0.38, 0.42))
+			canvas.draw_rect(r.grow(-2.5), Color(0.20, 0.22, 0.25), false, 1.0)
+			canvas.draw_circle(c + Vector2(0, 1), 5.0, Color(0.96, 0.46, 0.20))
+			canvas.draw_circle(c + Vector2(0, 1), 2.5, Color(1.0, 0.82, 0.34))
 			if _station_active(ox, oy):
 				_draw_flames(c.x, c.y + TILE * 0.22, _tile_hash(ox, oy), 0.55)
 				_draw_smoke_puffs(c.x + TILE * 0.35, r.position.y + 2,
 					_tile_hash(ox, oy), 0.8, false)
 		16: # CraftingBench (saw slides + sparks while operating)
-			draw_rect(r.grow(-2.5), Color(0.58, 0.40, 0.20))
-			draw_rect(r.grow(-2.5), Color(0.30, 0.20, 0.10), false, 1.0)
+			canvas.draw_rect(r.grow(-2.5), Color(0.58, 0.40, 0.20))
+			canvas.draw_rect(r.grow(-2.5), Color(0.30, 0.20, 0.10), false, 1.0)
 			var saw := sin(elapsed_total / 0.11 + float(ox * 3)) * TILE * 0.12 \
 				if _station_active(ox, oy) else 0.0
-			draw_rect(Rect2(r.position.x + 5 + saw, c.y - 2, r.size.x - 10, 4), Color(0.74, 0.78, 0.82))
+			canvas.draw_rect(Rect2(r.position.x + 5 + saw, c.y - 2, r.size.x - 10, 4), Color(0.74, 0.78, 0.82))
 			if saw != 0.0:
 				_draw_sparks(c.x, c.y, _tile_hash(ox, oy))
 		17: # BerryBush (gentle sway)
 			var qty := int(obj.get("quantity", 1))
 			var rad := TILE * (0.46 if qty > 0 else 0.30)
-			var bsway := sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
-				* 1.1 * _wind_amt()
-			draw_circle(c + Vector2(bsway, 2), rad, Color(0.13, 0.34, 0.15) if qty > 0 else Color(0.24, 0.32, 0.18))
-			draw_circle(c + Vector2(bsway - 3, -3), rad * 0.72, Color(0.20, 0.48, 0.22) if qty > 0 else Color(0.28, 0.36, 0.20))
+			var bsway := 0.0 if static_pass else (sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
+				* 1.1 * _wind_amt())
+			canvas.draw_circle(c + Vector2(bsway, 2), rad, Color(0.13, 0.34, 0.15) if qty > 0 else Color(0.24, 0.32, 0.18))
+			canvas.draw_circle(c + Vector2(bsway - 3, -3), rad * 0.72, Color(0.20, 0.48, 0.22) if qty > 0 else Color(0.28, 0.36, 0.20))
 			if qty > 0:
 				for off in [Vector2(-7, -4), Vector2(6, -6), Vector2(0, 2), Vector2(-4, 6), Vector2(8, 4), Vector2(-9, 3)]:
-					draw_circle(c + off + Vector2(bsway, 0), 3.0, Color(0.90, 0.22, 0.32))
+					canvas.draw_circle(c + off + Vector2(bsway, 0), 3.0, Color(0.90, 0.22, 0.32))
 		18: # Well
-			draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
-			draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
-			draw_arc(c, TILE * 0.40, 0.0, TAU, 16, Color(0.76, 0.80, 0.84), 1.6)
+			canvas.draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
+			canvas.draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
+			canvas.draw_arc(c, TILE * 0.40, 0.0, TAU, 16, Color(0.76, 0.80, 0.84), 1.6)
 		19: # SleepingBag: top-down 0.7x1.25 tile, pillow north
 			# (same geometry as web drawSleepingBag).
 			var gw := TILE * 0.7
 			var gh := TILE * 1.25
 			var gp := Vector2(c.x - gw * 0.5, r.position.y + TILE - gh)
-			draw_rect(Rect2(gp + Vector2(1, 1), Vector2(gw, gh)), Color(0, 0, 0, 0.25))
-			draw_rect(Rect2(gp, Vector2(gw, gh)), Color(0.48, 0.42, 0.29))
-			draw_rect(Rect2(gp + Vector2(TILE * 0.06, TILE * 0.2),
+			canvas.draw_rect(Rect2(gp + Vector2(1, 1), Vector2(gw, gh)), Color(0, 0, 0, 0.25))
+			canvas.draw_rect(Rect2(gp, Vector2(gw, gh)), Color(0.48, 0.42, 0.29))
+			canvas.draw_rect(Rect2(gp + Vector2(TILE * 0.06, TILE * 0.2),
 				Vector2(gw - TILE * 0.12, gh - TILE * 0.26)), Color(0.56, 0.49, 0.35))
-			draw_rect(Rect2(gp + Vector2(TILE * 0.1, TILE * 0.05),
+			canvas.draw_rect(Rect2(gp + Vector2(TILE * 0.1, TILE * 0.05),
 				Vector2(gw - TILE * 0.2, TILE * 0.18)), Color(0.91, 0.88, 0.80))  # pillow
-			draw_line(gp + Vector2(gw * 0.5, TILE * 0.24),
+			canvas.draw_line(gp + Vector2(gw * 0.5, TILE * 0.24),
 				gp + Vector2(gw * 0.5, gh - TILE * 0.08), Color(0.24, 0.18, 0.10, 0.6), 1.0)
 		20: # SolarPanel
 			var panel := Rect2(r.position + Vector2(2, 6), Vector2(TILE - 4, TILE - 12))
-			draw_rect(panel, Color(0.16, 0.28, 0.48))
-			draw_rect(panel, Color(0.55, 0.68, 0.88), false, 1.2)
-			draw_line(panel.position + Vector2(panel.size.x * 0.33, 0), panel.position + Vector2(panel.size.x * 0.33, panel.size.y), Color(0.55, 0.68, 0.88, 0.7), 1.0)
-			draw_line(panel.position + Vector2(panel.size.x * 0.66, 0), panel.position + Vector2(panel.size.x * 0.66, panel.size.y), Color(0.55, 0.68, 0.88, 0.7), 1.0)
+			canvas.draw_rect(panel, Color(0.16, 0.28, 0.48))
+			canvas.draw_rect(panel, Color(0.55, 0.68, 0.88), false, 1.2)
+			canvas.draw_line(panel.position + Vector2(panel.size.x * 0.33, 0), panel.position + Vector2(panel.size.x * 0.33, panel.size.y), Color(0.55, 0.68, 0.88, 0.7), 1.0)
+			canvas.draw_line(panel.position + Vector2(panel.size.x * 0.66, 0), panel.position + Vector2(panel.size.x * 0.66, panel.size.y), Color(0.55, 0.68, 0.88, 0.7), 1.0)
 		21: # WindTurbine
-			draw_line(c + Vector2(0, 10), c + Vector2(0, -4), Color(0.55, 0.50, 0.44), 2.5)
+			canvas.draw_line(c + Vector2(0, 10), c + Vector2(0, -4), Color(0.55, 0.50, 0.44), 2.5)
 			for bi in range(3):
 				var ba := elapsed_total * 1.6 + float(bi) * TAU / 3.0 + _tile_hash(ox, oy) * TAU
-				draw_line(c + Vector2(0, -4), c + Vector2(0, -4) + Vector2(cos(ba), sin(ba)) * 10.0, Color(0.88, 0.84, 0.76), 2.0)
-			draw_circle(c + Vector2(0, -4), 2.2, COL_WOOD)
+				canvas.draw_line(c + Vector2(0, -4), c + Vector2(0, -4) + Vector2(cos(ba), sin(ba)) * 10.0, Color(0.88, 0.84, 0.76), 2.0)
+			canvas.draw_circle(c + Vector2(0, -4), 2.2, COL_WOOD)
 		22: # WoodGenerator (flame + dark smoke while producing)
-			draw_rect(r.grow(-4.0), Color(0.42, 0.36, 0.30))
-			draw_rect(Rect2(c.x + 3, r.position.y + 2, 5, 9), Color(0.30, 0.26, 0.22))
-			draw_circle(c + Vector2(-3, 2), 3.2, Color(1.0, 0.65, 0.25))
+			canvas.draw_rect(r.grow(-4.0), Color(0.42, 0.36, 0.30))
+			canvas.draw_rect(Rect2(c.x + 3, r.position.y + 2, 5, 9), Color(0.30, 0.26, 0.22))
+			canvas.draw_circle(c + Vector2(-3, 2), 3.2, Color(1.0, 0.65, 0.25))
 			if float(obj.get("power_output", 0.0)) > 0.0:
 				_draw_flames(c.x - 3, c.y + TILE * 0.2, _tile_hash(ox, oy), 0.45)
 				_draw_smoke_puffs(c.x + 5, r.position.y + 2, _tile_hash(ox, oy), 0.85, true)
 		23: # Battery
-			draw_rect(r.grow(-5.0), Color(0.30, 0.42, 0.34))
-			draw_string(ui_font, c + Vector2(-4, 5), "⚡", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_WARM_LIGHT)
+			canvas.draw_rect(r.grow(-5.0), Color(0.30, 0.42, 0.34))
+			canvas.draw_string(ui_font, c + Vector2(-4, 5), "⚡", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_WARM_LIGHT)
 		24: # Relay
-			draw_line(c + Vector2(0, 10), c + Vector2(0, -8), Color(0.45, 0.40, 0.34), 2.0)
-			draw_arc(c + Vector2(0, -8), 6.0, -2.4, -0.7, 10, COL_VERMILION, 1.6)
-			draw_circle(c + Vector2(0, -8), 2.0, COL_VERMILION)
+			canvas.draw_line(c + Vector2(0, 10), c + Vector2(0, -8), Color(0.45, 0.40, 0.34), 2.0)
+			canvas.draw_arc(c + Vector2(0, -8), 6.0, -2.4, -0.7, 10, COL_VERMILION, 1.6)
+			canvas.draw_circle(c + Vector2(0, -8), 2.0, COL_VERMILION)
 		25: # Sprinkler: pipe + rotating head; water arcs + radius when on
 			var st := _sprinkler_state(obj)
 			var srad := float(st["radius"]) * TILE
 			if bool(st["active"]):
-				draw_circle(c, srad, Color(0.36, 0.68, 0.92, 0.10))
-				draw_arc(c, srad, 0.0, TAU, 40,
+				canvas.draw_circle(c, srad, Color(0.36, 0.68, 0.92, 0.10))
+				canvas.draw_arc(c, srad, 0.0, TAU, 40,
 					Color(0.36, 0.68, 0.92, 0.45), 1.5)
 				# Rotating spray arms with droplet arcs.
 				for arm in range(3):
@@ -8905,25 +9324,25 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 						var da := base_a - frac * 0.55
 						var dp := c + Vector2(cos(da), sin(da)) \
 							* srad * frac + Vector2(0, -6.0 * sin(frac * PI))
-						draw_circle(dp, 2.0 - frac * 0.8,
+						canvas.draw_circle(dp, 2.0 - frac * 0.8,
 							Color(0.55, 0.82, 0.98, 0.75 - frac * 0.35))
-			draw_line(c + Vector2(0, 10), c + Vector2(0, -2),
+			canvas.draw_line(c + Vector2(0, 10), c + Vector2(0, -2),
 				Color(0.45, 0.50, 0.54), 3.0)
-			draw_rect(Rect2(c + Vector2(-6, 8), Vector2(12, 4)),
+			canvas.draw_rect(Rect2(c + Vector2(-6, 8), Vector2(12, 4)),
 				Color(0.36, 0.42, 0.46))
 			var head_col := Color(0.30, 0.62, 0.86) if bool(st["active"]) \
 				else Color(0.55, 0.55, 0.55)
-			draw_circle(c + Vector2(0, -4), 4.5, head_col)
-			draw_arc(c + Vector2(0, -4), 4.5, 0.0, TAU, 14,
+			canvas.draw_circle(c + Vector2(0, -4), 4.5, head_col)
+			canvas.draw_arc(c + Vector2(0, -4), 4.5, 0.0, TAU, 14,
 				head_col.darkened(0.4), 1.2)
 			if bool(st["broken"]):
-				draw_string(ui_font, c + Vector2(6, -8), "⚠",
+				canvas.draw_string(ui_font, c + Vector2(6, -8), "⚠",
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_VERMILION)
 			elif not bool(st["powered"]):
-				draw_string(ui_font, c + Vector2(6, -8), "🔌",
+				canvas.draw_string(ui_font, c + Vector2(6, -8), "🔌",
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 		_:
-			draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
+			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 
 # ---- Input ----
 func _unhandled_input(event: InputEvent) -> void:
