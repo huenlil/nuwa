@@ -389,7 +389,14 @@ var sys_title: Label
 var sys_mode := "animals"
 var sys_built_sig := ""
 const ANIMAL_NAMES := {"rabbit": "兔子", "chicken": "雞",
-	"fox": "狐狸", "deer": "鹿", "goat": "山羊"}
+	"fox": "狐狸", "deer": "鹿", "goat": "山羊", "wolf": "狼"}
+const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
+	"deer", "goat", "wolf"]
+const ANIMAL_FRAME_NAMES: Array[String] = ["idle", "walk1", "walk2",
+	"eat", "sleep"]
+var animal_frames: Dictionary = {}  # species -> {frame: Texture2D}
+var animal_visual: Dictionary = {}  # id -> {pos:Vector2,face,last_move}
+var door_open: Dictionary = {}      # "x,y" -> openness 0..1
 const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
 	"chicken": Color(0.96, 0.94, 0.88),
 	"fox": Color(0.85, 0.48, 0.22),
@@ -455,6 +462,7 @@ func _ready() -> void:
 	_setup_daynight()
 	_setup_particles()
 	_load_pawn_sprites()
+	_load_animal_sprites()
 	_setup_speech_overlay()
 	_setup_hud()
 	_apply_settings(false)
@@ -1319,6 +1327,135 @@ func _load_pawn_sprites() -> void:
 			var tex = load(path)
 			if tex is Texture2D:
 				pawn_textures[i] = tex
+
+# ---- Animal sprites (2026-12-29): 6 species x idle/walk1/walk2/
+# eat/sleep in client/assets/animal_<species>_<frame>.png; wolf
+# frames serve hostile wolves. Missing PNGs (not yet committed by
+# Hu) fall back to the shape drawing. ----
+func _load_animal_sprites() -> void:
+	for sp in ANIMAL_SPECIES:
+		var frames := {}
+		for fname in ANIMAL_FRAME_NAMES:
+			var fpath := "res://assets/animal_%s_%s.png" % [sp, fname]
+			if ResourceLoader.exists(fpath):
+				var ftex = load(fpath)
+				if ftex is Texture2D:
+					frames[fname] = ftex
+		animal_frames[sp] = frames
+
+func _animal_frame_name(a: Dictionary, moving: bool) -> String:
+	var aid := int(a.get("id", 0))
+	if moving:
+		return "walk1" if fmod(elapsed_total / 0.24 + float(aid), 2.0) < 1.0 else "walk2"
+	var night := false
+	var t_v = snap.get("time", null)
+	if t_v is Dictionary:
+		night = str(t_v.get("phase", "")) == "night"
+	var cyc := fmod(elapsed_total + float(aid) * 1.37, 12.0)
+	if night and cyc < 8.5:
+		return "sleep"
+	if float(a.get("hunger", 80.0)) < 35.0:
+		return "eat"
+	if cyc > 9.5:
+		return "eat"
+	return "idle"
+
+# Visual interpolation + facing for animals/hostiles: snapshot
+# positions are integer tiles; lerp toward them and remember the
+# last movement time so walk frames play while travelling.
+func _animal_visual_state(key: String, tx: float, ty: float) -> Dictionary:
+	var v: Dictionary = animal_visual.get(key, {})
+	if v.is_empty():
+		v = {"pos": Vector2(tx, ty), "face": 1.0, "last_move": -10.0}
+	var pos: Vector2 = v["pos"]
+	var target := Vector2(tx, ty)
+	var d := target - pos
+	if absf(d.x) > 0.02:
+		v["face"] = -1.0 if d.x < 0.0 else 1.0
+	if d.length() > 0.03:
+		v["last_move"] = elapsed_total
+	pos = pos.lerp(target, 0.38)
+	if pos.distance_to(target) < 0.02:
+		pos = target
+	v["pos"] = pos
+	animal_visual[key] = v
+	return v
+
+func _wind_amt() -> float:
+	var w = snap.get("weather", null)
+	var ws := 2.0
+	if w is Dictionary:
+		ws = float(w.get("wind_speed", 2.0))
+	return clampf(0.35 + ws / 8.0, 0.35, 1.6)
+
+# Layered flame tongues + rising embers (fire / stove / heater).
+func _draw_flames(cx: float, cy: float, seed: float, sc: float) -> void:
+	for i in range(3):
+		var fl := 0.78 + 0.3 * sin(elapsed_total * 11.0 + seed * 7.0 + float(i) * 2.1) \
+			+ 0.12 * sin(elapsed_total * 27.0 + float(i) * 4.3)
+		var fw := TILE * (0.34 - float(i) * 0.09) * sc
+		var fh := TILE * (0.62 - float(i) * 0.15) * fl * sc
+		var ox := (float(i) - 1.0) * TILE * 0.13 * sc \
+			+ sin(elapsed_total * 8.0 + seed + float(i)) * TILE * 0.03
+		var col: Color = [Color(0.91, 0.36, 0.13, 0.88),
+			Color(0.96, 0.59, 0.17, 0.92),
+			Color(1.0, 0.84, 0.36, 0.96)][i]
+		var pts := PackedVector2Array()
+		for k in range(9):
+			var t := float(k) / 8.0
+			var ang := PI + t * PI
+			pts.append(Vector2(cx + ox + cos(ang) * fw * 0.5,
+				cy - sin(t * PI) * fh * (0.55 + 0.45 * sin(t * PI))))
+		draw_colored_polygon(pts, col)
+	for i in range(6):
+		var ph := fmod(elapsed_total / 1.1 + seed + float(i) / 6.0, 1.0)
+		draw_circle(Vector2(cx + sin(ph * 9.0 + float(i) * 2.4 + seed) * TILE * 0.24,
+			cy - ph * TILE * 0.95 * sc),
+			maxf(1.0, TILE * 0.035 * (1.0 - ph)),
+			Color(1.0, 0.72, 0.24, 0.9 * (1.0 - ph)))
+
+# Rising smoke puffs (burning objects; stove/heater/generator also
+# have pooled GPUParticles2D smoke via _sync_smoke).
+func _draw_smoke_puffs(cx: float, cy: float, seed: float, sc: float,
+		dark: bool) -> void:
+	for i in range(5):
+		var ph := fmod(elapsed_total / 2.6 + seed + float(i) / 5.0, 1.0)
+		var px := cx + sin(ph * 5.0 + seed * 9.0) * TILE * 0.12 \
+			+ ph * TILE * 0.35 * _wind_amt()
+		var py := cy - ph * TILE * 1.15 * sc
+		var col: Color = Color(0.27, 0.26, 0.24, 0.34 * (1.0 - ph)) if dark \
+			else Color(0.91, 0.89, 0.86, 0.30 * (1.0 - ph))
+		draw_circle(Vector2(px, py), TILE * (0.09 + ph * 0.24) * sc, col)
+
+func _station_active(ox: int, oy: int) -> bool:
+	var jobs := ["core:bill", "core:research", "core:build_blueprint",
+		"example.survival_workshop:purify_water",
+		"example.survival_workshop:preserve_food",
+		"example.survival_workshop:repair_machine"]
+	for p in snap.get("pawns", []):
+		if not (p is Dictionary):
+			continue
+		if str(p.get("job", "")) not in jobs:
+			continue
+		var jt = p.get("job_target", null)
+		if jt is Dictionary and absi(int(jt.get("x", -99)) - ox) <= 1 \
+				and absi(int(jt.get("y", -99)) - oy) <= 1:
+			return true
+		if absi(int(p.get("x", -99)) - ox) <= 1 \
+				and absi(int(p.get("y", -99)) - oy) <= 1:
+			return true
+	return false
+
+func _draw_sparks(cx: float, cy: float, seed: float) -> void:
+	for i in range(5):
+		var ph := fmod(elapsed_total / 0.42 + seed + float(i) / 5.0, 1.0)
+		var ang := -2.4 + float(i) * 0.55 + sin(seed * 9.0 + float(i)) * 0.3
+		var r0 := TILE * 0.06
+		var r1 := TILE * (0.1 + ph * 0.3)
+		draw_line(Vector2(cx, cy) + Vector2(cos(ang), sin(ang)) * r0,
+			Vector2(cx, cy) + Vector2(cos(ang), sin(ang)) * r1 \
+			+ Vector2(0, TILE * 0.1 * ph),
+			Color(1.0, 0.77, 0.31, 1.0 - ph), 1.4)
 
 func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 	var pid := int(p.get("id", -1))
@@ -3450,26 +3587,47 @@ func _rebuild_systems_window(force: bool = false) -> void:
 
 func _draw_animal(a: Dictionary) -> void:
 	var sp := str(a.get("species", ""))
-	var c := Vector2(float(a.get("x", 0)) + 0.5,
-		float(a.get("y", 0)) + 0.62) * TILE
+	var v := _animal_visual_state("a" + str(a.get("id", sp)),
+		float(a.get("x", 0)), float(a.get("y", 0)))
+	var pos: Vector2 = v["pos"]
+	var moving := elapsed_total - float(v["last_move"]) < 0.7
+	var frame := _animal_frame_name(a, moving)
+	var c := Vector2(pos.x + 0.5, pos.y + 0.88) * TILE
 	var col: Color = ANIMAL_COLORS.get(sp, Color(0.8, 0.8, 0.8))
 	var r := TILE * (0.34 if sp == "deer" else 0.26)
-	_draw_ellipse_shadow(c + Vector2(0, r * 0.55), r, 0.30)
-	draw_circle(c, r, col)
-	draw_arc(c, r, 0.0, TAU, 16, col.darkened(0.4), 1.5)
-	draw_circle(c + Vector2(r * 0.75, -r * 0.45), r * 0.48, col)
-	draw_arc(c + Vector2(r * 0.75, -r * 0.45), r * 0.48, 0.0,
-		TAU, 12, col.darkened(0.4), 1.2)
-	if sp == "goat" or sp == "deer":
-		draw_line(c + Vector2(r * 0.6, -r * 0.85),
-			c + Vector2(r * 0.45, -r * 1.35),
-			Color(0.45, 0.38, 0.30), 2.0)
-		draw_line(c + Vector2(r * 0.9, -r * 0.85),
-			c + Vector2(r * 1.05, -r * 1.35),
-			Color(0.45, 0.38, 0.30), 2.0)
-	if sp == "chicken":
-		draw_circle(c + Vector2(r * 1.05, -r * 0.55), r * 0.22,
-			Color(0.85, 0.30, 0.22))
+	_draw_ellipse_shadow(c + Vector2(0, 2), TILE * 0.4, 0.26)
+	var frames: Dictionary = animal_frames.get(sp, {})
+	var tex: Texture2D = frames.get(frame, frames.get("idle", null))
+	if tex:
+		var w_px := TILE * float({"rabbit": 0.8, "chicken": 0.78,
+			"fox": 1.05, "deer": 1.12, "goat": 1.05,
+			"wolf": 1.1}.get(sp, 0.9))
+		var h_px := w_px * float(tex.get_height()) / float(maxi(tex.get_width(), 1))
+		if h_px > TILE * 1.12:
+			h_px = TILE * 1.12
+			w_px = h_px * float(tex.get_width()) / float(maxi(tex.get_height(), 1))
+		var dst := Rect2(c.x - w_px * 0.5, c.y - h_px, w_px, h_px)
+		if float(v["face"]) < 0.0:
+			dst = Rect2(dst.end.x, dst.position.y, -dst.size.x, dst.size.y)
+		draw_texture_rect(tex, dst, false)
+		if frame == "sleep":
+			draw_string(ui_font, c + Vector2(TILE * 0.3, -TILE * 0.72),
+				"💤", HORIZONTAL_ALIGNMENT_LEFT, -1,
+				clampi(content_font_size - 2, 10, 22), Color.WHITE)
+	else:
+		# Fallback shapes until animal PNGs are committed.
+		var bc := c + Vector2(0, -r * 0.9)
+		draw_circle(bc, r, col)
+		draw_arc(bc, r, 0.0, TAU, 16, col.darkened(0.4), 1.5)
+		draw_circle(bc + Vector2(r * 0.75, -r * 0.45), r * 0.48, col)
+		if sp == "goat" or sp == "deer":
+			draw_line(bc + Vector2(r * 0.6, -r * 0.85),
+				bc + Vector2(r * 0.45, -r * 1.35), Color(0.45, 0.38, 0.30), 2.0)
+			draw_line(bc + Vector2(r * 0.9, -r * 0.85),
+				bc + Vector2(r * 1.05, -r * 1.35), Color(0.45, 0.38, 0.30), 2.0)
+		if sp == "chicken":
+			draw_circle(bc + Vector2(r * 1.05, -r * 0.55), r * 0.22,
+				Color(0.85, 0.30, 0.22))
 	if bool(a.get("tamed", false)):
 		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1),
 			"❤️" if bool(a.get("pet", false)) else "🏠",
@@ -3523,29 +3681,43 @@ func _draw_hostile(hdata: Dictionary) -> void:
 	if alive and targeted_hostile_id != null \
 			and str(hdata.get("id", "")) == str(targeted_hostile_id):
 		draw_arc(c, TILE * 0.58, 0.0, TAU, 24, COL_VERMILION, 2.5)
-	# Body + head (pawn-scale, hostile palette) with weapon slash.
-	draw_circle(c + Vector2(0, 2), TILE * 0.34, body)
-	draw_arc(c + Vector2(0, 2), TILE * 0.34, 0.0, TAU, 18,
-		body.darkened(0.45), 1.8)
-	draw_circle(c + Vector2(0, -TILE * 0.42), TILE * 0.22,
-		Color(0.92, 0.74, 0.60) if alive else body)
-	draw_arc(c + Vector2(0, -TILE * 0.42), TILE * 0.22, 0.0, TAU, 16,
-		body.darkened(0.45), 1.5)
-	if alive:
-		draw_line(c + Vector2(TILE * 0.22, -TILE * 0.05),
-			c + Vector2(TILE * 0.52, -TILE * 0.48),
-			Color(0.85, 0.87, 0.90), 2.4)
-		var wid := _weapon_id_of(hdata.get("weapon", null))
-		draw_string(ui_font, c + Vector2(TILE * 0.34, -TILE * 0.52),
-			"⚔", HORIZONTAL_ALIGNMENT_LEFT, -1,
-			clampi(content_font_size - 2, 10, 22), Color.WHITE)
-		if wid != "" and cam.zoom.x >= 0.85:
-			draw_string(ui_font, c + Vector2(TILE * 0.42, TILE * 0.42),
-				I18n.weapon_name(wid), HORIZONTAL_ALIGNMENT_LEFT, -1,
-				clampi(content_font_size - 4, 9, 20), COL_PAPER_TEXT)
+	# Wolf hostiles use the animal wolf walk frames; raiders keep
+	# the pawn-scale body + weapon slash below.
+	var wolf_frames: Dictionary = animal_frames.get("wolf", {})
+	var wolf_tex: Texture2D = null
+	if alive and str(hdata.get("kind", "")) == "wolf":
+		var wframe := "walk1" if fmod(elapsed_total / 0.24 \
+			+ float(int(hdata.get("id", 0))), 2.0) < 1.0 else "walk2"
+		wolf_tex = wolf_frames.get(wframe, wolf_frames.get("idle", null))
+	if wolf_tex:
+		var ww := TILE * 1.15
+		var wh := ww * float(wolf_tex.get_height()) / float(maxi(wolf_tex.get_width(), 1))
+		draw_texture_rect(wolf_tex,
+			Rect2(c.x - ww * 0.5, c.y + TILE * 0.3 - wh, ww, wh), false)
 	else:
-		draw_string(ui_font, c + Vector2(-6, 5), "✕",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.25, 0.22, 0.20))
+		draw_circle(c + Vector2(0, 2), TILE * 0.34, body)
+	if not wolf_tex:
+		draw_arc(c + Vector2(0, 2), TILE * 0.34, 0.0, TAU, 18,
+			body.darkened(0.45), 1.8)
+		draw_circle(c + Vector2(0, -TILE * 0.42), TILE * 0.22,
+			Color(0.92, 0.74, 0.60) if alive else body)
+		draw_arc(c + Vector2(0, -TILE * 0.42), TILE * 0.22, 0.0, TAU, 16,
+			body.darkened(0.45), 1.5)
+		if alive:
+			draw_line(c + Vector2(TILE * 0.22, -TILE * 0.05),
+				c + Vector2(TILE * 0.52, -TILE * 0.48),
+				Color(0.85, 0.87, 0.90), 2.4)
+			var wid := _weapon_id_of(hdata.get("weapon", null))
+			draw_string(ui_font, c + Vector2(TILE * 0.34, -TILE * 0.52),
+				"⚔", HORIZONTAL_ALIGNMENT_LEFT, -1,
+				clampi(content_font_size - 2, 10, 22), Color.WHITE)
+			if wid != "" and cam.zoom.x >= 0.85:
+				draw_string(ui_font, c + Vector2(TILE * 0.42, TILE * 0.42),
+					I18n.weapon_name(wid), HORIZONTAL_ALIGNMENT_LEFT, -1,
+					clampi(content_font_size - 4, 9, 20), COL_PAPER_TEXT)
+		else:
+			draw_string(ui_font, c + Vector2(-6, 5), "✕",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.25, 0.22, 0.20))
 	# Name + HP bar above head (bar hidden when core sends no HP).
 	var nm := _hostile_name_text(hdata)
 	var fs := clampi(content_font_size - 2, 10, 22)
@@ -7051,20 +7223,26 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 				4:  # Sand speckle
 					if dh > 0.66:
 						draw_circle(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
-				6:  # DeepWater ripples (slow drift)
-					var ro := dh * 6.0 + sin(elapsed_total * 0.8
-						+ float(x * 2 + y)) * 1.6
-					draw_line(rect.position + Vector2(4 + ro, 9),
-						rect.position + Vector2(TILE - 6, 9),
-						Color(0.36, 0.56, 0.78, 0.55), 1.0)
-					draw_line(rect.position + Vector2(7, 19),
-						rect.position + Vector2(TILE - 4 - ro, 19),
-						Color(0.36, 0.56, 0.78, 0.45), 1.0)
-				5:  # ShallowWater shimmer
-					var so := sin(elapsed_total * 1.1 + float(x + y * 2)) * 2.0
-					draw_line(rect.position + Vector2(5 + dh * 5.0 + so, 14),
-						rect.position + Vector2(TILE - 9 + so, 14),
-						Color(0.72, 0.86, 0.96, 0.45), 1.0)
+				6:  # DeepWater flow: crest segments drift downstream
+					for row_i in range(3):
+						var wy := 7.0 + float(row_i) * 8.0 \
+							+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
+							+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
+						var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
+							+ float(row_i) * 9.0, 14.0)
+						for seg in range(-1, 2):
+							var sx := off + float(seg) * 14.0
+							draw_line(rect.position + Vector2(sx, wy),
+								rect.position + Vector2(sx + 8.0, wy - 1.5),
+								Color(0.42, 0.62, 0.84, 0.55), 1.2)
+				5:  # ShallowWater flow shimmer drifting downstream
+					var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
+					var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
+					for seg in range(-1, 2):
+						var sx2 := soff + float(seg) * 16.0
+						draw_line(rect.position + Vector2(sx2, 14.0 + so),
+							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
+							Color(0.72, 0.86, 0.96, 0.5), 1.1)
 	# Pass 2: edge / corner blending, shoreline, road arms.
 	if has_terrain:
 		var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
@@ -7307,6 +7485,15 @@ func _draw() -> void:
 			"caravan": _draw_caravan(d["data"])
 			"hostile": _draw_hostile(d["data"])
 
+	# Burning objects: layered flames + dark smoke (web parity).
+	for obj in snap.get("objects", []):
+		if obj is Dictionary and bool(obj.get("burning", false)):
+			var bx := int(obj.get("x", 0)); var by := int(obj.get("y", 0))
+			_draw_flames((float(bx) + 0.5) * TILE, (float(by) + 0.82) * TILE,
+				_tile_hash(bx, by), 1.15)
+			_draw_smoke_puffs((float(bx) + 0.5) * TILE, (float(by) + 0.1) * TILE,
+				_tile_hash(bx, by), 1.25, true)
+
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
 	if not sel_p.is_empty() and inspect_cell.x < 0:
@@ -7464,10 +7651,13 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 	if kind not in [2, 5, 8]:
 		_draw_ellipse_shadow(c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
 	match kind:
-		1: # Tree
+		1: # Tree (canopy sways in the wind, trunk base pinned)
+			var sway := sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
+				* 2.2 * _wind_amt()
 			draw_rect(Rect2(c.x - 2.5, c.y + 1, 5, 9), Color(0.36, 0.24, 0.14))
-			draw_circle(c + Vector2(0, -2), TILE * 0.40, Color(0.14, 0.38, 0.16))
-			draw_circle(c + Vector2(-3, -5), TILE * 0.24, Color(0.22, 0.48, 0.22))
+			draw_circle(c + Vector2(sway, -2), TILE * 0.40, Color(0.14, 0.38, 0.16))
+			draw_circle(c + Vector2(-3 + sway * 1.3, -5), TILE * 0.24, Color(0.22, 0.48, 0.22))
+			draw_circle(c + Vector2(4 + sway * 1.15, -4), TILE * 0.20, Color(0.18, 0.44, 0.20))
 		2: # Wall (material + simple N/E/S/W autotile)
 			var mat := str(obj.get("material", "wood"))
 			var wcol := Color(0.52, 0.38, 0.24)
@@ -7497,17 +7687,43 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 				Color(0.36, 0.49, 0.60))  # blanket
 			draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, TILE * 0.05),
 				Color(1, 1, 1, 0.18))  # blanket fold
-		4: # Workbench
+		4: # Workbench (tool slides + sparks while operating)
 			draw_rect(r.grow(-2.5), Color(0.56, 0.36, 0.16))
 			draw_rect(r.grow(-2.5), Color(0.28, 0.18, 0.08), false, 1.0)
+			if _station_active(ox, oy):
+				var slide := sin(elapsed_total / 0.13 + float(ox * 2 + oy)) * TILE * 0.14
+				draw_rect(Rect2(c.x - TILE * 0.15 + slide, c.y - 2, TILE * 0.3, 3),
+					Color(0.78, 0.80, 0.82))
+				_draw_sparks(c.x + TILE * 0.12, c.y - 2, _tile_hash(ox, oy))
 		5: # Legacy Stockpile
 			draw_rect(r.grow(-1.0), Color(0.85, 0.72, 0.25, 0.25))
 		6: # Terminal
 			draw_rect(r.grow(-4.0), Color(0.22, 0.28, 0.34))
 			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 8)), Color(0.28, 0.86, 0.92))
-		8: # Door
-			draw_rect(Rect2(r.position.x + 2, c.y - 4, r.size.x - 4, 8), Color(0.62, 0.44, 0.24))
-			draw_rect(Rect2(r.position.x + 2, c.y - 4, r.size.x - 4, 8), Color(0.25, 0.18, 0.10), false, 1.0)
+		8: # Door (panel swings open when a pawn is near)
+			var near := false
+			for p in snap.get("pawns", []):
+				if p is Dictionary and absi(int(p.get("x", -99)) - ox) \
+						+ absi(int(p.get("y", -99)) - oy) <= 1:
+					near = true
+					break
+			var dkey := "%d,%d" % [ox, oy]
+			var open_amt := float(door_open.get(dkey, 0.0))
+			open_amt = lerpf(open_amt, 1.0 if near else 0.0, 0.22)
+			if absf(open_amt - (1.0 if near else 0.0)) < 0.02:
+				open_amt = 1.0 if near else 0.0
+			door_open[dkey] = open_amt
+			draw_rect(Rect2(r.position.x, r.position.y, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
+			draw_rect(Rect2(r.position.x, r.position.y + TILE * 0.82, TILE, TILE * 0.18), Color(0.35, 0.27, 0.19))
+			draw_rect(Rect2(r.position.x + TILE * 0.1, r.position.y + TILE * 0.18,
+				TILE * 0.8, TILE * 0.64), Color(0, 0, 0, 0.18))
+			var hinge := r.position + Vector2(TILE * 0.1, TILE * 0.18)
+			draw_set_transform(hinge, -1.15 * open_amt, Vector2.ONE)
+			var panel_h := TILE * 0.64 * (1.0 - open_amt * 0.78)
+			draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.54, 0.41, 0.27))
+			draw_rect(Rect2(0, 0, TILE * 0.8, panel_h), Color(0.25, 0.18, 0.10), false, 1.0)
+			draw_circle(Vector2(TILE * 0.68, panel_h * 0.5), 1.8, Color(0.85, 0.78, 0.57))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		9: # Table
 			draw_rect(r.grow(-3.0), Color(0.58, 0.42, 0.26))
 		10: # Chair
@@ -7516,32 +7732,54 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			draw_rect(Rect2(c.x - 4, c.y - 6, 8, 12), Color(0.35, 0.27, 0.20))
 			draw_circle(c, 4.2, COL_WARM_LIGHT)
 			draw_arc(c, 4.2, 0.0, TAU, 12, Color(0.55, 0.42, 0.24), 1.2)
-		12: # Heater
+		12: # Heater (flame flicker + smoke when powered)
 			draw_rect(r.grow(-5.0), Color(0.76, 0.36, 0.20))
 			draw_circle(c, 4.0, Color(1.0, 0.65, 0.25))
+			if bool(obj.get("powered", true)):
+				_draw_flames(c.x, c.y + TILE * 0.2, _tile_hash(ox, oy), 0.5)
+				_draw_smoke_puffs(c.x, r.position.y + 2, _tile_hash(ox, oy), 0.7, false)
 		13: # WaterTank
 			draw_circle(c, TILE * 0.38, Color(0.28, 0.54, 0.72))
 			draw_arc(c, TILE * 0.38, 0.0, TAU, 16, Color(0.72, 0.86, 0.96), 1.5)
-		14: # ResearchBench
+		14: # ResearchBench (screen flicker + scan while operating)
 			draw_rect(r.grow(-2.5), Color(0.28, 0.34, 0.54))
 			draw_rect(r.grow(-2.5), Color(0.18, 0.22, 0.34), false, 1.0)
-			draw_rect(Rect2(r.position.x + 6, r.position.y + 6, r.size.x - 12, 8), Color(0.42, 0.80, 0.96))
-		15: # Stove
+			var r_active := _station_active(ox, oy)
+			var flick := 0.85 + 0.15 * sin(elapsed_total * 11.0 + float(ox)) if r_active else 1.0
+			draw_rect(Rect2(r.position.x + 6, r.position.y + 6, r.size.x - 12, 8),
+				Color(0.42, 0.80, 0.96, flick))
+			if r_active:
+				var scan := fmod(elapsed_total / 1.4 + _tile_hash(ox, oy), 1.0)
+				var sx := r.position.x + 6 + scan * (r.size.x - 12)
+				draw_line(Vector2(sx, r.position.y + 6), Vector2(sx, r.position.y + 14),
+					Color(0.9, 0.98, 1.0, 0.9), 1.6)
+		15: # Stove (flames + smoke while operating; smoke particles
+			# also pooled in _sync_smoke)
 			draw_rect(r.grow(-2.5), Color(0.36, 0.38, 0.42))
 			draw_rect(r.grow(-2.5), Color(0.20, 0.22, 0.25), false, 1.0)
 			draw_circle(c + Vector2(0, 1), 5.0, Color(0.96, 0.46, 0.20))
 			draw_circle(c + Vector2(0, 1), 2.5, Color(1.0, 0.82, 0.34))
-		16: # CraftingBench
+			if _station_active(ox, oy):
+				_draw_flames(c.x, c.y + TILE * 0.22, _tile_hash(ox, oy), 0.55)
+				_draw_smoke_puffs(c.x + TILE * 0.35, r.position.y + 2,
+					_tile_hash(ox, oy), 0.8, false)
+		16: # CraftingBench (saw slides + sparks while operating)
 			draw_rect(r.grow(-2.5), Color(0.58, 0.40, 0.20))
 			draw_rect(r.grow(-2.5), Color(0.30, 0.20, 0.10), false, 1.0)
-			draw_rect(Rect2(r.position.x + 5, c.y - 2, r.size.x - 10, 4), Color(0.74, 0.78, 0.82))
-		17: # BerryBush
+			var saw := sin(elapsed_total / 0.11 + float(ox * 3)) * TILE * 0.12 \
+				if _station_active(ox, oy) else 0.0
+			draw_rect(Rect2(r.position.x + 5 + saw, c.y - 2, r.size.x - 10, 4), Color(0.74, 0.78, 0.82))
+			if saw != 0.0:
+				_draw_sparks(c.x, c.y, _tile_hash(ox, oy))
+		17: # BerryBush (gentle sway)
 			var qty := int(obj.get("quantity", 1))
 			var rad := TILE * (0.28 if qty > 0 else 0.18)
-			draw_circle(c, rad, Color(0.18, 0.42, 0.20) if qty > 0 else Color(0.24, 0.32, 0.18))
+			var bsway := sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
+				* 1.1 * _wind_amt()
+			draw_circle(c + Vector2(bsway, 0), rad, Color(0.18, 0.42, 0.20) if qty > 0 else Color(0.24, 0.32, 0.18))
 			if qty > 0:
 				for off in [Vector2(-4, -3), Vector2(4, -2), Vector2(0, 3), Vector2(-2, 4)]:
-					draw_circle(c + off, 2.3, Color(0.88, 0.24, 0.34))
+					draw_circle(c + off + Vector2(bsway, 0), 2.3, Color(0.88, 0.24, 0.34))
 		18: # Well
 			draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
 			draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
@@ -7571,10 +7809,13 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 				var ba := elapsed_total * 1.6 + float(bi) * TAU / 3.0 + _tile_hash(ox, oy) * TAU
 				draw_line(c + Vector2(0, -4), c + Vector2(0, -4) + Vector2(cos(ba), sin(ba)) * 10.0, Color(0.88, 0.84, 0.76), 2.0)
 			draw_circle(c + Vector2(0, -4), 2.2, COL_WOOD)
-		22: # WoodGenerator
+		22: # WoodGenerator (flame + dark smoke while producing)
 			draw_rect(r.grow(-4.0), Color(0.42, 0.36, 0.30))
 			draw_rect(Rect2(c.x + 3, r.position.y + 2, 5, 9), Color(0.30, 0.26, 0.22))
 			draw_circle(c + Vector2(-3, 2), 3.2, Color(1.0, 0.65, 0.25))
+			if float(obj.get("power_output", 0.0)) > 0.0:
+				_draw_flames(c.x - 3, c.y + TILE * 0.2, _tile_hash(ox, oy), 0.45)
+				_draw_smoke_puffs(c.x + 5, r.position.y + 2, _tile_hash(ox, oy), 0.85, true)
 		23: # Battery
 			draw_rect(r.grow(-5.0), Color(0.30, 0.42, 0.34))
 			draw_string(ui_font, c + Vector2(-4, 5), "⚡", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_WARM_LIGHT)

@@ -354,8 +354,29 @@ const systemsUi = vm.runInContext(`
   const factionHtml=document.getElementById('sysbody').innerHTML;
   drawAnimal({species:'goat',x:48,y:52,tamed:true,pet:false});
   drawAnimal({species:'rabbit',x:49,y:52,tamed:true,pet:true});
+  // Animal/object animation (2026-12-29): all 30 frames embedded,
+  // frame selection walk/eat/sleep, object anim helpers run.
+  const animalFramesOk=['rabbit','chicken','fox','deer','goat','wolf']
+    .every(sp=>['idle','walk1','walk2','eat','sleep']
+      .every(fr=>!!ANIMALFRAMES[sp][fr]));
+  const walkFrame=animalFrameName({id:1,hunger:90},true,0);
+  const eatFrame=animalFrameName({id:1,hunger:10},false,0);
+  const savedTime=snap.time;
+  snap.time={phase:'night'};
+  const sleepFrame=animalFrameName({id:0,hunger:90},false,1000);
+  snap.time=savedTime;
+  for(const sp of ['rabbit','chicken','fox','deer','goat','wolf'])
+    drawAnimal({id:777,species:sp,x:47,y:52,hunger:90});
+  drawHostile({id:778,kind:'wolf',x:46,y:52,hp:20,max_hp:30});
+  drawFlames(100,100,0.5,1); drawSmokePuffs(100,80,0.5,1,true);
+  drawSparks(100,100,0.5); drawDoor(50,50); drawDoor(50,50);
+  drawTerrainTile(40,50,6); drawTerrainTile(41,50,5);
+  drawStove(52,50,true); drawWorkbench(52,51,true);
+  drawCraftingBench(53,50,true); drawResearchBench(52,48,true);
+  const doorOpenAmt=DOOR_OPEN['50,50'];
   ({wildHtml,animalsHtml,tradeHtml,factionHtml,
     animals:snap.animals,trade:snap.trade,factions:snap.factions,
+    animalFramesOk,walkFrame,eatFrame,sleepFrame,doorOpenAmt,
     workGroups:snap.work_groups,
     skills:snap.pawns[0].skills,
     health:snap.pawns[0].health,
@@ -848,6 +869,16 @@ const checks = [
     && systemsUi.wildHtml.includes('指定馴養')
     && systemsUi.animalsHtml.includes('雞產蛋')
     && html.includes('drawAnimal') && html.includes('openSystems')],
+  ['animal animation 30 frames + walk/eat/sleep selection + wolf hostile',
+    systemsUi.animalFramesOk
+    && ['walk1','walk2'].includes(systemsUi.walkFrame)
+    && systemsUi.eatFrame==='eat' && systemsUi.sleepFrame==='sleep'
+    && html.includes('ANIMALFRAMES') && html.includes('animalFrameName')],
+  ['object animation tree sway/water flow/door/flames/smoke/station',
+    html.includes('drawFlames') && html.includes('drawSmokePuffs')
+    && html.includes('DOOR_OPEN') && html.includes('stationActive')
+    && html.includes('windAmt') && html.includes('flowing water')
+    && typeof systemsUi.doorOpenAmt==='number'],
   ['trade caravan tab battery settlement UI',
     systemsUi.tradeHtml.includes('標準電池')
     && systemsUi.tradeHtml.includes('買價')

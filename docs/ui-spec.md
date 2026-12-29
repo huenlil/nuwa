@@ -808,3 +808,24 @@ Godot 待同步以上全部。
   Emoji、macOS Apple Color Emoji、Linux Noto Color Emoji），
   theme Label 與 canvas `draw_string(ui_font)` 共用。web 由瀏覽器
   系統字型處理，不需額外載入。
+
+## 動物與物件動畫（2026-12-29 Hu：繼續做）
+
+- **動物 sprite**：兔／雞／狐／鹿／山羊／狼各 5 幀
+  （idle/walk1/walk2/eat/sleep），生成 sheet 切圖至
+  `client/assets/animal_<species>_<frame>.png`（30 幀，透明底）；
+  狼幀供敵對狼使用。Web 兩版以 `ANIMALFRAMES` base64 內嵌
+  （binary 推不上 repo），Godot 載 PNG、缺圖 fallback 形狀繪製。
+- **幀選擇（雙端同邏輯，client 推導、不改 core）**：位置插值
+  移動中 walk1/walk2 交替（240ms）並依方向翻面；夜晚多數
+  sleep（💤）；飢餓低或週期進食段 eat；其餘 idle。
+- **物件動畫（雙端）**：樹／漿果叢隨風搖（風速縮放、基部固定）；
+  深／淺水波紋下游漂移（水流）；門依小人接近平滑開關
+  （openness lerp，非瞬間）；燃燒物件分層火焰舌＋火星＋深色煙；
+  爐灶／暖爐／燃木發電機運作時火焰＋煙（Godot 另有粒子煙池）；
+  工作站運作中：工作台工具滑動＋火花、加工台鋸子往復＋火花、
+  研究台螢幕閃爍＋掃描線、爐灶火焰＋煙。運作判定 =
+  小人 job 為生產／研究類且在工作站旁（job_target 或相鄰）。
+- 驗證：harness 新增動物 30 幀／幀選擇／物件動畫斷言，
+  真 snapshot 雙版 ALL OK；Godot live 截圖確認動物 sprite 載入。
+  走路／搖曳動態未錄影，僅邏輯＋截圖驗證。
