@@ -24,7 +24,8 @@
 //!   {"type":"seed","op":"export|import|validate","code":"NUWA1-42-...."}
 //!   {"type":"tutorial","op":"skip|reset|status"}
 //! Core -> client:
-//!   {"type":"snapshot", ...} every ~200ms
+//!   {"type":"snapshot", ...} first / on reset, then
+//!   {"type":"snapshot_diff", ...} field-level diffs every ~200ms
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
 //!   {"type":"cmd_reply","cmd":"...","ok":true|false,"error":...}
 //!   {"type":"save_reply","op":"...","ok":true|false,"result":...,"error":...}
@@ -613,15 +614,23 @@ fn main() {
                 }
             });
 
-            // writer loop: broadcast batched snapshot
+            // writer loop: full snapshot first (and whenever the
+            // diff would not be smaller: load/new game), then
+            // field-level diffs against what THIS client last got
+            // (~580KB full -> ~5% diff in steady state).
+            let mut prev: Option<serde_json::Value> = None;
             loop {
                 let sp = *speed.lock().unwrap();
                 let snap = {
                     let s = sim.lock().unwrap();
-                    let mut v = s.snapshot();
-                    v["type"] = serde_json::json!("snapshot");
-                    v["speed"] = serde_json::json!(sp);
-                    v.to_string()
+                    let mut cur = s.snapshot();
+                    cur["speed"] = serde_json::json!(sp);
+                    let (mut payload, is_diff) =
+                        nuwa_core::snapshot_payload(prev.as_ref(), &cur);
+                    payload["type"] = serde_json::json!(
+                        if is_diff { "snapshot_diff" } else { "snapshot" });
+                    prev = Some(cur);
+                    payload.to_string()
                 };
                 if !send_line(&writer, &snap) {
                     break;

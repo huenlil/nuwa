@@ -529,6 +529,17 @@ func _setup_font_and_theme() -> void:
 		"Segoe UI",
 		"Arial",
 	])
+	# Emoji fallback (Hu: tofu boxes in HUD): the text fonts above
+	# have no emoji glyphs, so ⚔/🧭/💧/... rendered as boxes.
+	# Chain the platform color-emoji font as a Font fallback; it
+	# applies to theme labels and canvas draw_string(ui_font) alike.
+	var emoji_font := SystemFont.new()
+	emoji_font.font_names = PackedStringArray([
+		"Segoe UI Emoji",      # Windows
+		"Apple Color Emoji",   # macOS
+		"Noto Color Emoji",    # Linux
+	])
+	ui_font.fallbacks = [emoji_font]
 	var loaded_theme = load("res://ui/honogurashi_theme.tres")
 	ui_theme = loaded_theme if loaded_theme is Theme else Theme.new()
 	ui_theme.default_font = ui_font
@@ -5153,6 +5164,58 @@ func _rebuild_lookup_maps() -> void:
 			if b is Dictionary and not bool(b.get("done", false)) and not bool(b.get("cancelled", false)):
 				bp_map[Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))] = b
 
+# Field-level snapshot diff merge (core snapshot_diff_from format).
+# Identity mirrors core diff_identity: cell fields key by x,y,
+# entity lists key by id.
+func _diff_identity(field: String, e: Dictionary) -> String:
+	if field in ["objects", "zones", "resources", "crops"]:
+		return "%d,%d" % [int(e.get("x", 0)), int(e.get("y", 0))]
+	if e.has("id"):
+		return str(int(e["id"]))
+	return ""
+
+func _merge_snapshot_diff(d: Dictionary) -> bool:
+	if snap.is_empty() or int(d.get("base_tick", -1)) != int(snap.get("tick", -2)):
+		return false
+	var set_d: Dictionary = d.get("set", {}) if d.get("set") is Dictionary else {}
+	for k in set_d:
+		snap[k] = set_d[k]
+	for k in (d.get("unset", []) if d.get("unset") is Array else []):
+		snap.erase(str(k))
+	var arr_d: Dictionary = d.get("arr", {}) if d.get("arr") is Dictionary else {}
+	for k in arr_d:
+		var a = snap.get(k, [])
+		if a is Array:
+			for c in arr_d[k]:
+				if c is Array and c.size() >= 2 and int(c[0]) < a.size():
+					a[int(c[0])] = c[1]
+			snap[k] = a
+	var keyed_d: Dictionary = d.get("keyed", {}) if d.get("keyed") is Dictionary else {}
+	for k in keyed_d:
+		var a: Array = snap.get(k, []) if snap.get(k) is Array else []
+		var kd: Dictionary = keyed_d[k]
+		var rm := {}
+		for r in (kd.get("remove", []) if kd.get("remove") is Array else []):
+			rm[str(r)] = true
+		if not rm.is_empty():
+			a = a.filter(func(e): return not (e is Dictionary
+				and rm.has(_diff_identity(k, e))))
+		var idx := {}
+		for i in range(a.size()):
+			if a[i] is Dictionary:
+				idx[_diff_identity(k, a[i])] = i
+		for e in (kd.get("upsert", []) if kd.get("upsert") is Array else []):
+			if e is Dictionary:
+				var id := _diff_identity(k, e)
+				if idx.has(id):
+					a[int(idx[id])] = e
+				else:
+					idx[id] = a.size()
+					a.append(e)
+		snap[k] = a
+	snap["tick"] = d.get("tick", snap.get("tick", 0))
+	return true
+
 func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 	snap = v
 	_rebuild_lookup_maps()
@@ -5314,6 +5377,7 @@ func _process(delta: float) -> void:
 			var lines := buf.split("\n")
 			buf = lines[lines.size() - 1]
 			var latest: Dictionary = {}
+			var diff_desync := false
 			for i in range(lines.size() - 1):
 				var line := lines[i].strip_edges()
 				if line != "":
@@ -5322,6 +5386,14 @@ func _process(delta: float) -> void:
 						var msg_t := str(v.get("type", ""))
 						if msg_t == "snapshot":
 							latest = v
+							snap = v
+						elif msg_t == "snapshot_diff":
+							# diffs chain on the retained snapshot;
+							# apply in order, render once at the end
+							if _merge_snapshot_diff(v):
+								latest = snap
+							else:
+								diff_desync = true
 						elif msg_t == "ai_reply":
 							_handle_ai_reply(v)
 						elif msg_t == "save_reply":
@@ -5332,7 +5404,12 @@ func _process(delta: float) -> void:
 							_show_toast("新聚落已建立")
 						elif msg_t == "cmd_reply" and not bool(v.get("ok", true)):
 							_show_toast("%s：%s" % [str(v.get("cmd", "")), str(v.get("error", "error"))], true)
-			if not latest.is_empty():
+			if diff_desync:
+				# lost the diff chain: reconnect, server resends full
+				peer.disconnect_from_host()
+				live_connected = false
+				reconnect_timer = 0.0
+			elif not latest.is_empty():
 				_apply_snapshot(latest, true)
 	else:
 		if live_connected:
@@ -5858,8 +5935,9 @@ func _refresh_hud() -> void:
 	elif phase == "day": p_icon = "☀️"
 	elif phase == "dusk": p_icon = "🌇"
 	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
-	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s" % [day_n, seas_str,
-		int(snap.get("tick", 0)), _weather_label()]
+	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s · %s" % [day_n, seas_str,
+		int(snap.get("tick", 0)), _weather_label(),
+		str(snap.get("version", "dev"))]
 
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
 	for sp_val in speed_buttons.keys():

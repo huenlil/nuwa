@@ -10,6 +10,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Build version injected by core/build.rs (git short SHA / CI env).
+/// Carried in every snapshot so client badges show the core they are
+/// actually talking to, never a hand-bumped string.
+pub const VERSION: &str = env!("NUWA_VERSION");
+
 // ---------- deterministic RNG (splitmix64 stream) ----------
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rng(pub u64);
@@ -6918,6 +6923,7 @@ impl Sim {
             "last_autosave_tick": self.last_autosave_tick,
             "meta": self.save_meta()});
         serde_json::json!({
+            "version": VERSION,
             "tick": self.tick, "w": self.w, "h": self.h,
             "world_seed": self.world_seed,
             "share_code": self.share_code(),
@@ -7706,6 +7712,44 @@ mod tests {
             "wall completion must appear in diff: {changes:?}");
         let d2 = sim.snapshot_diff();
         assert!(d2["tile_changes"].as_array().unwrap().len() <= changes.len());
+    }
+
+    #[test]
+    fn field_diff_roundtrip_and_shrinks_payload() {
+        let mut sim = Sim::new(42);
+        sim.run(300);
+        let full1 = sim.snapshot();
+        assert_eq!(full1["version"], crate::VERSION);
+        sim.run(120);
+        let full2 = sim.snapshot();
+        let (diff, is_diff) = crate::snapshot_payload(Some(&full1), &full2);
+        assert!(is_diff, "steady-state update must travel as diff");
+        let (dl, fl) = (diff.to_string().len(), full2.to_string().len());
+        eprintln!("snapshot full={fl}B diff={dl}B ({:.1}%)",
+                  dl as f64 * 100.0 / fl as f64);
+        assert!(dl * 2 < fl, "diff {dl}B must be < half of full {fl}B");
+        assert_eq!(diff["base_tick"], full1["tick"]);
+        // merge must reconstruct full2 (keyed arrays may reorder)
+        let merged = crate::apply_snapshot_diff(&full1, &diff);
+        let canon = |v: &serde_json::Value| {
+            let mut v = v.clone();
+            if let Some(o) = v.as_object_mut() {
+                for (k, val) in o.iter_mut() {
+                    if let Some(a) = val.as_array_mut() {
+                        if a.iter().all(|e| e.is_object()) {
+                            a.sort_by_key(|e| e.to_string());
+                        }
+                        let _ = k;
+                    }
+                }
+            }
+            v
+        };
+        assert_eq!(canon(&merged), canon(&full2));
+        // no base -> full; identical -> tiny diff
+        assert!(!crate::snapshot_payload(None, &full2).1);
+        let (same, _) = crate::snapshot_payload(Some(&full2), &full2);
+        assert!(same.to_string().len() < 200);
     }
 
     #[test]
@@ -17654,6 +17698,7 @@ mod wasm {
     }
     #[no_mangle] pub extern "C" fn nuwa_init() {
         *SIM.lock().unwrap() = Some(fresh_sim(42, None));
+        *PREV_SNAP.lock().unwrap() = None;
     }
     #[no_mangle] pub extern "C" fn nuwa_step(n: u32) {
         if let Some(sim) = SIM.lock().unwrap().as_mut() { for _ in 0..n { sim.step(); } }
@@ -17663,7 +17708,31 @@ mod wasm {
         let mut out = OUT.lock().unwrap();
         let mut guard = SIM.lock().unwrap();
         *out = match guard.as_mut() {
-            Some(s) => s.snapshot().to_string(),
+            Some(s) => {
+                let cur = s.snapshot();
+                *PREV_SNAP.lock().unwrap() = Some(cur.clone());
+                cur.to_string()
+            }
+            None => String::new(),
+        };
+        out.as_ptr()
+    }
+    /// Diff variant: full first call, then field-level diffs against
+    /// the last snapshot handed to JS (same format as serve/web).
+    /// Read with nuwa_snapshot_len() like the full variant.
+    static PREV_SNAP: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+    #[no_mangle] pub extern "C" fn nuwa_snapshot_diff_ptr() -> *const u8 {
+        let mut out = OUT.lock().unwrap();
+        let mut guard = SIM.lock().unwrap();
+        *out = match guard.as_mut() {
+            Some(s) => {
+                let cur = s.snapshot();
+                let mut prev = PREV_SNAP.lock().unwrap();
+                let (payload, _) = crate::snapshot_payload(
+                    prev.as_ref(), &cur);
+                *prev = Some(cur);
+                payload.to_string()
+            }
             None => String::new(),
         };
         out.as_ptr()
@@ -17888,6 +17957,162 @@ impl Sim {
             "new_events": ev, "new_decisions": dec,
         })
     }
+}
+
+// ---------- field-level snapshot diff (client bandwidth) ----------
+// Full snapshot is ~580KB (terrain+tiles alone are 20k numbers) and
+// hosts pushed it every 200ms. Hosts now keep the last snapshot sent
+// to each client and send this diff instead; clients merge it into
+// their retained full snapshot. Format:
+//   {"diff":true,"base_tick":N,"tick":M,
+//    "set":{key: whole new value for changed scalar/object/array},
+//    "unset":[removed keys],
+//    "arr":{key:[[index,value],...]}   // same-length primitive arrays
+//    "keyed":{key:{"upsert":[entry...],"remove":[identity...]}}}
+// Keyed arrays are entity lists whose entries have a stable identity
+// (id, or x,y cell); only changed entries travel. Merge preserves
+// existing entry order, appends new entries, splices removed ones.
+fn diff_identity(field: &str, e: &serde_json::Value) -> Option<String> {
+    match field {
+        "objects" | "zones" | "resources" | "crops" => Some(format!(
+            "{},{}", e.get("x")?.as_i64()?, e.get("y")?.as_i64()?)),
+        "pawns" | "items" | "blueprints" | "animals" | "hostiles"
+        | "bills" | "incidents" | "expeditions" | "missions" =>
+            e.get("id").map(|v| v.to_string()),
+        _ => None,
+    }
+}
+
+pub fn snapshot_diff_from(prev: &serde_json::Value,
+                          cur: &serde_json::Value) -> serde_json::Value {
+    let (po, co) = match (prev.as_object(), cur.as_object()) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return serde_json::json!({"diff": true,
+            "base_tick": prev.get("tick"), "tick": cur.get("tick"),
+            "set": cur}),
+    };
+    let mut set = serde_json::Map::new();
+    let mut arr = serde_json::Map::new();
+    let mut keyed = serde_json::Map::new();
+    let mut unset: Vec<serde_json::Value> = vec![];
+    for k in po.keys() {
+        if !co.contains_key(k) { unset.push(serde_json::json!(k)); }
+    }
+    for (k, cv) in co {
+        let pv = po.get(k);
+        if pv == Some(cv) { continue; }
+        // same-length primitive arrays (terrain/tiles): index changes
+        if let (Some(pa), Some(ca)) = (pv.and_then(|v| v.as_array()),
+                                       cv.as_array()) {
+            if pa.len() == ca.len() && ca.iter().all(|v| !v.is_object()
+                    && !v.is_array()) {
+                let changes: Vec<serde_json::Value> = pa.iter().zip(ca)
+                    .enumerate().filter(|(_, (a, b))| a != b)
+                    .map(|(i, (_, b))| serde_json::json!([i, b]))
+                    .collect();
+                if !changes.is_empty() {
+                    arr.insert(k.clone(), serde_json::Value::Array(changes));
+                }
+                continue;
+            }
+            // keyed entity arrays: upsert changed, remove vanished
+            if diff_identity(k, &serde_json::json!({"id":0,"x":0,"y":0}))
+                    .is_some()
+                && ca.iter().all(|e| diff_identity(k, e).is_some())
+                && pa.iter().all(|e| diff_identity(k, e).is_some()) {
+                let pmap: BTreeMap<String, &serde_json::Value> = pa.iter()
+                    .map(|e| (diff_identity(k, e).unwrap(), e)).collect();
+                let cids: std::collections::BTreeSet<String> = ca.iter()
+                    .map(|e| diff_identity(k, e).unwrap()).collect();
+                let upsert: Vec<serde_json::Value> = ca.iter()
+                    .filter(|e| pmap.get(&diff_identity(k, e).unwrap())
+                        != Some(e))
+                    .cloned().collect();
+                let remove: Vec<serde_json::Value> = pmap.keys()
+                    .filter(|id| !cids.contains(*id))
+                    .map(|id| serde_json::json!(id)).collect();
+                if !upsert.is_empty() || !remove.is_empty() {
+                    keyed.insert(k.clone(), serde_json::json!({
+                        "upsert": upsert, "remove": remove}));
+                }
+                continue;
+            }
+        }
+        set.insert(k.clone(), cv.clone());
+    }
+    serde_json::json!({"diff": true, "base_tick": prev.get("tick"),
+        "tick": cur.get("tick"), "set": set, "unset": unset,
+        "arr": arr, "keyed": keyed})
+}
+
+/// Merge a diff produced by snapshot_diff_from into the retained full
+/// snapshot. Clients (JS/GDScript) implement the same merge; this is
+/// the reference implementation the tests round-trip against.
+pub fn apply_snapshot_diff(base: &serde_json::Value,
+                           diff: &serde_json::Value) -> serde_json::Value {
+    let mut out = base.clone();
+    let Some(obj) = out.as_object_mut() else { return out };
+    if let Some(set) = diff.get("set").and_then(|v| v.as_object()) {
+        for (k, v) in set { obj.insert(k.clone(), v.clone()); }
+    }
+    if let Some(unset) = diff.get("unset").and_then(|v| v.as_array()) {
+        for k in unset {
+            if let Some(k) = k.as_str() { obj.remove(k); }
+        }
+    }
+    if let Some(arr) = diff.get("arr").and_then(|v| v.as_object()) {
+        for (k, changes) in arr {
+            if let (Some(a), Some(ch)) = (obj.get_mut(k)
+                    .and_then(|v| v.as_array_mut()), changes.as_array()) {
+                for c in ch {
+                    if let (Some(i), Some(v)) = (c[0].as_u64(), c.get(1)) {
+                        if (i as usize) < a.len() { a[i as usize] = v.clone(); }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(keyed) = diff.get("keyed").and_then(|v| v.as_object()) {
+        for (k, d) in keyed {
+            let Some(a) = obj.get_mut(k).and_then(|v| v.as_array_mut())
+                else { continue };
+            if let Some(rm) = d.get("remove").and_then(|v| v.as_array()) {
+                let rm: std::collections::BTreeSet<&str> = rm.iter()
+                    .filter_map(|v| v.as_str()).collect();
+                a.retain(|e| diff_identity(k, e)
+                    .map_or(true, |id| !rm.contains(id.as_str())));
+            }
+            if let Some(up) = d.get("upsert").and_then(|v| v.as_array()) {
+                for e in up {
+                    let id = diff_identity(k, e);
+                    match a.iter_mut().find(|x| diff_identity(k, x) == id) {
+                        Some(slot) => *slot = e.clone(),
+                        None => a.push(e.clone()),
+                    }
+                }
+            }
+        }
+    }
+    if let Some(t) = diff.get("tick") {
+        obj.insert("tick".into(), t.clone());
+    }
+    out
+}
+
+/// Host helper: diff against the last snapshot sent to this client,
+/// or the full snapshot when there is no base / the diff is not
+/// actually smaller (world reset, load, seed import...).
+/// Returns (payload, is_diff).
+pub fn snapshot_payload(prev: Option<&serde_json::Value>,
+                        cur: &serde_json::Value)
+                        -> (serde_json::Value, bool) {
+    if let Some(prev) = prev {
+        let d = snapshot_diff_from(prev, cur);
+        if d.to_string().len() * 5 < cur.to_string().len() * 3 {
+            return (d, true);
+        }
+    }
+    (cur.clone(), false)
 }
 
 // ---------- tunable parameters (data, not code) ----------

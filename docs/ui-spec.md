@@ -54,7 +54,8 @@
 ### 右下：日期 / 時間 / 天氣 + 速度
 - 時鐘 HH:MM（3600 tick = 1 天）、第 N 天、tick。
 - 速度：⏸ ▶ ⏩ ⏭。
-- 天氣 placeholder（天氣系統未實作前顯示「天氣：—」）。
+- 天氣：core `snapshot.weather`（kind/temperature_c/precipitation/
+  wind_speed），顯示圖示＋氣溫，雨雪粒子（2026-12-29 已實作）。
 
 ### 左下：地形資訊
 - 滑鼠指向格：座標、地形（草地…）、物件（樹/床/工作台/牆/儲物區/終端）、小人（若有）。
@@ -68,20 +69,20 @@
 | 按鈕 | 行為 | 狀態 |
 |---|---|---|
 | Architect | 開藍圖選單（牆/終端…），點地圖放置 | 已實作（牆、終端） |
-| Work | 工作優先級表 | placeholder |
-| Schedule | 作息表 | placeholder |
-| Assign | 床位/服裝指派 | placeholder |
-| Animals | 動物清單 | placeholder（動物仍前端假動畫） |
-| Wildlife | 野生動物清單 | placeholder |
+| Work | 工作優先級表 | 已實作 |
+| Schedule | 作息表 | 已實作 |
+| Assign | 床位/服裝指派 | 已實作 |
+| Animals | 動物清單 | 已實作（core 動物） |
+| Wildlife | 野生動物清單 | 已實作（指定狩獵/馴養） |
 | Research | 開研究視窗（置中、平常隱藏） | 已實作 |
-| World | 世界地圖 | placeholder |
+| World | 世界地圖/遠征 | 已實作（遠征骨架） |
 | History | 歷史/事件紀錄 | placeholder |
-| Factions | 派系 | placeholder |
-| Menu | 主選單 | placeholder |
+| Factions | 派系/組長 | 已實作 |
+| Menu | 主選單/設定/存讀檔 | 已實作 |
 
 ### 地圖
 - Camera：滾輪縮放、拖曳平移、點小人跟隨；minimap 點擊跳轉。
-- 種植區：框線區域 + 作物圖示（農業系統實作後；目前 placeholder，未畫）。
+- 種植區：框線區域 + 作物圖示/生長條/濕度（已實作）。
 - 物件與地形分層渲染、y-sort 深度；日夜遮罩。
 
 ## i18n（顯示文字）
@@ -95,10 +96,10 @@
 - 未知 key fallback：顯示原 key（方便發現漏翻譯），不得空白。
 - 正式版改走 locales/*.json（spec i18n 原則）；web demo 先用內嵌對照表，key 不變。
 
-## 實作狀態（2026-12-28）
-- web：本規格佈局已重排（小人列上方、資源左上、底部功能列、右下時鐘/速度、
-  左下地形資訊、事件右上、技能/特質中文）。
-- Godot：尚未照本規格重排（待辦）。
+## 實作狀態（2026-12-29 更新）
+- web 與 Godot 皆已照本規格實作（Godot 含和紙主題/日夜色溫/HUD 膠囊/
+  科技樹/主選單/存讀檔，見 docs/Godot_spec.md）；各系統段落的
+  「Godot 待辦」為歷史記錄，以後段新章節為準。
 
 ### 物件資訊卡（點地圖物件）
 - 點選優先序：小人（附近最近者）＞ 礦物/廢棄物裝飾 ＞ 物件（樹/牆/床/工作台/
@@ -260,8 +261,9 @@
 - **角色幀動畫**（2026-12-29 八角色 sprite sheet，web/Godot 共用
   `client/assets/charN_<frame>.png`，web 以 base64 內嵌）：
   每人 12 幀 idle/blink/walk1/walk2/work/carry/sleep/happy/angry/
-  sad/talk/tired（老毛 8 幀，缺 blink/happy/angry/sad 以
-  idle/talk/tired fallback）。幀選擇：睡覺抵達→sleep（側躺姿、閉眼；床/睡袋為俯視長方形、
+  sad/talk/tired，八人共 96 幀齊全（老毛 blink/happy/angry/sad
+  2026-12-29 補齊，短亂灰髮、不用道士頭；FRAME_FALLBACK 僅作
+  缺圖防禦）。幀選擇：睡覺抵達→sleep（側躺姿、閉眼；床/睡袋為俯視長方形、
   長軸南北向枕頭朝北，sleep sprite 順時針旋轉 90° 頭落枕頭、
   身體軸與床長軸一致，等比塞入床格不變形，Hu 2026-12-29）、搬運→carry、移動→walk1/walk2 交替（260ms）、工作抵達→
   work、社交/說話→talk、抗命高→angry、睡眠需求低→tired、
@@ -777,3 +779,32 @@ Godot 待同步以上全部。
   面板保留重置入口；無欄位或主選單時隱藏。
 - 以上欄位皆 graceful：core 未提供時不報錯、不假裝有資料。
   web 待同步本節。Godot 已以合成 snapshot 截圖驗證五系統畫面。
+
+## Snapshot diff / 版本注入 / emoji 字型（2026-12-29）
+
+- **欄位級 diff**：完整 snapshot 約 580KB，不得每 200ms 全量推送。
+  Host（serve TCP / web HTTP / WASM）保留「該 client 上次收到的
+  snapshot」，之後送 diff：`{diff:true, base_tick, tick, set, unset,
+  arr, keyed}`。`set` 為變更的純量/物件/一般陣列整值；`arr` 為
+  同長度原始陣列（terrain/tiles）的 `[index, value]` 變更；
+  `keyed` 為實體清單（objects/zones/resources/crops 以 x,y 為
+  identity，pawns/items/blueprints/animals/hostiles/bills/
+  incidents/expeditions/missions 以 id）的 upsert/remove。
+  Client 保留完整 snapshot 並 merge；`base_tick` 對不上 retained
+  tick 時丟棄 diff 並重抓 full（web `&full=1`、Godot 重連、
+  Pages 呼叫 full export）。Diff 不比 full 小（讀檔/新局/匯入
+  種子）時 host 直接送 full。web 以 `?session=<id>` 區分瀏覽器
+  session，無 session 的 `/snapshot` 維持 full（工具相容）。
+  穩態實測 diff 約為 full 的 5%。
+- **版本自動注入**：禁止手改 VERSION 字串。core `build.rs` 注入
+  `NUWA_VERSION`（CI 環境變數 > git short SHA，dirty 加 `+dirty`，
+  無 git 時 `dev`），snapshot 帶 `version` 欄位，三端 badge 顯示
+  snapshot 的 version（web 頁面 `__NUWA_VERSION__` placeholder 由
+  web host / Pages workflow 替換為初始值）。Badge 顯示的是實際
+  連上的 core 版本，不再落後一個 commit。
+- **emoji 字型（Godot 豆腐修復）**：文字字型（微軟正黑體/Noto
+  Sans TC）無 emoji glyph，⚔/🧭/💧 等會變豆腐框。`ui_font` 必須
+  鏈上平台彩色 emoji 字型作 Font fallback（Windows Segoe UI
+  Emoji、macOS Apple Color Emoji、Linux Noto Color Emoji），
+  theme Label 與 canvas `draw_string(ui_font)` 共用。web 由瀏覽器
+  系統字型處理，不需額外載入。

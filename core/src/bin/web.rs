@@ -1,4 +1,5 @@
-//! Browser client server: std-only HTTP. GET / = page, GET /snapshot,
+//! Browser client server: std-only HTTP. GET / = page,
+//! GET /snapshot[?session=id] = full first, then field-level diffs,
 //! POST /intent {pawn_id, action_id}, POST /speed {value}, POST /blueprint {x,y}
 //! POST /combat {op:equip|unequip|attack|stop_attack,...}
 //! POST /seed {op:export|import|validate,code} (import = new game)
@@ -225,11 +226,16 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         }
       }); }
+    // per-browser-session last-sent snapshot for diff responses
+    let snap_sessions: Arc<Mutex<std::collections::HashMap<
+        String, serde_json::Value>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     println!("nuwa web client on http://127.0.0.1:{port}");
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let sim = sim.clone(); let speed = speed.clone();
+        let snap_sessions = snap_sessions.clone();
         std::thread::spawn(move || {
             // read full request (save import bodies can be MBs)
             let mut raw: Vec<u8> = vec![];
@@ -256,11 +262,41 @@ fn main() {
                 (it.next().unwrap_or("").to_string(), it.next().unwrap_or("/").to_string())
             };
             let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
-            let (ctype, payload) = match (method.as_str(), path.as_str()) {
+            let (path_only, query) = match path.split_once('?') {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (path.clone(), String::new()),
+            };
+            let qparam = |name: &str| query.split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string());
+            let (ctype, payload) = match (method.as_str(), path_only.as_str()) {
                 ("GET", "/") => ("text/html; charset=utf-8",
-                    include_str!("../../../web/index.html").to_string()),
+                    include_str!("../../../web/index.html")
+                        .replace("__NUWA_VERSION__", nuwa_core::VERSION)),
                 ("GET", "/snapshot") => ("application/json", {
-                    sim.lock().unwrap().snapshot().to_string()
+                    let cur = sim.lock().unwrap().snapshot();
+                    match qparam("session")
+                        .filter(|id| valid_slot(id)) {
+                        // session client: full first, then diffs
+                        // against its last snapshot; &full=1 resets
+                        Some(id) => {
+                            let mut sessions =
+                                snap_sessions.lock().unwrap();
+                            if sessions.len() > 16
+                                && !sessions.contains_key(&id) {
+                                sessions.clear();
+                            }
+                            let prev = if qparam("full").is_some() {
+                                None
+                            } else { sessions.get(&id) };
+                            let (payload, _) = nuwa_core::snapshot_payload(
+                                prev, &cur);
+                            sessions.insert(id, cur);
+                            payload.to_string()
+                        }
+                        None => cur.to_string(),
+                    }
                 }),
                 ("POST", "/intent") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
