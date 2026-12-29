@@ -116,3 +116,34 @@ audit 記錄 `status=fallback` 與錯誤，小人不會沒方向。原始回應�
 - `parse_ai_direction(content, valid_actions)` intent 驗證
 - Snapshot `ai: { config（無 key）, pending, requests（含 messages）,
   audit }`；角色 `direction` 含 rationale／raw_summary／trigger／model。
+
+## 方向如何影響小人（2026-12-29 強化）
+
+舊版方向排在非生存需求之後，且庫存一達生產目標就「已滿足」失效，
+看起來像沒作用。現在 L2 優先序：生存（睡/吃）→ **方向焦點** →
+非危急需求/娛樂時段/自主工作；玩家指定（designation）與直接命令
+仍優先，Work 面板禁用該工作群組時方向不驅動。方向持續生產到
+庫存達「生產目標 × `params.ai.direction_target_multiplier`（預設 4）」
+才暫停。派工時方向生效中的小人對無關工作排最後（無人可用時仍會接）。
+
+可見化：小人列 🧭＋焦點工作；inspector「方向影響」顯示狀態
+（生效中/已達目標/被禁用/缺材料/生存需求優先）與庫存→目標；
+選取目標線紫色＋「🧭方向·工作」；決策反查標 🧭方向影響
+（`DecisionRecord.direction_influence`，只記真的由方向驅動的選擇）。
+Snapshot 每人 `direction_effect {status, focus, target_stock, stock,
+driving}`，`job_target.via_direction`。
+
+## AI 聊天（社交台詞）
+
+社交完成時先依話題池說一句模板台詞（不阻塞），AI 啟用且通過節流
+（`params.ai`：`chat_cooldown_ticks` 900、`chat_probability` 0.6、
+`chat_max_pending` 2；方向請求永遠排在聊天前）才排 `kind:"chat"`
+請求；模型回覆驗證後（純文字或 `{"line":...}`，去引號/旁白、≤80 字）
+取代對話泡泡並寫入 `social_log`（inspector 最近社交、🤖 標示 AI 台詞，
+💬 為模板）。失敗保留模板台詞，audit 記 fallback。
+
+話題池依該角色親自知道/感受的選：需求（餓/累/孤單/無聊/不安）、
+已知庫存短缺、方向目標、承諾、與對話對象的關係、已知話題、季節/夜晚；
+加權隨機且不連續重複，舊世界只是低權重之一。Chat prompt 含性格、
+話題、對象與關係、自己最近說過的話（避免重複）、知識邊界 observation；
+只回一句口語台詞。`parse_ai_chat_line(content)` 為驗證入口。

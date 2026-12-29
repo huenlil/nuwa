@@ -469,3 +469,27 @@
 ## AI 接口面板（L3）
 
 底部「AI」開啟設定面板：啟用開關、endpoint、模型、API key（本地可空）、timeout、儲存、測試連線、選中角色／全體手動更新方向、待處理請求與最近 audit。設定存 localStorage；api_key 不進 snapshot／存檔。角色 inspector 方向列顯示 trigger／model、AI 理由與原始回應摘要；除錯視窗混排 AI audit（ok/fallback、理由、raw、error）。server 版由 core worker 代呼叫模型，Pages 版瀏覽器直呼（CORS 見 docs/ai-interface.md）。Godot 待同步。
+
+## 方向可見化 / AI 聊天 / 狀態圖示 / 選單自訂（2026-12-29）
+
+- 方向影響：小人列 🧭＋焦點；inspector 方向影響狀態與庫存→目標；
+  目標線紫色「🧭方向·工作」；除錯決策標 🧭方向影響。規則見
+  docs/ai-interface.md。
+- 對話泡泡：字級 clamp 12–16px（不隨縮放變小/變大）、依寬度換行；
+  AI 台詞淡紫底、模板白底。社交紀錄在 inspector（🤖/💬）。
+- 人物比例：所有狀態（站立/翻面/睡姿）保持原圖 aspect；睡姿等比
+  縮進床格。角色 sprite 未載入時畫標記圓，不換 archetype 圖
+  （aspect 不同會看起來拉寬）。放鬆/閒置不做 squash/breathing/bob
+  變形與上下漂浮（Hu 定調）。
+- 狀態圖示：頭側小徽章顯示目前工作（💤🍖💬🎵🔬🪓🧺⛏️📦🔨⚙️🌱🌾
+  🚿🥤🚶💥💧🥫🔧，閒置 💭）。
+- 待辦：個人小動作需每人動畫幀（8 狀態 sheet 未齊），在此之前
+  不用變形冒充動畫。
+- 底部選單自訂：「選單」開設定面板，勾選顯示、↑↓ 順序，存
+  localStorage `nuwa_menu_layout`；「選單」本身永遠顯示，可恢復預設。
+  Godot 待同步以上全部（core snapshot 已含 direction_effect/speech/
+  social_log）。
+- Inspector 分區：狀態（需求）／方向與決策（當前行動紫底高亮、
+  方向/影響/AI 理由/原始回應條列，JSON 解析成欄位不整坨顯示）／
+  技能（摺疊）／屬性性格特質（摺疊）／作息指派。摺疊開合狀態
+  跨 re-render 保留（window._inspOpen）。

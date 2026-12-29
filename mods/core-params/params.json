@@ -90,5 +90,12 @@
     "fertility_road": 0.0,
     "fertility_sand": 0.25,
     "fertility_shallow_water": 0.9
+  },
+  "ai": {
+    "direction_target_multiplier": 4,
+    "chat_cooldown_ticks": 900,
+    "chat_probability": 0.6,
+    "chat_max_pending": 2,
+    "speech_ttl_ticks": 300
   }
 }

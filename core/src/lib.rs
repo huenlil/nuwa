@@ -162,6 +162,28 @@ pub struct Pawn {
     /// Autonomous work targets outside it are not assigned; direct
     /// player orders (prioritize/goto) bypass it. None = everywhere.
     #[serde(default)] pub allowed_area: Option<(i32, i32, i32, i32)>,
+    /// Most recent spoken line (AI or template) for the speech
+    /// bubble; expires after params.ai.speech_ttl_ticks.
+    #[serde(default)] pub last_speech: Option<Speech>,
+    #[serde(default)] pub last_topic: String,
+    #[serde(default)] pub last_chat_tick: u64,
+}
+
+/// One spoken line. source: "ai" | "template".
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Speech {
+    pub text: String, pub tick: u64, pub topic: String,
+    pub source: String,
+    #[serde(default)] pub listener_id: Option<u32>,
+}
+
+/// Social record entry (inspector / history). source: ai|template.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SocialLogEntry {
+    pub tick: u64, pub pawn_id: u32,
+    #[serde(default)] pub listener_id: Option<u32>,
+    pub topic: String, pub text: String, pub source: String,
+    #[serde(default)] pub model: String,
 }
 pub fn default_policy() -> String { "anything".into() }
 pub const SCHEDULE_KINDS: &[&str] = &["sleep", "work", "recreation", "anything"];
@@ -491,6 +513,7 @@ pub struct Sim {
     pub ai_audit: Vec<AiAudit>,
     pub next_ai_request_id: u32,
     pub ai_last_trigger: BTreeMap<String, u64>,
+    pub social_log: Vec<SocialLogEntry>,
 }
 
 impl Sim {
@@ -547,7 +570,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(),
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![],
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -632,7 +655,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1043,6 +1066,7 @@ impl Sim {
         self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: def.work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
+            "l2_direction" => "l2_direction",
             _ => if self.pawns[pi].direction.as_ref()
                     .and_then(|d| d.focus_action.as_ref())
                     .map_or(false, |a| a == &intent.action_id)
@@ -1056,6 +1080,7 @@ impl Sim {
             ai_summary: self.pawns[pi].direction.as_ref()
                 .map(|d| if d.raw_summary.is_empty() { d.rationale.clone() }
                      else { d.raw_summary.clone() }).unwrap_or_default(),
+            direction_influence: decided_by == "l2_direction",
             decided_by,
         });
         self.log.push(LogEntry { tick: self.tick, intent });
@@ -1192,51 +1217,111 @@ impl Sim {
         self.edible_items(p).iter().map(|k| self.stock_of(k)).sum()
     }
 
+    /// Why a pawn's direction is / is not driving work right now.
+    /// status: none | no_focus | active | satiated | disabled |
+    /// missing_input | need_override. Inspector shows this so the
+    /// player can see the direction actually doing something
+    /// (Hu 2026-12-29: "方向是不是真的會影響小人不明確").
+    pub fn direction_effect(&self, p: &Pawn) -> serde_json::Value {
+        let Some(d) = &p.direction else {
+            return serde_json::json!({"status": "none"}); };
+        let Some(a) = &d.focus_action else {
+            return serde_json::json!({"status": "no_focus",
+                "goal": self.locale.tr(&d.goal_key)}); };
+        let def = self.registry.get(a);
+        let (mut status, mut target, mut stock) = ("active", None, None);
+        if action_work_group(a)
+            .map_or(false, |g| p.work_priority(g) == 0) {
+            status = "disabled"; // Work panel group switched off
+        } else if p.sleep < self.sleep_threshold_for(p)
+            || (p.hunger < self.params.thresholds.hunger_eat
+                && self.edible_stock(p) > 0) {
+            status = "need_override"; // survival still first
+        } else if let Some(def) = def {
+            if !def.consumes.iter()
+                .all(|(k, v)| self.stock_of(k) >= *v) {
+                status = "missing_input";
+            } else if !def.produces.is_empty() {
+                // Satiated only at target x multiplier: at the plain
+                // production target the direction died within minutes
+                // and looked like it did nothing.
+                let mult = self.params.ai.direction_target_multiplier.max(1);
+                let mut all_full = true;
+                for k in def.produces.keys() {
+                    let t = match k.as_str() {
+                        "food" => Some(self.params.production.food_target),
+                        "wood" => Some(self.params.production.wood_target),
+                        "clean_water" =>
+                            Some(self.params.production.clean_water_target),
+                        "preserved_food" =>
+                            Some(self.params.production.preserved_food_target),
+                        _ => None,
+                    };
+                    if let Some(t) = t {
+                        target = Some(t * mult);
+                        stock = Some(self.stock_of(k));
+                        if self.stock_of(k) < t * mult { all_full = false; }
+                    } else { all_full = false; }
+                }
+                if all_full { status = "satiated"; }
+            }
+        }
+        serde_json::json!({"status": status, "focus": a,
+            "goal": self.locale.tr(&d.goal_key),
+            "source": d.source, "target_stock": target, "stock": stock,
+            "driving": status == "active"
+                && p.job.as_ref().map_or(false, |j| &j.action_id == a)})
+    }
+    fn direction_drives(&self, p: &Pawn) -> Option<String> {
+        let eff = self.direction_effect(p);
+        if eff["status"] == "active" {
+            eff["focus"].as_str().map(|a| a.to_string())
+        } else { None }
+    }
+
     /// L2 Utility AI: pick a job for an idle pawn from needs + stock.
-    fn utility_choice(&self, p: &Pawn) -> Option<String> {
-        if p.sleep < self.sleep_threshold_for(p) { return Some("core:sleep".into()); }
-        if p.hunger < self.params.thresholds.hunger_eat && self.edible_stock(p) > 0 { return Some("core:eat".into()); }
+    /// Returns (action, driven_by_direction) for the decision audit.
+    fn utility_choice_ex(&self, p: &Pawn) -> Option<(String, bool)> {
+        if p.sleep < self.sleep_threshold_for(p) {
+            return Some(("core:sleep".into(), false)); }
+        if p.hunger < self.params.thresholds.hunger_eat
+            && self.edible_stock(p) > 0 {
+            return Some(("core:eat".into(), false)); }
+        // Direction focus outranks every other autonomous choice
+        // (non-critical needs, recreation block, discretionary work);
+        // only survival (above), player designations/orders (dispatch
+        // runs before L2) and a disabled Work group beat it. Critical
+        // belonging/entertainment (<15) still breaks through so a
+        // directed pawn does not socially collapse.
+        if p.belonging >= 15.0 && p.entertainment >= 15.0 {
+            if let Some(a) = self.direction_drives(p) {
+                return Some((a, true));
+            }
+        }
         let sched = self.current_schedule(p).to_string();
-        // work block: no relaxing/socialising unless a need is critical
         let social_floor = if sched == "work" { 15.0 }
             else { self.params.thresholds.belonging_socialize };
         if p.belonging < social_floor
-            && p.work_priority("social") > 0 { return Some("core:socialize".into()); }
-        if p.hygiene < self.params.thresholds.hygiene_wash && self.stock_of("clean_water") > 0 { return Some("core:wash".into()); }
-        let ent_threshold = self.params.thresholds.entertainment_relax - p.attr.as_ref().map(|a| a.personality.diligence as f32).unwrap_or(0.0) / 100.0 * self.params.personality.diligence_entertainment_threshold;
+            && p.work_priority("social") > 0 {
+            return Some(("core:socialize".into(), false)); }
+        if p.hygiene < self.params.thresholds.hygiene_wash
+            && self.stock_of("clean_water") > 0 {
+            return Some(("core:wash".into(), false)); }
+        let ent_threshold = self.params.thresholds.entertainment_relax
+            - p.attr.as_ref().map(|a| a.personality.diligence as f32)
+                .unwrap_or(0.0) / 100.0
+                * self.params.personality.diligence_entertainment_threshold;
         let ent_floor = if sched == "work" { 15.0 } else { ent_threshold };
-        if p.entertainment < ent_floor && p.work_priority("social") > 0 { return Some("core:relax".into()); }
-        // recreation block: relax/socialise, no discretionary work
-        // (survival needs above still apply; designations/logistics
-        // also skip recreation pawns via idle_worker_for)
+        if p.entertainment < ent_floor && p.work_priority("social") > 0 {
+            return Some(("core:relax".into(), false)); }
         if sched == "recreation" && p.work_priority("social") > 0 {
-            return Some(if (p.id as u64 + self.tick / 200) % 2 == 0 {
-                "core:relax".into() } else { "core:socialize".into() });
+            return Some((if (p.id as u64 + self.tick / 200) % 2 == 0 {
+                "core:relax".into() } else { "core:socialize".into() },
+                false));
         }
-        if p.mood < self.params.thresholds.mood_drink && self.stock_of("clean_water") > 0 { return Some("core:drink_water".into()); }
-        // direction layer: AI/player-set focus biases daily choices (survival still first)
-        if let Some(d) = &p.direction {
-            if let Some(a) = &d.focus_action {
-                if let Some(def) = self.registry.get(a) {
-                    let target_of = |k: &str| match k {
-                        "food" => Some(self.params.production.food_target),
-                        "wood" => Some(self.params.production.wood_target),
-                        "clean_water" => Some(self.params.production.clean_water_target),
-                        "preserved_food" => Some(self.params.production.preserved_food_target),
-                        _ => None,
-                    };
-                    let satiated = !def.produces.is_empty()
-                        && def.produces.keys().all(|k| target_of(k)
-                            .map_or(false, |t| self.stock_of(k) >= t));
-                    let group_ok = action_work_group(a)
-                        .map_or(true, |g| p.work_priority(g) > 0);
-                    if group_ok && !satiated
-                        && def.consumes.iter().all(|(k, v)| self.stock_of(k) >= *v) {
-                        return Some(a.clone());
-                    }
-                }
-            }
-        }
+        if p.mood < self.params.thresholds.mood_drink
+            && self.stock_of("clean_water") > 0 {
+            return Some(("core:drink_water".into(), false)); }
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
@@ -1269,7 +1354,7 @@ impl Sim {
             push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
         }
         if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
-            return Some("core:eat".into());
+            return Some(("core:eat".into(), false));
         }
         let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
             && q.job.as_ref().map_or(false, |j| self.registry.get(&j.action_id)
@@ -1281,7 +1366,7 @@ impl Sim {
         }
         if !cands.is_empty() {
             cands.sort_by_key(|(prio, order, _)| (*prio, *order));
-            return Some(cands[0].2.clone());
+            return Some((cands[0].2.clone(), false));
         }
         // idle default: socialize/relax/research rotation, never infinite
         // production; disabled groups are skipped in the rotation
@@ -1289,7 +1374,7 @@ impl Sim {
             // work block idle default: research if a bench is free,
             // else stay idle for logistics/designation dispatch
             if !bench_claimed && p.work_priority("research") > 0 {
-                return Some("core:research".into());
+                return Some(("core:research".into(), false));
             }
             return None;
         }
@@ -1301,10 +1386,13 @@ impl Sim {
         for a in rotation {
             if a == "core:research" && bench_claimed { continue; }
             if action_work_group(a).map_or(true, |g| p.work_priority(g) > 0) {
-                return Some(a.into());
+                return Some((a.into(), false));
             }
         }
         None
+    }
+    fn utility_choice(&self, p: &Pawn) -> Option<String> {
+        self.utility_choice_ex(p).map(|(a, _)| a)
     }
 
     /// Idle pawn available for logistics/production: survival needs
@@ -1338,6 +1426,12 @@ impl Sim {
                 && group.map_or(true, |g| p.work_priority(g) > 0)
                 && target.map_or(true, |(x, y)| p.in_allowed_area(x, y)))
             .min_by_key(|(_, p)| (
+                // A pawn whose direction focus is actively driving it
+                // is picked last for unrelated dispatch (designations
+                // still win when nobody else is free), so the
+                // direction visibly shapes its day.
+                if self.direction_drives(p).map_or(false, |a|
+                    action_work_group(&a) != group) { 1u8 } else { 0 },
                 group.map_or(3, |g| p.work_priority(g)),
                 std::cmp::Reverse(p.skill_level(skill)), p.id))
             .map(|(i, _)| i)
@@ -1519,10 +1613,12 @@ impl Sim {
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
-            let choice = self.utility_choice(&self.pawns[pid as usize]);
-            if let Some(action_id) = choice {
+            let choice = self.utility_choice_ex(&self.pawns[pid as usize]);
+            if let Some((action_id, via_direction)) = choice {
                 let _ = self.submit_intent(Intent {
-                    pawn_id: pid, action_id, params: serde_json::json!({}), source: "l2".into(),
+                    pawn_id: pid, action_id, params: serde_json::json!({}),
+                    source: if via_direction { "l2_direction".into() }
+                        else { "l2".into() },
                 });
             }
         }
@@ -2089,34 +2185,7 @@ impl Sim {
                 self.pawns[pi].hunger =
                     (self.pawns[pi].hunger + gain).min(100.0);
             }
-            "core:socialize" => { self.pawns[pi].belonging = (self.pawns[pi].belonging + self.params.recovery.socialize_belonging).min(100.0);
-                // topic from shared context (deterministic; L3 may expand to dialogue)
-                // topic comes from what THIS individual knows, not global state.
-                // Own bodily state is always known; world facts must be learned.
-                if self.pawns[pi].known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target
-                    && self.pawns[pi].hunger < 50.0 {
-                    self.pawns[pi].knowledge.insert("topic.food_shortage".into());
-                }
-                if self.pawns[pi].mood < 40.0 {
-                    self.pawns[pi].knowledge.insert("topic.hard_times".into());
-                }
-                let topic = ["topic.food_shortage", "topic.construction",
-                             "topic.commitment", "topic.hard_times"]
-                    .iter().find(|t| self.pawns[pi].knowledge.contains(**t))
-                    .copied().unwrap_or("topic.old_world");
-                // gossip: nearest listener learns the topic
-                let (px2, py2) = (self.pawns[pi].x, self.pawns[pi].y);
-                if let Some(j) = (0..self.pawns.len()).filter(|&j| j != pi && self.pawns[j].alive)
-                    .min_by_key(|&j| (self.pawns[j].x - px2).abs() + (self.pawns[j].y - py2).abs()) {
-                    self.pawns[j].knowledge.insert(topic.into());
-                }
-                self.emit("social_topic", Some(self.pawns[pi].id), &[("topic", topic.into())]);
-                // nearest other pawn also gains belonging (social is mutual)
-                let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
-                if let Some(j) = (0..self.pawns.len()).filter(|&j| j != pi && self.pawns[j].alive)
-                    .min_by_key(|&j| (self.pawns[j].x - px).abs() + (self.pawns[j].y - py).abs()) {
-                    self.pawns[j].belonging = (self.pawns[j].belonging + self.params.recovery.socialize_other_belonging).min(100.0);
-                } }
+            "core:socialize" => { self.socialize_completed(pi); }
             "core:wash" => { self.pawns[pi].hygiene = (self.pawns[pi].hygiene + self.params.recovery.wash_hygiene).min(100.0); }
             "core:relax" => { self.pawns[pi].entertainment = (self.pawns[pi].entertainment + self.params.recovery.relax_entertainment).min(100.0); }
             "core:drink_water" => { self.pawns[pi].safety = (self.pawns[pi].safety + self.params.recovery.drink_safety).min(100.0);
@@ -2140,6 +2209,248 @@ impl Sim {
         let pid0 = self.pawns[pi].id; self.emit("action_completed", Some(pid0), &[("action", job.action_id.clone())]);
         let pid = self.pawns[pi].id;
         self.on_action_completed(pid, &job.action_id.clone());
+    }
+
+
+    /// Socialize completion: pick a topic from what THIS pawn knows
+    /// / feels (never global state), speak a template line at once,
+    /// and -- when AI is enabled and throttling allows -- queue an
+    /// async L3 chat request whose line replaces the bubble when it
+    /// returns. Topic pool is weighted and avoids repeating the last
+    /// topic, so bubbles stop being forever "old world"
+    /// (Hu 2026-12-29).
+    fn socialize_completed(&mut self, pi: usize) {
+        self.pawns[pi].belonging = (self.pawns[pi].belonging
+            + self.params.recovery.socialize_belonging).min(100.0);
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        let listener = (0..self.pawns.len())
+            .filter(|&j| j != pi && self.pawns[j].alive)
+            .min_by_key(|&j| (self.pawns[j].x - px).abs()
+                + (self.pawns[j].y - py).abs());
+        if let Some(j) = listener {
+            self.pawns[j].belonging = (self.pawns[j].belonging
+                + self.params.recovery.socialize_other_belonging).min(100.0);
+        }
+        let topic = self.pick_social_topic(pi, listener);
+        self.pawns[pi].knowledge.insert(topic.clone());
+        if let Some(j) = listener {
+            self.pawns[j].knowledge.insert(topic.clone()); // gossip
+        }
+        let listener_id = listener.map(|j| self.pawns[j].id);
+        let line = self.template_line(pi, listener, &topic);
+        self.record_speech(pi, listener_id, &topic, line, "template", "");
+        let pid = self.pawns[pi].id;
+        self.emit("social_topic", Some(pid), &[("topic", topic.clone())]);
+        self.queue_ai_chat(pid, listener_id, &topic);
+    }
+
+    fn pick_social_topic(&mut self, pi: usize,
+                         listener: Option<usize>) -> String {
+        let p = &self.pawns[pi];
+        let mut cands: Vec<(&str, u64)> = vec![("topic.old_world", 1),
+            ("topic.work", 1), ("topic.season", 1)];
+        let known = |k: &str| p.known_stock.get(k).copied().unwrap_or(0);
+        if p.hunger < 50.0
+            || known("food") < self.params.production.food_target {
+            cands.push(("topic.food_shortage", 3));
+        }
+        if known("food") >= self.params.production.food_target * 3 {
+            cands.push(("topic.good_meal", 2));
+        }
+        if known("wood") < self.params.production.wood_target {
+            cands.push(("topic.wood_shortage", 2));
+        }
+        if known("clean_water")
+            < self.params.production.clean_water_target {
+            cands.push(("topic.water_shortage", 2));
+        }
+        if p.sleep < 45.0 { cands.push(("topic.tired", 3)); }
+        if p.belonging < 40.0 { cands.push(("topic.lonely", 2)); }
+        if p.entertainment < 40.0 { cands.push(("topic.bored", 2)); }
+        if p.hygiene < 40.0 { cands.push(("topic.wash", 1)); }
+        if p.safety < 40.0 { cands.push(("topic.safety", 2)); }
+        if p.mood < 40.0 { cands.push(("topic.hard_times", 3)); }
+        if p.mood > 75.0 { cands.push(("topic.good_day", 2)); }
+        if p.direction.is_some() { cands.push(("topic.direction", 3)); }
+        if self.is_night() { cands.push(("topic.night", 1)); }
+        if self.commitments.iter().any(|c|
+            c.promiser == p.id || c.promisee == p.id) {
+            cands.push(("topic.commitment", 3));
+        }
+        for k in p.knowledge.iter() {
+            if k.starts_with("topic.") && k != "topic.old_world" {
+                // leaked &'static str is fine: topic keys are a
+                // closed set, but knowledge may hold mod topics;
+                // match against known keys to stay 'static.
+                let known_key: Option<&'static str> = match k.as_str() {
+                    "topic.food_shortage" => Some("topic.food_shortage"),
+                    "topic.construction" => Some("topic.construction"),
+                    "topic.commitment" => Some("topic.commitment"),
+                    "topic.hard_times" => Some("topic.hard_times"),
+                    "topic.wood_shortage" => Some("topic.wood_shortage"),
+                    "topic.water_shortage" => Some("topic.water_shortage"),
+                    "topic.direction" => Some("topic.direction"),
+                    _ => None,
+                };
+                if let Some(kk) = known_key { cands.push((kk, 2)); }
+            }
+        }
+        if let Some(j) = listener {
+            let r = self.rel(p.id, self.pawns[j].id);
+            if r.trust >= 20.0 { cands.push(("topic.friendship", 2)); }
+            if r.trust <= -10.0 || r.affection <= -20.0 {
+                cands.push(("topic.tension", 2));
+            }
+            if r.debt != 0.0 { cands.push(("topic.commitment", 2)); }
+        }
+        // avoid repeating the last topic when alternatives exist
+        let last = self.pawns[pi].last_topic.clone();
+        let pool: Vec<(&str, u64)> = cands.iter().copied()
+            .filter(|(t, _)| *t != last).collect();
+        let pool = if pool.is_empty() { cands } else { pool };
+        let total: u64 = pool.iter().map(|(_, w)| w).sum();
+        let mut roll = self.rng.below(total.max(1));
+        for (t, w) in &pool {
+            if roll < *w { return t.to_string(); }
+            roll -= w;
+        }
+        pool[0].0.to_string()
+    }
+
+    /// Template fallback lines: 3 variants per topic, rotated by
+    /// tick+pawn so the same topic does not always read identically.
+    fn template_line(&self, pi: usize, listener: Option<usize>,
+                     topic: &str) -> String {
+        let zh = self.locale.lang.starts_with("zh");
+        let name = listener.map(|j| self.pawns[j].name
+            .split(['·', '（', '(']).next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        let goal = self.pawns[pi].direction.as_ref()
+            .map(|d| self.locale.tr(&d.goal_key)).unwrap_or_default();
+        let variants: &[&str] = match (topic, zh) {
+            ("topic.food_shortage", true) => &[
+                "食物不夠了，得多採些漿果。", "糧食見底，我有點擔心。",
+                "下一餐還沒著落呢。"],
+            ("topic.food_shortage", false) => &[
+                "Food is running low; we need more berries.",
+                "The stores worry me.", "Next meal is not sorted yet."],
+            ("topic.wood_shortage", true) => &[
+                "木材不夠，蓋東西會卡住。", "得再砍些樹囤木材。",
+                "木頭快用完了。"],
+            ("topic.wood_shortage", false) => &[
+                "We are short on wood.", "More trees need felling.",
+                "Building will stall without timber."],
+            ("topic.water_shortage", true) => &[
+                "淨水不多了。", "該去淨化些水了。", "口渴的時候才知道水的重要。"],
+            ("topic.water_shortage", false) => &[
+                "Clean water is low.", "We should purify more water.",
+                "Thirst teaches the value of water."],
+            ("topic.tired", true) => &[
+                "我累壞了，想早點睡。", "眼皮好重……", "今天的工作量真大。"],
+            ("topic.tired", false) => &[
+                "I am exhausted.", "My eyelids are heavy.",
+                "Long day of work."],
+            ("topic.lonely", true) => &[
+                "有你在旁邊真好。", "最近總覺得一個人。", "陪我聊聊吧。"],
+            ("topic.lonely", false) => &[
+                "Good to have you near.", "Felt alone lately.",
+                "Stay and talk a while."],
+            ("topic.bored", true) => &[
+                "好無聊，想找點樂子。", "日子過得有點悶。", "有什麼新鮮事嗎？"],
+            ("topic.bored", false) => &[
+                "I am bored stiff.", "Days feel dull.",
+                "Anything new happening?"],
+            ("topic.wash", true) => &[
+                "想好好洗個澡。", "身上都是灰。", "淨水夠的話想清洗一下。"],
+            ("topic.wash", false) => &[
+                "I could use a wash.", "Covered in dust.",
+                "A rinse would help."],
+            ("topic.safety", true) => &[
+                "這附近安全嗎？", "晚上總覺得不安。", "圍牆蓋好會安心些。"],
+            ("topic.safety", false) => &[
+                "Is it safe around here?", "Nights make me uneasy.",
+                "Walls would help me sleep."],
+            ("topic.hard_times", true) => &[
+                "最近真辛苦。", "日子不好過，但還撐得住。", "希望明天好一點。"],
+            ("topic.hard_times", false) => &[
+                "Hard times lately.", "We are holding on, barely.",
+                "Hope tomorrow is kinder."],
+            ("topic.good_day", true) => &[
+                "今天心情不錯。", "這樣過日子也挺好。", "感覺一切在變好。"],
+            ("topic.good_day", false) => &[
+                "Good day today.", "Life here is not bad.",
+                "Things feel like they are improving."],
+            ("topic.good_meal", true) => &[
+                "存糧充足，心裡踏實。", "下一餐有著落了。", "吃飽才有力氣幹活。"],
+            ("topic.good_meal", false) => &[
+                "Stores are full; that settles the mind.",
+                "Next meal is sorted.", "Fed people work better."],
+            ("topic.direction", true) => &[
+                "我現在專心在：{goal}", "先把「{goal}」做好再說。",
+                "{goal}，這是我接下來的重點。"],
+            ("topic.direction", false) => &[
+                "My focus right now: {goal}", "First things first: {goal}",
+                "{goal} -- that is my priority."],
+            ("topic.commitment", true) => &[
+                "說好的事要做到。", "承諾還沒兌現呢。", "答應人的事不能忘。"],
+            ("topic.commitment", false) => &[
+                "A promise is a promise.", "That commitment is still open.",
+                "We keep our word here."],
+            ("topic.construction", true) => &[
+                "建築進度如何？", "小木屋蓋起來就舒服了。", "施工別停下來。"],
+            ("topic.construction", false) => &[
+                "How is the building going?",
+                "A cabin would be cosy.", "Keep the work moving."],
+            ("topic.friendship", true) => &[
+                "{name}，跟你共事很安心。", "有你這樣的夥伴真好，{name}。",
+                "{name}，謝謝你一直幫忙。"],
+            ("topic.friendship", false) => &[
+                "{name}, working with you feels safe.",
+                "Glad you are here, {name}.", "Thanks for the help, {name}."],
+            ("topic.tension", true) => &[
+                "我們之間好像有點誤會。", "有些話想跟你說清楚。",
+                "希望我們能好好相處。"],
+            ("topic.tension", false) => &[
+                "I think there is a misunderstanding between us.",
+                "We should clear the air.", "I hope we can get along."],
+            ("topic.season", true) => &[
+                "季節在變了。", "這天氣適合幹活。", "作物要看季節種。"],
+            ("topic.season", false) => &[
+                "The season is turning.", "Fine weather for work.",
+                "Crops follow the season."],
+            ("topic.night", true) => &[
+                "夜裡很安靜。", "該休息了。", "星星真亮。"],
+            ("topic.night", false) => &[
+                "Quiet night.", "Time to rest soon.", "Bright stars."],
+            ("topic.work", true) => &[
+                "手邊的工作還不少。", "一步一步來。", "今天也要把事情做完。"],
+            ("topic.work", false) => &[
+                "Plenty of work at hand.", "One step at a time.",
+                "Let us finish today's work."],
+            (_, true) => &[
+                "舊世界啊……", "以前的日子回不去了。", "還記得舊世界嗎？"],
+            (_, false) => &[
+                "The old world...", "Those days are gone.",
+                "Do you remember the old world?"],
+        };
+        let idx = ((self.tick / 37) as usize + pi) % variants.len();
+        variants[idx].replace("{name}", &name).replace("{goal}", &goal)
+    }
+
+    fn record_speech(&mut self, pi: usize, listener_id: Option<u32>,
+                     topic: &str, text: String, source: &str,
+                     model: &str) {
+        let pid = self.pawns[pi].id;
+        self.pawns[pi].last_speech = Some(Speech {
+            text: text.clone(), tick: self.tick,
+            topic: topic.into(), source: source.into(), listener_id });
+        self.pawns[pi].last_topic = topic.into();
+        self.social_log.push(SocialLogEntry { tick: self.tick,
+            pawn_id: pid, listener_id, topic: topic.into(), text,
+            source: source.into(), model: model.into() });
+        if self.social_log.len() > 100 {
+            self.social_log.drain(..self.social_log.len() - 100);
+        }
     }
 
     pub fn run(&mut self, ticks: u64) { for _ in 0..ticks { self.step(); } }
@@ -2265,6 +2576,15 @@ impl Sim {
                 // expected-action target line (RimWorld-style): current leg + expected next leg
                 "job_target": p.job.as_ref().map(|j| serde_json::json!({
                     "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
+                    "via_direction": p.direction.as_ref()
+                        .and_then(|d| d.focus_action.as_ref())
+                        .map_or(false, |a| a == &j.action_id)
+                        && self.decisions.iter().rev()
+                            .find(|d| d.pawn_id == p.id
+                                && d.action_id == j.action_id)
+                            .map_or(false, |d| d.direction_influence),
+                    "direction_goal": p.direction.as_ref()
+                        .map(|d| self.locale.tr(&d.goal_key)),
                     "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
                     "then": self.job_then(j),
                 })),
@@ -2277,6 +2597,10 @@ impl Sim {
                     "source": d.source, "set_tick": d.set_tick,
                     "rationale": d.rationale, "raw_summary": d.raw_summary,
                     "trigger": d.trigger, "model": d.model})),
+                "direction_effect": self.direction_effect(p),
+                "speech": p.last_speech.as_ref().filter(|sp|
+                    self.tick.saturating_sub(sp.tick)
+                        <= self.params.ai.speech_ttl_ticks),
                 "knowledge": p.knowledge,
                 "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
                 "work_priorities": p.work_priorities,
@@ -2372,6 +2696,8 @@ impl Sim {
                         "x": b.x, "y": b.y, "structure": b.structure})))
                 .collect::<Vec<_>>(),
             "work_groups": WORK_GROUPS,
+            "social_log": self.social_log.iter().rev().take(30)
+                .collect::<Vec<_>>(),
             "ai": self.ai_snapshot(),
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
@@ -2390,6 +2716,7 @@ impl Sim {
                 .filter(|r| r.status == "queued")
                 .map(|r| { let pl = self.ai_payload(r);
                     serde_json::json!({"id": r.id, "pawn_id": r.pawn_id,
+                        "kind": r.kind,
                         "reason": r.reason, "detail": r.detail,
                         "messages": pl.messages,
                         "valid_actions": pl.valid_actions}) })
@@ -2781,6 +3108,163 @@ mod tests {
         assert!(!sim.snapshot().to_string().contains("never-leak"));
         assert!(!sim.save_json().contains("never-leak"));
         assert_eq!(sim.snapshot()["ai"]["config"]["has_api_key"], true);
+    }
+
+    #[test]
+    fn direction_visibly_changes_work_distribution() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        // stock already past the plain production targets: the old
+        // satiation rule made direction do nothing from here
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("wood", 15, 50, 50);
+        for p in &mut sim.pawns {
+            p.schedule = schedule_preset("anything").unwrap();
+            p.hunger = 95.0; p.sleep = 95.0;
+            p.belonging = 30.0; // below socialize threshold
+            p.entertainment = 80.0; p.hygiene = 80.0; p.safety = 80.0;
+        }
+        sim.set_direction(0, "direction.chop",
+            Some("core:chop".into()), "l3").unwrap();
+        // direction beats non-critical belonging need
+        let (action, via) = sim.utility_choice_ex(&sim.pawns[0].clone())
+            .unwrap();
+        assert_eq!(action, "core:chop");
+        assert!(via, "choice must be marked direction-driven");
+        assert_eq!(sim.direction_effect(&sim.pawns[0])["status"],
+            "active");
+        assert_eq!(sim.direction_effect(&sim.pawns[0])["target_stock"],
+            48); // wood_target 12 x multiplier 4
+        // survival still wins
+        sim.pawns[0].sleep = 5.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:sleep"));
+        assert_eq!(sim.direction_effect(&sim.pawns[0])["status"],
+            "need_override");
+        sim.pawns[0].sleep = 95.0;
+        // satiated only at the multiplied target
+        sim.spawn_item("wood", 40, 50, 50);
+        assert_eq!(sim.direction_effect(&sim.pawns[0])["status"],
+            "satiated");
+        // distribution: directed pawn chops repeatedly, audit marks it
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.spawn_item("food", 30, 50, 50);
+        sim.spawn_item("wood", 15, 50, 50);
+        for p in &mut sim.pawns {
+            p.schedule = schedule_preset("anything").unwrap();
+            p.hunger = 95.0; p.sleep = 95.0; p.belonging = 80.0;
+            p.entertainment = 80.0; p.hygiene = 80.0; p.safety = 80.0;
+        }
+        sim.set_direction(0, "direction.chop",
+            Some("core:chop".into()), "l3").unwrap();
+        sim.run(1500);
+        let directed = sim.decisions.iter().filter(|d|
+            d.pawn_id == 0 && d.direction_influence
+            && d.action_id == "core:chop").count();
+        assert!(directed >= 3,
+            "direction should drive repeated chopping, got {directed}: {:?}",
+            sim.decisions.iter().filter(|d| d.pawn_id == 0)
+                .map(|d| (&d.action_id, &d.decided_by))
+                .collect::<Vec<_>>());
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["direction_effect"]["focus"],
+            "core:chop");
+    }
+
+    #[test]
+    fn ai_chat_line_replaces_template_and_throttles() {
+        let mut sim = Sim::new(42);
+        sim.locale = Locale::new("zh-Hant");
+        sim.set_ai_config(AiConfig { enabled: true,
+            model: "mock-model".into(), ..Default::default() }).unwrap();
+        sim.params.ai.chat_probability = 1.0;
+        sim.socialize_completed(0);
+        // template line spoken immediately (non-blocking)
+        let sp = sim.pawns[0].last_speech.clone().unwrap();
+        assert_eq!(sp.source, "template");
+        assert!(!sp.text.is_empty());
+        assert_eq!(sim.social_log.len(), 1);
+        // chat request queued with topic + listener
+        let req = sim.ai_requests.iter()
+            .find(|r| r.kind == "chat").expect("chat queued").clone();
+        assert_eq!(req.topic, sp.topic);
+        let payload = sim.ai_payload(&req);
+        assert_eq!(payload.kind, "chat");
+        let prompt = payload.messages[1]["content"].as_str().unwrap();
+        assert!(prompt.contains("話題"), "{prompt}");
+        // cooldown: immediate second socialize queues no new chat
+        sim.ai_requests.clear();
+        sim.socialize_completed(0);
+        assert!(sim.ai_requests.iter().all(|r| r.kind != "chat"),
+            "cooldown must throttle chat requests");
+        // AI line replaces bubble + log + audit
+        sim.pawns[0].last_chat_tick = 0;
+        sim.socialize_completed(0);
+        let req = sim.ai_requests.iter()
+            .find(|r| r.kind == "chat").unwrap().clone();
+        sim.apply_ai_result(req.id,
+            Ok("「今天的漿果真甜，你也嚐嚐。」"), "mock-model").unwrap();
+        let sp = sim.pawns[0].last_speech.clone().unwrap();
+        assert_eq!(sp.source, "ai");
+        assert_eq!(sp.text, "今天的漿果真甜，你也嚐嚐。");
+        assert!(sim.social_log.iter().any(|e| e.source == "ai"
+            && e.model == "mock-model"));
+        assert_eq!(sim.ai_audit.last().unwrap().status, "ok");
+        assert_eq!(sim.ai_audit.last().unwrap().reason, "socialize");
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["speech"]["source"], "ai");
+        assert!(!snap["social_log"].as_array().unwrap().is_empty());
+        // failure keeps the template line, audits fallback
+        sim.pawns[0].last_chat_tick = 0;
+        sim.socialize_completed(0);
+        let req = sim.ai_requests.iter()
+            .find(|r| r.kind == "chat").unwrap().clone();
+        let before = sim.pawns[0].last_speech.clone().unwrap();
+        sim.apply_ai_result(req.id, Err("timeout"), "mock-model")
+            .unwrap();
+        assert_eq!(sim.pawns[0].last_speech.clone().unwrap().text,
+            before.text);
+        assert_eq!(sim.ai_audit.last().unwrap().status, "fallback");
+        // direction requests outrank chat in the host queue
+        sim.queue_ai_manual(Some(1));
+        sim.pawns[0].last_chat_tick = 0;
+        sim.queue_ai_chat(0, Some(1), "topic.work");
+        let taken = sim.take_ai_requests(1);
+        assert_eq!(taken[0].kind, "direction");
+    }
+
+    #[test]
+    fn social_topics_are_diverse_and_never_repeat_back_to_back() {
+        let mut sim = Sim::new(7);
+        sim.locale = Locale::new("zh-Hant");
+        let mut topics = vec![];
+        for i in 0..40 {
+            // rotate the pawn's situation so the pool shifts
+            let p = &mut sim.pawns[0];
+            p.hunger = if i % 3 == 0 { 30.0 } else { 90.0 };
+            p.sleep = if i % 4 == 0 { 30.0 } else { 90.0 };
+            p.mood = if i % 5 == 0 { 30.0 } else { 85.0 };
+            p.belonging = if i % 6 == 0 { 25.0 } else { 80.0 };
+            p.entertainment = if i % 7 == 0 { 25.0 } else { 80.0 };
+            sim.tick += 61;
+            sim.socialize_completed(0);
+            topics.push(sim.pawns[0].last_topic.clone());
+        }
+        let distinct: std::collections::BTreeSet<_> =
+            topics.iter().collect();
+        assert!(distinct.len() >= 5,
+            "topic pool too narrow: {distinct:?}");
+        assert!(topics.windows(2).all(|w| w[0] != w[1]),
+            "back-to-back repeat: {topics:?}");
+        let old_world = topics.iter()
+            .filter(|t| *t == "topic.old_world").count();
+        assert!(old_world <= 8,
+            "old world dominates: {old_world}/40 {topics:?}");
+        // template lines vary too
+        let lines: std::collections::BTreeSet<_> = sim.social_log
+            .iter().map(|e| &e.text).collect();
+        assert!(lines.len() >= 8, "lines too repetitive: {lines:?}");
     }
 
     #[test]
@@ -4378,6 +4862,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -4572,6 +5057,9 @@ pub struct DecisionRecord {
     pub hunger: f32, pub sleep: f32, pub mood: f32,
     pub reason_key: String, // i18n key explaining the choice
     #[serde(default)] pub ai_summary: String,
+    /// True when the direction focus actually drove this choice
+    /// (not merely coincided with a need choice of the same action).
+    #[serde(default)] pub direction_influence: bool,
 }
 
 impl Sim {
@@ -4936,6 +5424,7 @@ impl Sim {
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: "player".into(), ai_summary: String::new(),
+            direction_influence: false,
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:goto".into(),
@@ -5187,6 +5676,7 @@ impl Sim {
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: "player".into(), ai_summary: String::new(),
+            direction_influence: false,
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:build_blueprint".into(),
@@ -5456,6 +5946,7 @@ impl Sim {
                 .map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: decided_by.into(), ai_summary: String::new(),
+            direction_influence: decided_by == "l2_direction",
         });
     }
     /// Idle pawns pick up published designations. Worker choice is by
@@ -6139,12 +6630,18 @@ impl AiConfig {
 pub struct AiRequest {
     pub id: u32, pub pawn_id: u32,
     /// morning | major_event | manual | commitment | mood_breakdown
+    /// | socialize (chat)
     pub reason: String,
     #[serde(default)] pub detail: String,
     pub queued_tick: u64,
     /// queued | inflight (host has taken it)
     #[serde(default)] pub status: String,
+    /// direction | chat
+    #[serde(default = "default_ai_kind")] pub kind: String,
+    #[serde(default)] pub topic: String,
+    #[serde(default)] pub listener_id: Option<u32>,
 }
+fn default_ai_kind() -> String { "direction".into() }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AiAudit {
     pub tick: u64, pub pawn_id: u32, pub reason: String,
@@ -6162,6 +6659,7 @@ pub struct L3Decision {
 #[derive(Clone, Debug)]
 pub struct AiPayload {
     pub request_id: u32, pub pawn_id: u32, pub reason: String,
+    pub kind: String,
     pub observation: serde_json::Value,
     pub messages: Vec<serde_json::Value>,
     pub valid_actions: Vec<String>,
@@ -6361,6 +6859,26 @@ pub fn parse_ai_direction(content: &str, valid_actions: &[String])
     Ok(L3Decision { goal, focus_action, rationale,
         raw_summary: content.trim().chars().take(240).collect() })
 }
+/// Validate a chat line: plain text or {"line": "..."}; strip
+/// fences/quotes/narration, one line, capped length.
+pub fn parse_ai_chat_line(content: &str) -> Result<String, String> {
+    let mut text = content.trim().to_string();
+    if let Some(json) = extract_json_object(&text) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+            if let Some(l) = v.get("line").or_else(|| v.get("text"))
+                .and_then(|x| x.as_str()) {
+                text = l.to_string();
+            }
+        }
+    }
+    let line = text.lines().map(|l| l.trim()
+        .trim_matches('`').trim())
+        .find(|l| !l.is_empty()).unwrap_or("")
+        .trim_matches(|c| c == '"' || c == '「' || c == '」'
+            || c == '\'' ).trim().to_string();
+    if line.is_empty() { return Err("AI chat line empty".into()); }
+    Ok(line.chars().take(80).collect())
+}
 fn extract_json_object(s: &str) -> Option<String> {
     let start = s.find('{')?;
     let mut depth = 0i32; let mut in_str = false; let mut esc = false;
@@ -6410,7 +6928,9 @@ impl Sim {
         let id = self.next_ai_request_id; self.next_ai_request_id += 1;
         self.ai_requests.push(AiRequest { id, pawn_id,
             reason: reason.into(), detail: detail.into(),
-            queued_tick: self.tick, status: "queued".into() });
+            queued_tick: self.tick, status: "queued".into(),
+            kind: "direction".into(), topic: String::new(),
+            listener_id: None });
         Some(id)
     }
     /// Player manual trigger (panel button): one pawn or all alive.
@@ -6423,9 +6943,40 @@ impl Sim {
         ids.iter().filter_map(|&pid|
             self.queue_ai_trigger(pid, "manual", "player", true)).count()
     }
+    /// Queue an AI chat line for a socialize completion. Throttled:
+    /// AI must be enabled, per-pawn cooldown, colony pending cap,
+    /// probability roll (params.ai). Template line already spoken,
+    /// so a dropped/failed chat request changes nothing visible.
+    pub fn queue_ai_chat(&mut self, pawn_id: u32,
+                         listener_id: Option<u32>, topic: &str)
+        -> Option<u32> {
+        if !self.ai_config.enabled { return None; }
+        let pi = self.pawns.iter().position(|p| p.id == pawn_id)?;
+        if self.tick.saturating_sub(self.pawns[pi].last_chat_tick)
+            < self.params.ai.chat_cooldown_ticks
+            && self.pawns[pi].last_chat_tick != 0 { return None; }
+        if self.ai_requests.iter()
+            .filter(|r| r.kind == "chat").count()
+            >= self.params.ai.chat_max_pending { return None; }
+        if self.ai_requests.iter().any(|r|
+            r.kind == "chat" && r.pawn_id == pawn_id) { return None; }
+        let prob = self.params.ai.chat_probability.clamp(0.0, 1.0);
+        if (self.rng.below(1000) as f32) >= prob * 1000.0 {
+            return None;
+        }
+        self.pawns[pi].last_chat_tick = self.tick;
+        let id = self.next_ai_request_id; self.next_ai_request_id += 1;
+        self.ai_requests.push(AiRequest { id, pawn_id,
+            reason: "socialize".into(), detail: topic.into(),
+            queued_tick: self.tick, status: "queued".into(),
+            kind: "chat".into(), topic: topic.into(), listener_id });
+        Some(id)
+    }
+
     /// Prompt assembly in the player's language, from the pawn's
     /// knowledge-bounded observation only.
     pub fn ai_payload(&self, req: &AiRequest) -> AiPayload {
+        if req.kind == "chat" { return self.ai_chat_payload(req); }
         let obs = self.observation(req.pawn_id);
         let zh = self.locale.lang.starts_with("zh");
         let tools: Vec<serde_json::Value> = self.registry.tools_for_ai()
@@ -6465,14 +7016,66 @@ impl Sim {
             if zh { "觀察（僅該角色所知）" } else { "Observation (only what this character knows)" },
             serde_json::json!({"observation": obs, "tools": tools}));
         AiPayload { request_id: req.id, pawn_id: req.pawn_id,
-            reason: req.reason.clone(), observation: obs,
+            reason: req.reason.clone(), kind: req.kind.clone(),
+            observation: obs,
             messages: vec![
                 serde_json::json!({"role": "system", "content": system}),
                 serde_json::json!({"role": "user", "content": user})],
             valid_actions: self.registry.ids() }
     }
+    /// Chat prompt: persona + topic + listener + own recent lines,
+    /// knowledge-bounded like direction. One short spoken line.
+    fn ai_chat_payload(&self, req: &AiRequest) -> AiPayload {
+        let obs = self.observation(req.pawn_id);
+        let zh = self.locale.lang.starts_with("zh");
+        let listener = req.listener_id.and_then(|id|
+            self.pawns.iter().find(|q| q.id == id));
+        let rel = req.listener_id
+            .map(|id| self.rel(req.pawn_id, id));
+        let recent: Vec<String> = self.social_log.iter().rev()
+            .filter(|e| e.pawn_id == req.pawn_id).take(3)
+            .map(|e| e.text.clone()).collect();
+        let system = if zh {
+            "你是殖民模擬遊戲中的一名定居者，正在跟同伴聊天。\
+             用第一人稱說一句自然的口語台詞，符合你的性格與近況，\
+             只談你親自知道的事（觀察 JSON 內），不要提及遊戲、AI 或設定。\
+             只回覆台詞本身，一句話、40 字以內，不要引號、不要旁白。"
+        } else {
+            "You are a settler in a colony simulation chatting with a \
+             companion. Speak one natural first-person line matching \
+             your personality and situation, only about what you \
+             personally know (the observation JSON); never mention \
+             the game, AI or settings. Reply with the line only, \
+             one sentence, no quotes, no narration."
+        };
+        let user = format!("{}: {}\n{}: {}\n{}: {}\n{}: {:?}\n{}:\n{}",
+            if zh { "話題" } else { "Topic" },
+            self.locale.tr(&req.topic),
+            if zh { "對話對象" } else { "Talking to" },
+            listener.map(|l| l.name.clone())
+                .unwrap_or_else(|| "-".into()),
+            if zh { "你最近說過（避免重複）" }
+            else { "You recently said (avoid repeating)" },
+            recent.join(" / "),
+            if zh { "關係（好感/信任）" } else { "Relationship" },
+            rel.map(|r| (r.affection, r.trust)),
+            if zh { "觀察（僅你所知）" }
+            else { "Observation (only what you know)" },
+            obs);
+        AiPayload { request_id: req.id, pawn_id: req.pawn_id,
+            reason: req.reason.clone(), kind: "chat".into(),
+            observation: obs,
+            messages: vec![
+                serde_json::json!({"role": "system", "content": system}),
+                serde_json::json!({"role": "user", "content": user})],
+            valid_actions: vec![] }
+    }
+
     /// Host takes up to `limit` queued requests (marks inflight).
     pub fn take_ai_requests(&mut self, limit: usize) -> Vec<AiPayload> {
+        // direction requests first: chat must not starve L3 direction
+        self.ai_requests.sort_by_key(|r|
+            (if r.kind == "chat" { 1 } else { 0 }, r.id));
         let mut out = vec![];
         for i in 0..self.ai_requests.len() {
             if out.len() >= limit { break; }
@@ -6521,6 +7124,9 @@ impl Sim {
         let pos = self.ai_requests.iter().position(|r| r.id == request_id)
             .ok_or_else(|| format!("ai request {request_id} not pending"))?;
         let req = self.ai_requests.remove(pos);
+        if req.kind == "chat" {
+            return self.apply_ai_chat_result(&req, content, model);
+        }
         let payload = self.ai_payload(&req);
         let parsed = content.map_err(|e| e.to_string()).and_then(|c|
             parse_ai_direction(c, &payload.valid_actions));
@@ -6536,13 +7142,49 @@ impl Sim {
         }
         Ok(())
     }
+    fn apply_ai_chat_result(&mut self, req: &AiRequest,
+                            content: Result<&str, &str>, model: &str)
+        -> Result<(), String> {
+        let parsed = content.map_err(|e| e.to_string())
+            .and_then(|c| parse_ai_chat_line(c));
+        match parsed {
+            Ok(line) => {
+                if let Some(pi) = self.pawns.iter()
+                    .position(|p| p.id == req.pawn_id) {
+                    self.record_speech(pi, req.listener_id,
+                        &req.topic, line.clone(), "ai", model);
+                }
+                self.ai_audit.push(AiAudit { tick: self.tick,
+                    pawn_id: req.pawn_id, reason: "socialize".into(),
+                    status: "ok".into(), goal: req.topic.clone(),
+                    focus_action: None, rationale: line,
+                    raw_summary: String::new(), model: model.into(),
+                    error: String::new() });
+            }
+            Err(e) => {
+                // template line already spoken; just audit fallback
+                self.ai_audit.push(AiAudit { tick: self.tick,
+                    pawn_id: req.pawn_id, reason: "socialize".into(),
+                    status: "fallback".into(), goal: req.topic.clone(),
+                    focus_action: None, rationale: String::new(),
+                    raw_summary: String::new(), model: model.into(),
+                    error: e });
+            }
+        }
+        if self.ai_audit.len() > 100 {
+            self.ai_audit.drain(..self.ai_audit.len() - 100);
+        }
+        Ok(())
+    }
     /// Synchronous provider path (tests / native hosts): ask, apply,
     /// fall back to Mock on any failure. Never leaves pawn directionless.
     pub fn apply_l3_direction(&mut self, pawn_id: u32,
                               provider: &dyn L3Provider) -> Result<(), String> {
         let req = AiRequest { id: u32::MAX, pawn_id,
             reason: "manual".into(), detail: "direct".into(),
-            queued_tick: self.tick, status: "inflight".into() };
+            queued_tick: self.tick, status: "inflight".into(),
+            kind: "direction".into(), topic: String::new(),
+            listener_id: None };
         let payload = self.ai_payload(&req);
         match provider.decide(&payload) {
             Ok(dec) => { self.apply_ai_decision(&req, dec, "ok", "", ""); Ok(()) }
@@ -6620,6 +7262,7 @@ impl Sim {
             "growing_crop": self.growing_crop, "crops": self.crops,
             // AI config minus api_key (skip_serializing), audit trail
             "ai_config": self.ai_config, "ai_audit": self.ai_audit,
+            "social_log": self.social_log,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -6768,6 +7411,8 @@ impl Sim {
         }
         self.ai_audit = serde_json::from_value(
             v["ai_audit"].clone()).unwrap_or_default();
+        self.social_log = serde_json::from_value(
+            v["social_log"].clone()).unwrap_or_default();
         self.ai_requests.clear();
         self.dirty_tiles.clear();
         Ok(())
@@ -6980,7 +7625,28 @@ pub struct Params {
     #[serde(default)] pub terrain: TerrainParams,
     #[serde(default)] pub daynight: DayNightParams,
     #[serde(default)] pub agriculture: AgricultureParams,
+    #[serde(default)] pub ai: AiParams,
 }
+/// L3 direction strength + AI chat throttling (params.json "ai").
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct AiParams {
+    /// Direction focus keeps producing until stock reaches
+    /// production target x this multiplier (1 = old weak behaviour:
+    /// direction went satiated almost immediately, Hu 2026-12-29).
+    pub direction_target_multiplier: i64,
+    /// Min ticks between AI chat requests for one pawn.
+    pub chat_cooldown_ticks: u64,
+    /// Probability a socialize completion asks the model for a line.
+    pub chat_probability: f32,
+    /// Max pending chat requests colony-wide (direction wins queue).
+    pub chat_max_pending: usize,
+    /// Speech bubble lifetime in ticks.
+    pub speech_ttl_ticks: u64,
+}
+impl Default for AiParams { fn default() -> Self { AiParams {
+    direction_target_multiplier: 4, chat_cooldown_ticks: 900,
+    chat_probability: 0.6, chat_max_pending: 2,
+    speech_ttl_ticks: 300 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AgricultureParams {
     pub days_per_season: u64, pub sow_work: u32, pub harvest_work: u32,

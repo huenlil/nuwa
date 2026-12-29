@@ -144,6 +144,30 @@ const state = vm.runInContext(
   sandbox);
 if (state.loopErr) { console.error('FAIL loop frame error:', state.loopErr); process.exit(1); }
 const pawnbar = els.get('pawnbar')?.innerHTML || '';
+// Direction visibility / speech bubble / menu customization / sprite
+// aspect (2026-12-29): exercise the client functions directly.
+const extra = vm.runInContext(`
+  drawSpeech({speech:{text:'今天的漿果真甜，你也嚐嚐。',source:'ai'},
+    job:'core:socialize'}, 100, 100);
+  drawStatusIcon({job:'core:chop'}, 100, 100);
+  const ar1 = spriteAspect({naturalWidth:49,naturalHeight:128});
+  const ar2 = spriteAspect({naturalWidth:49,naturalHeight:128});
+  // fake bottom-bar buttons + localStorage for menu layout
+  const mkBtn = id => ({dataset:{menu:id}, style:{}});
+  const btns = ['architect','work','ai','debug','menu'].map(mkBtn);
+  document.querySelectorAll = () => btns;
+  let savedMenu = null;
+  localStorage.getItem = () => savedMenu;
+  localStorage.setItem = (k,v) => { savedMenu = v; };
+  localStorage.removeItem = () => { savedMenu = null; };
+  toggleMenuItem('debug', false);
+  moveMenuItem('ai', -1);
+  const layout = menuLayout();
+  renderMenuSettings();
+  const menuHtml = document.getElementById('menusettings').innerHTML;
+  ({ar1, ar2, order: layout.order, hidden: [...layout.hidden],
+    menuHtml, savedMenu})
+`, sandbox);
 const tick = els.get('tick')?.textContent || '';
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
@@ -166,6 +190,21 @@ const checks = [
     && aiInfo.includes('待處理請求')
     && html.includes('aiendpoint') && html.includes('測試連線')
     && html.includes('全體更新方向')],
+  ['direction_effect in snapshot', snap.pawns.every(p =>
+    p.direction_effect && typeof p.direction_effect.status === 'string')],
+  ['pawnbar shows direction compass', !snap.pawns.some(p =>
+    p.direction && p.direction.focus) || pawnbar.includes('🧭')],
+  ['social_log in snapshot', Array.isArray(snap.social_log)],
+  ['speech/status/sprite-aspect helpers run',
+    Math.abs(extra.ar1 - 49/128) < 1e-9 && extra.ar1 === extra.ar2],
+  ['menu customization persists hide+order',
+    extra.hidden.includes('debug')
+    && extra.order.indexOf('ai') < extra.order.indexOf('work')
+    && extra.menuHtml.includes('除錯') && !!extra.savedMenu
+    && html.includes('menuwin') && html.includes('nuwa_menu_layout')],
+  ['no squash/bob deformation left',
+    !html.includes('face*1.06') && !html.includes('ph*0.82')
+    && !html.includes('bob=')],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
 ];
 let fail = 0;
