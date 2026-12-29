@@ -209,6 +209,18 @@ var ai_config_synced := false
 # Draggable / resizable window layout persistence
 var all_windows: Array = []
 var saved_win_rects: Dictionary = {}
+var win_maximized := false
+
+# Quit confirm-save dialog
+var quit_confirm_overlay: Control
+var quit_slot_edit: LineEdit
+var lbl_quit_status: Label
+var btn_quit_save: Button
+var btn_quit_nosave: Button
+var btn_quit_cancel: Button
+var quit_after_save := false
+var quit_save_timer := 0.0
+var quit_prev_speed := 1
 
 # Automation / CLI flags
 var screenshot_requested := false
@@ -225,6 +237,7 @@ var open_research_on_start := false
 var open_save_on_start := false
 var open_pause_on_start := false
 var open_main_menu_on_start := false
+var open_quit_prompt_on_start := false
 
 # Inspector collapsible states
 var skills_open := false
@@ -504,6 +517,8 @@ var hud_dirty := true
 var last_hud_tick := -1
 
 func _ready() -> void:
+	get_tree().set_auto_accept_quit(false)
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_load_settings()
 	_load_locale()
 	_load_ai_settings()
@@ -525,6 +540,7 @@ func _ready() -> void:
 	_apply_font_size(ui_font_size)
 	_apply_content_font_size(content_font_size)
 	_apply_saved_window_rects()
+	call_deferred("_apply_saved_window_rects")
 	_load_fallback_snapshot()
 	if open_build_on_start:
 		_set_build_bar_visible(true)
@@ -548,6 +564,8 @@ func _ready() -> void:
 		_toggle_modal(work_win)
 	elif open_debug_on_start:
 		_toggle_modal(debug_win)
+	elif open_quit_prompt_on_start:
+		_request_quit_with_save_prompt()
 	if open_main_menu_on_start or (not skip_main_menu and not screenshot_requested):
 		_set_main_menu_visible(true)
 	_try_connect()
@@ -621,6 +639,8 @@ func _load_ui_settings() -> void:
 			ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
 		if parsed.has("content_font_size"):
 			content_font_size = clampi(int(parsed["content_font_size"]), MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
+		if parsed.has("win_maximized"):
+			win_maximized = bool(parsed["win_maximized"])
 		if parsed.has("windows") and parsed["windows"] is Dictionary:
 			saved_win_rects = (parsed["windows"] as Dictionary).duplicate(true)
 		elif parsed.has("alerts_w") and parsed.has("alerts_h"):
@@ -639,6 +659,7 @@ func _save_ui_settings_disk() -> void:
 		var data := {
 			"font_size": ui_font_size,
 			"content_font_size": content_font_size,
+			"win_maximized": win_maximized,
 			"windows": clean_wins,
 		}
 		f.store_string(JSON.stringify(data, "  "))
@@ -673,6 +694,11 @@ func _on_win_layout_changed(win_id: String, rect: Rect2) -> void:
 		"h": int(round(rect.size.y)),
 	}
 	_save_ui_settings_disk()
+
+func _on_viewport_size_changed() -> void:
+	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
+		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
+	_apply_saved_window_rects()
 
 func _apply_saved_window_rects() -> void:
 	for w in all_windows:
@@ -710,8 +736,11 @@ func _apply_content_font_size(sz: int) -> void:
 	if lbl_traits_body: lbl_traits_body.add_theme_font_size_override("font_size", detail_sz)
 	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
 	_syncing_font_controls = true
+	var prev_fill := _filling_settings
+	_filling_settings = true
 	if slider_content_font_size: slider_content_font_size.value = sz
 	if spin_content_font_size: spin_content_font_size.value = sz
+	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh: Control.GrowDirection, gv: Control.GrowDirection) -> void:
@@ -838,7 +867,7 @@ func _apply_font_size(sz: int) -> void:
 
 	var centered_modals := [
 		[warehouse_win, Vector2(clampf(roundf(560.0 * sc), 520.0, 760.0), 0.0)],
-		[menu_win, Vector2(clampf(roundf(410.0 * sc), 390.0, 580.0), 0.0)],
+		[menu_win, Vector2(clampf(roundf(640.0 * sc), 600.0, 860.0), clampf(roundf(520.0 * sc), 480.0, 680.0))],
 		[arch_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 660.0), 0.0)],
 		[prefab_win, Vector2(clampf(roundf(420.0 * sc), 400.0, 600.0), 0.0)],
 		[work_win, Vector2(clampf(roundf(580.0 * sc), 540.0, 860.0), 0.0)],
@@ -863,10 +892,20 @@ func _apply_font_size(sz: int) -> void:
 		debug_win.offset_bottom = -bottom_h - 6.0
 		debug_win.offset_top = -bottom_h - 6.0 - dbg_h
 		debug_win.custom_minimum_size = Vector2.ZERO
+	if tutorial_panel and not _win_has_custom(tutorial_panel):
+		_restore_anchors(tutorial_panel, 1.0, 0.5, 1.0, 0.5, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BOTH)
+		tutorial_panel.offset_right = -6.0
+		tutorial_panel.offset_left = -6.0
+		tutorial_panel.offset_top = 0.0
+		tutorial_panel.offset_bottom = 0.0
+		tutorial_panel.custom_minimum_size = Vector2(300, 0)
 
 	_syncing_font_controls = true
+	var prev_fill := _filling_settings
+	_filling_settings = true
 	if slider_font_size: slider_font_size.value = sz
 	if spin_font_size: spin_font_size.value = sz
+	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
 func _parse_user_args() -> void:
@@ -900,6 +939,9 @@ func _parse_user_args() -> void:
 			open_main_menu_on_start = true
 		elif arg == "--open-pause":
 			open_pause_on_start = true
+			skip_main_menu = true
+		elif arg == "--open-quit-prompt":
+			open_quit_prompt_on_start = true
 			skip_main_menu = true
 		elif arg.begins_with("--font-size="):
 			var fs := int(arg.substr(12))
@@ -1266,6 +1308,11 @@ func _update_particles() -> void:
 		dust_particles.amount_ratio *= density
 	if firefly_particles:
 		firefly_particles.amount_ratio *= density
+	for sk in smoke_pool.keys():
+		var sgp: GPUParticles2D = smoke_pool[sk]
+		if is_instance_valid(sgp):
+			sgp.visible = density > 0.01
+			sgp.amount_ratio = density
 	var wth := _weather()
 	var wkind := str(wth["kind"])
 	var precip := float(wth["precipitation"])
@@ -1358,6 +1405,9 @@ func _sync_smoke() -> void:
 		ramp_tex.gradient = ramp
 		mat.color_ramp = ramp_tex
 		gp.process_material = mat
+		var d := clampf(float(settings.get("particle_density", 1.0)), 0.0, 1.0)
+		gp.visible = d > 0.01
+		gp.amount_ratio = d
 		smoke_root.add_child(gp)
 		smoke_pool[key] = gp
 
@@ -2362,7 +2412,7 @@ func _setup_hud() -> void:
 
 	# 10b. Tutorial panel (snapshot.tutorial): mid-right, hidden when the
 	# core sends no tutorial block. Skip/reset send tutorial commands.
-	tutorial_panel = PanelContainer.new()
+	tutorial_panel = _make_nuwa_window("tutorial", "bl", Vector2(260, 120), true)
 	tutorial_panel.visible = false
 	tutorial_panel.anchor_left = 1.0; tutorial_panel.anchor_right = 1.0
 	tutorial_panel.anchor_top = 0.5; tutorial_panel.anchor_bottom = 0.5
@@ -2428,6 +2478,7 @@ func _setup_hud() -> void:
 	_setup_save_window(root)
 	_setup_pause_overlay(root)
 	_setup_main_menu_overlay(root)
+	_setup_quit_confirm_overlay(root)
 
 func _on_menu_button(mid: String, mlabel: String) -> void:
 	match mid:
@@ -4745,7 +4796,7 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 # also saved on Apply when its form changed.
 func _settings_defaults() -> Dictionary:
 	return {
-		"resolution": "1280x800", "fullscreen": false, "vsync": true,
+		"resolution": "1920x1080", "fullscreen": false, "vsync": true,
 		"particle_density": 1.0, "paper_alpha": 0.08,
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
@@ -4763,6 +4814,8 @@ func _load_settings() -> void:
 				for k in settings.keys():
 					if parsed.has(k):
 						settings[k] = parsed[k]
+	if str(settings.get("autosave", "")) == "half":
+		settings["autosave"] = "half_daily"
 	pending_settings = settings.duplicate()
 
 func _save_settings_disk() -> void:
@@ -4792,19 +4845,43 @@ func _apply_settings(persist: bool) -> void:
 	if paper_mat:
 		paper_mat.set_shader_parameter("noise_alpha",
 			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
-	save_settings["autosave"] = str(settings.get("autosave", "daily"))
-	if DisplayServer.get_name() != "headless":
-		var res := str(settings.get("resolution", "1280x800")).split("x")
-		if res.size() == 2:
-			DisplayServer.window_set_size(Vector2i(
-				clampi(int(res[0]), 640, 7680), clampi(int(res[1]), 400, 4320)))
-		DisplayServer.window_set_mode(
-			DisplayServer.WINDOW_MODE_FULLSCREEN
-			if bool(settings.get("fullscreen", false))
-			else DisplayServer.WINDOW_MODE_WINDOWED)
+	var auto_val := str(settings.get("autosave", "daily"))
+	if auto_val == "half":
+		auto_val = "half_daily"
+		settings["autosave"] = auto_val
+	save_settings["autosave"] = auto_val
+	if persist:
+		_send_json_line({"type": "save", "op": "settings",
+			"mode": str(save_settings.get("mode", "free")),
+			"autosave": auto_val})
+	if DisplayServer.get_name() != "headless" and not screenshot_requested:
+		if bool(settings.get("fullscreen", false)):
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		elif not persist and win_maximized:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+		else:
+			if persist:
+				win_maximized = false
+				_save_ui_settings_disk()
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			var res := str(settings.get("resolution", "1920x1080")).split("x")
+			if res.size() == 2:
+				var target_sz := Vector2i(
+					clampi(int(res[0]), 640, 7680),
+					clampi(int(res[1]), 400, 4320))
+				var usable := DisplayServer.screen_get_usable_rect()
+				if usable.size.x >= 640 and usable.size.y >= 400:
+					target_sz.x = mini(target_sz.x, usable.size.x)
+					target_sz.y = mini(target_sz.y, usable.size.y)
+					DisplayServer.window_set_size(target_sz)
+					DisplayServer.window_set_position(
+						usable.position + (usable.size - target_sz) / 2)
+				else:
+					DisplayServer.window_set_size(target_sz)
 		DisplayServer.window_set_vsync_mode(
 			DisplayServer.VSYNC_ENABLED if bool(settings.get("vsync", true))
 			else DisplayServer.VSYNC_DISABLED)
+		call_deferred("_apply_saved_window_rects")
 	if persist:
 		_save_settings_disk()
 
@@ -4845,6 +4922,8 @@ func _fill_settings_form() -> void:
 		elif ctrl is OptionButton:
 			var values: Array = ctrl.get_meta("values")
 			var idx := values.find(val)
+			if key == "resolution" and idx < 0:
+				idx = values.find("1920x1080")
 			(ctrl as OptionButton).select(maxi(0, idx))
 	_filling_settings = false
 	_fill_ai_form()
@@ -4991,8 +5070,8 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Video ---
 	var video := _settings_tab_page("畫面")
 	_add_set_option(video, "resolution", "解析度",
-		["960 × 600", "1280 × 800", "1600 × 1000", "1920 × 1080"],
-		["960x600", "1280x800", "1600x1000", "1920x1080"])
+		["1280 × 720 (HD)", "1600 × 900", "1920 × 1080 (FHD)", "2560 × 1440 (2K)", "3840 × 2160 (4K)"],
+		["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"])
 	_add_set_check(video, "fullscreen", "全螢幕")
 	_add_set_check(video, "vsync", "VSync 垂直同步")
 	_add_set_slider(video, "particle_density", "粒子密度",
@@ -5040,7 +5119,7 @@ func _setup_menu_window(root: Control) -> void:
 	controls.add_child(bind_grid)
 	for bind_def in [
 			["平移鏡頭", "WASD / 方向鍵"], ["縮放", "滾輪 / Q・E"],
-			["暫停 / 繼續", "Space"], ["倍速 1x / 2x / 3x", "1 / 2 / 3"],
+			["暫停 / 繼續", "Space"], ["倍速 1x / 3x / 6x", "1 / 2 / 3"],
 			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
 			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
 			["回到營地", "C / Home"], ["關閉視窗 / 暫停選單", "ESC"]]:
@@ -5056,7 +5135,7 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Gameplay (+ AI merged in) ---
 	var gameplay := _settings_tab_page("遊戲性")
 	_add_set_option(gameplay, "autosave", "自動存檔頻率",
-		["每日", "半日", "事件", "關閉"], ["daily", "half", "event", "off"])
+		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
 	_add_set_slider(gameplay, "pan_speed", "鏡頭平移速度", 0.5, 2.0, 0.1, "%.1fx")
 	_add_set_check(gameplay, "edge_scroll", "邊緣捲動")
 	_add_set_option(gameplay, "language", "語言 Language",
@@ -5133,6 +5212,7 @@ func _setup_menu_window(root: Control) -> void:
 		saved_win_rects.clear()
 		for w in all_windows:
 			w.clear_custom_rect()
+		_apply_font_size(ui_font_size)
 		_save_ui_settings_disk()
 		_show_toast("視窗佈局已重設"))
 	foot.add_child(b_reset_layout)
@@ -5338,8 +5418,7 @@ func _setup_main_menu_overlay(root: Control) -> void:
 	v.add_child(_menu_button("○ 設定 Options", func() -> void:
 		_show_modal(menu_win)))
 	v.add_child(_menu_button("○ 離開 Quit", func() -> void:
-		_cleanup_core()
-		get_tree().quit()))
+		_perform_quit()))
 
 func _set_main_menu_visible(show: bool) -> void:
 	if main_menu_overlay:
@@ -5396,8 +5475,7 @@ func _setup_pause_overlay(root: Control) -> void:
 		pause_overlay.visible = false
 		_set_main_menu_visible(true)))
 	v.add_child(_menu_button("離開遊戲 Quit", func() -> void:
-		_cleanup_core()
-		get_tree().quit()))
+		_request_quit_with_save_prompt()))
 
 func _set_pause_visible(show: bool) -> void:
 	if not pause_overlay:
@@ -5408,6 +5486,146 @@ func _set_pause_visible(show: bool) -> void:
 		send_speed(0)
 	else:
 		send_speed(last_nonzero_speed)
+
+func _setup_quit_confirm_overlay(root: Control) -> void:
+	quit_confirm_overlay = Control.new()
+	quit_confirm_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	quit_confirm_overlay.visible = false
+	quit_confirm_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(quit_confirm_overlay)
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.18, 0.16, 0.14, 0.55)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	quit_confirm_overlay.add_child(dim)
+	var card := PanelContainer.new()
+	card.anchor_left = 0.5; card.anchor_right = 0.5
+	card.anchor_top = 0.5; card.anchor_bottom = 0.5
+	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	card.custom_minimum_size = Vector2(460, 0)
+	card.add_theme_stylebox_override("panel",
+		_make_panel_style(Color(COL_WASHI, 0.98), COL_WOOD, 14))
+	quit_confirm_overlay.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	card.add_child(v)
+	var title := Label.new()
+	title.text = "離開遊戲前是否先存檔？"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", COL_VERMILION)
+	v.add_child(title)
+	var sub := Label.new()
+	sub.text = "選擇槽位儲存目前進度，或直接離開遊戲。"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_color_override("font_color", COL_INK)
+	v.add_child(sub)
+	var slot_row := HBoxContainer.new()
+	slot_row.add_theme_constant_override("separation", 8)
+	v.add_child(slot_row)
+	var slot_lbl := Label.new()
+	slot_lbl.text = "存檔槽位："
+	slot_row.add_child(slot_lbl)
+	quit_slot_edit = LineEdit.new()
+	quit_slot_edit.placeholder_text = "槽位名稱（英數、-、_）"
+	quit_slot_edit.text = "slot1"
+	quit_slot_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slot_row.add_child(quit_slot_edit)
+	lbl_quit_status = Label.new()
+	lbl_quit_status.text = ""
+	lbl_quit_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
+	v.add_child(lbl_quit_status)
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 8)
+	v.add_child(btn_row)
+	btn_quit_save = Button.new()
+	btn_quit_save.text = "儲存並離開"
+	btn_quit_save.focus_mode = Control.FOCUS_NONE
+	btn_quit_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_quit_save.pressed.connect(_on_quit_save_pressed)
+	btn_row.add_child(btn_quit_save)
+	btn_quit_nosave = Button.new()
+	btn_quit_nosave.text = "直接離開（不存檔）"
+	btn_quit_nosave.focus_mode = Control.FOCUS_NONE
+	btn_quit_nosave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_quit_nosave.pressed.connect(_perform_quit)
+	btn_row.add_child(btn_quit_nosave)
+	btn_quit_cancel = Button.new()
+	btn_quit_cancel.text = "取消"
+	btn_quit_cancel.focus_mode = Control.FOCUS_NONE
+	btn_quit_cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_quit_cancel.pressed.connect(_cancel_quit_prompt)
+	btn_row.add_child(btn_quit_cancel)
+
+func _request_quit_with_save_prompt() -> void:
+	if not quit_confirm_overlay:
+		_perform_quit()
+		return
+	if quit_confirm_overlay.visible:
+		quit_confirm_overlay.move_to_front()
+		return
+	quit_prev_speed = current_speed
+	if current_speed > 0:
+		send_speed(0)
+	var is_ironman := str(save_settings.get("mode", "free")) == "ironman"
+	var default_slot := "ironman" if is_ironman else (
+		save_slot_edit.text.strip_edges()
+		if (save_slot_edit and save_slot_edit.text.strip_edges() != "")
+		else "slot1")
+	quit_slot_edit.text = default_slot
+	quit_slot_edit.editable = not is_ironman
+	quit_after_save = false
+	quit_save_timer = 0.0
+	lbl_quit_status.text = ""
+	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
+	btn_quit_save.disabled = false
+	btn_quit_nosave.disabled = false
+	btn_quit_cancel.disabled = false
+	quit_confirm_overlay.visible = true
+	quit_confirm_overlay.move_to_front()
+
+func _on_quit_save_pressed() -> void:
+	var slot := quit_slot_edit.text.strip_edges()
+	if slot == "":
+		lbl_quit_status.text = "請輸入存檔槽位名稱"
+		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
+		return
+	quit_after_save = true
+	quit_save_timer = 0.0
+	btn_quit_save.disabled = true
+	btn_quit_nosave.disabled = true
+	lbl_quit_status.text = "正在儲存至槽位 %s…" % slot
+	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
+	if save_slot_edit:
+		save_slot_edit.text = slot
+	if not _save_to_slot(slot):
+		quit_after_save = false
+		btn_quit_save.disabled = false
+		btn_quit_nosave.disabled = false
+		lbl_quit_status.text = "尚未連上 core，無法存檔；可選擇直接離開。"
+		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
+
+func _cancel_quit_prompt() -> void:
+	if quit_confirm_overlay:
+		quit_confirm_overlay.visible = false
+	quit_after_save = false
+	quit_save_timer = 0.0
+	if btn_quit_save: btn_quit_save.disabled = false
+	if btn_quit_nosave: btn_quit_nosave.disabled = false
+	if btn_quit_cancel: btn_quit_cancel.disabled = false
+	if not (pause_overlay and pause_overlay.visible) and quit_prev_speed > 0:
+		send_speed(quit_prev_speed)
+
+func _perform_quit() -> void:
+	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
+		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
+	_save_ui_settings_disk()
+	_cleanup_core()
+	get_tree().quit()
 
 func _setup_save_window(root: Control) -> void:
 	save_win = _make_modal("save", 760.0)
@@ -5490,7 +5708,7 @@ func _setup_save_window(root: Control) -> void:
 	b_apply.focus_mode = Control.FOCUS_NONE
 	b_apply.pressed.connect(func() -> void:
 		var mode := "ironman" if opt_save_mode.selected == 1 else "free"
-		var auto: String = ["daily", "half", "event", "off"][opt_save_autosave.selected]
+		var auto: String = ["daily", "half_daily", "event", "off"][opt_save_autosave.selected]
 		_send_json_line({"type": "save", "op": "settings",
 			"mode": mode, "autosave": auto}))
 	set_row.add_child(b_apply)
@@ -5515,10 +5733,11 @@ func _request_save_list() -> void:
 		if save_status_label:
 			save_status_label.text = "尚未連上 core，無法讀取存檔清單"
 
-func _save_to_slot() -> void:
-	var slot := save_slot_edit.text.strip_edges()
+func _save_to_slot(override_slot: String = "") -> bool:
+	var slot := override_slot.strip_edges() if override_slot.strip_edges() != "" else (
+		save_slot_edit.text.strip_edges() if save_slot_edit else "")
 	if slot == "":
-		return
+		return false
 	# Local preview thumbnail (spec 7.4 right preview); the save itself
 	# is written by core host into core/saves, shared with web.
 	DirAccess.make_dir_recursive_absolute(
@@ -5527,7 +5746,7 @@ func _save_to_slot() -> void:
 	if img:
 		img.save_png(ProjectSettings.globalize_path(
 			"user://save_previews/%s.png" % slot))
-	_send_json_line({"type": "save", "op": "save", "slot": slot})
+	return _send_json_line({"type": "save", "op": "save", "slot": slot})
 
 func _refresh_save_list() -> void:
 	if not save_list_box:
@@ -5558,7 +5777,7 @@ func _refresh_save_list() -> void:
 	if opt_save_mode:
 		opt_save_mode.selected = 1 if str(save_settings.get("mode", "free")) == "ironman" else 0
 	if opt_save_autosave:
-		var autos := ["daily", "half", "event", "off"]
+		var autos := ["daily", "half_daily", "event", "off"]
 		opt_save_autosave.selected = maxi(0,
 			autos.find(str(save_settings.get("autosave", "daily"))))
 
@@ -5588,6 +5807,14 @@ func _handle_save_reply(v: Dictionary) -> void:
 	var ok := bool(v.get("ok", false))
 	if not ok:
 		var err := str(v.get("error", "unknown"))
+		if op == "save" and quit_after_save:
+			quit_after_save = false
+			quit_save_timer = 0.0
+			if btn_quit_save: btn_quit_save.disabled = false
+			if btn_quit_nosave: btn_quit_nosave.disabled = false
+			if lbl_quit_status:
+				lbl_quit_status.text = "存檔失敗：" + err
+				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 		if save_status_label:
 			save_status_label.text = "存檔操作失敗：" + err
 		_show_toast("存檔失敗：" + err, true)
@@ -5600,10 +5827,14 @@ func _handle_save_reply(v: Dictionary) -> void:
 					save_slots = res["slots"]
 				if res.get("settings") is Dictionary:
 					save_settings = res["settings"]
+					settings["autosave"] = str(save_settings.get("autosave", "daily"))
 			_refresh_save_list()
 			if save_status_label:
 				save_status_label.text = "共 %d 個存檔（core/saves，與 Web 共用）" % save_slots.size()
 		"save":
+			if quit_after_save:
+				_perform_quit()
+				return
 			_show_toast("已儲存到槽位 " + save_slot_edit.text.strip_edges())
 			_request_save_list()
 		"load":
@@ -5658,7 +5889,8 @@ func _update_tool_banner() -> void:
 func _is_typing_focus() -> bool:
 	if _any_modal_visible():
 		return true
-	if (main_menu_overlay and main_menu_overlay.visible) \
+	if (quit_confirm_overlay and quit_confirm_overlay.visible) \
+			or (main_menu_overlay and main_menu_overlay.visible) \
 			or (pause_overlay and pause_overlay.visible):
 		return true
 	var fo := get_viewport().gui_get_focus_owner()
@@ -5867,8 +6099,12 @@ func _cleanup_core() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		_cleanup_core()
-		get_tree().quit()
+		if screenshot_requested \
+				or (main_menu_overlay and main_menu_overlay.visible) \
+				or not live_snapshot_received:
+			_perform_quit()
+		else:
+			_request_quit_with_save_prompt()
 
 func _exit_tree() -> void:
 	_cleanup_core()
@@ -5919,6 +6155,17 @@ func _process(delta: float) -> void:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and toast_panel:
 			toast_panel.visible = false
+
+	if quit_after_save:
+		quit_save_timer += delta
+		if quit_save_timer >= 5.0:
+			quit_after_save = false
+			quit_save_timer = 0.0
+			if btn_quit_save: btn_quit_save.disabled = false
+			if btn_quit_nosave: btn_quit_nosave.disabled = false
+			if lbl_quit_status:
+				lbl_quit_status.text = "存檔回應逾時，請重試或直接離開。"
+				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 
 	# Poll TCP stream
 	peer.poll()
@@ -6019,6 +6266,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
 	if move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
 			and not _any_modal_visible() \
+			and not (quit_confirm_overlay and quit_confirm_overlay.visible) \
 			and not (main_menu_overlay and main_menu_overlay.visible) \
 			and not (pause_overlay and pause_overlay.visible):
 		var mp := get_viewport().get_mouse_position()
@@ -8188,18 +8436,19 @@ func _draw() -> void:
 			var pf := _find_prefab(tool_prefab)
 			if not pf.is_empty():
 				var pw := int(pf.get("w", 1)); var ph := int(pf.get("h", 1))
+				var origin := _prefab_origin(hover_cell, pf, tool_prefab_rot)
 				var cells = pf.get("cells", [])
 				if cells is Array:
 					for cl in cells:
 						if not (cl is Dictionary): continue
 						var rdx := int(cl.get("dx", 0)); var rdy := int(cl.get("dy", 0))
-						var rot := tool_prefab_rot % 4
+						var rot := posmod(tool_prefab_rot, 4)
 						var rx := rdx; var ry := rdy
 						if rot == 1: rx = ph - 1 - rdy; ry = rdx
 						elif rot == 2: rx = pw - 1 - rdx; ry = ph - 1 - rdy
 						elif rot == 3: rx = rdy; ry = pw - 1 - rdx
-						var tx := hover_cell.x + rx - int((pw if (rot % 2 == 0) else ph) / 2)
-						var ty := hover_cell.y + ry - int((ph if (rot % 2 == 0) else pw) / 2)
+						var tx := origin.x + rx
+						var ty := origin.y + ry
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.32, 0.88, 0.44, 0.45))
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.55, 1.0, 0.65, 0.9), false, 1.2)
 		else:
@@ -8219,6 +8468,14 @@ func _find_prefab(pf_id: String) -> Dictionary:
 			if pf is Dictionary and str(pf.get("id", "")) == pf_id:
 				return pf
 	return {}
+
+func _prefab_origin(center_cell: Vector2i, pf: Dictionary, rot: int) -> Vector2i:
+	var pw := int(pf.get("w", 1))
+	var ph := int(pf.get("h", 1))
+	var r := posmod(rot, 4)
+	var rw := pw if (r % 2 == 0) else ph
+	var rh := ph if (r % 2 == 0) else pw
+	return Vector2i(center_cell.x - (rw >> 1), center_cell.y - (rh >> 1))
 
 func _draw_speech_overlay() -> void:
 	if snap.is_empty() or not cam or not ui_font:
@@ -8672,7 +8929,10 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			# Spec 7.2: topmost window first, then tool/inspect, then pause.
+			# Spec 7.2: quit confirm -> topmost window -> tool/inspect -> pause.
+			if quit_confirm_overlay and quit_confirm_overlay.visible:
+				_cancel_quit_prompt()
+				return
 			if _close_top_modal(): return
 			if build_bar_panel and build_bar_panel.visible:
 				_set_build_bar_visible(false)
@@ -8750,7 +9010,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					"blueprint":
 						_send_json_line({"type": "blueprint", "structure": tool_structure, "x": gx, "y": gy})
 					"prefab":
-						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": gx, "y": gy, "rotation": tool_prefab_rot})
+						var pf := _find_prefab(tool_prefab)
+						var origin := _prefab_origin(Vector2i(gx, gy), pf, tool_prefab_rot) if not pf.is_empty() else Vector2i(gx, gy)
+						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": origin.x, "y": origin.y, "rotation": tool_prefab_rot})
 					"erase":
 						_send_json_line({"type": "erase", "x": gx, "y": gy, "x2": gx, "y2": gy})
 					"designate":
