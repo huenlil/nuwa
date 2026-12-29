@@ -193,12 +193,14 @@ fn main() {
     if std::env::var("NUWA_NO_AUTOLOAD").is_err() {
         if let Some(slot) = latest_slot(&sim.save_settings.mode) {
             if let Ok(text) = std::fs::read_to_string(slot_path(&slot)) {
-                let key = sim.ai_config.api_key.clone();
+                let prev_ai = sim.ai_config.clone();
                 match sim.apply_save_cmd(&serde_json::json!(
                     {"op": "import", "data": text})) {
                     Ok(_) => {
-                        if sim.ai_config.api_key.is_empty() {
-                            sim.ai_config.api_key = key;
+                        if prev_ai.enabled || !prev_ai.model.is_empty() {
+                            sim.ai_config = prev_ai;
+                        } else if sim.ai_config.api_key.is_empty() {
+                            sim.ai_config.api_key = prev_ai.api_key;
                         }
                         println!("autoloaded save slot {slot} tick {}",
                                  sim.tick);
@@ -211,9 +213,15 @@ fn main() {
     }
     println!("save dir: {}", save_dir().display());
     let sim = Arc::new(Mutex::new(sim));
+    // Snapshot generation: writers wait on this instead of polling
+    // on their own unsynchronized 200ms sleep (the two independent
+    // sleeps beat against each other: duplicate ticks, skipped
+    // ticks, 0-200ms extra latency jitter = perceived stutter).
+    let tick_gen = Arc::new((Mutex::new(0u64), Condvar::new()));
     // L3 worker: perform HTTP calls one at a time WITHOUT holding the sim lock.
     {
         let sim = sim.clone();
+        let tick_gen_ai = tick_gen.clone();
         std::thread::spawn(move || loop {
             let taken = { sim.lock().unwrap().take_ai_requests(1) };
             if taken.is_empty() {
@@ -227,25 +235,23 @@ fn main() {
                 } else {
                     Err("AI disabled; mock direction".to_string())
                 };
-                let mut g = sim.lock().unwrap();
-                match &result {
-                    Ok(content) => {
-                        let _ = g.apply_ai_result(payload.request_id, Ok(content), &cfg.model);
-                    }
-                    Err(e) => {
-                        let _ = g.apply_ai_result(payload.request_id, Err(e), &cfg.model);
+                {
+                    let mut g = sim.lock().unwrap();
+                    match &result {
+                        Ok(content) => {
+                            let _ = g.apply_ai_result(payload.request_id, Ok(content), &cfg.model);
+                        }
+                        Err(e) => {
+                            let _ = g.apply_ai_result(payload.request_id, Err(e), &cfg.model);
+                        }
                     }
                 }
+                notify_gen(&tick_gen_ai);
             }
         });
     }
 
     let speed = Arc::new(Mutex::new(1u32));
-    // Snapshot generation: writers wait on this instead of polling
-    // on their own unsynchronized 200ms sleep (the two independent
-    // sleeps beat against each other: duplicate ticks, skipped
-    // ticks, 0-200ms extra latency jitter = perceived stutter).
-    let tick_gen = Arc::new((Mutex::new(0u64), Condvar::new()));
     // Single shared simulation loop (prevents double-stepping across reconnects/clients).
     {
         let sim = sim.clone();
@@ -618,11 +624,16 @@ fn main() {
                                         if g.save_settings.mode == "ironman" && slot != "ironman" {
                                             Err("ironman mode: only the ironman slot".into())
                                         } else {
-                                            let key = g.ai_config.api_key.clone();
+                                            let prev_ai = g.ai_config.clone();
                                             let r = g.apply_save_cmd(&serde_json::json!(
                                                 {"op": "import", "data": text}));
-                                            if r.is_ok() && g.ai_config.api_key.is_empty() {
-                                                g.ai_config.api_key = key;
+                                            if r.is_ok() {
+                                                if prev_ai.enabled
+                                                    || !prev_ai.model.is_empty()
+                                                    || !prev_ai.api_key.is_empty()
+                                                {
+                                                    g.ai_config = prev_ai;
+                                                }
                                             }
                                             r
                                         }
@@ -648,7 +659,20 @@ fn main() {
                                             .map_err(|_| format!("no save slot {slot}"))
                                     }
                                 }
-                                "import" => sim_r.lock().unwrap().apply_save_cmd(&v),
+                                "import" => {
+                                    let mut g = sim_r.lock().unwrap();
+                                    let prev_ai = g.ai_config.clone();
+                                    let r = g.apply_save_cmd(&v);
+                                    if r.is_ok() {
+                                        if prev_ai.enabled
+                                            || !prev_ai.model.is_empty()
+                                            || !prev_ai.api_key.is_empty()
+                                        {
+                                            g.ai_config = prev_ai;
+                                        }
+                                    }
+                                    r
+                                }
                                 "settings" => {
                                     let r = sim_r.lock().unwrap().apply_save_cmd(&v);
                                     if r.is_ok() {

@@ -147,9 +147,9 @@ class _StaticObjChunkCanvas:
 
 class StaticObjectChunk:
 	extends Node2D
-	const PAD_L := 64
+	const PAD_L := 96
 	const PAD_R := 96
-	const PAD_T := 160
+	const PAD_T := 192
 	const PAD_B := 64
 	var host: Node2D
 	var cx0 := 0
@@ -392,6 +392,13 @@ var minimap_panel: PanelContainer
 var minimap_ctrl: Control
 var tile_info_panel: PanelContainer
 var inspector_panel: PanelContainer
+var cell_inspector_panel: PanelContainer
+var cell_insp_scroll: ScrollContainer
+var ctx_menu_panel: PanelContainer
+var ctx_menu_box: VBoxContainer
+var rmb_down := false
+var rmb_start := Vector2.ZERO
+var rmb_dragged := false
 var clock_panel: PanelContainer
 var bottom_bar_panel: PanelContainer
 var tool_banner: PanelContainer
@@ -555,6 +562,8 @@ const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
 const ANIMAL_FRAME_NAMES: Array[String] = ["idle", "walk1", "walk2",
 	"eat", "sleep"]
 var animal_frames: Dictionary = {}  # species -> {frame: Texture2D}
+var tree_textures: Dictionary = {}  # "pine"|"oak"|"birch"|"dead"|"berry" -> Texture2D
+var res_textures: Dictionary = {}   # "iron"|"gold"|"coal"|"scrap"|"wreck"|"parts" -> Texture2D
 var animal_visual: Dictionary = {}  # id -> {pos:Vector2,face,last_move}
 var door_open: Dictionary = {}      # "x,y" -> openness 0..1
 const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
@@ -667,6 +676,7 @@ func _ready() -> void:
 	_setup_particles()
 	_load_pawn_sprites()
 	_load_animal_sprites()
+	_load_world_sprites()
 	_setup_speech_overlay()
 	_setup_hud()
 	_apply_settings(false)
@@ -690,7 +700,7 @@ func _ready() -> void:
 	elif open_settings_tab != "":
 		_open_settings(open_settings_tab)
 	elif open_ai_on_start:
-		_open_settings("gameplay")
+		_open_settings("ai")
 	elif open_menu_on_start:
 		_toggle_modal(menu_win)
 	elif open_work_on_start:
@@ -759,6 +769,47 @@ func _setup_font_and_theme() -> void:
 	ui_theme = loaded_theme if loaded_theme is Theme else Theme.new()
 	ui_theme.default_font = ui_font
 	ui_theme.default_font_size = ui_font_size
+	ui_theme.set_icon("checked", "CheckBox", _make_checkbox_icon(true, false))
+	ui_theme.set_icon("unchecked", "CheckBox", _make_checkbox_icon(false, false))
+	ui_theme.set_icon("checked_disabled", "CheckBox", _make_checkbox_icon(true, true))
+	ui_theme.set_icon("unchecked_disabled", "CheckBox", _make_checkbox_icon(false, true))
+
+func _make_checkbox_icon(checked: bool, disabled: bool) -> ImageTexture:
+	var sz := 18
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var alpha := 0.45 if disabled else 1.0
+	var border_col := Color(COL_WOOD.r, COL_WOOD.g, COL_WOOD.b, alpha)
+	var fill_col := Color(COL_VERMILION.r, COL_VERMILION.g, COL_VERMILION.b, alpha) if checked \
+		else Color(0.985, 0.969, 0.933, alpha)
+	var mark_col := Color(1.0, 0.98, 0.95, alpha)
+	for y in range(sz):
+		for x in range(sz):
+			var cx := 0
+			if x < 3: cx = 3 - x
+			elif x > sz - 4: cx = x - (sz - 4)
+			var cy := 0
+			if y < 3: cy = 3 - y
+			elif y > sz - 4: cy = y - (sz - 4)
+			if cx * cx + cy * cy > 10:
+				continue
+			var is_border := x < 2 or y < 2 or x >= sz - 2 or y >= sz - 2 or (cx * cx + cy * cy >= 5)
+			img.set_pixel(x, y, border_col if is_border else fill_col)
+	if checked:
+		var pts: Array[Vector2i] = [
+			Vector2i(4, 9), Vector2i(5, 10), Vector2i(6, 11), Vector2i(7, 12),
+			Vector2i(8, 11), Vector2i(9, 10), Vector2i(10, 9), Vector2i(11, 8),
+			Vector2i(12, 7), Vector2i(13, 6), Vector2i(14, 5),
+		]
+		for p in pts:
+			for dy in range(-1, 2):
+				for dx in range(0, 2):
+					var px: int = p.x + dx
+					var py: int = p.y + dy
+					if px >= 2 and py >= 2 and px < sz - 2 and py < sz - 2:
+						if abs(dx) + abs(dy) <= 1:
+							img.set_pixel(px, py, mark_col)
+	return ImageTexture.create_from_image(img)
 
 func _load_ui_settings() -> void:
 	if not FileAccess.file_exists(UI_SETTINGS_PATH):
@@ -829,7 +880,7 @@ func _on_win_layout_changed(win_id: String, rect: Rect2) -> void:
 	_save_ui_settings_disk()
 
 func _on_viewport_size_changed() -> void:
-	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
+	if DisplayServer.get_name() != "headless" and not screenshot_requested and str(settings.get("window_mode", "windowed")) == "windowed":
 		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
 	_apply_saved_window_rects()
 
@@ -897,7 +948,7 @@ func _apply_font_size(sz: int) -> void:
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
 	var insp_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
-	var insp_h := clampf(roundf(360.0 * sc), 320.0, 460.0)  # health/gear sections
+	var insp_h := clampf(roundf(380.0 * sc), 340.0, 480.0)  # health/gear sections
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -915,22 +966,24 @@ func _apply_font_size(sz: int) -> void:
 		bottom_bar_panel.offset_left = 0.0
 		bottom_bar_panel.offset_right = 0.0
 	var clock_h := roundf(sz * 6.6 + 40.0)
-	var clock_w := clampf(roundf(252.0 * sc), 240.0, 340.0)
+	var clock_w := clampf(roundf(312.0 * sc), 296.0, 430.0)
+	var actual_clock_w := maxf(clock_w, clock_panel.get_combined_minimum_size().x if clock_panel else clock_w)
+	var actual_clock_h := maxf(clock_h, clock_panel.get_combined_minimum_size().y if clock_panel else clock_h)
 	if clock_panel and not _win_has_custom(clock_panel):
 		# Top-left time/weather/speed capsule (Godot_spec.md 5.1).
 		_restore_anchors(clock_panel, 0.0, 0.0, 0.0, 0.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_END)
 		clock_panel.offset_left = 6.0
-		clock_panel.offset_right = 6.0
+		clock_panel.offset_right = 6.0 + actual_clock_w
 		clock_panel.offset_top = bar_y
-		clock_panel.offset_bottom = bar_y
+		clock_panel.offset_bottom = bar_y + actual_clock_h
 	if other_stock_panel and not _win_has_custom(other_stock_panel):
 		_restore_anchors(other_stock_panel, 0.0, 0.0, 0.0, 0.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_END)
 		other_stock_panel.offset_left = 6.0
-		other_stock_panel.offset_top = bar_y + clock_h + 6.0
+		other_stock_panel.offset_top = bar_y + actual_clock_h + 6.0
 		other_stock_panel.offset_right = side_w
-		other_stock_panel.offset_bottom = bar_y + clock_h + 6.0
+		other_stock_panel.offset_bottom = bar_y + actual_clock_h + 6.0
 	if pawn_bar_scroll:
-		pawn_bar_scroll.offset_left = clock_w + 14.0
+		pawn_bar_scroll.offset_left = actual_clock_w + 14.0
 		pawn_bar_scroll.offset_right = -(alert_w + 10.0)
 		pawn_bar_scroll.offset_top = bar_y
 		pawn_bar_scroll.offset_bottom = bar_y + card_bar_h
@@ -975,6 +1028,15 @@ func _apply_font_size(sz: int) -> void:
 		inspector_panel.offset_right = ti_r + 6.0 + insp_w
 		inspector_panel.offset_bottom = -bottom_h - 4.0
 		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
+	if cell_inspector_panel and not _win_has_custom(cell_inspector_panel):
+		var insp_r := inspector_panel.offset_right if inspector_panel else (236.0 + insp_w)
+		var cell_w := clampf(roundf(270.0 * sc), 240.0, 360.0)
+		var cell_h := clampf(roundf(260.0 * sc), 220.0, 360.0)
+		_restore_anchors(cell_inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		cell_inspector_panel.offset_left = insp_r + 8.0
+		cell_inspector_panel.offset_right = insp_r + 8.0 + cell_w
+		cell_inspector_panel.offset_bottom = -bottom_h - 4.0
+		cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
 	if tool_banner:
 		tool_banner.offset_top = bar_y + card_bar_h + 4.0
 		tool_banner.offset_bottom = bar_y + card_bar_h + 4.0 + roundf(sz * 1.9 + 10.0)
@@ -1584,6 +1646,20 @@ func _load_animal_sprites() -> void:
 					frames[fname] = ftex
 		animal_frames[sp] = frames
 
+func _load_world_sprites() -> void:
+	for k in ["pine", "oak", "birch", "dead", "berry"]:
+		var fpath := "res://assets/tree_%s.png" % k
+		if ResourceLoader.exists(fpath):
+			var tex = load(fpath)
+			if tex is Texture2D:
+				tree_textures[k] = tex
+	for k in ["iron", "gold", "coal", "scrap", "wreck", "parts"]:
+		var fpath := "res://assets/res_%s.png" % k
+		if ResourceLoader.exists(fpath):
+			var tex = load(fpath)
+			if tex is Texture2D:
+				res_textures[k] = tex
+
 func _animal_frame_name(a: Dictionary, moving: bool) -> String:
 	var aid := int(a.get("id", 0))
 	if moving:
@@ -1875,6 +1951,8 @@ func _close_all_modals() -> bool:
 
 func _any_modal_visible() -> bool:
 	for m in all_modals:
+		if m == debug_win:
+			continue
 		if m.visible:
 			return true
 	return false
@@ -2107,11 +2185,12 @@ func _setup_hud() -> void:
 	root.add_child(inspector_panel)
 
 	var insp_outer := VBoxContainer.new()
+	insp_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	insp_outer.add_theme_constant_override("separation", 3)
 	inspector_panel.add_child(insp_outer)
 
 	var insp_drag_hdr := Label.new()
-	insp_drag_hdr.text = "資訊卡"
+	insp_drag_hdr.text = "人物資訊"
 	insp_drag_hdr.add_theme_font_size_override("font_size", 11)
 	insp_drag_hdr.add_theme_color_override("font_color", COL_MUTED)
 	insp_outer.add_child(insp_drag_hdr)
@@ -2119,6 +2198,9 @@ func _setup_hud() -> void:
 	insp_scroll = ScrollContainer.new()
 	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	insp_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	insp_scroll.clip_contents = true
+	insp_scroll.get_v_scroll_bar().custom_minimum_size = Vector2(12, 0)
 	insp_outer.add_child(insp_scroll)
 
 	var insp_root := VBoxContainer.new()
@@ -2379,30 +2461,58 @@ func _setup_hud() -> void:
 		qa_grid.add_child(ab)
 		action_buttons.append(ab)
 
-	# -- Cell / Object Inspector --
-	insp_cell_box = VBoxContainer.new()
-	insp_cell_box.visible = false
-	insp_cell_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	insp_cell_box.add_theme_constant_override("separation", 5)
-	insp_root.add_child(insp_cell_box)
+	# -- Separate Cell / Object / Item Inspector Window --
+	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(230, 140), true)
+	cell_inspector_panel.anchor_left = 0.0; cell_inspector_panel.anchor_right = 0.0
+	cell_inspector_panel.anchor_top = 1.0; cell_inspector_panel.anchor_bottom = 1.0
+	cell_inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.95), COL_WOOD, 7))
+	cell_inspector_panel.visible = false
+	root.add_child(cell_inspector_panel)
 
-	var cell_hdr := HBoxContainer.new()
-	insp_cell_box.add_child(cell_hdr)
-	lbl_cell_title = Label.new()
-	lbl_cell_title.text = tr_key("ui.hud.tile_info_title")
-	lbl_cell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl_cell_title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	cell_hdr.add_child(lbl_cell_title)
+	var cell_outer := VBoxContainer.new()
+	cell_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cell_outer.add_theme_constant_override("separation", 3)
+	cell_inspector_panel.add_child(cell_outer)
+
+	var cell_drag_row := HBoxContainer.new()
+	cell_outer.add_child(cell_drag_row)
+	var cell_drag_hdr := Label.new()
+	cell_drag_hdr.text = "物件與地塊資訊"
+	cell_drag_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cell_drag_hdr.add_theme_font_size_override("font_size", 11)
+	cell_drag_hdr.add_theme_color_override("font_color", COL_MUTED)
+	cell_drag_row.add_child(cell_drag_hdr)
 
 	var btn_cell_close := Button.new()
 	btn_cell_close.text = "✕"
 	btn_cell_close.focus_mode = Control.FOCUS_NONE
 	btn_cell_close.pressed.connect(func() -> void:
 		inspect_cell = Vector2i(-1, -1)
+		cell_inspector_panel.visible = false
 		hud_dirty = true
 		queue_redraw()
 	)
-	cell_hdr.add_child(btn_cell_close)
+	cell_drag_row.add_child(btn_cell_close)
+
+	cell_insp_scroll = ScrollContainer.new()
+	cell_insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cell_insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cell_insp_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	cell_insp_scroll.clip_contents = true
+	cell_insp_scroll.get_v_scroll_bar().custom_minimum_size = Vector2(12, 0)
+	cell_outer.add_child(cell_insp_scroll)
+
+	insp_cell_box = VBoxContainer.new()
+	insp_cell_box.visible = true
+	insp_cell_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_cell_box.add_theme_constant_override("separation", 5)
+	cell_insp_scroll.add_child(insp_cell_box)
+
+	lbl_cell_title = Label.new()
+	lbl_cell_title.text = tr_key("ui.hud.tile_info_title")
+	lbl_cell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_cell_title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	insp_cell_box.add_child(lbl_cell_title)
 
 	lbl_cell_body = Label.new()
 	lbl_cell_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2411,6 +2521,17 @@ func _setup_hud() -> void:
 	cell_actions_box = VBoxContainer.new()
 	cell_actions_box.add_theme_constant_override("separation", 4)
 	insp_cell_box.add_child(cell_actions_box)
+
+	# -- Right-click context menu --
+	ctx_menu_panel = PanelContainer.new()
+	ctx_menu_panel.visible = false
+	ctx_menu_panel.z_index = 200
+	ctx_menu_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	ctx_menu_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.98), COL_WOOD, 6))
+	root.add_child(ctx_menu_panel)
+	ctx_menu_box = VBoxContainer.new()
+	ctx_menu_box.add_theme_constant_override("separation", 3)
+	ctx_menu_panel.add_child(ctx_menu_box)
 
 	# 8. Bottom-right: Clock / Season / Weather / Speed (draggable)
 	clock_panel = _make_nuwa_window("clock", "br", Vector2(240, 100), false)
@@ -2627,7 +2748,7 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 		"production": _open_systems("production")
 		"expedition": _open_systems("expedition")
 		"research": _toggle_modal(research_win)
-		"ai": _open_settings("gameplay")
+		"ai": _open_settings("ai")
 		"debug": _toggle_modal(debug_win)
 		"menu": _toggle_modal(menu_win)
 		_: _show_toast(tr_key("ui.hud.placeholder_msg").format({"name": mlabel}))
@@ -4726,10 +4847,12 @@ func _setup_debug_window(root: Control) -> void:
 	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
 	hdr.add_child(title)
 	opt_dbg_pawn = OptionButton.new()
+	opt_dbg_pawn.focus_mode = Control.FOCUS_NONE
 	opt_dbg_pawn.add_item(tr_key("ui.debug.all_pawns"), 0)
 	opt_dbg_pawn.item_selected.connect(func(_i: int) -> void: _refresh_debug_log())
 	hdr.add_child(opt_dbg_pawn)
 	opt_dbg_src = OptionButton.new()
+	opt_dbg_src.focus_mode = Control.FOCUS_NONE
 	opt_dbg_src.add_item(tr_key("ui.debug.all_sources"), 0)
 	opt_dbg_src.add_item(tr_key("ui.debug.src_l2"), 1)
 	opt_dbg_src.add_item(tr_key("ui.debug.src_l3"), 2)
@@ -4850,6 +4973,8 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 
 	chk_ai_enabled = CheckBox.new()
 	chk_ai_enabled.text = tr_key("ui.ai.enable")
+	chk_ai_enabled.toggled.connect(func(_on: bool) -> void:
+		if not _filling_settings: _recompute_settings_dirty())
 	v.add_child(chk_ai_enabled)
 
 	var grid := GridContainer.new()
@@ -4862,12 +4987,16 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 	edt_ai_endpoint = LineEdit.new()
 	edt_ai_endpoint.placeholder_text = "http://localhost:11434/v1"
 	edt_ai_endpoint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edt_ai_endpoint.text_changed.connect(func(_t: String) -> void:
+		if not _filling_settings: _recompute_settings_dirty())
 	grid.add_child(edt_ai_endpoint)
 
 	var l_mod := Label.new(); l_mod.text = tr_key("ui.ai.model"); grid.add_child(l_mod)
 	edt_ai_model = LineEdit.new()
 	edt_ai_model.placeholder_text = tr_key("ui.ai.model_ph")
 	edt_ai_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edt_ai_model.text_changed.connect(func(_t: String) -> void:
+		if not _filling_settings: _recompute_settings_dirty())
 	grid.add_child(edt_ai_model)
 
 	var l_key := Label.new(); l_key.text = tr_key("ui.ai.api_key"); grid.add_child(l_key)
@@ -4875,6 +5004,8 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 	edt_ai_key.secret = true
 	edt_ai_key.placeholder_text = tr_key("ui.ai.api_key_ph")
 	edt_ai_key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edt_ai_key.text_changed.connect(func(_t: String) -> void:
+		if not _filling_settings: _recompute_settings_dirty())
 	grid.add_child(edt_ai_key)
 
 	var l_to := Label.new(); l_to.text = tr_key("ui.ai.timeout"); grid.add_child(l_to)
@@ -4884,6 +5015,8 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 	spin_ai_timeout.step = 1000
 	spin_ai_timeout.value = 30000
 	spin_ai_timeout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spin_ai_timeout.value_changed.connect(func(_v: float) -> void:
+		if not _filling_settings: _recompute_settings_dirty())
 	grid.add_child(spin_ai_timeout)
 
 	var btn_row := HBoxContainer.new()
@@ -4922,11 +5055,11 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 # also saved on Apply when its form changed.
 func _settings_defaults() -> Dictionary:
 	return {
-		"resolution": "1920x1080", "fullscreen": false, "vsync": true,
+		"resolution": "1920x1080", "window_mode": "windowed", "vsync": true,
 		"particle_density": 1.0, "paper_alpha": 0.08,
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
-		"autosave": "daily", "pan_speed": 1.0, "edge_scroll": false,
+		"autosave": "daily", "pan_speed": 1.0, "edge_scroll": false, "edge_scroll_speed": 1.0,
 		"language": "system",
 	}
 
@@ -4940,6 +5073,10 @@ func _load_settings() -> void:
 				for k in settings.keys():
 					if parsed.has(k):
 						settings[k] = parsed[k]
+				if parsed.has("fullscreen") and not parsed.has("window_mode"):
+					settings["window_mode"] = "fullscreen" if bool(parsed["fullscreen"]) else "windowed"
+	if str(settings.get("window_mode", "windowed")) not in ["windowed", "borderless", "fullscreen"]:
+		settings["window_mode"] = "windowed"
 	if str(settings.get("autosave", "")) == "half":
 		settings["autosave"] = "half_daily"
 	pending_settings = settings.duplicate()
@@ -4981,29 +5118,45 @@ func _apply_settings(persist: bool) -> void:
 			"mode": str(save_settings.get("mode", "free")),
 			"autosave": auto_val})
 	if DisplayServer.get_name() != "headless" and not screenshot_requested:
-		if bool(settings.get("fullscreen", false)):
+		var wmode := str(settings.get("window_mode", "windowed"))
+		if wmode == "fullscreen":
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-		elif not persist and win_maximized:
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
-		else:
+		elif wmode == "borderless":
 			if persist:
 				win_maximized = false
 				_save_ui_settings_disk()
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-			var res := str(settings.get("resolution", "1920x1080")).split("x")
-			if res.size() == 2:
-				var target_sz := Vector2i(
-					clampi(int(res[0]), 640, 7680),
-					clampi(int(res[1]), 400, 4320))
-				var usable := DisplayServer.screen_get_usable_rect()
-				if usable.size.x >= 640 and usable.size.y >= 400:
-					target_sz.x = mini(target_sz.x, usable.size.x)
-					target_sz.y = mini(target_sz.y, usable.size.y)
-					DisplayServer.window_set_size(target_sz)
-					DisplayServer.window_set_position(
-						usable.position + (usable.size - target_sz) / 2)
-				else:
-					DisplayServer.window_set_size(target_sz)
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+			var scr := DisplayServer.window_get_current_screen()
+			var spos := DisplayServer.screen_get_position(scr)
+			var ssz := DisplayServer.screen_get_size(scr)
+			if ssz.x >= 640 and ssz.y >= 400:
+				DisplayServer.window_set_position(spos)
+				DisplayServer.window_set_size(ssz)
+		else:
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+			if not persist and win_maximized:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+			else:
+				if persist:
+					win_maximized = false
+					_save_ui_settings_disk()
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				var res := str(settings.get("resolution", "1920x1080")).split("x")
+				if res.size() == 2:
+					var target_sz := Vector2i(
+						clampi(int(res[0]), 640, 7680),
+						clampi(int(res[1]), 400, 4320))
+					var usable := DisplayServer.screen_get_usable_rect()
+					if usable.size.x >= 640 and usable.size.y >= 400:
+						target_sz.x = mini(target_sz.x, usable.size.x)
+						target_sz.y = mini(target_sz.y, usable.size.y)
+						DisplayServer.window_set_size(target_sz)
+						DisplayServer.window_set_position(
+							usable.position + (usable.size - target_sz) / 2)
+					else:
+						DisplayServer.window_set_size(target_sz)
 		DisplayServer.window_set_vsync_mode(
 			DisplayServer.VSYNC_ENABLED if bool(settings.get("vsync", true))
 			else DisplayServer.VSYNC_DISABLED)
@@ -5014,7 +5167,7 @@ func _apply_settings(persist: bool) -> void:
 func _open_settings(tab: String) -> void:
 	_show_modal(menu_win)
 	if settings_tabs:
-		var idx := ["video", "audio", "controls", "gameplay"].find(tab)
+		var idx := ["video", "audio", "controls", "gameplay", "ai"].find(tab)
 		if idx >= 0:
 			settings_tabs.current_tab = idx
 
@@ -5025,7 +5178,7 @@ func _applied_settings_snapshot() -> Dictionary:
 	return snap_d
 
 func _recompute_settings_dirty() -> void:
-	settings_dirty = pending_settings != _applied_settings_snapshot()
+	settings_dirty = (pending_settings != _applied_settings_snapshot()) or _ai_form_dirty()
 	if btn_settings_apply:
 		btn_settings_apply.disabled = not settings_dirty
 
@@ -5198,7 +5351,9 @@ func _setup_menu_window(root: Control) -> void:
 	_add_set_option(video, "resolution", "解析度",
 		["1280 × 720 (HD)", "1600 × 900", "1920 × 1080 (FHD)", "2560 × 1440 (2K)", "3840 × 2160 (4K)"],
 		["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"])
-	_add_set_check(video, "fullscreen", "全螢幕")
+	_add_set_option(video, "window_mode", "顯示模式",
+		["視窗模式", "無邊框全螢幕 (Borderless)", "全螢幕"],
+		["windowed", "borderless", "fullscreen"])
 	_add_set_check(video, "vsync", "VSync 垂直同步")
 	_add_set_slider(video, "particle_density", "粒子密度",
 		0.0, 1.0, 0.05, "%.0f%%", 100.0)
@@ -5244,7 +5399,7 @@ func _setup_menu_window(root: Control) -> void:
 	bind_grid.add_theme_constant_override("v_separation", 6)
 	controls.add_child(bind_grid)
 	for bind_def in [
-			["平移鏡頭", "WASD / 方向鍵"], ["縮放", "滾輪 / Q・E"],
+			["平移鏡頭", "WASD / 方向鍵（按住 Shift 加速）"], ["縮放", "滾輪 / Q・E"],
 			["暫停 / 繼續", "Space"], ["倍速 1x / 3x / 6x", "1 / 2 / 3"],
 			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
 			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
@@ -5257,13 +5412,15 @@ func _setup_menu_window(root: Control) -> void:
 	bind_note.text = "鍵位目前為固定配置（自訂綁定尚未開放）。"
 	bind_note.add_theme_color_override("font_color", COL_MUTED)
 	controls.add_child(bind_note)
+	controls.add_child(HSeparator.new())
+	_add_set_slider(controls, "pan_speed", "WASD 鍵盤移動速度", 0.3, 3.0, 0.1, "%.1fx")
+	_add_set_check(controls, "edge_scroll", "滑鼠移至螢幕邊緣捲動")
+	_add_set_slider(controls, "edge_scroll_speed", "滑鼠邊緣捲動速度", 0.3, 3.0, 0.1, "%.1fx")
 
 	# --- Gameplay (+ AI merged in) ---
 	var gameplay := _settings_tab_page("遊戲性")
 	_add_set_option(gameplay, "autosave", "自動存檔頻率",
 		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
-	_add_set_slider(gameplay, "pan_speed", "鏡頭平移速度", 0.5, 2.0, 0.1, "%.1fx")
-	_add_set_check(gameplay, "edge_scroll", "邊緣捲動")
 	_add_set_option(gameplay, "language", "語言 Language",
 		["系統 System", "繁體中文", "English"], ["system", "zh-Hant", "en"])
 	gameplay.add_child(HSeparator.new())
@@ -5323,8 +5480,10 @@ func _setup_menu_window(root: Control) -> void:
 	edt_seed_import.text_submitted.connect(
 		func(_t: String) -> void: do_seed_import.call())
 	seed_import_row.add_child(btn_seed_import)
-	gameplay.add_child(HSeparator.new())
-	_build_ai_section(gameplay)
+
+	# --- Dedicated AI Model Tab ---
+	var ai_tab := _settings_tab_page("AI 模型")
+	_build_ai_section(ai_tab)
 
 	# --- Footer: Apply / Reset / Close (spec 7.3) ---
 	var foot := HBoxContainer.new()
@@ -5394,27 +5553,51 @@ func _save_ai_settings_disk() -> void:
 
 func _fill_ai_form() -> void:
 	if not chk_ai_enabled: return
+	var prev_filling := _filling_settings
+	_filling_settings = true
 	chk_ai_enabled.button_pressed = bool(ai_settings.get("enabled", false))
 	edt_ai_endpoint.text = str(ai_settings.get("endpoint", "http://localhost:11434/v1"))
 	edt_ai_model.text = str(ai_settings.get("model", ""))
 	edt_ai_key.text = str(ai_settings.get("api_key", ""))
 	spin_ai_timeout.value = clampf(float(ai_settings.get("timeout_ms", 30000)), 1000.0, 120000.0)
+	_filling_settings = prev_filling
 
-func _read_ai_form() -> Dictionary:
-	ai_settings = {
+func _current_ai_form_dict() -> Dictionary:
+	if not chk_ai_enabled:
+		return ai_settings.duplicate()
+	return {
 		"enabled": chk_ai_enabled.button_pressed,
 		"endpoint": edt_ai_endpoint.text.strip_edges(),
 		"model": edt_ai_model.text.strip_edges(),
 		"api_key": edt_ai_key.text,
-		"timeout_ms": clampi(int(spin_ai_timeout.value), 1000, 120000),
-		"temperature": 0.7,
+		"timeout_ms": clampi(int(round(spin_ai_timeout.value)), 1000, 120000),
+		"temperature": float(ai_settings.get("temperature", 0.7)),
 	}
+
+func _ai_form_dirty() -> bool:
+	if not chk_ai_enabled:
+		return false
+	var cur := _current_ai_form_dict()
+	return bool(cur["enabled"]) != bool(ai_settings.get("enabled", false)) \
+		or str(cur["endpoint"]) != str(ai_settings.get("endpoint", "")).strip_edges() \
+		or str(cur["model"]) != str(ai_settings.get("model", "")).strip_edges() \
+		or str(cur["api_key"]) != str(ai_settings.get("api_key", "")) \
+		or int(cur["timeout_ms"]) != clampi(int(round(float(ai_settings.get("timeout_ms", 30000)))), 1000, 120000)
+
+func _sync_ai_config_to_server() -> bool:
+	var sync_cfg := ai_settings.duplicate()
+	sync_cfg["timeout_ms"] = clampi(int(round(float(sync_cfg.get("timeout_ms", 30000)))), 1000, 120000)
+	return _send_json_line({"type": "ai_config", "config": sync_cfg})
+
+func _read_ai_form() -> Dictionary:
+	ai_settings = _current_ai_form_dict()
 	return ai_settings
 
 func _on_ai_save() -> void:
 	var cfg := _read_ai_form()
 	_save_ai_settings_disk()
 	ai_settings_loaded = true
+	_recompute_settings_dirty()
 	if not _send_json_line({"type": "ai_config", "config": cfg}):
 		lbl_ai_status.text = tr_key("ui.ai.offline")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
@@ -5438,9 +5621,20 @@ func _on_ai_manual(update_all: bool) -> void:
 	var cfg := _read_ai_form()
 	_save_ai_settings_disk()
 	ai_settings_loaded = true
+	_recompute_settings_dirty()
 	if not _send_json_line({"type": "ai_config", "config": cfg}):
 		lbl_ai_status.text = tr_key("ui.ai.offline")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
+		return
+	if not bool(cfg.get("enabled", false)):
+		lbl_ai_status.text = "AI 尚未啟用：請先勾選「啟用 AI 方向（本地模型）」並儲存設定"
+		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
+		_show_toast("AI 尚未啟用，請先到「AI」設定勾選啟用並儲存", true)
+		return
+	if str(cfg.get("model", "")).strip_edges() == "":
+		lbl_ai_status.text = "請先填寫模型名稱（Model）"
+		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
+		_show_toast("請先填寫模型名稱（Model）", true)
 		return
 	var target = null if update_all else selected
 	_send_json_line({"type": "ai_manual", "pawn_id": target})
@@ -5460,6 +5654,11 @@ func _handle_ai_reply(v: Dictionary) -> void:
 				var en := bool(res.get("enabled", ai_settings.get("enabled", false))) if res is Dictionary else bool(ai_settings.get("enabled", false))
 				var ep := str(res.get("endpoint", ai_settings.get("endpoint", ""))) if res is Dictionary else str(ai_settings.get("endpoint", ""))
 				var md := str(res.get("model", ai_settings.get("model", ""))) if res is Dictionary else str(ai_settings.get("model", ""))
+				if res is Dictionary:
+					ai_settings["enabled"] = en
+					ai_settings["endpoint"] = ep
+					ai_settings["model"] = md
+					_recompute_settings_dirty()
 				if md == "": md = tr_key("ui.ai.no_model")
 				lbl_ai_status.text = tr_key("ui.ai.saved").format({"state": tr_key("ui.ai.state_on" if en else "ui.ai.state_off"), "endpoint": ep, "model": md})
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
@@ -5553,12 +5752,17 @@ func _set_main_menu_visible(show: bool) -> void:
 			main_menu_overlay.move_to_front()
 	# Main menu is a clean dynamic-background scene: hide gameplay HUD.
 	for panel in [top_panel, other_stock_panel, pawn_bar_scroll,
-			alerts_panel, minimap_panel, tile_info_panel, inspector_panel,
+			alerts_panel, minimap_panel, tile_info_panel, inspector_panel, cell_inspector_panel,
 			clock_panel, bottom_bar_panel, build_bar_panel, tool_banner,
 			toast_panel, tutorial_panel]:
 		if panel:
-			panel.visible = not show and panel != build_bar_panel \
-				and panel != tool_banner and panel != toast_panel
+			if panel == cell_inspector_panel:
+				panel.visible = (not show) and inspect_cell.x >= 0 and inspect_cell.y >= 0
+			else:
+				panel.visible = not show and panel != build_bar_panel \
+					and panel != tool_banner and panel != toast_panel
+	if show:
+		_hide_ctx_menu()
 	if speech_overlay:
 		speech_overlay.visible = not show
 	if not show:
@@ -5747,7 +5951,7 @@ func _cancel_quit_prompt() -> void:
 		send_speed(quit_prev_speed)
 
 func _perform_quit() -> void:
-	if DisplayServer.get_name() != "headless" and not screenshot_requested and not bool(settings.get("fullscreen", false)):
+	if DisplayServer.get_name() != "headless" and not screenshot_requested and str(settings.get("window_mode", "windowed")) == "windowed":
 		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
 	_save_ui_settings_disk()
 	_cleanup_core()
@@ -5964,12 +6168,19 @@ func _handle_save_reply(v: Dictionary) -> void:
 			_show_toast("已儲存到槽位 " + save_slot_edit.text.strip_edges())
 			_request_save_list()
 		"load":
+			if ai_settings_loaded:
+				_sync_ai_config_to_server()
 			_show_toast("存檔已讀取")
 			_hide_modal(save_win)
 			if pause_overlay:
 				pause_overlay.visible = false
 			_set_main_menu_visible(false)
 			send_speed(last_nonzero_speed)
+			centered_once = false
+		"import":
+			if ai_settings_loaded:
+				_sync_ai_config_to_server()
+			_show_toast("存檔已匯入")
 			centered_once = false
 		"delete":
 			_show_toast("存檔已刪除")
@@ -6492,9 +6703,7 @@ func _process(delta: float) -> void:
 			hud_dirty = true
 			if ai_settings_loaded and not ai_config_synced:
 				ai_config_synced = true
-				var sync_cfg := ai_settings.duplicate()
-				sync_cfg["timeout_ms"] = clampi(int(round(float(sync_cfg.get("timeout_ms", 30000)))), 1000, 120000)
-				_send_json_line({"type": "ai_config", "config": sync_cfg})
+				_sync_ai_config_to_server()
 			if save_win and save_win.visible:
 				_request_save_list()
 		var n := peer.get_available_bytes()
@@ -6515,6 +6724,8 @@ func _process(delta: float) -> void:
 							latest = v
 							snap = v
 							got_full = true
+							_rebuild_all_key_idx()
+							_rebuild_lookup_maps()
 						elif msg_t == "snapshot_diff":
 							# diffs chain on the retained snapshot;
 							# apply in order, render once at the end
@@ -6575,14 +6786,16 @@ func _process(delta: float) -> void:
 	if any_pawn_moved:
 		queue_redraw()
 
-	# Keyboard camera pan
-	var move := Vector2.ZERO
+	# Keyboard camera pan vs mouse edge scroll (separate speeds)
+	var key_move := Vector2.ZERO
 	if not _is_typing_focus():
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move.y -= 1.0
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1.0
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move.x -= 1.0
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
-	if move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): key_move.y -= 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): key_move.y += 1.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): key_move.x -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): key_move.x += 1.0
+	var edge_move := Vector2.ZERO
+	if key_move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
+			and get_window().has_focus() \
 			and not _any_modal_visible() \
 			and not (quit_confirm_overlay and quit_confirm_overlay.visible) \
 			and not (main_menu_overlay and main_menu_overlay.visible) \
@@ -6590,15 +6803,21 @@ func _process(delta: float) -> void:
 		var mp := get_viewport().get_mouse_position()
 		var vs := get_viewport_rect().size
 		if mp.x >= 0.0 and mp.y >= 0.0 and mp.x <= vs.x and mp.y <= vs.y:
-			if mp.x < 6.0: move.x -= 1.0
-			elif mp.x > vs.x - 6.0: move.x += 1.0
-			if mp.y < 6.0: move.y -= 1.0
-			elif mp.y > vs.y - 6.0: move.y += 1.0
-	if move != Vector2.ZERO:
+			if mp.x < 16.0: edge_move.x -= 1.0
+			elif mp.x > vs.x - 16.0: edge_move.x += 1.0
+			if mp.y < 16.0: edge_move.y -= 1.0
+			elif mp.y > vs.y - 16.0: edge_move.y += 1.0
+	if key_move != Vector2.ZERO:
 		follow_selected = false
 		var boost := 1.8 if Input.is_key_pressed(KEY_SHIFT) else 1.0
 		var pan_mul := clampf(float(settings.get("pan_speed", 1.0)), 0.3, 3.0)
-		cam.position += move.normalized() * PAN_SPEED * pan_mul * boost * delta / cam.zoom.x
+		cam.position += key_move.normalized() * PAN_SPEED * pan_mul * boost * delta / cam.zoom.x
+		queue_redraw()
+		hud_dirty = true
+	elif edge_move != Vector2.ZERO:
+		follow_selected = false
+		var edge_mul := clampf(float(settings.get("edge_scroll_speed", 1.0)), 0.3, 3.0)
+		cam.position += edge_move.normalized() * PAN_SPEED * edge_mul * delta / cam.zoom.x
 		queue_redraw()
 		hud_dirty = true
 	elif follow_selected:
@@ -7132,21 +7351,19 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	_refresh_tutorial()
 	_refresh_seed_section()
 
-	# Inspector (Pawn vs Cell): heavy label/layout work throttled
-	# to ~3Hz on tick-only refreshes; interactions force it.
+	# Independent Pawn Inspector + Cell/Object/Item Inspector
 	var heavy := force_heavy or hud_heavy_timer >= 0.34
 	if heavy:
 		hud_heavy_timer = 0.0
-	if not heavy:
-		pass
-	elif inspect_cell.x >= 0 and inspect_cell.y >= 0:
-		insp_pawn_box.visible = false
-		insp_cell_box.visible = true
-		_refresh_cell_inspector()
-	else:
+	if insp_pawn_box:
 		insp_pawn_box.visible = true
-		insp_cell_box.visible = false
+	if heavy:
 		_refresh_pawn_inspector()
+	var show_cell := inspect_cell.x >= 0 and inspect_cell.y >= 0
+	if cell_inspector_panel and not (main_menu_overlay and main_menu_overlay.visible):
+		cell_inspector_panel.visible = show_cell
+	if heavy and show_cell:
+		_refresh_cell_inspector()
 
 	# Refresh open modals that depend on live tick (heavy-throttled)
 	if heavy and warehouse_win and warehouse_win.visible: _rebuild_warehouse_window()
@@ -7199,7 +7416,6 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			var cap_pid := pid
 			btn.pressed.connect(func() -> void:
 				selected = cap_pid
-				inspect_cell = Vector2i(-1, -1)
 				var tp := _find_pawn(cap_pid)
 				if not tp.is_empty():
 					cam.position = Vector2(float(tp.get("x", 0)) + 0.5, float(tp.get("y", 0)) + 0.5) * TILE
@@ -7225,7 +7441,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 		var mood := float(p.get("mood", 50.0))
 		mbar_c.value = mood
 		btn_c.tooltip_text = "%s%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", "\n🧭 遠征中（#%s）" % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
-		if pid == selected and inspect_cell.x < 0:
+		if pid == selected:
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
 		else:
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 2))
@@ -7919,6 +8135,50 @@ func _refresh_cell_inspector() -> void:
 		b_dz.pressed.connect(func() -> void: _send_json_line({"type": "delete_zone", "x": cx, "y": cy}))
 		cell_actions_box.add_child(b_dz)
 
+	# Resource nodes at cell
+	var res_arr = snap.get("resources", [])
+	if res_arr is Array:
+		for rv in res_arr:
+			if not (rv is Dictionary): continue
+			if int(floor(float(rv.get("x", -999)))) == inspect_cell.x and int(floor(float(rv.get("y", -999)))) == inspect_cell.y:
+				var rkind := str(rv.get("kind", "scrap"))
+				if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell):
+					title_txt = I18n.item_name(rkind)
+				lines.append("礦點：%s（剩餘 %d，耐久 %d）" % [I18n.item_name(rkind), int(rv.get("quantity", 0)), int(rv.get("durability", 0))])
+				var rx_i := inspect_cell.x; var ry_i := inspect_cell.y
+				var b_m := Button.new(); b_m.text = "指定開採"; b_m.focus_mode = Control.FOCUS_NONE
+				b_m.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "mine", "x": rx_i, "y": ry_i}))
+				cell_actions_box.add_child(b_m)
+
+	# Ground items at cell
+	var items_arr = snap.get("items", [])
+	if items_arr is Array:
+		var cell_items: Array[String] = []
+		for itv in items_arr:
+			if not (itv is Dictionary): continue
+			if int(itv.get("x", -999)) == inspect_cell.x and int(itv.get("y", -999)) == inspect_cell.y:
+				cell_items.append("%s ×%d" % [I18n.item_name(str(itv.get("item", ""))), int(itv.get("count", 1))])
+		if not cell_items.is_empty():
+			if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell) and title_txt == I18n.terrain_name(tcode):
+				title_txt = "地面物品"
+			lines.append("物品：" + "、".join(cell_items))
+			if not (zone_map.has(inspect_cell) and int(zone_map[inspect_cell]) == 5):
+				var hx_i := inspect_cell.x; var hy_i := inspect_cell.y
+				var b_h := Button.new(); b_h.text = "指定搬運"; b_h.focus_mode = Control.FOCUS_NONE
+				b_h.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "haul", "x": hx_i, "y": hy_i}))
+				cell_actions_box.add_child(b_h)
+
+	# Crops at cell
+	var crops_arr = snap.get("crops", [])
+	if crops_arr is Array:
+		for cv in crops_arr:
+			if not (cv is Dictionary): continue
+			if int(cv.get("x", -999)) == inspect_cell.x and int(cv.get("y", -999)) == inspect_cell.y:
+				var cname := str(cv.get("crop", ""))
+				var gpct := int(round(float(cv.get("growth", 0.0)) * 100.0))
+				lines.append("作物：%s（生長 %d%%）" % [I18n.item_name(cname), gpct])
+				break
+
 	if tcode == 5 or tcode == 6:
 		var cx := inspect_cell.x; var cy := inspect_cell.y
 		var b_fw := Button.new(); b_fw.text = "指定取水"; b_fw.focus_mode = Control.FOCUS_NONE
@@ -7952,30 +8212,36 @@ func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = 
 	var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
 	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
 	_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
-	var rh := _tile_hash(int(rx), int(ry))
-	var rock := Color(0.52, 0.50, 0.48)
-	var rock_d := rock.darkened(0.30)
-	var rock_l := rock.lightened(0.18)
-	for b in [[-0.30, 0.16, 0.30], [0.28, 0.20, 0.26], [0.0, -0.08, 0.42]]:
-		var bc := c + Vector2(float(b[0]) * TILE, float(b[1]) * TILE)
-		var br := float(b[2]) * TILE
-		var pts := PackedVector2Array()
-		for i in range(7):
-			var a := TAU * float(i) / 7.0 + rh * 0.8
-			var rr := br * (0.78 + 0.30 * _tile_hash(
-				int(rx) * 7 + i, int(ry) * 7 + i))
-			pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
-		canvas.draw_colored_polygon(pts, rock)
-		canvas.draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
-		canvas.draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
-			bc + Vector2(br * 0.15, -br * 0.55), rock_l, 2.2)
-	for i in range(4):
-		var nh := _tile_hash(int(rx) + i * 13, int(ry) + i * 29)
-		var np := c + Vector2((nh - 0.5) * TILE * 0.85,
-			(fmod(nh * 5.0, 1.0) - 0.62) * TILE * 0.55)
-		canvas.draw_circle(np, TILE * 0.085, col)
-		canvas.draw_circle(np + Vector2(-1.2, -1.2), TILE * 0.035,
-			Color(1, 1, 1, 0.75))
+	if res_textures.has(kind):
+		var rtex: Texture2D = res_textures[kind]
+		var rw := TILE * 1.45
+		var rh_tex := rw * float(rtex.get_height()) / maxf(1.0, float(rtex.get_width()))
+		canvas.draw_texture_rect(rtex, Rect2(c.x - rw * 0.5, c.y - rh_tex + TILE * 0.35, rw, rh_tex), false)
+	else:
+		var rh := _tile_hash(int(rx), int(ry))
+		var rock := Color(0.52, 0.50, 0.48)
+		var rock_d := rock.darkened(0.30)
+		var rock_l := rock.lightened(0.18)
+		for b in [[-0.30, 0.16, 0.30], [0.28, 0.20, 0.26], [0.0, -0.08, 0.42]]:
+			var bc := c + Vector2(float(b[0]) * TILE, float(b[1]) * TILE)
+			var br := float(b[2]) * TILE
+			var pts := PackedVector2Array()
+			for i in range(7):
+				var a := TAU * float(i) / 7.0 + rh * 0.8
+				var rr := br * (0.78 + 0.30 * _tile_hash(
+					int(rx) * 7 + i, int(ry) * 7 + i))
+				pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
+			canvas.draw_colored_polygon(pts, rock)
+			canvas.draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
+			canvas.draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
+				bc + Vector2(br * 0.15, -br * 0.55), rock_l, 2.2)
+		for i in range(4):
+			var nh := _tile_hash(int(rx) + i * 13, int(ry) + i * 29)
+			var np := c + Vector2((nh - 0.5) * TILE * 0.85,
+				(fmod(nh * 5.0, 1.0) - 0.62) * TILE * 0.55)
+			canvas.draw_circle(np, TILE * 0.085, col)
+			canvas.draw_circle(np + Vector2(-1.2, -1.2), TILE * 0.035,
+				Color(1, 1, 1, 0.75))
 	if draw_glint:
 		_draw_resource_glint(res_node)
 	var fs := clampi(content_font_size - 3, 9, 22)
@@ -8029,7 +8295,7 @@ func _draw_pawn(p: Dictionary) -> void:
 					11.0 + sin(a) * float(ring[0]) * 0.36))
 			pts.append(pts[0])
 			draw_polyline(pts, ring[1], float(ring[2]), true)
-	if pid == selected and inspect_cell.x < 0:
+	if pid == selected:
 		draw_arc(c + Vector2(0, 2), 15.0, 0.0, TAU, 24, COL_VERMILION, 2.5)
 	var jv_pre = p.get("job", null)
 	var job_pre := "" if (jv_pre == null or str(jv_pre) == "") else str(jv_pre)
@@ -8827,7 +9093,7 @@ func _draw() -> void:
 
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
-	if not sel_p.is_empty() and inspect_cell.x < 0:
+	if not sel_p.is_empty():
 		var jt = sel_p.get("job_target", null)
 		if jt is Dictionary:
 			var via_dir := bool(jt.get("via_direction", false))
@@ -9034,7 +9300,22 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			var dark := Color(0.10, 0.30, 0.12)
 			var mid := Color(0.16, 0.44, 0.18)
 			var lite := Color(0.30, 0.60, 0.26)
-			if species == "bamboo":
+			var sprite_key := ""
+			if species == "pine":
+				sprite_key = "pine"
+			elif species == "broadleaf":
+				sprite_key = "birch" if absi(ox * 13 + oy * 7) % 4 == 0 else "oak"
+			elif species == "dead":
+				sprite_key = "dead"
+			if sprite_key != "" and tree_textures.has(sprite_key):
+				var ttex: Texture2D = tree_textures[sprite_key]
+				var sc_t := (1.8 if big else 1.0) * (0.90 + th * 0.20)
+				var s_t := 2.6 * sc_t
+				var ar := float(ttex.get_width()) / maxf(1.0, float(ttex.get_height()))
+				var dw := TILE * s_t * minf(1.4, ar)
+				var dh := dw / ar
+				canvas.draw_texture_rect(ttex, Rect2(base.x - dw * 0.5 + sway, base.y - dh, dw, dh), false)
+			elif species == "bamboo":
 				# segmented culms + leaf sprays; neighbours merge
 				for i in range(6):
 					var hh := _tile_hash(ox * 7 + i, oy * 3)
@@ -9257,14 +9538,23 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				_draw_sparks(c.x, c.y, _tile_hash(ox, oy))
 		17: # BerryBush (gentle sway)
 			var qty := int(obj.get("quantity", 1))
-			var rad := TILE * (0.46 if qty > 0 else 0.30)
 			var bsway := 0.0 if static_pass else (sin(elapsed_total / 0.95 + _tile_hash(ox, oy) * TAU) \
 				* 1.1 * _wind_amt())
-			canvas.draw_circle(c + Vector2(bsway, 2), rad, Color(0.13, 0.34, 0.15) if qty > 0 else Color(0.24, 0.32, 0.18))
-			canvas.draw_circle(c + Vector2(bsway - 3, -3), rad * 0.72, Color(0.20, 0.48, 0.22) if qty > 0 else Color(0.28, 0.36, 0.20))
-			if qty > 0:
-				for off in [Vector2(-7, -4), Vector2(6, -6), Vector2(0, 2), Vector2(-4, 6), Vector2(8, 4), Vector2(-9, 3)]:
-					canvas.draw_circle(c + off + Vector2(bsway, 0), 3.0, Color(0.90, 0.22, 0.32))
+			if tree_textures.has("berry"):
+				var btex: Texture2D = tree_textures["berry"]
+				var bs := 1.25 if qty > 0 else 0.85
+				var bar := float(btex.get_width()) / maxf(1.0, float(btex.get_height()))
+				var bdw := TILE * bs * minf(1.4, bar)
+				var bdh := bdw / bar
+				var bmod := Color.WHITE if qty > 0 else Color(0.68, 0.72, 0.58, 0.90)
+				canvas.draw_texture_rect(btex, Rect2(c.x - bdw * 0.5 + bsway, r.position.y + TILE - bdh, bdw, bdh), false, bmod)
+			else:
+				var rad := TILE * (0.46 if qty > 0 else 0.30)
+				canvas.draw_circle(c + Vector2(bsway, 2), rad, Color(0.13, 0.34, 0.15) if qty > 0 else Color(0.24, 0.32, 0.18))
+				canvas.draw_circle(c + Vector2(bsway - 3, -3), rad * 0.72, Color(0.20, 0.48, 0.22) if qty > 0 else Color(0.28, 0.36, 0.20))
+				if qty > 0:
+					for off in [Vector2(-7, -4), Vector2(6, -6), Vector2(0, 2), Vector2(-4, 6), Vector2(8, 4), Vector2(-9, 3)]:
+						canvas.draw_circle(c + off + Vector2(bsway, 0), 3.0, Color(0.90, 0.22, 0.32))
 		18: # Well
 			canvas.draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
 			canvas.draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
@@ -9344,11 +9634,237 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 		_:
 			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 
+# ---- Right-Click Context Menu ----
+func _hide_ctx_menu() -> void:
+	if ctx_menu_panel:
+		ctx_menu_panel.visible = false
+
+func _show_ctx_menu(title: String, items: Array, screen_pos: Vector2) -> void:
+	if not ctx_menu_panel or not ctx_menu_box or items.is_empty():
+		return
+	for ch in ctx_menu_box.get_children():
+		ch.queue_free()
+	var hdr := Label.new()
+	hdr.text = title
+	hdr.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 2))
+	hdr.add_theme_color_override("font_color", COL_MUTED)
+	ctx_menu_box.add_child(hdr)
+	ctx_menu_box.add_child(HSeparator.new())
+	for entry in items:
+		if not (entry is Dictionary):
+			continue
+		var b := Button.new()
+		b.text = str(entry.get("label", ""))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = bool(entry.get("disabled", false))
+		b.custom_minimum_size = Vector2(180, 0)
+		var cb = entry.get("fn", Callable())
+		b.pressed.connect(func() -> void:
+			_hide_ctx_menu()
+			if cb is Callable and cb.is_valid():
+				cb.call())
+		ctx_menu_box.add_child(b)
+	ctx_menu_panel.visible = true
+	ctx_menu_panel.reset_size()
+	ctx_menu_panel.move_to_front()
+	var vp := get_viewport_rect().size
+	var est_w := maxf(210.0, ctx_menu_panel.size.x)
+	var est_h := maxf(48.0 + float(items.size()) * 36.0, ctx_menu_panel.size.y)
+	ctx_menu_panel.position = Vector2(
+		clampf(screen_pos.x, 4.0, maxf(4.0, vp.x - est_w - 4.0)),
+		clampf(screen_pos.y, 4.0, maxf(4.0, vp.y - est_h - 4.0)))
+	call_deferred("_clamp_ctx_menu_pos")
+
+func _clamp_ctx_menu_pos() -> void:
+	if not ctx_menu_panel or not ctx_menu_panel.visible:
+		return
+	var vp := get_viewport_rect().size
+	var sz := ctx_menu_panel.size
+	ctx_menu_panel.position = Vector2(
+		clampf(ctx_menu_panel.position.x, 4.0, maxf(4.0, vp.x - sz.x - 4.0)),
+		clampf(ctx_menu_panel.position.y, 4.0, maxf(4.0, vp.y - sz.y - 4.0)))
+
+func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> void:
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	var gx := int(floor(wpos.x / TILE))
+	var gy := int(floor(wpos.y / TILE))
+	if w <= 0 or h <= 0 or gx < 0 or gy < 0 or gx >= w or gy >= h:
+		return
+	var cell := Vector2i(gx, gy)
+	var sel_p := _find_pawn(selected)
+	var has_active_pawn := (not sel_p.is_empty()) and bool(sel_p.get("alive", true)) and (not bool(sel_p.get("away", false)))
+	var who := "（%s%s）" % [str(sel_p.get("name", "")).get_slice("（", 0), "・佇列" if queue else ""] if has_active_pawn else ""
+	var send_goto := func() -> void:
+		if not has_active_pawn:
+			return
+		if queue:
+			_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": "goto", "x": gx, "y": gy, "queue": true})
+			_show_toast("👣 已加入佇列：移動至 (%d, %d)" % [gx, gy])
+		else:
+			_send_json_line({"type": "goto", "pawn_id": selected, "x": gx, "y": gy})
+			_show_toast("👣 移動至 (%d, %d)" % [gx, gy])
+	var send_prio := func(kind: String, action_id: String = "") -> void:
+		_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": kind, "action_id": action_id, "x": gx, "y": gy, "queue": queue})
+	var send_desig := func(kind: String) -> void:
+		_send_json_line({"type": "designate", "kind": kind, "x": gx, "y": gy})
+
+	# 1. Hostile hit
+	var best_hostile: Dictionary = {}
+	var best_hdist := TILE * 0.9
+	for hv in snap.get("hostiles", []):
+		if not (hv is Dictionary) or not bool(hv.get("alive", true)):
+			continue
+		var hc := Vector2(float(hv.get("x", 0)) + 0.5, float(hv.get("y", 0)) + 0.55) * TILE
+		var hd := wpos.distance_to(hc)
+		if hd < best_hdist:
+			best_hdist = hd
+			best_hostile = hv
+	if not best_hostile.is_empty():
+		var hid = best_hostile.get("id", null)
+		if has_active_pawn:
+			targeted_hostile_id = hid
+			_send_json_line({"type": "combat", "op": "attack", "pawn_id": selected, "hostile_id": hid, "target_id": hid, "x": int(best_hostile.get("x", gx)), "y": int(best_hostile.get("y", gy))})
+			_show_toast("⚔ %s 攻擊 %s" % [str(sel_p.get("name", "?")), _hostile_name_text(best_hostile)])
+		else:
+			_show_ctx_menu("%s (%d,%d)" % [_hostile_name_text(best_hostile), gx, gy], [
+				{"label": "⚔ 攻擊（先選一名小人）", "disabled": true},
+				{"label": "查看此格資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+			], screen_pos)
+		return
+
+	# 2. Pawn hit
+	var best_pid := -1
+	var best_pdist := TILE * 0.85
+	var hit_pawn: Dictionary = {}
+	for p in snap.get("pawns", []):
+		if not (p is Dictionary): continue
+		var d := wpos.distance_to(_pawn_world_pos(p))
+		if d < best_pdist:
+			best_pdist = d
+			best_pid = int(p.get("id", -1))
+			hit_pawn = p
+	if best_pid >= 0:
+		var has_job := hit_pawn.get("job", null) != null and str(hit_pawn.get("job", "")) != ""
+		var has_dir := hit_pawn.get("direction", null) is Dictionary
+		_show_ctx_menu(str(hit_pawn.get("name", "?")), [
+			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; hud_dirty = true; queue_redraw()},
+			{"label": "跟隨", "fn": func() -> void: selected = best_pid; follow_selected = true; hud_dirty = true; queue_redraw()},
+			{"label": "取消目前命令", "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
+			{"label": "清除方向", "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
+		], screen_pos)
+		return
+
+	# 3. Pending blueprint
+	if bp_map.has(cell):
+		var bp: Dictionary = bp_map[cell]
+		var bitems: Array = [
+			{"label": "查看藍圖資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+		]
+		if has_active_pawn:
+			bitems.append({"label": "優先施工" + who, "fn": func() -> void: send_prio.call("build")})
+		bitems.append({"label": "取消藍圖（退材料）", "fn": func() -> void: _send_json_line({"type": "cancel_blueprint", "x": gx, "y": gy})})
+		if has_active_pawn:
+			bitems.append({"label": "移動到此處" + who, "fn": send_goto})
+		_show_ctx_menu("藍圖：%s (%d,%d)" % [I18n.structure_name(str(bp.get("structure", ""))), gx, gy], bitems, screen_pos)
+		return
+
+	# 4. Resource node
+	var res_hit: Dictionary = {}
+	var res_arr = snap.get("resources", [])
+	if res_arr is Array:
+		for rv in res_arr:
+			if rv is Dictionary and int(floor(float(rv.get("x", -999)))) == gx and int(floor(float(rv.get("y", -999)))) == gy:
+				res_hit = rv
+				break
+	if not res_hit.is_empty():
+		var rkind := str(res_hit.get("kind", "scrap"))
+		var ritems: Array = [
+			{"label": "查看礦石資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+		]
+		if has_active_pawn:
+			ritems.append({"label": "優先開採" + who, "fn": func() -> void: send_prio.call("mine")})
+		else:
+			ritems.append({"label": "指定開採（全體）", "fn": func() -> void: send_desig.call("mine")})
+		if has_active_pawn:
+			ritems.append({"label": "移動到此處" + who, "fn": send_goto})
+		_show_ctx_menu("%s (%d,%d)" % [I18n.item_name(rkind), gx, gy], ritems, screen_pos)
+		return
+
+	# 5. Object at cell
+	if obj_map.has(cell):
+		var o: Dictionary = obj_map[cell]
+		var ok := int(o.get("kind", 0))
+		var oitems: Array = [
+			{"label": "查看物件資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+		]
+		if bool(o.get("burning", false)) and has_active_pawn:
+			oitems.append({"label": "🔥 優先滅火" + who, "fn": func() -> void: send_prio.call("", "core:extinguish")})
+		if bool(o.get("broken", false)) and has_active_pawn:
+			oitems.append({"label": "🔧 優先維修" + who, "fn": func() -> void: send_prio.call("", "core:repair_object")})
+		if ok == 1:
+			oitems.append({"label": ("優先砍樹" + who) if has_active_pawn else "指定砍樹（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("chop") else: send_desig.call("chop")})
+		elif ok == 17:
+			oitems.append({"label": ("優先採集" + who) if has_active_pawn else "指定採集（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("gather") else: send_desig.call("gather")})
+		elif ok == 18:
+			oitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
+		elif ok == 3 or ok == 19:
+			if has_active_pawn:
+				oitems.append({"label": "優先睡覺" + who, "fn": func() -> void: send_prio.call("", "core:sleep")})
+		elif ok == 14:
+			if has_active_pawn:
+				oitems.append({"label": "優先研究" + who, "fn": func() -> void: send_prio.call("", "core:research")})
+			oitems.append({"label": "開啟研究視窗", "fn": func() -> void: _toggle_modal(research_win)})
+		elif ok == 6:
+			oitems.append({"label": "開啟研究視窗", "fn": func() -> void: _toggle_modal(research_win)})
+		elif ok == 4 or ok == 15 or ok == 16:
+			oitems.append({"label": "開啟生產視窗", "fn": func() -> void: _open_systems("production")})
+		if ok != 1 and ok != 17:
+			oitems.append({"label": ("優先拆除" + who) if has_active_pawn else "指定拆除（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("demolish") else: send_desig.call("demolish")})
+		if has_active_pawn:
+			oitems.append({"label": "移動到此處" + who, "fn": send_goto})
+		var otitle := _tree_name(o) if ok == 1 else I18n.object_name(ok)
+		_show_ctx_menu("%s (%d,%d)" % [otitle, gx, gy], oitems, screen_pos)
+		return
+
+	# 6. Ground / Water / Loose items / Zone
+	var terrain_arr = snap.get("terrain", [])
+	var idx := gy * w + gx
+	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
+	var is_water := tcode == 5 or tcode == 6
+	var has_zone := zone_map.has(cell)
+	var has_loose := false
+	var items_arr = snap.get("items", [])
+	if items_arr is Array and not (has_zone and int(zone_map[cell]) == 5):
+		for itv in items_arr:
+			if itv is Dictionary and int(itv.get("x", -999)) == gx and int(itv.get("y", -999)) == gy:
+				has_loose = true
+				break
+	if has_active_pawn and not is_water and not has_zone and not has_loose:
+		send_goto.call()
+		return
+	var gitems: Array = []
+	if has_active_pawn:
+		gitems.append({"label": "移動到此處" + who, "fn": send_goto})
+	if is_water:
+		gitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
+	if has_loose:
+		gitems.append({"label": ("優先搬運" + who) if has_active_pawn else "指定搬運（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("haul") else: send_desig.call("haul")})
+	gitems.append({"label": "查看此格資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()})
+	if has_zone:
+		gitems.append({"label": "刪除區域（保留地面物品）", "fn": func() -> void: _send_json_line({"type": "delete_zone", "x": gx, "y": gy})})
+	var gtitle := ("%s／" % I18n.zone_name(int(zone_map[cell])) if has_zone else "") + I18n.terrain_name(tcode)
+	_show_ctx_menu("%s (%d,%d)" % [gtitle, gx, gy], gitems, screen_pos)
+
 # ---- Input ----
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			# Spec 7.2: quit confirm -> topmost window -> tool/inspect -> pause.
+			# Spec 7.2: ctx menu -> quit confirm -> topmost window -> tool/inspect -> pause.
+			if ctx_menu_panel and ctx_menu_panel.visible:
+				_hide_ctx_menu()
+				return
 			if quit_confirm_overlay and quit_confirm_overlay.visible:
 				_cancel_quit_prompt()
 				return
@@ -9388,7 +9904,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if tool_mode == "prefab":
 					tool_prefab_rot = (tool_prefab_rot + 1) % 4
 					queue_redraw()
-				elif tool_mode == "" and inspect_cell.x < 0 \
+				elif tool_mode == "" \
 						and not _find_pawn(selected).is_empty():
 					_toggle_draft(selected)
 			KEY_Q, KEY_MINUS:
@@ -9413,14 +9929,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			dragging = event.pressed
 			drag_last = event.position
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			_hide_ctx_menu()
 			if tool_mode != "":
 				_clear_tool_mode()
 			else:
-				dragging = true
+				rmb_down = true
+				rmb_start = event.position
+				rmb_dragged = false
 				drag_last = event.position
 		elif event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			var was_click := rmb_down and not rmb_dragged
+			rmb_down = false
+			rmb_dragged = false
 			dragging = false
+			if was_click:
+				_on_world_right_click(event.position, get_global_mouse_position(), Input.is_key_pressed(KEY_SHIFT))
 		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			_hide_ctx_menu()
 			var wpos := get_global_mouse_position()
 			var gx := int(floor(wpos.x / TILE))
 			var gy := int(floor(wpos.y / TILE))
@@ -9484,16 +10009,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					best_id = int(p.get("id", -1))
 			if best_id >= 0:
 				selected = best_id
-				inspect_cell = Vector2i(-1, -1)
 			else:
 				inspect_cell = Vector2i(gx, gy)
 			hud_dirty = true
 			queue_redraw()
 
-	elif event is InputEventMouseMotion and dragging:
-		var delta_px: Vector2 = event.position - drag_last
-		drag_last = event.position
-		follow_selected = false
-		cam.position -= delta_px / cam.zoom.x
-		queue_redraw()
-		hud_dirty = true
+	elif event is InputEventMouseMotion:
+		if rmb_down and not rmb_dragged and (event.position - rmb_start).length() > 6.0:
+			rmb_dragged = true
+			dragging = true
+		if dragging:
+			var delta_px: Vector2 = event.position - drag_last
+			drag_last = event.position
+			follow_selected = false
+			cam.position -= delta_px / cam.zoom.x
+			queue_redraw()
+			hud_dirty = true

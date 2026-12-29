@@ -96,10 +96,23 @@ func _is_over_interactive_child(node: Node, gpos: Vector2) -> bool:
 		if not c.visible:
 			continue
 		if c.get_global_rect().has_point(gpos):
-			if (c is Button) or (c is LineEdit) or (c is TextEdit) or (c is SpinBox) or (c is HSlider) or (c is CheckBox) or (c is OptionButton):
+			if (c is Button) or (c is LineEdit) or (c is TextEdit) or (c is SpinBox) or (c is HSlider) or (c is CheckBox) or (c is OptionButton) or (c is ScrollBar):
 				return true
 			if _is_over_interactive_child(c, gpos):
 				return true
+	return false
+
+func _is_over_scrollbar(node: Node, gpos: Vector2) -> bool:
+	for ch in node.get_children():
+		if not (ch is Control):
+			continue
+		var c: Control = ch
+		if not c.visible:
+			continue
+		if (c is ScrollBar) and c.get_global_rect().has_point(gpos):
+			return true
+		if _is_over_scrollbar(c, gpos):
+			return true
 	return false
 
 func _is_topmost_at(gpos: Vector2) -> bool:
@@ -124,6 +137,8 @@ func _input(event: InputEvent) -> void:
 			var lp := gpos - global_position
 			var mode := _hit_mode(lp)
 			if mode == "" or not _is_topmost_at(gpos):
+				return
+			if _is_over_scrollbar(self, gpos):
 				return
 			if mode == "drag" and _is_over_interactive_child(self, gpos):
 				return
@@ -169,6 +184,9 @@ func _input(event: InputEvent) -> void:
 			layout_dragging.emit(win_id, Rect2(nx, ny, nw, nh))
 			get_viewport().set_input_as_handled()
 		elif _is_topmost_at(gpos):
+			if _is_over_scrollbar(self, gpos):
+				mouse_default_cursor_shape = Control.CURSOR_ARROW
+				return
 			var hm := _hit_mode(gpos - global_position)
 			match hm:
 				"br": mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
