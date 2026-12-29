@@ -11,6 +11,8 @@
 //!   {"type":"tech","id":"comms_terminal"}
 //!   {"type":"cancel_blueprint","id":0 | "group_id":0 | "x":50,"y":50}
 //!   {"type":"goto","pawn_id":0,"x":50,"y":50}
+//!   {"type":"draft","pawn_id":0,"drafted":true}
+//!   {"type":"medical_policy","pawn_id":0,"policy":"herbal"}
 //!   {"type":"cancel_job","pawn_id":0}
 //!   {"type":"delete_zone","x":50,"y":50}
 //!   {"type":"erase","x":50,"y":50,"x2":52,"y2":52}
@@ -363,6 +365,11 @@ fn main() {
                                 v["y"].as_i64().unwrap_or(0) as i32,
                             );
                             reply_cmd(&writer_r, "goto", r);
+                        }
+                        "draft" | "medical_policy" => {
+                            let r = sim_r.lock().unwrap()
+                                .apply_pawn_cmd(&v).map(|_| ());
+                            reply_cmd(&writer_r, msg_type, r);
                         }
                         "cancel_job" => {
                             let r = sim_r

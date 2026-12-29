@@ -255,5 +255,17 @@
   "event.leader_elected": "{leader} elected leader",
   "mood.mission_completed": "Mission completed",
   "mood.social_status": "Social status",
-  "mood.jealousy": "Jealousy"
+  "mood.jealousy": "Jealousy",
+  "mood.weather": "Bad weather outdoors",
+  "weather.clear": "Clear",
+  "weather.rain": "Rain",
+  "weather.snow": "Snow",
+  "weather.wind": "Windy",
+  "event.weather_changed": "Weather changed: {previous_weather} -> {weather}",
+  "event.pawn_drafted": "{pawn} drafted",
+  "event.pawn_undrafted": "{pawn} undrafted",
+  "event.medical_policy_set": "{pawn} medical policy: {policy}",
+  "medical_policy.none": "No medicine",
+  "medical_policy.herbal": "Herbal medicine",
+  "medical_policy.advanced": "Advanced medicine"
 }

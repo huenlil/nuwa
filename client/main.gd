@@ -16,6 +16,25 @@ const MAX_ZOOM := 3.0
 const PAN_SPEED := 520.0
 const AI_SETTINGS_PATH := "user://ai_settings.json"
 const UI_SETTINGS_PATH := "user://ui_settings.json"
+const SETTINGS_PATH := "user://settings.json"
+# Warehouse categories (Godot_spec.md 3.1): raw / processed / goods.
+const WAREHOUSE_CATS := [
+	["基礎原料", ["wood", "stone", "iron", "gold", "coal", "scrap", "wreck",
+		"rice", "potato", "herb", "dirty_water"]],
+	["加工建材與物資", ["plank", "stone_brick", "steel", "parts", "saw",
+		"pot", "wrench", "clean_water"]],
+	["生活消費品", ["food", "preserved_food", "beer"]],
+]
+const WEATHER_NAMES := {"clear": "晴", "rain": "雨", "snow": "雪", "wind": "微風"}
+const WEATHER_ICONS := {"clear": "☀️", "rain": "🌧", "snow": "🌨", "wind": "🍃"}
+const CONDITION_NAMES := {
+	"infection": "感染", "wound": "傷口", "disease": "疾病", "flu": "流感",
+	"bleeding": "失血", "fracture": "骨折", "burn": "燒傷",
+	"hypothermia": "失溫", "heatstroke": "中暑", "poisoning": "中毒",
+	"malnutrition": "營養不良", "pain": "疼痛", "scar": "疤痕",
+}
+const MEDICAL_POLICIES := ["none", "herbal", "advanced"]
+const MEDICAL_POLICY_NAMES := ["無（不治療）", "草藥", "精良醫藥"]
 const DEFAULT_FONT_SIZE := 16
 const MIN_FONT_SIZE := 12
 const MAX_FONT_SIZE := 28
@@ -328,6 +347,39 @@ var selected_save_slot := ""
 var save_settings: Dictionary = {"mode": "free", "autosave": "daily"}
 var dust_particles: GPUParticles2D
 var firefly_particles: GPUParticles2D
+var rain_particles: GPUParticles2D
+var snow_particles: GPUParticles2D
+var paper_mat: ShaderMaterial
+var force_weather := ""      # --force-weather=rain|snow|wind|clear (display only)
+var force_precip := -1.0     # --force-precip=0..1 (display only)
+var force_drafted := false   # --force-drafted (display only, selected pawn)
+var open_warehouse_on_start := false
+var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
+var warehouse_win: PanelContainer
+var warehouse_box: VBoxContainer
+var warehouse_sig := ""
+# Inspector health/gear/draft widgets
+var btn_draft: Button
+var lbl_draft_state: Label
+var health_bars: Dictionary = {}
+var health_vals: Dictionary = {}
+var lbl_bleeding: Label
+var conditions_box: VBoxContainer
+var conditions_sig := ""
+var opt_medical: OptionButton
+var lbl_gear: Label
+var bar_load: ProgressBar
+var lbl_load: Label
+var drafted_override: Dictionary = {}   # pid -> bool (until snapshot agrees)
+var medical_override: Dictionary = {}   # pid -> policy string
+# Settings (spec 7.3): applied values + staged pending edits
+var settings: Dictionary = {}
+var pending_settings: Dictionary = {}
+var settings_dirty := false
+var settings_tabs: TabContainer
+var settings_confirm: ConfirmationDialog
+var set_controls: Dictionary = {}  # key -> Control (staged form widgets)
+var _filling_settings := false
 var smoke_root: Node2D
 var smoke_pool: Dictionary = {}
 var particle_texture: GradientTexture2D
@@ -340,6 +392,7 @@ var hud_dirty := true
 var last_hud_tick := -1
 
 func _ready() -> void:
+	_load_settings()
 	_load_locale()
 	_load_ai_settings()
 	_load_ui_settings()
@@ -355,6 +408,7 @@ func _ready() -> void:
 	_load_pawn_sprites()
 	_setup_speech_overlay()
 	_setup_hud()
+	_apply_settings(false)
 	_apply_font_size(ui_font_size)
 	_apply_content_font_size(content_font_size)
 	_apply_saved_window_rects()
@@ -367,8 +421,12 @@ func _ready() -> void:
 		_open_save_window()
 	elif open_pause_on_start:
 		_set_pause_visible(true)
+	elif open_warehouse_on_start:
+		_toggle_modal(warehouse_win)
+	elif open_settings_tab != "":
+		_open_settings(open_settings_tab)
 	elif open_ai_on_start:
-		_toggle_modal(ai_win)
+		_open_settings("gameplay")
 	elif open_menu_on_start:
 		_toggle_modal(menu_win)
 	elif open_work_on_start:
@@ -388,6 +446,11 @@ func _load_locale() -> void:
 		if parsed is Dictionary:
 			fallback_dict = parsed
 	var raw_loc := OS.get_locale()
+	var lang_pref := str(settings.get("language", "system"))
+	if lang_pref == "zh-Hant":
+		raw_loc = "zh_TW"
+	elif lang_pref == "en":
+		raw_loc = "en"
 	var loc_file := ""
 	if raw_loc.begins_with("zh_TW") or raw_loc.begins_with("zh_HK") or raw_loc.begins_with("zh_MO") or raw_loc.begins_with("zh_Hant") or raw_loc.begins_with("zh-Hant"):
 		loc_file = "res://locales/zh-Hant.json"
@@ -546,7 +609,7 @@ func _apply_font_size(sz: int) -> void:
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
 	var insp_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
-	var insp_h := clampf(roundf(250.0 * sc), 225.0, 310.0)
+	var insp_h := clampf(roundf(360.0 * sc), 320.0, 460.0)  # health/gear sections
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -648,7 +711,7 @@ func _apply_font_size(sz: int) -> void:
 		b.custom_minimum_size = Vector2(0.0, bar_h)
 
 	var centered_modals := [
-		[ai_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 680.0), 0.0)],
+		[warehouse_win, Vector2(clampf(roundf(560.0 * sc), 520.0, 760.0), 0.0)],
 		[menu_win, Vector2(clampf(roundf(410.0 * sc), 390.0, 580.0), 0.0)],
 		[arch_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 660.0), 0.0)],
 		[prefab_win, Vector2(clampf(roundf(420.0 * sc), 400.0, 600.0), 0.0)],
@@ -724,6 +787,25 @@ func _parse_user_args() -> void:
 			screenshot_delay_sec = maxf(0.0, float(arg.substr(19)))
 		elif arg.begins_with("--force-hour="):
 			force_hour = clampf(float(arg.substr(13)), 0.0, 24.0)
+		elif arg.begins_with("--force-weather="):
+			var fw := arg.substr(16).strip_edges().to_lower()
+			if fw in ["clear", "rain", "snow", "wind"]:
+				force_weather = fw
+		elif arg.begins_with("--force-precip="):
+			force_precip = clampf(float(arg.substr(15)), 0.0, 1.0)
+		elif arg == "--force-drafted":
+			force_drafted = true
+			skip_main_menu = true
+		elif arg == "--open-warehouse":
+			open_warehouse_on_start = true
+			skip_main_menu = true
+		elif arg.begins_with("--open-settings"):
+			open_settings_tab = "video"
+			if arg.begins_with("--open-settings="):
+				var tab := arg.substr(16).strip_edges().to_lower()
+				if tab in ["video", "audio", "controls", "gameplay"]:
+					open_settings_tab = tab
+			skip_main_menu = true
 		elif arg.begins_with("--port="):
 			var pv := int(arg.substr(7))
 			if pv > 0 and pv <= 65535:
@@ -767,9 +849,9 @@ func _setup_daynight() -> void:
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var shader = load("res://ui/paper_vignette.gdshader")
 	if shader is Shader:
-		var mat := ShaderMaterial.new()
-		mat.shader = shader
-		rect.material = mat
+		paper_mat = ShaderMaterial.new()
+		paper_mat.shader = shader
+		rect.material = paper_mat
 	else:
 		rect.color = Color(0, 0, 0, 0)
 	layer.add_child(rect)
@@ -922,6 +1004,111 @@ func _setup_particles() -> void:
 	smoke_root = Node2D.new()
 	smoke_root.z_index = 36
 	add_child(smoke_root)
+	rain_particles = _make_rain_particles()
+	snow_particles = _make_snow_particles()
+
+# ---- Weather (core contract: snapshot.weather; graceful fallback) ----
+# {kind:"clear"|"rain"|"snow"|"wind", temperature_c, precipitation:0..1,
+#  wind_speed}. Missing fields fall back to clear/mild. --force-weather is a
+# client-only display override for verification screenshots.
+func _weather() -> Dictionary:
+	var w: Dictionary = {}
+	var raw = snap.get("weather", null)
+	if raw is Dictionary:
+		w = (raw as Dictionary).duplicate()
+	var kind := str(w.get("kind", "clear")).to_lower()
+	if kind not in ["clear", "rain", "snow", "wind"]:
+		kind = "clear"
+	var precip := clampf(float(w.get("precipitation", 0.0)), 0.0, 1.0)
+	if (kind == "rain" or kind == "snow") and precip <= 0.0:
+		precip = 0.6
+	var temp := float(w.get("temperature_c", 20.0))
+	var wind := float(w.get("wind_speed", 0.0))
+	if force_weather != "":
+		kind = force_weather
+		precip = force_precip if force_precip >= 0.0 else \
+			(0.75 if kind in ["rain", "snow"] else 0.0)
+		if not w.has("temperature_c"):
+			temp = {"clear": 22.0, "rain": 14.0, "snow": -2.0,
+				"wind": 18.0}[kind]
+		if wind <= 0.0:
+			wind = 8.0 if kind == "wind" else 3.0
+	return {"kind": kind, "precipitation": precip,
+		"temperature_c": temp, "wind_speed": wind,
+		"has_data": raw is Dictionary or force_weather != ""}
+
+func _weather_label() -> String:
+	var w := _weather()
+	if not bool(w["has_data"]):
+		# Older core: no weather block, but outdoor_temp may exist.
+		if snap.has("outdoor_temp"):
+			return "🌡 %.0f°C" % float(snap.get("outdoor_temp", 0.0))
+		return "天氣 —"
+	return "%s %s %.0f°C" % [str(WEATHER_ICONS.get(w["kind"], "☀️")),
+		str(WEATHER_NAMES.get(w["kind"], "晴")), float(w["temperature_c"])]
+
+func _streak_texture() -> ImageTexture:
+	# Vertical rain streak: bright core fading at both ends.
+	var img := Image.create(6, 36, false, Image.FORMAT_RGBA8)
+	for y in range(36):
+		var a := sin(PI * float(y) / 35.0)
+		for x in range(6):
+			var core := 1.0 - absf(float(x) - 2.5) / 2.5
+			img.set_pixel(x, y, Color(0.82, 0.90, 1.0, a * core * 0.85))
+	return ImageTexture.create_from_image(img)
+
+func _make_rain_particles() -> GPUParticles2D:
+	var gp := GPUParticles2D.new()
+	gp.amount = 1100
+	gp.lifetime = 0.85
+	gp.preprocess = 0.85
+	gp.local_coords = false
+	gp.texture = _streak_texture()
+	gp.z_index = 38
+	gp.visible = false
+	var mat := ParticleProcessMaterial.new()
+	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mat.emission_box_extents = Vector3(700, 460, 1)
+	mat.direction = Vector3(0.12, 1, 0)
+	mat.spread = 4.0
+	mat.gravity = Vector3(0, 260, 0)
+	mat.initial_velocity_min = 560.0
+	mat.initial_velocity_max = 760.0
+	mat.scale_min = 0.75
+	mat.scale_max = 1.25
+	mat.color = Color(0.82, 0.90, 1.0, 0.55)
+	gp.process_material = mat
+	add_child(gp)
+	return gp
+
+func _make_snow_particles() -> GPUParticles2D:
+	var gp := GPUParticles2D.new()
+	gp.amount = 650
+	gp.lifetime = 7.0
+	gp.preprocess = 7.0
+	gp.local_coords = false
+	gp.texture = _soft_particle_texture()
+	gp.z_index = 38
+	gp.visible = false
+	var mat := ParticleProcessMaterial.new()
+	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mat.emission_box_extents = Vector3(700, 460, 1)
+	mat.direction = Vector3(0.15, 1, 0)
+	mat.spread = 26.0
+	mat.gravity = Vector3(0, 14, 0)
+	mat.initial_velocity_min = 22.0
+	mat.initial_velocity_max = 48.0
+	mat.damping_min = 1.0
+	mat.damping_max = 3.0
+	mat.scale_min = 0.05
+	mat.scale_max = 0.13
+	mat.color = Color(1.0, 1.0, 1.0, 0.9)
+	mat.turbulence_enabled = true
+	mat.turbulence_noise_strength = 9.0
+	mat.turbulence_noise_scale = 2.2
+	gp.process_material = mat
+	add_child(gp)
+	return gp
 
 func _update_particles() -> void:
 	if not cam:
@@ -941,6 +1128,43 @@ func _update_particles() -> void:
 	if firefly_particles:
 		firefly_particles.amount_ratio = clampf((1.0 - daylight) * 1.2, 0.0, 1.0)
 		firefly_particles.visible = daylight < 0.82
+	# Weather precipitation (spec 2.3): density from precipitation, slant
+	# and drift from wind_speed with a slow gust.
+	var density := clampf(float(settings.get("particle_density", 1.0)), 0.0, 1.0)
+	if dust_particles:
+		dust_particles.amount_ratio *= density
+	if firefly_particles:
+		firefly_particles.amount_ratio *= density
+	var wth := _weather()
+	var wkind := str(wth["kind"])
+	var precip := float(wth["precipitation"])
+	var gust := 1.0 + 0.35 * sin(elapsed_total * 0.6)
+	var wind_x := float(wth["wind_speed"]) * gust
+	for gp in [rain_particles, snow_particles]:
+		if gp:
+			gp.position = cam.position + Vector2(0, -vp.y * 0.18)
+			var m := gp.process_material as ParticleProcessMaterial
+			if m:
+				m.emission_box_extents = Vector3(vp.x * 0.62, vp.y * 0.62, 1)
+	if rain_particles:
+		rain_particles.visible = wkind == "rain" and precip > 0.02
+		rain_particles.amount_ratio = clampf(precip, 0.0, 1.0) * density
+		var rm := rain_particles.process_material as ParticleProcessMaterial
+		if rm:
+			rm.direction = Vector3(clampf(wind_x * 0.045, -0.55, 0.55), 1, 0)
+	if snow_particles:
+		snow_particles.visible = wkind == "snow" and precip > 0.02
+		snow_particles.amount_ratio = clampf(precip, 0.0, 1.0) * density
+		var sm := snow_particles.process_material as ParticleProcessMaterial
+		if sm:
+			sm.direction = Vector3(clampf(wind_x * 0.10, -0.9, 0.9), 1, 0)
+			sm.gravity = Vector3(wind_x * 1.6, 14, 0)
+	if dust_particles and wkind == "wind":
+		var dm := dust_particles.process_material as ParticleProcessMaterial
+		if dm:
+			dm.direction = Vector3(1, 0.12, 0)
+			dust_particles.amount_ratio = maxf(dust_particles.amount_ratio,
+				0.85 * density)
 
 # Workshop smoke: one small emitter per stove/heater/generator, pooled
 # and capped to the nearest sources (like the warm-light pool).
@@ -1105,19 +1329,28 @@ func _show_modal(target: PanelContainer) -> void:
 		return
 	modal_stack.erase(target)
 	modal_stack.append(target)
-	if target == ai_win: _fill_ai_form()
-	elif target == arch_win: _rebuild_architect_window()
+	if target == arch_win: _rebuild_architect_window()
 	elif target == prefab_win: _rebuild_prefab_window()
 	elif target == work_win: _rebuild_work_window()
 	elif target == research_win: _rebuild_research_window()
 	elif target == debug_win: _refresh_debug_log()
 	elif target == save_win: _request_save_list()
+	elif target == warehouse_win: _rebuild_warehouse_window()
+	elif target == menu_win: _fill_settings_form()
 	target.animate_show()
 	hud_dirty = true
+
+var _force_close_settings := false
+var btn_settings_apply: Button
 
 func _hide_modal(target: PanelContainer) -> void:
 	if not target:
 		return
+	if target == menu_win and settings_dirty and not _force_close_settings:
+		# Spec 7.3: closing with unapplied changes asks first.
+		if settings_confirm:
+			settings_confirm.popup_centered()
+			return
 	modal_stack.erase(target)
 	target.animate_hide()
 	var fo := get_viewport().gui_get_focus_owner()
@@ -1211,6 +1444,13 @@ func _setup_hud() -> void:
 	lbl_surv_season.text = "春 1"
 	lbl_surv_season.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
 	top_h.add_child(lbl_surv_season)
+
+	var btn_warehouse := Button.new()
+	btn_warehouse.text = "倉庫總覽"
+	btn_warehouse.focus_mode = Control.FOCUS_NONE
+	btn_warehouse.tooltip_text = "依原料／加工／消費品分類查看庫存與產銷趨勢"
+	btn_warehouse.pressed.connect(func() -> void: _toggle_modal(warehouse_win))
+	top_h.add_child(btn_warehouse)
 
 	var tsp := Control.new()
 	tsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1443,6 +1683,86 @@ func _setup_hud() -> void:
 		var nl := Label.new(); nl.text = tr_key(nd[1]); needs_grid.add_child(nl)
 		var nb := _make_bar(nd[2]); nb.custom_minimum_size = Vector2(54, 11); needs_grid.add_child(nb)
 		need_bars[nk] = nb
+
+	insp_pawn_box.add_child(HSeparator.new())
+
+	# Draft (徵召) row — button mirrors the R key (spec 6.2.1 / 8.2).
+	var draft_row := HBoxContainer.new()
+	draft_row.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(draft_row)
+	btn_draft = Button.new()
+	btn_draft.text = "⚔ 徵召 (R)"
+	btn_draft.focus_mode = Control.FOCUS_NONE
+	btn_draft.pressed.connect(func() -> void: _toggle_draft(selected))
+	draft_row.add_child(btn_draft)
+	lbl_draft_state = Label.new()
+	lbl_draft_state.text = ""
+	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
+	draft_row.add_child(lbl_draft_state)
+
+	# Health & medical (spec 6.2.1): capacities, bleeding, condition
+	# progress vs immunity race bars, medical policy dropdown.
+	var health_hdr := Label.new()
+	health_hdr.text = "健康與醫療"
+	health_hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	insp_pawn_box.add_child(health_hdr)
+	var health_grid := GridContainer.new()
+	health_grid.columns = 3
+	health_grid.add_theme_constant_override("h_separation", 6)
+	health_grid.add_theme_constant_override("v_separation", 3)
+	insp_pawn_box.add_child(health_grid)
+	for hd in [["overall", "整體"], ["mobility", "移動"],
+			["consciousness", "意識"], ["manipulation", "操作"]]:
+		var hl := Label.new(); hl.text = hd[1]; health_grid.add_child(hl)
+		var hb := _make_bar(COL_MOSS)
+		hb.custom_minimum_size = Vector2(64, 11)
+		health_grid.add_child(hb)
+		health_bars[hd[0]] = hb
+		var hv := Label.new(); hv.text = "—"; health_grid.add_child(hv)
+		health_vals[hd[0]] = hv
+	lbl_bleeding = Label.new()
+	lbl_bleeding.text = "失血：—"
+	insp_pawn_box.add_child(lbl_bleeding)
+	conditions_box = VBoxContainer.new()
+	conditions_box.add_theme_constant_override("separation", 3)
+	insp_pawn_box.add_child(conditions_box)
+	var med_row := HBoxContainer.new()
+	med_row.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(med_row)
+	var med_lbl := Label.new()
+	med_lbl.text = "醫療政策"
+	med_row.add_child(med_lbl)
+	opt_medical = OptionButton.new()
+	for pn in MEDICAL_POLICY_NAMES:
+		opt_medical.add_item(pn)
+	opt_medical.focus_mode = Control.FOCUS_NONE
+	opt_medical.item_selected.connect(func(idx: int) -> void:
+		var policy: String = MEDICAL_POLICIES[clampi(idx, 0, 2)]
+		medical_override[selected] = policy
+		if not _send_json_line({"type": "medical_policy",
+				"pawn_id": selected, "policy": policy}):
+			_show_toast("未連線：醫療政策未送出", true)
+		hud_dirty = true)
+	med_row.add_child(opt_medical)
+
+	# Gear (spec 6.2.1): clothing / weapon / carrying / load.
+	var gear_hdr := Label.new()
+	gear_hdr.text = "裝備與負重"
+	gear_hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	insp_pawn_box.add_child(gear_hdr)
+	lbl_gear = Label.new()
+	lbl_gear.text = "衣物：—\n武器：—\n攜帶：—"
+	lbl_gear.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_pawn_box.add_child(lbl_gear)
+	var load_row := HBoxContainer.new()
+	load_row.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(load_row)
+	bar_load = _make_bar(Color(0.85, 0.62, 0.25))
+	bar_load.custom_minimum_size = Vector2(90, 11)
+	load_row.add_child(bar_load)
+	lbl_load = Label.new()
+	lbl_load.text = "負重 —"
+	load_row.add_child(lbl_load)
 
 	insp_pawn_box.add_child(HSeparator.new())
 
@@ -1707,9 +2027,9 @@ func _setup_hud() -> void:
 	_setup_prefab_window(root)
 	_setup_work_window(root)
 	_setup_research_window(root)
-	_setup_ai_window(root)
 	_setup_debug_window(root)
 	_setup_menu_window(root)
+	_setup_warehouse_window(root)
 	_setup_save_window(root)
 	_setup_pause_overlay(root)
 	_setup_main_menu_overlay(root)
@@ -1722,7 +2042,7 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 			_set_build_bar_visible(true)
 		"work": _toggle_modal(work_win)
 		"research": _toggle_modal(research_win)
-		"ai": _toggle_modal(ai_win)
+		"ai": _open_settings("gameplay")
 		"debug": _toggle_modal(debug_win)
 		"menu": _toggle_modal(menu_win)
 		_: _show_toast(tr_key("ui.hud.placeholder_msg").format({"name": mlabel}))
@@ -1839,6 +2159,135 @@ func _rebuild_build_bar() -> void:
 		build_item_row.add_child(empty)
 
 # ---- Architect Modal ----
+
+# ---- Warehouse & production balance (spec 3.1/3.2, 6.2.6) ----
+func _setup_warehouse_window(root: Control) -> void:
+	warehouse_win = _make_modal("warehouse", 560.0)
+	root.add_child(warehouse_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	warehouse_win.add_child(v)
+	var hdr := HBoxContainer.new()
+	v.add_child(hdr)
+	var title := Label.new()
+	title.text = "倉庫與產銷平衡"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	hdr.add_child(title)
+	var b_close := Button.new()
+	b_close.text = "✕"
+	b_close.focus_mode = Control.FOCUS_NONE
+	b_close.pressed.connect(func() -> void: _hide_modal(warehouse_win))
+	hdr.add_child(b_close)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 460)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	warehouse_box = VBoxContainer.new()
+	warehouse_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	warehouse_box.add_theme_constant_override("separation", 4)
+	scroll.add_child(warehouse_box)
+	var foot := Label.new()
+	foot.text = "趨勢：與約 1 遊戲小時前庫存比較（▲ 淨產出 / ▼ 淨消耗）"
+	foot.add_theme_color_override("font_color", COL_MUTED)
+	v.add_child(foot)
+
+func _warehouse_rows() -> Array:
+	# [{cat, key, label, value}] — dirty_water row merges raw+dirty;
+	# unknown stock keys land in the processed bucket, never dropped.
+	var stock: Dictionary = snap.get("stock", {}) \
+		if snap.get("stock") is Dictionary else {}
+	var rows: Array = []
+	var known: Dictionary = {}
+	for cat_def in WAREHOUSE_CATS:
+		for k in cat_def[1]:
+			known[k] = true
+	for ci in range(WAREHOUSE_CATS.size()):
+		var cat_def = WAREHOUSE_CATS[ci]
+		for k in cat_def[1]:
+			var val := _stock_val(stock, "raw_water") \
+				+ _stock_val(stock, "dirty_water") if k == "dirty_water" \
+				else _stock_val(stock, k)
+			rows.append({"cat": str(cat_def[0]), "key": k,
+				"label": I18n.item_name(k), "value": val})
+		if ci == 1:
+			var extra: Array = []
+			for k in stock.keys():
+				var ks := str(k)
+				if not known.has(ks) and ks != "raw_water":
+					extra.append(ks)
+			extra.sort()
+			for ks in extra:
+				rows.append({"cat": str(cat_def[0]), "key": ks,
+					"label": I18n.item_name(ks),
+					"value": _stock_val(stock, ks)})
+	return rows
+
+func _rebuild_warehouse_window() -> void:
+	if not warehouse_box:
+		return
+	var rows := _warehouse_rows()
+	var sig := ""
+	for r in rows:
+		sig += "%s=%d:%d;" % [r["key"], int(r["value"]),
+			_trend_delta(str(r["key"]), int(r["value"]))]
+	if sig == warehouse_sig and warehouse_box.get_child_count() > 0:
+		return
+	warehouse_sig = sig
+	for ch in warehouse_box.get_children():
+		ch.queue_free()
+	var max_val := 1
+	for r in rows:
+		max_val = maxi(max_val, int(r["value"]))
+	var cur_cat := ""
+	for r in rows:
+		if str(r["cat"]) != cur_cat:
+			cur_cat = str(r["cat"])
+			var cat_lbl := Label.new()
+			cat_lbl.text = "— %s —" % cur_cat
+			cat_lbl.add_theme_color_override("font_color",
+				Color(0.62, 0.28, 0.20))
+			warehouse_box.add_child(cat_lbl)
+		var val := int(r["value"])
+		var d := _trend_delta(str(r["key"]), val)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var name_lbl := Label.new()
+		name_lbl.text = str(r["label"])
+		name_lbl.custom_minimum_size = Vector2(96, 0)
+		if val == 0:
+			name_lbl.add_theme_color_override("font_color", COL_MUTED)
+		row.add_child(name_lbl)
+		var bar := _make_bar(COL_MOSS if d == 999999 or d >= 0
+			else COL_VERMILION)
+		bar.max_value = float(max_val)
+		bar.value = float(val)
+		bar.custom_minimum_size = Vector2(150, 12)
+		row.add_child(bar)
+		var val_lbl := Label.new()
+		val_lbl.text = str(val)
+		val_lbl.custom_minimum_size = Vector2(52, 0)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(val_lbl)
+		var trend_lbl := Label.new()
+		if d == 999999:
+			trend_lbl.text = "· 尚無歷史"
+			trend_lbl.add_theme_color_override("font_color", COL_MUTED)
+		elif d > 0:
+			trend_lbl.text = "▲ +%d /時" % d
+			trend_lbl.add_theme_color_override("font_color",
+				Color(0.30, 0.48, 0.28))
+		elif d < 0:
+			trend_lbl.text = "▼ %d /時" % d
+			trend_lbl.add_theme_color_override("font_color", COL_VERMILION)
+		else:
+			trend_lbl.text = "─ 持平"
+			trend_lbl.add_theme_color_override("font_color", COL_MUTED)
+		trend_lbl.custom_minimum_size = Vector2(110, 0)
+		row.add_child(trend_lbl)
+		warehouse_box.add_child(row)
+
 func _setup_architect_window(root: Control) -> void:
 	arch_win = _make_modal("arch", 460.0)
 	root.add_child(arch_win)
@@ -2294,12 +2743,12 @@ func _refresh_debug_log() -> void:
 	txt_dbg_log.text = tr_key("ui.debug.empty") if lines.is_empty() else "\n".join(lines)
 
 # ---- AI Settings Modal ----
-func _setup_ai_window(root: Control) -> void:
-	ai_win = _make_modal("ai", 460.0)
-	root.add_child(ai_win)
+func _build_ai_section(parent: VBoxContainer) -> void:
+	# AI settings live in the settings Gameplay tab (spec 7.3 merge);
+	# the section keeps its own immediate save/test actions.
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
-	ai_win.add_child(v)
+	parent.add_child(v)
 
 	lbl_ai_title = Label.new()
 	lbl_ai_title.text = tr_key("ui.ai.title")
@@ -2369,119 +2818,380 @@ func _setup_ai_window(root: Control) -> void:
 	lbl_ai_hint.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(lbl_ai_hint)
 
-	var foot := HBoxContainer.new()
-	foot.alignment = BoxContainer.ALIGNMENT_END
-	v.add_child(foot)
-	var b_close := Button.new()
-	b_close.text = tr_key("ui.ai.close")
-	b_close.focus_mode = Control.FOCUS_NONE
-	b_close.pressed.connect(func() -> void: _hide_modal(ai_win))
-	foot.add_child(b_close)
 	_fill_ai_form()
 
-# ---- Menu / Font Settings Modal ----
+# ---- Settings: four tabs (Godot_spec.md 7.3) ----
+# Video / Audio / Controls / Gameplay. Edits stage into pending_settings;
+# Apply commits + persists to user://settings.json, Reset stages the
+# defaults, Close with unapplied changes asks for confirmation.
+# Font sizes keep persisting via ui_settings.json (existing behaviour);
+# the AI section (Gameplay tab) keeps its own save/test actions and is
+# also saved on Apply when its form changed.
+func _settings_defaults() -> Dictionary:
+	return {
+		"resolution": "1280x800", "fullscreen": false, "vsync": true,
+		"particle_density": 1.0, "paper_alpha": 0.08,
+		"master_volume": 0.8, "ambient_volume": 0.7,
+		"bgm_volume": 0.6, "ui_volume": 0.8,
+		"autosave": "daily", "pan_speed": 1.0, "edge_scroll": false,
+		"language": "system",
+	}
+
+func _load_settings() -> void:
+	settings = _settings_defaults()
+	if FileAccess.file_exists(SETTINGS_PATH):
+		var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
+		if f:
+			var parsed = JSON.parse_string(f.get_as_text())
+			if parsed is Dictionary:
+				for k in settings.keys():
+					if parsed.has(k):
+						settings[k] = parsed[k]
+	pending_settings = settings.duplicate()
+
+func _save_settings_disk() -> void:
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(settings, "  "))
+
+func _ensure_audio_buses() -> void:
+	for bus_name in ["Ambient", "BGM", "UI"]:
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus_name)
+
+func _set_bus_volume(bus_name: String, v: float) -> void:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	AudioServer.set_bus_mute(idx, v <= 0.01)
+	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.0001)))
+
+func _apply_settings(persist: bool) -> void:
+	_ensure_audio_buses()
+	_set_bus_volume("Master", float(settings.get("master_volume", 0.8)))
+	_set_bus_volume("Ambient", float(settings.get("ambient_volume", 0.7)))
+	_set_bus_volume("BGM", float(settings.get("bgm_volume", 0.6)))
+	_set_bus_volume("UI", float(settings.get("ui_volume", 0.8)))
+	if paper_mat:
+		paper_mat.set_shader_parameter("noise_alpha",
+			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
+	save_settings["autosave"] = str(settings.get("autosave", "daily"))
+	if DisplayServer.get_name() != "headless":
+		var res := str(settings.get("resolution", "1280x800")).split("x")
+		if res.size() == 2:
+			DisplayServer.window_set_size(Vector2i(
+				clampi(int(res[0]), 640, 7680), clampi(int(res[1]), 400, 4320)))
+		DisplayServer.window_set_mode(
+			DisplayServer.WINDOW_MODE_FULLSCREEN
+			if bool(settings.get("fullscreen", false))
+			else DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_vsync_mode(
+			DisplayServer.VSYNC_ENABLED if bool(settings.get("vsync", true))
+			else DisplayServer.VSYNC_DISABLED)
+	if persist:
+		_save_settings_disk()
+
+func _open_settings(tab: String) -> void:
+	_show_modal(menu_win)
+	if settings_tabs:
+		var idx := ["video", "audio", "controls", "gameplay"].find(tab)
+		if idx >= 0:
+			settings_tabs.current_tab = idx
+
+func _applied_settings_snapshot() -> Dictionary:
+	var snap_d := settings.duplicate()
+	snap_d["font_size"] = ui_font_size
+	snap_d["content_font_size"] = content_font_size
+	return snap_d
+
+func _recompute_settings_dirty() -> void:
+	settings_dirty = pending_settings != _applied_settings_snapshot()
+	if btn_settings_apply:
+		btn_settings_apply.disabled = not settings_dirty
+
+func _stage_setting(key: String, value: Variant) -> void:
+	if _filling_settings:
+		return
+	pending_settings[key] = value
+	_recompute_settings_dirty()
+
+func _fill_settings_form() -> void:
+	pending_settings = _applied_settings_snapshot()
+	_filling_settings = true
+	for key in set_controls.keys():
+		var ctrl: Control = set_controls[key]
+		var val = pending_settings.get(key, null)
+		if ctrl is HSlider:
+			(ctrl as HSlider).value = float(val)
+		elif ctrl is CheckBox:
+			(ctrl as CheckBox).button_pressed = bool(val)
+		elif ctrl is OptionButton:
+			var values: Array = ctrl.get_meta("values")
+			var idx := values.find(val)
+			(ctrl as OptionButton).select(maxi(0, idx))
+	_filling_settings = false
+	_fill_ai_form()
+	_recompute_settings_dirty()
+
+func _on_settings_apply() -> void:
+	var prev_language := str(settings.get("language", "system"))
+	for k in _settings_defaults().keys():
+		if pending_settings.has(k):
+			settings[k] = pending_settings[k]
+	_filling_settings = true
+	_set_font_size(int(pending_settings.get("font_size", ui_font_size)), false)
+	_set_content_font_size(
+		int(pending_settings.get("content_font_size", content_font_size)), true)
+	_filling_settings = false
+	_apply_settings(true)
+	# AI form rides along on Apply when it differs from saved config.
+	if chk_ai_enabled:
+		var form := _read_ai_form()
+		_save_ai_settings_disk()
+		ai_settings_loaded = true
+		_send_json_line({"type": "ai_config", "config": form})
+	pending_settings = _applied_settings_snapshot()
+	_recompute_settings_dirty()
+	if str(settings.get("language", "system")) != prev_language:
+		_show_toast("設定已套用（語言於下次啟動生效）")
+	else:
+		_show_toast("設定已套用")
+
+func _on_settings_reset() -> void:
+	pending_settings = _settings_defaults()
+	pending_settings["font_size"] = DEFAULT_FONT_SIZE
+	pending_settings["content_font_size"] = DEFAULT_CONTENT_FONT_SIZE
+	_filling_settings = true
+	for key in set_controls.keys():
+		var ctrl: Control = set_controls[key]
+		var val = pending_settings.get(key, null)
+		if ctrl is HSlider:
+			(ctrl as HSlider).value = float(val)
+		elif ctrl is CheckBox:
+			(ctrl as CheckBox).button_pressed = bool(val)
+		elif ctrl is OptionButton:
+			var values: Array = ctrl.get_meta("values")
+			(ctrl as OptionButton).select(maxi(0, values.find(val)))
+	_filling_settings = false
+	_recompute_settings_dirty()
+	_show_toast("已載入預設值，按「套用」生效")
+
+func _set_row(parent: VBoxContainer, label_text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(170, 0)
+	row.add_child(lbl)
+	parent.add_child(row)
+	return row
+
+func _add_set_slider(parent: VBoxContainer, key: String, label_text: String,
+		min_v: float, max_v: float, step: float, fmt: String,
+		scale: float = 1.0) -> HSlider:
+	var row := _set_row(parent, label_text)
+	var slider := HSlider.new()
+	slider.min_value = min_v
+	slider.max_value = max_v
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+	var val_lbl := Label.new()
+	val_lbl.custom_minimum_size = Vector2(64, 0)
+	row.add_child(val_lbl)
+	slider.value_changed.connect(func(v: float) -> void:
+		val_lbl.text = fmt % (v * scale)
+		_stage_setting(key, v))
+	val_lbl.text = fmt % (slider.value * scale)
+	set_controls[key] = slider
+	return slider
+
+func _add_set_check(parent: VBoxContainer, key: String,
+		label_text: String) -> CheckBox:
+	var row := _set_row(parent, label_text)
+	var chk := CheckBox.new()
+	chk.focus_mode = Control.FOCUS_NONE
+	chk.toggled.connect(func(on: bool) -> void: _stage_setting(key, on))
+	row.add_child(chk)
+	set_controls[key] = chk
+	return chk
+
+func _add_set_option(parent: VBoxContainer, key: String, label_text: String,
+		items: Array, values: Array) -> OptionButton:
+	var row := _set_row(parent, label_text)
+	var opt := OptionButton.new()
+	for it in items:
+		opt.add_item(str(it))
+	opt.focus_mode = Control.FOCUS_NONE
+	opt.set_meta("values", values)
+	opt.item_selected.connect(func(idx: int) -> void:
+		_stage_setting(key, values[clampi(idx, 0, values.size() - 1)]))
+	row.add_child(opt)
+	set_controls[key] = opt
+	return opt
+
+func _settings_tab_page(tab_name: String) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = tab_name
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	settings_tabs.add_child(scroll)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 8)
+	scroll.add_child(v)
+	return v
+
 func _setup_menu_window(root: Control) -> void:
-	menu_win = _make_modal("menu", 410.0)
+	menu_win = _make_modal("menu", 640.0)
+	menu_win.custom_minimum_size = Vector2(640, 540)
 	root.add_child(menu_win)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
 	menu_win.add_child(v)
 
 	lbl_menu_title = Label.new()
-	lbl_menu_title.text = tr_key("ui.menu.title")
+	lbl_menu_title.text = "設定 Options"
 	lbl_menu_title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
 	v.add_child(lbl_menu_title)
 
-	var sz_lbl := Label.new(); sz_lbl.text = tr_key("ui.menu.font_size"); v.add_child(sz_lbl)
-	var ctrl_row := HBoxContainer.new()
-	ctrl_row.add_theme_constant_override("separation", 10)
-	v.add_child(ctrl_row)
-	slider_font_size = HSlider.new()
-	slider_font_size.min_value = MIN_FONT_SIZE; slider_font_size.max_value = MAX_FONT_SIZE; slider_font_size.step = 1
-	slider_font_size.value = ui_font_size; slider_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls: _set_font_size(int(round(val)), true)
-	)
-	ctrl_row.add_child(slider_font_size)
-	spin_font_size = SpinBox.new()
-	spin_font_size.min_value = MIN_FONT_SIZE; spin_font_size.max_value = MAX_FONT_SIZE; spin_font_size.step = 1
-	spin_font_size.value = ui_font_size
-	spin_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls: _set_font_size(int(round(val)), true)
-	)
-	ctrl_row.add_child(spin_font_size)
+	settings_tabs = TabContainer.new()
+	settings_tabs.add_theme_stylebox_override("panel",
+		_make_panel_style(Color(0.965, 0.937, 0.886, 0.98), COL_WOOD, 5))
+	settings_tabs.add_theme_stylebox_override("tab_selected",
+		_make_panel_style(Color(COL_WASHI, 0.98), COL_VERMILION, 3))
+	settings_tabs.add_theme_stylebox_override("tab_unselected",
+		_make_panel_style(Color(0.88, 0.83, 0.74, 0.95), COL_WOOD, 3))
+	settings_tabs.add_theme_stylebox_override("tab_hovered",
+		_make_panel_style(Color(0.98, 0.92, 0.84, 0.98), COL_VERMILION, 3))
+	settings_tabs.add_theme_color_override("font_selected_color", COL_INK)
+	settings_tabs.add_theme_color_override("font_unselected_color", COL_MUTED)
+	settings_tabs.add_theme_color_override("font_hovered_color", COL_INK)
+	settings_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	settings_tabs.custom_minimum_size = Vector2(0, 400)
+	v.add_child(settings_tabs)
 
+	# --- Video ---
+	var video := _settings_tab_page("畫面")
+	_add_set_option(video, "resolution", "解析度",
+		["960 × 600", "1280 × 800", "1600 × 1000", "1920 × 1080"],
+		["960x600", "1280x800", "1600x1000", "1920x1080"])
+	_add_set_check(video, "fullscreen", "全螢幕")
+	_add_set_check(video, "vsync", "VSync 垂直同步")
+	_add_set_slider(video, "particle_density", "粒子密度",
+		0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(video, "paper_alpha", "和紙紋理透明度", 0.0, 0.16, 0.01, "%.2f")
+	video.add_child(HSeparator.new())
+	slider_font_size = _add_set_slider(video, "font_size",
+		tr_key("ui.menu.font_size"), MIN_FONT_SIZE, MAX_FONT_SIZE, 1, "%.0f")
+	slider_content_font_size = _add_set_slider(video, "content_font_size",
+		tr_key("ui.menu.content_font_size"),
+		MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE, 1, "%.0f")
 	var preset_row := HBoxContainer.new()
 	preset_row.add_theme_constant_override("separation", 6)
-	v.add_child(preset_row)
-	for pr in [["ui.menu.preset_sm", 14], ["ui.menu.preset_md", 16], ["ui.menu.preset_lg", 20], ["ui.menu.preset_xl", 24]]:
+	video.add_child(preset_row)
+	for pr in [["ui.menu.preset_sm", 14], ["ui.menu.preset_md", 16],
+			["ui.menu.preset_lg", 20], ["ui.menu.preset_xl", 24]]:
 		var pb := Button.new()
 		pb.text = tr_key(pr[0])
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.focus_mode = Control.FOCUS_NONE
 		var psz: int = pr[1]
-		pb.pressed.connect(func() -> void: _set_font_size(psz, true))
+		pb.pressed.connect(func() -> void:
+			slider_font_size.value = psz
+			slider_content_font_size.value = psz)
 		preset_row.add_child(pb)
-
-	v.add_child(HSeparator.new())
-
-	var csz_lbl := Label.new(); csz_lbl.text = tr_key("ui.menu.content_font_size"); v.add_child(csz_lbl)
-	var cctrl_row := HBoxContainer.new()
-	cctrl_row.add_theme_constant_override("separation", 10)
-	v.add_child(cctrl_row)
-	slider_content_font_size = HSlider.new()
-	slider_content_font_size.min_value = MIN_CONTENT_FONT_SIZE; slider_content_font_size.max_value = MAX_CONTENT_FONT_SIZE; slider_content_font_size.step = 1
-	slider_content_font_size.value = content_font_size; slider_content_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider_content_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls: _set_content_font_size(int(round(val)), true)
-	)
-	cctrl_row.add_child(slider_content_font_size)
-	spin_content_font_size = SpinBox.new()
-	spin_content_font_size.min_value = MIN_CONTENT_FONT_SIZE; spin_content_font_size.max_value = MAX_CONTENT_FONT_SIZE; spin_content_font_size.step = 1
-	spin_content_font_size.value = content_font_size
-	spin_content_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls: _set_content_font_size(int(round(val)), true)
-	)
-	cctrl_row.add_child(spin_content_font_size)
-
-	var cpreset_row := HBoxContainer.new()
-	cpreset_row.add_theme_constant_override("separation", 6)
-	v.add_child(cpreset_row)
-	for pr in [["ui.menu.c_preset_sm", 12], ["ui.menu.preset_md", 16], ["ui.menu.preset_lg", 20], ["ui.menu.preset_xl", 24]]:
-		var cpb := Button.new()
-		cpb.text = tr_key(pr[0])
-		cpb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cpb.focus_mode = Control.FOCUS_NONE
-		var cpsz: int = pr[1]
-		cpb.pressed.connect(func() -> void: _set_content_font_size(cpsz, true))
-		cpreset_row.add_child(cpb)
-
 	lbl_menu_hint = Label.new()
-	lbl_menu_hint.text = tr_key("ui.menu.hint")
+	lbl_menu_hint.text = "變更於按「套用」後生效並存入 user://settings.json；上方 A-/A+ 仍即時調整字級。"
 	lbl_menu_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_menu_hint.add_theme_color_override("font_color", COL_MUTED)
-	v.add_child(lbl_menu_hint)
+	video.add_child(lbl_menu_hint)
 
+	# --- Audio ---
+	var audio := _settings_tab_page("音效")
+	_add_set_slider(audio, "master_volume", "主音量", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(audio, "ambient_volume", "環境音（雨／風／蟲鳴）", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(audio, "bgm_volume", "BGM", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(audio, "ui_volume", "UI 音效", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+
+	# --- Controls ---
+	var controls := _settings_tab_page("操作")
+	var bind_grid := GridContainer.new()
+	bind_grid.columns = 2
+	bind_grid.add_theme_constant_override("h_separation", 24)
+	bind_grid.add_theme_constant_override("v_separation", 6)
+	controls.add_child(bind_grid)
+	for bind_def in [
+			["平移鏡頭", "WASD / 方向鍵"], ["縮放", "滾輪 / Q・E"],
+			["暫停 / 繼續", "Space"], ["倍速 1x / 2x / 3x", "1 / 2 / 3"],
+			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
+			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
+			["回到營地", "C / Home"], ["關閉視窗 / 暫停選單", "ESC"]]:
+		var a := Label.new(); a.text = bind_def[0]; bind_grid.add_child(a)
+		var b := Label.new(); b.text = bind_def[1]
+		b.add_theme_color_override("font_color", COL_MUTED)
+		bind_grid.add_child(b)
+	var bind_note := Label.new()
+	bind_note.text = "鍵位目前為固定配置（自訂綁定尚未開放）。"
+	bind_note.add_theme_color_override("font_color", COL_MUTED)
+	controls.add_child(bind_note)
+
+	# --- Gameplay (+ AI merged in) ---
+	var gameplay := _settings_tab_page("遊戲性")
+	_add_set_option(gameplay, "autosave", "自動存檔頻率",
+		["每日", "半日", "事件", "關閉"], ["daily", "half", "event", "off"])
+	_add_set_slider(gameplay, "pan_speed", "鏡頭平移速度", 0.5, 2.0, 0.1, "%.1fx")
+	_add_set_check(gameplay, "edge_scroll", "邊緣捲動")
+	_add_set_option(gameplay, "language", "語言 Language",
+		["系統 System", "繁體中文", "English"], ["system", "zh-Hant", "en"])
+	gameplay.add_child(HSeparator.new())
+	_build_ai_section(gameplay)
+
+	# --- Footer: Apply / Reset / Close (spec 7.3) ---
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 8)
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
-	var b_reset := Button.new()
-	b_reset.text = tr_key("ui.menu.reset")
-	b_reset.focus_mode = Control.FOCUS_NONE
-	b_reset.pressed.connect(func() -> void:
+	var b_reset_layout := Button.new()
+	b_reset_layout.text = "重設視窗佈局"
+	b_reset_layout.focus_mode = Control.FOCUS_NONE
+	b_reset_layout.pressed.connect(func() -> void:
 		saved_win_rects.clear()
 		for w in all_windows:
 			w.clear_custom_rect()
-		_set_font_size(DEFAULT_FONT_SIZE, false)
-		_set_content_font_size(DEFAULT_CONTENT_FONT_SIZE, true)
-	)
+		_save_ui_settings_disk()
+		_show_toast("視窗佈局已重設"))
+	foot.add_child(b_reset_layout)
+	var b_reset := Button.new()
+	b_reset.text = "重設預設值 Reset"
+	b_reset.focus_mode = Control.FOCUS_NONE
+	b_reset.pressed.connect(_on_settings_reset)
 	foot.add_child(b_reset)
+	btn_settings_apply = Button.new()
+	btn_settings_apply.text = "套用 Apply"
+	btn_settings_apply.focus_mode = Control.FOCUS_NONE
+	btn_settings_apply.pressed.connect(_on_settings_apply)
+	foot.add_child(btn_settings_apply)
 	var b_close := Button.new()
-	b_close.text = tr_key("ui.menu.close")
+	b_close.text = "關閉 Close"
 	b_close.focus_mode = Control.FOCUS_NONE
 	b_close.pressed.connect(func() -> void: _hide_modal(menu_win))
 	foot.add_child(b_close)
+
+	settings_confirm = ConfirmationDialog.new()
+	settings_confirm.theme = ui_theme
+	settings_confirm.title = "未套用的變更"
+	settings_confirm.dialog_text = "設定有未套用的變更，確定要捨棄並關閉嗎？"
+	settings_confirm.ok_button_text = "捨棄變更"
+	settings_confirm.cancel_button_text = "繼續編輯"
+	settings_confirm.confirmed.connect(func() -> void:
+		settings_dirty = false
+		_force_close_settings = true
+		_hide_modal(menu_win)
+		_force_close_settings = false)
+	root.add_child(settings_confirm)
+	_fill_settings_form()
 
 # ---- AI Persistence & Actions ----
 func _load_ai_settings() -> void:
@@ -3235,10 +3945,22 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1.0
 		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move.x -= 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
+	if move == Vector2.ZERO and bool(settings.get("edge_scroll", false)) \
+			and not _any_modal_visible() \
+			and not (main_menu_overlay and main_menu_overlay.visible) \
+			and not (pause_overlay and pause_overlay.visible):
+		var mp := get_viewport().get_mouse_position()
+		var vs := get_viewport_rect().size
+		if mp.x >= 0.0 and mp.y >= 0.0 and mp.x <= vs.x and mp.y <= vs.y:
+			if mp.x < 6.0: move.x -= 1.0
+			elif mp.x > vs.x - 6.0: move.x += 1.0
+			if mp.y < 6.0: move.y -= 1.0
+			elif mp.y > vs.y - 6.0: move.y += 1.0
 	if move != Vector2.ZERO:
 		follow_selected = false
 		var boost := 1.8 if Input.is_key_pressed(KEY_SHIFT) else 1.0
-		cam.position += move.normalized() * PAN_SPEED * boost * delta / cam.zoom.x
+		var pan_mul := clampf(float(settings.get("pan_speed", 1.0)), 0.3, 3.0)
+		cam.position += move.normalized() * PAN_SPEED * pan_mul * boost * delta / cam.zoom.x
 		queue_redraw()
 		hud_dirty = true
 	elif follow_selected:
@@ -3330,6 +4052,8 @@ func _record_trend_sample() -> void:
 			return
 	var stock: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
 	var vals: Dictionary = {}
+	for k in stock.keys():
+		vals[str(k)] = int(stock[k])
 	for k in SURVIVAL_KEYS:
 		vals[k] = _stock_val(stock, "raw_water") + _stock_val(stock, "dirty_water") if k == "dirty_water" else _stock_val(stock, k)
 	var pw = snap.get("power", null)
@@ -3584,7 +4308,8 @@ func _refresh_hud() -> void:
 	elif phase == "day": p_icon = "☀️"
 	elif phase == "dusk": p_icon = "🌇"
 	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
-	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · 天氣 —" % [day_n, seas_str, int(snap.get("tick", 0))]
+	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s" % [day_n, seas_str,
+		int(snap.get("tick", 0)), _weather_label()]
 
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
 	for sp_val in speed_buttons.keys():
@@ -3624,6 +4349,7 @@ func _refresh_hud() -> void:
 		_refresh_pawn_inspector()
 
 	# Refresh open modals that depend on live tick
+	if warehouse_win and warehouse_win.visible: _rebuild_warehouse_window()
 	if research_win and research_win.visible: _rebuild_research_window()
 	if debug_win and debug_win.visible: _refresh_debug_log()
 	if work_win and work_win.visible:
@@ -3741,6 +4467,7 @@ func _refresh_pawn_inspector() -> void:
 
 	var sel_p := _find_pawn(selected)
 	if sel_p.is_empty():
+		_refresh_health_gear({})
 		lbl_sel_name.text = tr_key("ui.hud.no_pawn")
 		lbl_sel_meta.text = ""
 		lbl_sel_job.text = ""
@@ -3765,6 +4492,8 @@ func _refresh_pawn_inspector() -> void:
 	for nk in need_bars.keys():
 		var b: ProgressBar = need_bars[nk]
 		b.value = float(sel_p.get(nk, 50.0))
+
+	_refresh_health_gear(sel_p)
 
 	var dir_v = sel_p.get("direction", null)
 	if dir_v is Dictionary:
@@ -3816,6 +4545,169 @@ func _refresh_pawn_inspector() -> void:
 				c_lines.append(pfx + str(entry.get("text", "")))
 				if c_lines.size() >= 4: break
 	lbl_social.text = tr_key("ui.hud.social_empty") if c_lines.is_empty() else "\n".join(c_lines)
+
+
+# ---- Health / gear / draft (core contract, graceful fallback) ----
+# pawn.drafted, pawn.health{overall,mobility,consciousness,manipulation,
+# bleeding,conditions[{kind,severity,progress,immunity}],medical_policy},
+# pawn.gear{clothing,weapon,carrying,carrying_count,load_kg,capacity_kg}.
+# Values may arrive as 0..1 or 0..100; _pct normalises. Missing blocks
+# render as "—" placeholders instead of errors.
+func _pct(v: Variant) -> float:
+	if v == null:
+		return -1.0
+	var f := float(v)
+	if f <= 1.0:
+		f *= 100.0
+	return clampf(f, 0.0, 100.0)
+
+func _is_drafted(p: Dictionary) -> bool:
+	var pid := int(p.get("id", -1))
+	if force_drafted and pid == selected:
+		return true
+	var snap_val := bool(p.get("drafted", false))
+	if drafted_override.has(pid):
+		if bool(drafted_override[pid]) == snap_val and p.has("drafted"):
+			drafted_override.erase(pid)
+		else:
+			return bool(drafted_override[pid])
+	return snap_val
+
+func _toggle_draft(pid: int) -> void:
+	var p := _find_pawn(pid)
+	if p.is_empty():
+		return
+	var target := not _is_drafted(p)
+	drafted_override[pid] = target
+	if not _send_json_line({"type": "draft", "pawn_id": pid,
+			"drafted": target}):
+		_show_toast("未連線：徵召指令未送出", true)
+	else:
+		_show_toast("已徵召 %s" % str(p.get("name", "?")) if target
+			else "解除徵召 %s" % str(p.get("name", "?")))
+	hud_dirty = true
+	queue_redraw()
+
+func _refresh_health_gear(sel_p: Dictionary) -> void:
+	if not btn_draft:
+		return
+	var has_pawn := not sel_p.is_empty()
+	var drafted := _is_drafted(sel_p) if has_pawn else false
+	btn_draft.disabled = not has_pawn
+	btn_draft.text = "⚔ 解除徵召 (R)" if drafted else "⚔ 徵召 (R)"
+	if drafted:
+		btn_draft.add_theme_color_override("font_color", COL_VERMILION)
+	else:
+		btn_draft.remove_theme_color_override("font_color")
+	lbl_draft_state.text = "徵召中 — 直接指揮" if drafted else ""
+	var health: Dictionary = sel_p.get("health", {}) \
+		if sel_p.get("health") is Dictionary else {}
+	for key in health_bars.keys():
+		var bar: ProgressBar = health_bars[key]
+		var val_lbl: Label = health_vals[key]
+		var pct := _pct(health.get(key, null))
+		if pct < 0.0:
+			bar.value = 0.0
+			val_lbl.text = "—"
+		else:
+			bar.value = pct
+			val_lbl.text = "%d%%" % int(round(pct))
+			var fill := COL_MOSS if pct >= 70.0 else \
+				(Color(0.85, 0.62, 0.25) if pct >= 40.0 else COL_VERMILION)
+			var fg := StyleBoxFlat.new()
+			fg.bg_color = fill
+			fg.set_corner_radius_all(5)
+			bar.add_theme_stylebox_override("fill", fg)
+	var bleed := _pct(health.get("bleeding", null))
+	if bleed < 0.0:
+		lbl_bleeding.text = "失血：—"
+		lbl_bleeding.remove_theme_color_override("font_color")
+	elif bleed <= 0.5:
+		lbl_bleeding.text = "失血：無"
+		lbl_bleeding.add_theme_color_override("font_color",
+			Color(0.30, 0.48, 0.28))
+	else:
+		lbl_bleeding.text = "🩸 失血：%d%%" % int(round(bleed))
+		lbl_bleeding.add_theme_color_override("font_color", COL_VERMILION)
+	# Conditions: progress (vermilion) vs immunity (moss) race bars.
+	var conds: Array = health.get("conditions", []) \
+		if health.get("conditions") is Array else []
+	var sig := str(selected)
+	for c in conds:
+		if c is Dictionary:
+			sig += "|%s:%d:%d:%d" % [str(c.get("kind", "")),
+				int(_pct(c.get("severity", 0))),
+				int(_pct(c.get("progress", 0))),
+				int(_pct(c.get("immunity", 0)))]
+	if sig != conditions_sig:
+		conditions_sig = sig
+		for ch in conditions_box.get_children():
+			ch.queue_free()
+		if conds.is_empty():
+			var none_lbl := Label.new()
+			none_lbl.text = "傷病：無" if not health.is_empty() \
+				else "傷病：—（core 未提供健康資料）"
+			none_lbl.add_theme_color_override("font_color", COL_MUTED)
+			conditions_box.add_child(none_lbl)
+		for c in conds:
+			if not (c is Dictionary):
+				continue
+			var kind := str(c.get("kind", ""))
+			var sev := _pct(c.get("severity", null))
+			var head := Label.new()
+			head.text = "%s%s" % [str(CONDITION_NAMES.get(kind, kind)),
+				"（嚴重度 %d%%）" % int(round(sev)) if sev >= 0.0 else ""]
+			head.add_theme_color_override("font_color", COL_VERMILION)
+			conditions_box.add_child(head)
+			for race in [["病程", _pct(c.get("progress", null)), COL_VERMILION],
+					["免疫", _pct(c.get("immunity", null)), COL_MOSS]]:
+				var rrow := HBoxContainer.new()
+				rrow.add_theme_constant_override("separation", 6)
+				var rl := Label.new()
+				rl.text = race[0]
+				rrow.add_child(rl)
+				var rb := _make_bar(race[2])
+				rb.custom_minimum_size = Vector2(110, 9)
+				rb.value = maxf(0.0, float(race[1]))
+				rrow.add_child(rb)
+				var rv := Label.new()
+				rv.text = "%d%%" % int(round(float(race[1]))) \
+					if float(race[1]) >= 0.0 else "—"
+				rrow.add_child(rv)
+				conditions_box.add_child(rrow)
+	# Medical policy dropdown (programmatic select emits no signal).
+	var policy := str(medical_override.get(selected,
+		health.get("medical_policy", "herbal")))
+	var pidx := MEDICAL_POLICIES.find(policy)
+	var want_idx := pidx if pidx >= 0 else 1
+	if opt_medical.selected != want_idx:
+		opt_medical.select(want_idx)
+	opt_medical.disabled = not has_pawn
+	# Gear.
+	var gear: Dictionary = sel_p.get("gear", {}) \
+		if sel_p.get("gear") is Dictionary else {}
+	var clothing := str(gear.get("clothing", ""))
+	var weapon := str(gear.get("weapon", ""))
+	var carrying := str(gear.get("carrying", ""))
+	var carry_n := int(gear.get("carrying_count", 0))
+	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s" % [
+		clothing if clothing != "" else "—",
+		weapon if weapon != "" else "—",
+		("%s ×%d" % [I18n.item_name(carrying), carry_n])
+			if carrying != "" else "—"]
+	var load_kg := float(gear.get("load_kg", -1.0))
+	var cap_kg := float(gear.get("capacity_kg", -1.0))
+	if load_kg >= 0.0 and cap_kg > 0.0:
+		bar_load.max_value = cap_kg
+		bar_load.value = load_kg
+		lbl_load.text = "負重 %.1f / %.1f kg" % [load_kg, cap_kg]
+		lbl_load.add_theme_color_override("font_color",
+			COL_VERMILION if load_kg > cap_kg else COL_INK)
+	else:
+		bar_load.max_value = 1.0
+		bar_load.value = 0.0
+		lbl_load.text = "負重 —"
+		lbl_load.remove_theme_color_override("font_color")
 
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
@@ -3941,6 +4833,19 @@ func _draw_pawn(p: Dictionary) -> void:
 	var sp := str(p.get("species", "Human"))
 	var pcol: Color = SPECIES_COLORS.get(sp, Color(0.95, 0.85, 0.60)) if alive else Color(0.45, 0.45, 0.45)
 	_draw_ellipse_shadow(c + Vector2(0, 11), 12.0, 0.34)
+	if _is_drafted(p) and alive:
+		# Drafted ring (spec 8.2): vermilion outer + warm-gold inner
+		# ellipse at the feet, gentle pulse.
+		var pulse := 0.75 + 0.25 * sin(elapsed_total * 3.2)
+		for ring in [[16.0, Color(COL_VERMILION, 0.9 * pulse), 2.6],
+				[12.5, Color(0.92, 0.72, 0.32, 0.85 * pulse), 1.8]]:
+			var pts := PackedVector2Array()
+			for i in range(28):
+				var a := TAU * float(i) / 28.0
+				pts.append(c + Vector2(cos(a) * float(ring[0]),
+					11.0 + sin(a) * float(ring[0]) * 0.36))
+			pts.append(pts[0])
+			draw_polyline(pts, ring[1], float(ring[2]), true)
 	if pid == selected and inspect_cell.x < 0:
 		draw_arc(c + Vector2(0, 2), 15.0, 0.0, TAU, 24, COL_VERMILION, 2.5)
 	var tex: Texture2D = pawn_textures.get(pid, null)
@@ -4003,6 +4908,282 @@ func _draw_pawn(p: Dictionary) -> void:
 	draw_rect(Rect2(c.x - 10, c.y + 14, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
 	draw_rect(Rect2(c.x - 10, c.y + 14, 20 * mood, 3), bar_col)
 
+
+# ---- Terrain organic blending (autotile equivalent, spec 2.1) ----
+# A true TileMapLayer + TerrainSet needs a hand-authored tileset atlas;
+# this client draws terrain procedurally from the snapshot, so blending
+# is done equivalently in immediate mode:
+#   pass 1  base fill shaded by continuous value noise (no per-tile
+#           checkerboard), road tiles get an inset rounded shape over a
+#           dirt underlay so road edges are organic too;
+#   pass 2  soft colour blobs spilling across tile borders;
+#   pass 3  wavy-edged neighbour-colour strips on every differing edge
+#           (two alpha layers = gradient), corner fans on diagonal-only
+#           differences, shoreline foam + wet-sand strips, road arms
+#           joining road neighbours (rounded caps);
+#   pass 4  decor speckles / plank seams / animated water ripples.
+func _vnoise(fx: float, fy: float) -> float:
+	# Bilinear value noise over the tile-hash lattice: continuous across
+	# tiles, so large areas shade as drifts, not squares.
+	var ix := int(floor(fx))
+	var iy := int(floor(fy))
+	var tx := fx - float(ix)
+	var ty := fy - float(iy)
+	tx = tx * tx * (3.0 - 2.0 * tx)
+	ty = ty * ty * (3.0 - 2.0 * ty)
+	var a := _tile_hash(ix, iy)
+	var b := _tile_hash(ix + 1, iy)
+	var c := _tile_hash(ix, iy + 1)
+	var d := _tile_hash(ix + 1, iy + 1)
+	return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty)
+
+func _terrain_at(terrain: Array, w: int, h: int, x: int, y: int,
+		fallback: int) -> int:
+	if x < 0 or y < 0 or x >= w or y >= h:
+		return fallback
+	var idx := y * w + x
+	if idx >= terrain.size():
+		return fallback
+	return int(terrain[idx])
+
+func _is_water(code: int) -> bool:
+	return code == 5 or code == 6
+
+# Wavy strip polygon inside tile (x,y) along edge dir (0=N,1=S,2=W,3=E),
+# reaching `depth` px inward with hash-varied depth along the edge.
+func _edge_strip(x: int, y: int, dir: int, depth: float) -> PackedVector2Array:
+	var o := Vector2(x, y) * TILE
+	var pts := PackedVector2Array()
+	var inner: Array[Vector2] = []
+	for i in range(5):
+		var t := float(i) / 4.0
+		var hv := _tile_hash(x * 7 + dir * 131 + i * 17, y * 11 + dir * 57)
+		var d := depth * (0.55 + hv * 0.9)
+		# Taper at the corners so perpendicular strips meet softly.
+		if i == 0 or i == 4:
+			d *= 0.45
+		match dir:
+			0: inner.append(o + Vector2(t * TILE, d))
+			1: inner.append(o + Vector2(t * TILE, TILE - d))
+			2: inner.append(o + Vector2(d, t * TILE))
+			3: inner.append(o + Vector2(TILE - d, t * TILE))
+	match dir:
+		0: pts.append(o); pts.append(o + Vector2(TILE, 0))
+		1: pts.append(o + Vector2(0, TILE)); pts.append(o + Vector2(TILE, TILE))
+		2: pts.append(o); pts.append(o + Vector2(0, TILE))
+		3: pts.append(o + Vector2(TILE, 0)); pts.append(o + Vector2(TILE, TILE))
+	inner.reverse()
+	for v in inner:
+		pts.append(v)
+	return pts
+
+# Quarter fan at a tile corner (cx,cy in 0..1) for diagonal blending.
+func _corner_fan(x: int, y: int, cx: int, cy: int,
+		radius: float) -> PackedVector2Array:
+	var corner := Vector2(x + cx, y + cy) * TILE
+	var pts := PackedVector2Array([corner])
+	# Sweep from the vertical edge direction to the horizontal one,
+	# always through the tile interior quadrant.
+	var a_vert := PI * 0.5 if cy == 0 else -PI * 0.5
+	var a_horiz := 0.0 if cx == 0 else (PI if cy == 0 else -PI)
+	for i in range(5):
+		var t := float(i) / 4.0
+		var ang := lerpf(a_vert, a_horiz, t)
+		var hv := _tile_hash(x * 13 + cx * 71 + i * 19, y * 17 + cy * 37)
+		pts.append(corner + Vector2(cos(ang), sin(ang)) * radius * (0.7 + hv * 0.6))
+	return pts
+
+func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
+		x0: int, y0: int, x1: int, y1: int) -> void:
+	var wth := _weather()
+	var snow_cover := float(wth["precipitation"]) \
+		if str(wth["kind"]) == "snow" else 0.0
+	# Pass 1: base fill (continuous noise) + blobs + decor.
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var code := _terrain_at(terrain, w, h, x, y, 0) if has_terrain else 0
+			var base_col: Color = TERRAIN_COLORS.get(code, TERRAIN_COLORS[0])
+			var nv := _vnoise(float(x) * 0.32, float(y) * 0.32)
+			var nv2 := _vnoise(float(x) * 0.09 + 40.0, float(y) * 0.09 + 9.0)
+			var shade := (nv - 0.5) * 0.10 + (nv2 - 0.5) * 0.12
+			base_col = base_col.lightened(shade) if shade >= 0.0 \
+				else base_col.darkened(-shade)
+			var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
+			if code == 3 and has_terrain:
+				# Road: dirt underlay, then an inset rounded stone shape;
+				# sides facing another road run full to the edge so arms
+				# join without a seam.
+				draw_rect(rect, (TERRAIN_COLORS[1] as Color).darkened(0.06))
+				var inset := [3.0, 3.0, 3.0, 3.0]  # N S W E
+				var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
+				for di in range(4):
+					var nc := _terrain_at(terrain, w, h,
+						x + dirs4[di][0], y + dirs4[di][1], code)
+					if nc == 3 or nc == 2:
+						inset[di] = 0.0
+					else:
+						inset[di] = 2.0 + _tile_hash(x * 3 + di * 41,
+							y * 5 + di * 23) * 3.0
+				var cr := 6.0
+				var rp := PackedVector2Array()
+				var tl := rect.position + Vector2(inset[2], inset[0])
+				var tr := rect.position + Vector2(TILE - inset[3], inset[0])
+				var br := rect.position + Vector2(TILE - inset[3], TILE - inset[1])
+				var bl := rect.position + Vector2(inset[2], TILE - inset[1])
+				rp.append(tl + Vector2(cr, 0))
+				rp.append(tr + Vector2(-cr, 0))
+				rp.append(tr + Vector2(-cr * 0.29, cr * 0.29))
+				rp.append(tr + Vector2(0, cr))
+				rp.append(br + Vector2(0, -cr))
+				rp.append(br + Vector2(-cr * 0.29, -cr * 0.29))
+				rp.append(br + Vector2(-cr, 0))
+				rp.append(bl + Vector2(cr, 0))
+				rp.append(bl + Vector2(cr * 0.29, -cr * 0.29))
+				rp.append(bl + Vector2(0, -cr))
+				rp.append(tl + Vector2(0, cr))
+				rp.append(tl + Vector2(cr * 0.29, cr * 0.29))
+				draw_colored_polygon(rp, base_col)
+			else:
+				draw_rect(rect, base_col)
+			# Soft blob spilling over borders (kills the grid rhythm);
+			# 12-gon instead of draw_circle for software-render cost.
+			if code != 2 and code != 3:
+				var hv := _tile_hash(x * 5 + 3, y * 7 + 13)
+				if hv >= 0.30:
+					var blob_col: Color = TERRAIN_COLORS.get(code,
+						TERRAIN_COLORS[0])
+					blob_col = blob_col.lightened(0.16) if hv < 0.65 \
+						else blob_col.darkened(0.16)
+					blob_col.a = 0.16
+					var bp := Vector2(x, y) * TILE + Vector2(
+						_tile_hash(x + 51, y + 7) * TILE,
+						_tile_hash(x + 9, y + 63) * TILE)
+					var brad := TILE * (0.42 + hv * 0.35)
+					var bpts := PackedVector2Array()
+					for bi in range(12):
+						var ba := TAU * float(bi) / 12.0
+						bpts.append(bp + Vector2(cos(ba), sin(ba)) * brad)
+					draw_colored_polygon(bpts, blob_col)
+			if snow_cover > 0.02 and not _is_water(code) and code != 2:
+				draw_rect(rect, Color(0.94, 0.96, 1.0, snow_cover * 0.38))
+			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
+			var dp := rect.position + Vector2(4.0 + dh * (TILE - 8.0),
+				5.0 + _tile_hash(x + 31, y + 17) * (TILE - 10.0))
+			match code:
+				0:  # Grass blades / fallen leaves
+					if dh > 0.72:
+						var gc := Color(0.24, 0.38, 0.18, 0.8) \
+							if dh < 0.92 else Color(0.72, 0.50, 0.24, 0.75)
+						draw_line(dp, dp + Vector2(-2, -5), gc, 1.2)
+						draw_line(dp + Vector2(3, 0), dp + Vector2(4, -6), gc, 1.2)
+						draw_line(dp + Vector2(6, 0), dp + Vector2(8, -4), gc, 1.2)
+				1:  # Dirt pebbles
+					if dh > 0.68:
+						draw_circle(dp, 1.8, Color(0.48, 0.42, 0.36, 0.8))
+						draw_circle(dp + Vector2(7, 4), 1.3,
+							Color(0.52, 0.45, 0.38, 0.7))
+				2:  # Floor planks: seam row offset + staggered joints
+					var seam_y := TILE * (0.34 + 0.32 * float(y % 2))
+					draw_line(rect.position + Vector2(0, seam_y),
+						rect.position + Vector2(TILE, seam_y),
+						Color(0.42, 0.33, 0.22, 0.45), 1.0)
+					var jx := TILE * (0.25 + 0.5 * _tile_hash(x, y * 3))
+					draw_line(rect.position + Vector2(jx, seam_y),
+						rect.position + Vector2(jx, TILE),
+						Color(0.42, 0.33, 0.22, 0.35), 1.0)
+				3:  # Road stone speckles
+					if dh > 0.55:
+						draw_circle(dp, 1.6, Color(0.66, 0.61, 0.54, 0.8))
+						draw_circle(dp + Vector2(8, 6), 1.2,
+							Color(0.47, 0.43, 0.38, 0.7))
+				4:  # Sand speckle
+					if dh > 0.66:
+						draw_circle(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
+				6:  # DeepWater ripples (slow drift)
+					var ro := dh * 6.0 + sin(elapsed_total * 0.8
+						+ float(x * 2 + y)) * 1.6
+					draw_line(rect.position + Vector2(4 + ro, 9),
+						rect.position + Vector2(TILE - 6, 9),
+						Color(0.36, 0.56, 0.78, 0.55), 1.0)
+					draw_line(rect.position + Vector2(7, 19),
+						rect.position + Vector2(TILE - 4 - ro, 19),
+						Color(0.36, 0.56, 0.78, 0.45), 1.0)
+				5:  # ShallowWater shimmer
+					var so := sin(elapsed_total * 1.1 + float(x + y * 2)) * 2.0
+					draw_line(rect.position + Vector2(5 + dh * 5.0 + so, 14),
+						rect.position + Vector2(TILE - 9 + so, 14),
+						Color(0.72, 0.86, 0.96, 0.45), 1.0)
+	# Pass 2: edge / corner blending, shoreline, road arms.
+	if has_terrain:
+		var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				var code := _terrain_at(terrain, w, h, x, y, 0)
+				for di in range(4):
+					var nc := _terrain_at(terrain, w, h,
+						x + dirs4[di][0], y + dirs4[di][1], code)
+					if nc == code:
+						continue
+					var ncol: Color = TERRAIN_COLORS.get(nc, TERRAIN_COLORS[0])
+					# Two-layer wavy gradient of the neighbour colour.
+					var wide := ncol
+					wide.a = 0.20
+					draw_colored_polygon(_edge_strip(x, y, di, 11.0), wide)
+					var near := ncol
+					near.a = 0.42
+					draw_colored_polygon(_edge_strip(x, y, di, 5.5), near)
+					# Shoreline: foam line on water, wet sand on land.
+					if _is_water(code) and not _is_water(nc):
+						var foam_a := 0.35 + 0.20 * sin(elapsed_total * 1.6
+							+ float(x + y) * 0.7)
+						var strip := _edge_strip(x, y, di, 3.2)
+						var line_pts := PackedVector2Array()
+						for i in range(2, strip.size()):
+							line_pts.append(strip[i])
+						if line_pts.size() >= 2:
+							draw_polyline(line_pts,
+								Color(0.92, 0.97, 1.0, foam_a), 1.6, true)
+					elif not _is_water(code) and _is_water(nc) and code != 2:
+						var wet := (TERRAIN_COLORS[4] as Color).darkened(0.18)
+						wet.a = 0.45
+						draw_colored_polygon(_edge_strip(x, y, di, 4.5), wet)
+				# Diagonal-only difference: corner fan.
+				for cyi in range(2):
+					for cxi in range(2):
+						var dx := 1 if cxi == 1 else -1
+						var dy := 1 if cyi == 1 else -1
+						var dc := _terrain_at(terrain, w, h, x + dx, y + dy, code)
+						if dc == code:
+							continue
+						if _terrain_at(terrain, w, h, x + dx, y, code) != code:
+							continue
+						if _terrain_at(terrain, w, h, x, y + dy, code) != code:
+							continue
+						var dcol: Color = TERRAIN_COLORS.get(dc, TERRAIN_COLORS[0])
+						var fan_wide := dcol
+						fan_wide.a = 0.18
+						draw_colored_polygon(
+							_corner_fan(x, y, cxi, cyi, 15.0), fan_wide)
+						var fan_near := dcol
+						fan_near.a = 0.40
+						draw_colored_polygon(
+							_corner_fan(x, y, cxi, cyi, 9.0), fan_near)
+				# Road arms joining road/floor neighbours, rounded caps.
+				if code == 3:
+					var centre := Vector2(x + 0.5, y + 0.5) * TILE
+					var road_col := (TERRAIN_COLORS[3] as Color).lightened(0.07)
+					draw_circle(centre, TILE * 0.40, road_col)
+					for di in range(4):
+						var nc := _terrain_at(terrain, w, h,
+							x + dirs4[di][0], y + dirs4[di][1], code)
+						if nc != 3 and nc != 2:
+							continue
+						var edge_mid := centre + Vector2(dirs4[di][0],
+							dirs4[di][1]) * TILE * 0.5
+						draw_line(centre, edge_mid, road_col,
+							TILE * 0.62 if nc == 3 else TILE * 0.44, true)
+						draw_circle(edge_mid, TILE * 0.31 if nc == 3
+							else TILE * 0.22, road_col)
 func _draw() -> void:
 	if snap.is_empty():
 		draw_string(ui_font, cam.position + Vector2(-220, 0), tr_key("ui.missing_snapshot"), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
@@ -4019,63 +5200,11 @@ func _draw() -> void:
 	var x1 := clampi(int(ceil((cam.position.x + half_world.x) / TILE)) + 1, 0, w - 1)
 	var y1 := clampi(int(ceil((cam.position.y + half_world.y) / TILE)) + 1, 0, h - 1)
 
-		# Layer 1: Terrain — organic variation, soft edge blending, decor
-	# (Godot_spec.md 2.1: never a dead checkerboard).
+	# Layer 1: Terrain — organic autotile-equivalent blending
+	# (Godot_spec.md 2.1: never a dead checkerboard / hard straight cut).
 	var has_terrain := snap.has("terrain") and (snap.get("terrain") is Array)
 	var terrain: Array = snap.get("terrain", []) if has_terrain else snap.get("tiles", [])
-	for y in range(y0, y1 + 1):
-		var row_off := y * w
-		for x in range(x0, x1 + 1):
-			var idx := row_off + x
-			if idx >= terrain.size(): continue
-			var code := int(terrain[idx]) if has_terrain else 0
-			var base_col: Color = TERRAIN_COLORS.get(code, TERRAIN_COLORS[0])
-			var hv := _tile_hash(x, y)
-			base_col = base_col.lightened((hv - 0.5) * 0.07) if hv >= 0.5 else base_col.darkened((0.5 - hv) * 0.07)
-			var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
-			draw_rect(rect, base_col)
-			# Soft blend strips where a neighbour terrain differs.
-			if has_terrain:
-				var dirs := [[0, -1], [0, 1], [-1, 0], [1, 0]]
-				for di in range(4):
-					var nx: int = x + dirs[di][0]
-					var ny: int = y + dirs[di][1]
-					if nx < 0 or ny < 0 or nx >= w or ny >= h: continue
-					var ncode := int(terrain[ny * w + nx])
-					if ncode == code: continue
-					var ncol: Color = TERRAIN_COLORS.get(ncode, TERRAIN_COLORS[0])
-					ncol.a = 0.38
-					var strip := Rect2(rect.position, rect.size)
-					match di:
-						0: strip.size.y = 5.0
-						1: strip.position.y += TILE - 5.0; strip.size.y = 5.0
-						2: strip.size.x = 5.0
-						3: strip.position.x += TILE - 5.0; strip.size.x = 5.0
-					draw_rect(strip, ncol)
-			# Deterministic decor speckles (non-colliding detail).
-			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
-			var dp := rect.position + Vector2(4.0 + dh * (TILE - 8.0), 5.0 + _tile_hash(x + 31, y + 17) * (TILE - 10.0))
-			match code:
-				0:  # Grass blades / fallen leaves
-					if dh > 0.78:
-						var gc := Color(0.24, 0.38, 0.18, 0.8) if dh < 0.92 else Color(0.72, 0.50, 0.24, 0.75)
-						draw_line(dp, dp + Vector2(-2, -5), gc, 1.2)
-						draw_line(dp + Vector2(3, 0), dp + Vector2(4, -6), gc, 1.2)
-						draw_line(dp + Vector2(6, 0), dp + Vector2(8, -4), gc, 1.2)
-				1:  # Dirt pebbles
-					if dh > 0.72:
-						draw_circle(dp, 1.8, Color(0.48, 0.42, 0.36, 0.8))
-				2:  # Floor plank seam
-					draw_line(rect.position + Vector2(0, TILE * 0.5), rect.position + Vector2(TILE, TILE * 0.5), Color(0.42, 0.33, 0.22, 0.45), 1.0)
-				4:  # Sand speckle
-					if dh > 0.7:
-						draw_circle(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
-				6:  # DeepWater ripples
-					var ro := dh * 6.0
-					draw_line(rect.position + Vector2(4 + ro, 9), rect.position + Vector2(TILE - 6, 9), Color(0.36, 0.56, 0.78, 0.55), 1.0)
-					draw_line(rect.position + Vector2(7, 19), rect.position + Vector2(TILE - 4 - ro, 19), Color(0.36, 0.56, 0.78, 0.45), 1.0)
-				5:  # ShallowWater shimmer
-					draw_line(rect.position + Vector2(5 + dh * 5.0, 14), rect.position + Vector2(TILE - 9, 14), Color(0.72, 0.86, 0.96, 0.45), 1.0)
+	_draw_terrain(terrain, has_terrain, w, h, x0, y0, x1, y1)
 
 	# Layer 2: Zones
 	if snap.has("zones") and (snap.get("zones") is Array):
@@ -4473,6 +5602,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				if tool_mode == "prefab":
 					tool_prefab_rot = (tool_prefab_rot + 1) % 4
 					queue_redraw()
+				elif tool_mode == "" and inspect_cell.x < 0 \
+						and not _find_pawn(selected).is_empty():
+					_toggle_draft(selected)
 			KEY_Q, KEY_MINUS:
 				cam.zoom = Vector2.ONE * clampf(cam.zoom.x / 1.12, MIN_ZOOM, MAX_ZOOM)
 				queue_redraw()

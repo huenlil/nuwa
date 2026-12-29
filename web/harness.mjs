@@ -290,6 +290,26 @@ const missionUi = vm.runInContext(`
     missions:snap.missions,leader:snap.leader_id})
 `, sandbox);
 
+// Washi design tokens + weather (Godot_spec.md section 4): fallback
+// label without snapshot.weather, kind+temperature rendering, and
+// rain/snow fx start/stop on the overlay canvas.
+const weatherUi = vm.runInContext(`
+  const wt = [weatherText(null), weatherText({}),
+    weatherText({kind:'rain',temperature_c:12.34,precipitation:0.6,wind_speed:3}),
+    weatherText({kind:'snow',temperature_c:-2,precipitation:0.4}),
+    weatherText({kind:'clear',temperature_c:21,precipitation:0}),
+    weatherText({kind:'mystery_kind'})];
+  updateWeatherFx({kind:'rain',temperature_c:12,precipitation:0.8,wind_speed:4});
+  const rainMode = wxFx.mode;
+  wxFxFrame(1000); wxFxFrame(1016);
+  const rainParts = wxFx.parts.length;
+  updateWeatherFx({kind:'snow',temperature_c:-3,precipitation:0.4});
+  const snowMode = wxFx.mode;
+  wxFxFrame(2000);
+  updateWeatherFx({kind:'clear',temperature_c:20,precipitation:0});
+  ({wt, rainMode, rainParts, snowMode, afterClear: wxFx.mode});
+`, sandbox);
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -423,6 +443,25 @@ const checks = [
     && (html.includes('autoloaded save slot')
       || html.includes('missionApi'))],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
+  ['washi design tokens, dark theme gone',
+    ['--washi:#F3ECE1', '--charcoal:#2E2924', '--wood:#5A4A3A',
+     '--vermillion:#C85A44', '--moss:#6B8E63', '--ink:#3B322A',
+     '--ink-on-dark:#F0E8DC', '--border:2px solid var(--wood)',
+     'border:var(--border)', 'border-radius:var(--radius-lg)']
+      .every(t => html.includes(t))
+    && !html.includes('rgba(16,20,24')
+    && !html.includes('background:#2a2e33')],
+  ['weather text + fallback in clock bar',
+    weatherUi.wt[0] === '天氣：—' && weatherUi.wt[1] === '天氣：—'
+    && weatherUi.wt[2].includes('雨') && weatherUi.wt[2].includes('12.3°C')
+    && weatherUi.wt[3].includes('雪') && weatherUi.wt[3].includes('-2.0°C')
+    && weatherUi.wt[4].includes('晴') && weatherUi.wt[4].includes('21.0°C')
+    && weatherUi.wt[5].includes('mystery_kind')
+    && tick.includes('天氣：')],
+  ['rain/snow fx starts, draws, stops on clear',
+    weatherUi.rainMode === 'rain' && weatherUi.rainParts > 0
+    && weatherUi.snowMode === 'snow' && weatherUi.afterClear === null
+    && html.includes('id="wxfx"') && html.includes('pointer-events:none')],
 ];
 let fail = 0;
 for (const [name, ok] of checks) {

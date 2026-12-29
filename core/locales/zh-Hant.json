@@ -255,5 +255,17 @@
   "event.leader_elected": "{leader} 被推選為組長",
   "mood.mission_completed": "任務完成",
   "mood.social_status": "社會地位",
-  "mood.jealousy": "嫉妒"
+  "mood.jealousy": "嫉妒",
+  "mood.weather": "戶外天氣惡劣",
+  "weather.clear": "晴",
+  "weather.rain": "雨",
+  "weather.snow": "雪",
+  "weather.wind": "強風",
+  "event.weather_changed": "天氣變化：{previous_weather} -> {weather}",
+  "event.pawn_drafted": "{pawn} 已徵召",
+  "event.pawn_undrafted": "{pawn} 解除徵召",
+  "event.medical_policy_set": "{pawn} 醫療政策：{policy}",
+  "medical_policy.none": "不用藥",
+  "medical_policy.herbal": "藥草藥品",
+  "medical_policy.advanced": "進階藥品"
 }

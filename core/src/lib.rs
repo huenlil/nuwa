@@ -216,7 +216,27 @@ pub struct Pawn {
     #[serde(default)] pub defiance: f32,
     #[serde(default)] pub faction: Option<String>,
     #[serde(default)] pub mission_thought: Option<(String, f32, u64)>,
+    /// Drafted (徵召, combat precursor): stops autonomous work and
+    /// socialising; only direct player orders (goto / prioritize /
+    /// player intent / queued player orders) move this pawn, and
+    /// schedule blocks no longer send it to bed. Undrafting resumes
+    /// normal L2 behaviour.
+    #[serde(default)] pub drafted: bool,
+    /// Medical policy (Inspector health tab): which medicine tier
+    /// may be used on this pawn when treatment exists:
+    /// "none" | "herbal" | "advanced". Stored preference for now --
+    /// there is no injury/treatment system yet, so it has no
+    /// simulation effect beyond being saved and shown (honest
+    /// placeholder, same as outfit_policy).
+    #[serde(default = "default_medical_policy")]
+    pub medical_policy: String,
+    /// Fractional movement accumulator: weather (rain/snow/wind
+    /// outdoors) and species move_speed scale how often a cell
+    /// step actually happens. 1.0 = one cell this tick.
+    #[serde(default)] pub move_acc: f32,
 }
+pub fn default_medical_policy() -> String { "herbal".into() }
+pub const MEDICAL_POLICIES: &[&str] = &["none", "herbal", "advanced"];
 
 /// One spoken line. source: "ai" | "template".
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -626,6 +646,72 @@ pub struct Mission {
     #[serde(default)] pub reward_trust: f32,
 }
 
+/// Weather (天氣/氣溫): one colony-wide state, re-rolled on a
+/// deterministic separate RNG stream (seeded from the world seed,
+/// state saved + hashed) at params.weather intervals. Kind chances
+/// are seasonal (winter snow, summer rain); temperature itself is
+/// derived in outdoor_temp() = seasonal + day/night + weather
+/// delta, so snapshot.weather.temperature_c always agrees with
+/// snapshot.outdoor_temp. Effects: outdoor move speed, outdoor
+/// mood, crop growth, fire spread, wind-turbine output.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Weather {
+    /// "clear" | "rain" | "snow" | "wind"
+    #[serde(default = "default_weather_kind")] pub kind: String,
+    /// 0..1 precipitation intensity (0 unless rain/snow)
+    #[serde(default)] pub precipitation: f32,
+    /// m/s
+    #[serde(default = "default_wind_speed")] pub wind_speed: f32,
+    #[serde(default)] pub since_tick: u64,
+    #[serde(default)] pub next_change_tick: u64,
+    /// Weather RNG stream position (deterministic, saved).
+    #[serde(default)] pub rng_state: u64,
+}
+fn default_weather_kind() -> String { "clear".into() }
+fn default_wind_speed() -> f32 { 2.0 }
+impl Default for Weather { fn default() -> Self { Weather {
+    kind: default_weather_kind(), precipitation: 0.0,
+    wind_speed: default_wind_speed(), since_tick: 0,
+    next_change_tick: 0, rng_state: 0 } } }
+pub const WEATHER_KINDS: &[&str] = &["clear", "rain", "snow", "wind"];
+/// Roll one weather state for a season. Pure function of the RNG
+/// stream + params, so replay/save-load reproduce it exactly.
+fn roll_weather(rng: &mut Rng, season: &str, p: &WeatherParams,
+                tick: u64) -> Weather {
+    let (rain, snow) = match season {
+        "summer" => (p.summer_rain_chance, p.summer_snow_chance),
+        "autumn" => (p.autumn_rain_chance, p.autumn_snow_chance),
+        "winter" => (p.winter_rain_chance, p.winter_snow_chance),
+        _ => (p.spring_rain_chance, p.spring_snow_chance),
+    };
+    let snow = snow.clamp(0.0, 1.0);
+    let rain = rain.clamp(0.0, 1.0);
+    let wind = p.wind_chance.clamp(0.0, 1.0);
+    let frac = |rng: &mut Rng| rng.below(10000) as f32 / 10000.0;
+    let r = frac(rng);
+    let kind = if r < snow { "snow" }
+        else if r < snow + rain { "rain" }
+        else if r < snow + rain + wind { "wind" }
+        else { "clear" };
+    let precipitation = match kind {
+        "rain" => 0.3 + 0.7 * frac(rng),
+        "snow" => 0.2 + 0.7 * frac(rng),
+        _ => 0.0,
+    };
+    let wind_speed = match kind {
+        "wind" => p.wind_weather_speed * (0.8 + 0.6 * frac(rng)),
+        "rain" => p.base_wind_speed + 2.0 + 4.0 * frac(rng),
+        "snow" => p.base_wind_speed + 1.0 + 3.0 * frac(rng),
+        _ => p.base_wind_speed * (0.5 + frac(rng)),
+    };
+    let lo = p.change_interval_min_ticks.max(1);
+    let hi = p.change_interval_max_ticks.max(lo);
+    let interval = lo + rng.below(hi - lo + 1);
+    Weather { kind: kind.into(), precipitation, wind_speed,
+              since_tick: tick, next_change_tick: tick + interval,
+              rng_state: rng.0 }
+}
+
 // ---------- simulation ----------
 pub struct Sim {
     pub w: i32, pub h: i32,
@@ -712,6 +798,7 @@ pub struct Sim {
     /// by default): influence/status/respect/commander trust.
     pub leader_id: Option<u32>,
     pub last_election_tick: u64,
+    pub weather: Weather,
 }
 
 impl Sim {
@@ -801,9 +888,16 @@ impl Sim {
             }
         }
         let zones = vec![None; (w * h) as usize];
+        // initial weather from a separate stream: world/pawn
+        // generation streams stay byte-identical to before weather
+        let weather = {
+            let mut wr = Rng::new(seed ^ 0x5745_4154_4845_5201);
+            roll_weather(&mut wr, "spring",
+                         &Params::default().weather, 1050)
+        };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -900,7 +994,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1389,6 +1483,29 @@ impl Sim {
     /// Validate an intent against the registry and world state, then queue it
     /// as a job. This is the only door through which L3/player intent acts.
     pub fn submit_intent(&mut self, intent: Intent) -> Result<(), String> {
+        // Draft / medical policy are player commands recorded in
+        // the command log as intents, so replay reproduces them.
+        if intent.action_id == "core:draft" {
+            return self.set_drafted(intent.pawn_id,
+                intent.params["drafted"].as_bool().unwrap_or(true));
+        }
+        if intent.action_id == "core:medical_policy" {
+            return self.set_medical_policy(intent.pawn_id,
+                intent.params["policy"].as_str().unwrap_or(""));
+        }
+        // goto is logged by order_goto; replay must accept it
+        if intent.action_id == "core:goto" {
+            return self.order_goto(intent.pawn_id,
+                intent.params["x"].as_i64().unwrap_or(-1) as i32,
+                intent.params["y"].as_i64().unwrap_or(-1) as i32);
+        }
+        // Drafted pawns take only direct player orders: L2/L3
+        // autonomous intents are refused until undrafted.
+        if intent.source != "player"
+            && self.pawns.iter().any(|p| p.id == intent.pawn_id
+                                     && p.drafted) {
+            return Err("pawn is drafted".into());
+        }
         // Right-click "施工" order: not a registry action; params pin the
         // blueprint cell. Delegates so replay of the command log works.
         if intent.action_id == "core:build_blueprint" {
@@ -1510,6 +1627,7 @@ impl Sim {
                 .map(|d| if d.raw_summary.is_empty() { d.rationale.clone() }
                      else { d.raw_summary.clone() }).unwrap_or_default(),
             direction_influence: decided_by == "l2_direction",
+            drafted: self.pawns[pi].drafted,
             decided_by,
         });
         self.log.push(LogEntry { tick: self.tick, intent });
@@ -1593,6 +1711,91 @@ impl Sim {
     pub fn day_of_season(&self) -> u64 {
         let day = self.tick / self.params.daynight.ticks_per_day.max(1);
         day % self.params.agriculture.days_per_season.max(1) + 1
+    }
+    /// Contract snapshot block: kind / temperature_c /
+    /// precipitation / wind_speed. temperature_c is the outdoor
+    /// temperature (seasonal + day/night + weather delta).
+    pub fn weather_snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": self.weather.kind,
+            "temperature_c": self.outdoor_temp(),
+            "precipitation": self.weather.precipitation
+                .clamp(0.0, 1.0),
+            "wind_speed": self.weather.wind_speed,
+        })
+    }
+    pub fn weather_temp_delta(&self) -> f32 {
+        let p = &self.params.weather;
+        match self.weather.kind.as_str() {
+            "rain" => p.rain_temp_delta,
+            "snow" => p.snow_temp_delta,
+            "wind" => p.wind_temp_delta,
+            _ => p.clear_temp_delta,
+        }
+    }
+    /// Outdoor movement multiplier; indoors weather does not slow
+    /// anyone. Rain/snow/wind factors are params.weather.
+    pub fn weather_move_factor_at(&self, x: i32, y: i32) -> f32 {
+        if self.is_indoor(x, y) { return 1.0; }
+        let p = &self.params.weather;
+        match self.weather.kind.as_str() {
+            "rain" => p.rain_move_factor,
+            "snow" => p.snow_move_factor,
+            "wind" => p.wind_move_factor,
+            _ => 1.0,
+        }.clamp(0.05, 2.0)
+    }
+    /// Outdoor mood source value for current weather (0 = clear).
+    pub fn weather_mood(&self) -> f32 {
+        let p = &self.params.weather;
+        match self.weather.kind.as_str() {
+            "rain" => p.rain_mood, "snow" => p.snow_mood,
+            "wind" => p.wind_mood, _ => 0.0,
+        }
+    }
+    pub fn weather_crop_factor(&self) -> f32 {
+        let p = &self.params.weather;
+        match self.weather.kind.as_str() {
+            "rain" => p.rain_crop_growth_factor,
+            "snow" => p.snow_crop_growth_factor,
+            "wind" => p.wind_crop_growth_factor,
+            _ => 1.0,
+        }.max(0.0)
+    }
+    pub fn weather_fire_spread_factor(&self) -> f32 {
+        let p = &self.params.weather;
+        match self.weather.kind.as_str() {
+            "rain" => p.rain_fire_spread_factor,
+            "snow" => p.snow_fire_spread_factor,
+            "wind" => p.wind_fire_spread_factor,
+            _ => 1.0,
+        }.max(0.0)
+    }
+    /// Re-roll weather for the current season from the saved RNG
+    /// stream; a kind change is an event (client banner/log).
+    pub fn reroll_weather(&mut self) {
+        let previous = self.weather.kind.clone();
+        let mut rng = Rng(self.weather.rng_state);
+        // an old save / default state has rng_state 0: reseed the
+        // stream from the tick so it is still deterministic
+        if self.weather.rng_state == 0 {
+            rng = Rng::new(0x5745_4154_4845_5201 ^ self.tick);
+        }
+        let season = self.season().to_string();
+        self.weather = roll_weather(&mut rng, &season,
+                                    &self.params.weather.clone(),
+                                    self.tick);
+        if self.weather.kind != previous {
+            let kind = self.weather.kind.clone();
+            self.emit("weather_changed", None,
+                      &[("weather", kind),
+                        ("previous_weather", previous)]);
+        }
+    }
+    fn tick_weather(&mut self) {
+        if self.tick >= self.weather.next_change_tick {
+            self.reroll_weather();
+        }
     }
     /// Soil fertility by terrain (params.agriculture): dirt best,
     /// grass good, shallow water suits rice, sand poor, floor/road 0.
@@ -1917,6 +2120,9 @@ impl Sim {
     }
     fn utility_choice_ex(&self, p: &Pawn)
         -> Option<(String, bool, Option<(i32, i32)>)> {
+        // drafted: no autonomous work/social/sleep, whatever the
+        // schedule or needs say (player orders only)
+        if p.drafted { return None; }
         if p.sleep < self.sleep_threshold_for(p) {
             return Some(("core:sleep".into(), false, None)); }
         if p.hunger < self.params.thresholds.hunger_eat
@@ -2082,7 +2288,7 @@ impl Sim {
             _ => "",
         });
         self.pawns.iter().enumerate()
-            .filter(|(_, p)| p.alive && p.job.is_none()
+            .filter(|(_, p)| p.alive && !p.drafted && p.job.is_none()
                 && p.hunger >= self.params.thresholds.hunger_eat
                 && p.sleep >= self.sleep_threshold_for(p)
                 && !matches!(self.current_schedule(p), "recreation")
@@ -2400,9 +2606,11 @@ impl Sim {
         match self.object_at(x, y) {
             Some(ObjKind::SolarPanel) =>
                 p.solar_output * self.daylight(),
+            // wind output follows the actual weather wind_speed:
+            // calm clear days generate little, wind weather peaks
             Some(ObjKind::WindTurbine) => p.wind_output
-                * (0.25 + 0.75
-                    * ((self.tick as f64) * 0.01).sin().abs()),
+                * ((self.weather.wind_speed as f64) / 10.0)
+                    .clamp(0.05, 1.4),
             Some(ObjKind::WoodGenerator) => {
                 if self.object_state_at(x, y)
                     .map_or(false, |st| st.fuel > 0.0) {
@@ -2589,8 +2797,11 @@ impl Sim {
                     .max(1) == 0 {
                 for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
                     let (nx, ny) = (x + dx, y + dy);
+                    // rain/snow suppress spread, wind fans it
                     if (self.rng.below(1000) as f32)
-                        < self.params.events.fire_spread_prob * 1000.0 {
+                        < self.params.events.fire_spread_prob
+                            * self.weather_fire_spread_factor()
+                            * 1000.0 {
                         self.ignite(nx, ny);
                     }
                 }
@@ -2742,6 +2953,11 @@ impl Sim {
             add(&mut sources, "mood.temp_discomfort",
                 m.temp_discomfort);
         }
+        // bad weather outdoors (rain/snow/wind) drags mood;
+        // indoors it does not reach the pawn
+        if !indoor {
+            add(&mut sources, "mood.weather", self.weather_mood());
+        }
         // resource crisis: sustained shortage drags mood down
         let pop = self.pawns.iter().filter(|q| q.alive).count()
             as i64;
@@ -2785,6 +3001,7 @@ impl Sim {
         (mood, sources)
     }
     pub fn step(&mut self) {
+        self.tick_weather();
         self.ensure_rooms();
         self.tick_incidents();
         self.update_missions();
@@ -2798,7 +3015,9 @@ impl Sim {
             for (i, (x, y, crop)) in cells.iter().enumerate() {
                 if let Some(def) = defs.iter().find(|d| &d.id == crop) {
                     if def.seasons.iter().any(|sn| sn == &season) {
+                        // rain waters crops, snow stalls them
                         let rate = self.fertility_at(*x, *y)
+                            * self.weather_crop_factor()
                             / (def.grow_days.max(0.1) * tpd);
                         self.crops[i].growth =
                             (self.crops[i].growth + rate).min(1.0);
@@ -2823,7 +3042,7 @@ impl Sim {
         self.ensure_water_chain(); // 缺淨水 -> 自動取水 + 淨化訂單
         self.assign_bills(); // production queue (bills) at workbenches
         // L2 assigns jobs to idle pawns
-        let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
+        let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && !p.drafted && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
             let choice = self.utility_choice_ex(&self.pawns[pid as usize]);
             if let Some((action_id, via_direction, target)) = choice {
@@ -2953,6 +3172,30 @@ impl Sim {
             // tile and the anchor all agree (Hu screenshot: sleeper
             // hung off the bed, collision box in the cell below).
             // Other work jobs stop adjacent to their station.
+            // Weather movement: rain/snow/wind outdoors (and
+            // species move_speed) scale cell steps via an
+            // accumulator; clear weather + human speed = the old
+            // one-cell-per-tick exactly. Work itself is not gated.
+            let needs_move = dist > 1
+                || (dist == 1 && self.walkable_at(job.tx, job.ty)
+                    && (job.action_id == "core:goto"
+                        || (job.action_id == "core:sleep"
+                            && matches!(self.object_at(job.tx, job.ty),
+                                Some(ObjKind::Bed)
+                                | Some(ObjKind::SleepingBag)))));
+            if needs_move {
+                let speed = self.weather_move_factor_at(px, py)
+                    * self.pawns[i].attr.as_ref()
+                        .map(|a| a.move_speed).unwrap_or(1.0);
+                self.pawns[i].move_acc += speed.max(0.05);
+                if self.pawns[i].move_acc < 1.0 {
+                    continue; // weather-slowed: no step this tick
+                }
+                self.pawns[i].move_acc =
+                    (self.pawns[i].move_acc - 1.0).min(0.99);
+            } else {
+                self.pawns[i].move_acc = 0.0;
+            }
             let onto_target = dist == 1 && self.walkable_at(job.tx, job.ty)
                 && (job.action_id == "core:goto"
                     || (job.action_id == "core:sleep"
@@ -3612,6 +3855,7 @@ impl Sim {
         true
     }
     fn socialize_completed(&mut self, pi: usize) {
+        if self.pawns[pi].drafted { return; }
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         let radius = self.params.needs.social_radius;
         // Listener must actually be present (Hu 2026-12-29
@@ -3621,6 +3865,7 @@ impl Sim {
         // person, no AI chat, small self belonging only.
         let focus = self.pawns[pi].social_focus;
         let present = |sim: &Self, j: usize| sim.pawns[j].alive
+            && !sim.pawns[j].drafted
             && (sim.pawns[j].x - px).abs()
                 + (sim.pawns[j].y - py).abs() <= radius;
         let listener = focus
@@ -4015,7 +4260,22 @@ impl Sim {
                 for b in q.x.to_le_bytes() { mix(b); }
                 for b in q.y.to_le_bytes() { mix(b); }
             }
+            mix(p.drafted as u8);
+            for b in p.medical_policy.bytes() { mix(b); }
+            for b in ((p.move_acc * 1000.0) as i64).to_le_bytes() {
+                mix(b);
+            }
         }
+        for b in self.weather.kind.bytes() { mix(b); }
+        for b in ((self.weather.precipitation * 1000.0) as i64)
+            .to_le_bytes() { mix(b); }
+        for b in ((self.weather.wind_speed * 1000.0) as i64)
+            .to_le_bytes() { mix(b); }
+        for b in self.weather.since_tick.to_le_bytes() { mix(b); }
+        for b in self.weather.next_change_tick.to_le_bytes() {
+            mix(b);
+        }
+        for b in self.weather.rng_state.to_le_bytes() { mix(b); }
         for d in &self.designations {
             for b in d.kind.bytes() { mix(b); }
             for b in d.x.to_le_bytes() { mix(b); }
@@ -4157,6 +4417,90 @@ impl Sim {
         out
     }
 
+    /// Inspector health block, honestly derived from existing
+    /// state: there is no injury/disease system yet, so a fed,
+    /// rested pawn is at 1.0 across the board with no conditions
+    /// and no bleeding. Hunger/exhaustion drag consciousness,
+    /// mobility and manipulation down (and surface as critical
+    /// conditions only when severe); an overloaded pawn loses
+    /// mobility. medical_policy is the stored player preference.
+    pub fn pawn_health(&self, p: &Pawn) -> serde_json::Value {
+        if !p.alive {
+            return serde_json::json!({
+                "overall": 0.0, "mobility": 0.0,
+                "consciousness": 0.0, "manipulation": 0.0,
+                "bleeding": 0.0, "conditions": [],
+                "medical_policy": p.medical_policy });
+        }
+        // need factors: 1.0 while comfortable, easing down as the
+        // need empties (never to 0 -- no collapse system yet)
+        let hunger_f = if p.hunger >= 35.0 { 1.0 }
+            else { 0.7 + 0.3 * (p.hunger / 35.0).clamp(0.0, 1.0) };
+        let sleep_f = if p.sleep >= 50.0 { 1.0 }
+            else { 0.55 + 0.45 * (p.sleep / 50.0).clamp(0.0, 1.0) };
+        let gear = self.pawn_gear(p);
+        let load = gear["load_kg"].as_f64().unwrap_or(0.0) as f32;
+        let cap = gear["capacity_kg"].as_f64().unwrap_or(1.0) as f32;
+        let overload_f = if load <= cap || cap <= 0.0 { 1.0 }
+            else { (cap / load).clamp(0.5, 1.0) };
+        let consciousness = hunger_f.min(sleep_f).clamp(0.0, 1.0);
+        let mobility = (hunger_f.min(sleep_f) * overload_f)
+            .clamp(0.0, 1.0);
+        let manipulation = ((hunger_f + sleep_f) / 2.0)
+            .clamp(0.0, 1.0);
+        let overall = ((mobility + consciousness + manipulation)
+            / 3.0).clamp(0.0, 1.0);
+        let mut conditions = vec![];
+        if p.hunger < 15.0 {
+            let sev = (1.0 - p.hunger / 15.0).clamp(0.0, 1.0);
+            conditions.push(serde_json::json!({
+                "kind": "starvation", "severity": sev,
+                "progress": sev, "immunity": 0.0 }));
+        }
+        if p.sleep < 10.0 {
+            let sev = (1.0 - p.sleep / 10.0).clamp(0.0, 1.0);
+            conditions.push(serde_json::json!({
+                "kind": "exhaustion", "severity": sev,
+                "progress": sev, "immunity": 0.0 }));
+        }
+        serde_json::json!({
+            "overall": overall, "mobility": mobility,
+            "consciousness": consciousness,
+            "manipulation": manipulation,
+            "bleeding": 0.0, "conditions": conditions,
+            "medical_policy": p.medical_policy })
+    }
+    pub fn item_kg(&self, item: &str) -> f32 {
+        self.params.gear.item_kg.get(item).copied().unwrap_or(1.0)
+    }
+    /// Inspector gear block: carrying comes from the live job
+    /// (item stack or relocated furniture); clothing/weapon have
+    /// no system yet and stay null rather than being faked.
+    /// capacity is Attributes.carry_kg (params.gear fallback).
+    pub fn pawn_gear(&self, p: &Pawn) -> serde_json::Value {
+        let (carrying, count, load) = match p.job.as_ref() {
+            Some(j) if j.carrying.is_some() => {
+                let (item, n) = j.carrying.clone().unwrap();
+                let load = self.item_kg(&item) * n as f32;
+                (Some(item), n, load)
+            }
+            Some(j) if j.carrying_object.is_some() => (
+                j.carrying_object.clone(), 1,
+                self.params.gear.furniture_kg),
+            _ => (None, 0, 0.0),
+        };
+        let capacity = p.attr.as_ref().map(|a| a.carry_kg)
+            .filter(|c| *c > 0.0)
+            .unwrap_or(self.params.gear.default_carry_kg);
+        serde_json::json!({
+            "clothing": serde_json::Value::Null,
+            "weapon": serde_json::Value::Null,
+            "carrying": carrying,
+            "carrying_count": count,
+            "load_kg": load,
+            "capacity_kg": capacity })
+    }
+
     fn pawns_snapshot(&self) -> Vec<serde_json::Value> {
         self.pawns.iter().map(|p| serde_json::json!({
                 "id": p.id, "name": p.name, "x": p.x, "y": p.y,
@@ -4205,6 +4549,9 @@ impl Sim {
                     serde_json::json!({"x1": x1, "y1": y1,
                         "x2": x2, "y2": y2})),
                 "job_queue": p.job_queue,
+                "drafted": p.drafted,
+                "health": self.pawn_health(p),
+                "gear": self.pawn_gear(p),
                 "player_affection": p.player_affection,
                 "player_trust": p.player_trust,
                 "social_status": p.social_status,
@@ -4261,6 +4608,7 @@ impl Sim {
                 "day": self.day_of_season(),
                 "days_per_season":
                     self.params.agriculture.days_per_season},
+            "weather": self.weather_snapshot(),
             "objects": self.objects.iter().enumerate()
                 .filter_map(|(i, o)| o.map(|k| (i, k)))
                 .map(|(i, k)| {
@@ -4439,7 +4787,10 @@ impl Sim {
             "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
                 "hour": self.hour_of_day(), "phase": self.day_phase(),
                 "season": self.season()},
+            "weather": self.weather_snapshot(),
             "pawn": {"id": p.id, "name": p.name,
+                "drafted": p.drafted,
+                "health": self.pawn_health(p),
                 "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
                 "background": p.attr.as_ref().map(|a| a.background.clone()),
                 "needs": {"hunger": p.hunger, "sleep": p.sleep,
@@ -7421,6 +7772,277 @@ mod tests {
     }
 
     #[test]
+    fn weather_seasonal_deterministic_effects_and_save() {
+        // seasonal chances: winter snows, summer rains, summer
+        // never snows (params.weather)
+        let p = WeatherParams::default();
+        let count = |season: &str, kind: &str| {
+            let mut rng = Rng::new(1234);
+            (0..2000).filter(|_| roll_weather(
+                &mut rng, season, &p, 0).kind == kind).count()
+        };
+        assert!(count("winter", "snow") > 500,
+            "winter snow is common");
+        assert_eq!(count("summer", "snow"), 0,
+            "summer never snows");
+        assert!(count("summer", "rain") > count("winter", "rain"),
+            "summer rains more than winter");
+        // old params files without weather/gear groups parse
+        let mut sim = Sim::new(42);
+        sim.load_params("{}").unwrap();
+        assert_eq!(sim.params.weather.winter_snow_chance, 0.4);
+        assert_eq!(sim.params.gear.default_carry_kg, 35.0);
+        sim.load_params(
+            r#"{"weather": {"winter_snow_chance": 0.9}}"#).unwrap();
+        assert_eq!(sim.params.weather.winter_snow_chance, 0.9);
+        assert_eq!(sim.params.weather.summer_rain_chance, 0.35,
+            "partial weather override keeps other defaults");
+        // deterministic: same seed -> same weather sequence
+        let mut a = Sim::new(42);
+        let mut b = Sim::new(42);
+        a.run(1200); b.run(1200);
+        assert_eq!(a.weather.kind, b.weather.kind);
+        assert_eq!(a.weather.precipitation, b.weather.precipitation);
+        assert_eq!(a.weather.wind_speed, b.weather.wind_speed);
+        assert_eq!(a.weather.next_change_tick,
+                   b.weather.next_change_tick);
+        assert_eq!(a.state_hash(), b.state_hash());
+        // snapshot contract + temperature = season/daynight/weather
+        let snap = a.snapshot();
+        let w = &snap["weather"];
+        assert!(WEATHER_KINDS.contains(
+            &w["kind"].as_str().unwrap()));
+        assert_eq!(w["temperature_c"].as_f64().unwrap() as f32,
+                   a.outdoor_temp());
+        let precip = w["precipitation"].as_f64().unwrap();
+        assert!((0.0..=1.0).contains(&precip));
+        assert!(w["wind_speed"].as_f64().unwrap() > 0.0);
+        a.weather.kind = "clear".into();
+        let clear_temp = a.outdoor_temp();
+        a.weather.kind = "snow".into();
+        assert_eq!(a.outdoor_temp(),
+                   clear_temp + a.params.weather.snow_temp_delta,
+            "snow cools outdoor temperature");
+        // effects: crop growth, fire spread, outdoor mood
+        a.weather.kind = "rain".into();
+        assert!(a.weather_crop_factor() > 1.0, "rain waters crops");
+        assert!(a.weather_fire_spread_factor() < 1.0,
+            "rain suppresses fire spread");
+        a.weather.kind = "wind".into();
+        assert!(a.weather_fire_spread_factor() > 1.0,
+            "wind fans fire spread");
+        a.weather.kind = "rain".into();
+        a.pawns[0].x = 49; a.pawns[0].y = 49; // outdoors at camp
+        let (_, sources) = a.compute_mood(0);
+        assert!(sources.iter().any(|(k, v)|
+            k == "mood.weather" && *v == a.params.weather.rain_mood),
+            "rain outdoors is a mood source: {sources:?}");
+        // movement: snow outdoors slows cell steps
+        let steps_in = |kind: &str| {
+            let mut s = Sim::new(42);
+            s.auto_l2 = false;
+            s.weather.kind = kind.into();
+            s.weather.next_change_tick = s.tick + 100_000;
+            s.pawns[0].x = 49; s.pawns[0].y = 49;
+            s.pawns[0].move_acc = 0.0;
+            s.order_goto(0, 49, 30).unwrap();
+            let mut steps = 0;
+            let mut last = (s.pawns[0].x, s.pawns[0].y);
+            for _ in 0..12 {
+                s.step();
+                let now = (s.pawns[0].x, s.pawns[0].y);
+                if now != last { steps += 1; last = now; }
+            }
+            steps
+        };
+        let clear_steps = steps_in("clear");
+        let snow_steps = steps_in("snow");
+        assert!(clear_steps >= 10,
+            "clear weather: a cell a tick ({clear_steps})");
+        assert!(snow_steps < clear_steps,
+            "snow slows movement: {snow_steps} vs {clear_steps}");
+        // weather change emits an event
+        let mut s = Sim::new(42);
+        s.tick = 3600 * 45; // winter
+        assert_eq!(s.season(), "winter");
+        s.params.weather.winter_snow_chance = 1.0;
+        s.weather.kind = "clear".into();
+        s.weather.next_change_tick = s.tick;
+        s.step();
+        assert_eq!(s.weather.kind, "snow");
+        assert!(s.has_event("weather_changed",
+                            Some(("weather", "snow"))),
+            "weather change is an event");
+        // save/load roundtrips weather + hash; old save defaults
+        s.weather.precipitation = 0.5;
+        s.weather.wind_speed = 5.0;
+        let saved = s.save_json();
+        let hash = s.state_hash();
+        let mut s2 = Sim::new(1);
+        s2.load_json(&saved).unwrap();
+        assert_eq!(s2.weather.kind, "snow");
+        assert_eq!(s2.weather.precipitation, 0.5);
+        assert_eq!(s2.weather.wind_speed, 5.0);
+        assert_eq!(s2.state_hash(), hash);
+        let mut old: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        old.as_object_mut().unwrap().remove("weather");
+        for pawn in old["pawns"].as_array_mut().unwrap() {
+            let o = pawn.as_object_mut().unwrap();
+            o.remove("drafted");
+            o.remove("medical_policy");
+            o.remove("move_acc");
+        }
+        let mut s3 = Sim::new(1);
+        s3.load_json(&old.to_string()).unwrap();
+        assert_eq!(s3.weather.kind, "clear",
+            "old save weather defaults to clear");
+        assert!(!s3.pawns[0].drafted);
+        assert_eq!(s3.pawns[0].medical_policy, "herbal");
+    }
+
+    #[test]
+    fn draft_medical_policy_health_and_gear() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        // health/gear contract on a healthy pawn: honest 1.0s,
+        // no conditions, clothing/weapon null (no such system)
+        let snap = sim.snapshot();
+        let pawn = &snap["pawns"][0];
+        assert_eq!(pawn["drafted"], false);
+        assert_eq!(pawn["health"]["overall"], 1.0);
+        assert_eq!(pawn["health"]["mobility"], 1.0);
+        assert_eq!(pawn["health"]["consciousness"], 1.0);
+        assert_eq!(pawn["health"]["manipulation"], 1.0);
+        assert_eq!(pawn["health"]["bleeding"], 0.0);
+        assert_eq!(pawn["health"]["conditions"]
+            .as_array().unwrap().len(), 0);
+        assert_eq!(pawn["health"]["medical_policy"], "herbal");
+        assert!(pawn["gear"]["clothing"].is_null());
+        assert!(pawn["gear"]["weapon"].is_null());
+        assert!(pawn["gear"]["carrying"].is_null());
+        assert_eq!(pawn["gear"]["carrying_count"], 0);
+        assert_eq!(pawn["gear"]["load_kg"], 0.0);
+        assert!(pawn["gear"]["capacity_kg"].as_f64().unwrap() > 0.0);
+        // hunger/exhaustion drag health down + critical conditions
+        sim.pawns[0].hunger = 5.0;
+        sim.pawns[0].sleep = 5.0;
+        let h = sim.pawn_health(&sim.pawns[0].clone());
+        assert!(h["consciousness"].as_f64().unwrap() < 0.7);
+        assert!(h["overall"].as_f64().unwrap() < 1.0);
+        let kinds: Vec<&str> = h["conditions"].as_array().unwrap()
+            .iter().map(|c| c["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"starvation")
+                && kinds.contains(&"exhaustion"), "{kinds:?}");
+        // gear carrying + overload mobility
+        sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].sleep = 90.0;
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:haul".into(), tx: 50, ty: 50,
+            work_left: 0, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: Some(("wood".into(), 3)),
+            carrying_object: None, carrying_state: None,
+            phase: 0, work_acc: 0.0 });
+        let g = sim.pawn_gear(&sim.pawns[0].clone());
+        assert_eq!(g["carrying"], "wood");
+        assert_eq!(g["carrying_count"], 3);
+        assert_eq!(g["load_kg"], 6.0);
+        sim.pawns[0].job.as_mut().unwrap().carrying =
+            Some(("stone".into(), 20));
+        let h = sim.pawn_health(&sim.pawns[0].clone());
+        assert!(h["mobility"].as_f64().unwrap() < 1.0,
+            "overloaded pawn loses mobility");
+        sim.pawns[0].job = None;
+        // draft via the contract command
+        let r = sim.apply_pawn_cmd(&serde_json::json!(
+            {"type": "draft", "pawn_id": 0, "drafted": true}))
+            .unwrap();
+        assert_eq!(r["drafted"], true);
+        assert!(sim.pawns[0].drafted);
+        assert!(sim.apply_pawn_cmd(&serde_json::json!(
+            {"type": "draft", "pawn_id": 0})).is_err(),
+            "drafted bool is required");
+        // drafted: no autonomous job even when starving/tired and
+        // the schedule says sleep; L2 intent refused
+        sim.pawns[0].hunger = 10.0;
+        sim.pawns[0].sleep = 10.0;
+        sim.pawns[0].schedule = vec!["sleep".into(); 24];
+        assert!(sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:sleep".into(),
+            params: serde_json::json!({}),
+            source: "l2".into() }).is_err(),
+            "autonomous intent refused while drafted");
+        sim.run(50);
+        assert!(sim.pawns[0].job.is_none(),
+            "drafted pawn stays put: {:?}",
+            sim.pawns[0].job.as_ref().map(|j| &j.action_id));
+        assert_eq!(sim.snapshot()["pawns"][0]["drafted"], true);
+        assert!(sim.snapshot()["pawns"][0]["next_action"].is_null());
+        // player goto still works, schedule does not stop it
+        let (sx, sy) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.order_goto(0, sx + 3, sy).unwrap();
+        sim.run(20);
+        assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (sx + 3, sy),
+            "drafted pawn follows player goto");
+        assert!(sim.pawns[0].job.is_none(),
+            "and then waits for orders, no autonomous sleep");
+        // decision audit shows drafted
+        assert!(sim.decisions.iter().any(|d|
+            d.pawn_id == 0 && d.action_id == "core:draft"
+            && d.drafted), "draft recorded in audit");
+        assert!(sim.decisions.iter().any(|d|
+            d.pawn_id == 0 && d.action_id == "core:goto"
+            && d.drafted), "goto while drafted in audit");
+        assert!(sim.explain_last(0).unwrap()
+            .contains("drafted=true"));
+        // medical policy command + validation
+        sim.apply_pawn_cmd(&serde_json::json!(
+            {"type": "medical_policy", "pawn_id": 0,
+             "policy": "advanced"})).unwrap();
+        assert_eq!(sim.snapshot()["pawns"][0]["health"]
+                   ["medical_policy"], "advanced");
+        assert!(sim.apply_pawn_cmd(&serde_json::json!(
+            {"type": "medical_policy", "pawn_id": 0,
+             "policy": "magic"})).is_err());
+        // save/load preserves drafted + policy + hash
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut sim2 = Sim::new(1);
+        sim2.load_mod_actions(WORKSHOP).unwrap();
+        sim2.load_json(&saved).unwrap();
+        assert!(sim2.pawns[0].drafted);
+        assert_eq!(sim2.pawns[0].medical_policy, "advanced");
+        assert_eq!(sim2.state_hash(), hash);
+        // undraft resumes autonomous behaviour
+        sim.apply_pawn_cmd(&serde_json::json!(
+            {"type": "draft", "pawn_id": 0, "drafted": false}))
+            .unwrap();
+        sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].sleep = 10.0;
+        sim.run(5);
+        assert_eq!(sim.pawns[0].job.as_ref()
+                   .map(|j| j.action_id.as_str()),
+                   Some("core:sleep"),
+            "undrafted pawn sleeps autonomously again");
+        // draft is in the command log: replay reproduces it
+        let mut s = Sim::new(7);
+        s.load_mod_actions(WORKSHOP).unwrap();
+        s.run(200);
+        s.set_drafted(0, true).unwrap();
+        let (gx, gy) = (s.pawns[0].x + 2, s.pawns[0].y);
+        if s.walkable_at(gx, gy) {
+            let _ = s.order_goto(0, gx, gy);
+        }
+        s.run(100);
+        let total = s.tick - 1050;
+        let replayed = replay(7, &[WORKSHOP], &s.log.clone(),
+                              total).unwrap();
+        assert!(replayed.pawns[0].drafted,
+            "replay reproduces draft from the command log");
+        assert_eq!(s.state_hash(), replayed.state_hash());
+    }
+
+    #[test]
     fn mod_action_exposed_as_ai_tool() {
         let mut sim = Sim::new(1);
         assert!(!sim.registry.ids().iter().any(|i| i.contains("purify")));
@@ -7686,7 +8308,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -7827,6 +8449,10 @@ impl Sim {
                 "recipe" => Some(format!("recipe.{v}")),
                 "crop" => Some(format!("crop.{v}")),
                 "goal" | "topic" => Some(v.clone()),
+                "weather" | "previous_weather" =>
+                    Some(format!("weather.{v}")),
+                "policy" =>
+                    Some(format!("medical_policy.{v}")),
                 "source" => Some(format!("decision.{v}")),
                 _ => None,
             };
@@ -7890,6 +8516,10 @@ pub struct DecisionRecord {
     /// True when the direction focus actually drove this choice
     /// (not merely coincided with a need choice of the same action).
     #[serde(default)] pub direction_influence: bool,
+    /// Was the pawn drafted (徵召) when this was decided? Draft /
+    /// undraft themselves are recorded as player decisions, so the
+    /// audit trail shows drafted state around every order.
+    #[serde(default)] pub drafted: bool,
 }
 
 impl Sim {
@@ -7898,10 +8528,10 @@ impl Sim {
     }
     pub fn explain_last(&self, pawn_id: u32) -> Option<String> {
         self.decisions.iter().rev().find(|d| d.pawn_id == pawn_id).map(|d| {
-            format!("tick {} {} chose {} via {} ({}) hunger={:.0} sleep={:.0} mood={:.0} direction={}",
+            format!("tick {} {} chose {} via {} ({}) hunger={:.0} sleep={:.0} mood={:.0} direction={} drafted={}",
                 d.tick, self.pawns[pawn_id as usize].name, d.action_id, d.decided_by,
                 self.locale.tr(&d.reason_key), d.hunger, d.sleep, d.mood,
-                d.direction_goal.as_deref().unwrap_or("-"))
+                d.direction_goal.as_deref().unwrap_or("-"), d.drafted)
         })
     }
 }
@@ -8407,7 +9037,7 @@ impl Sim {
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: "player".into(), ai_summary: String::new(),
-            direction_influence: false,
+            direction_influence: false, drafted: p.drafted,
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:goto".into(),
@@ -8571,6 +9201,111 @@ impl Sim {
             t => Err(format!("unknown assign cmd {t}")),
         }
     }
+    /// Draft / undraft a pawn (徵召, combat precursor). Drafting
+    /// cancels the current autonomous job (holds refunded/released
+    /// via interrupt) and clears social focus; a current direct
+    /// player order is kept. While drafted the pawn gets no L2
+    /// job, no dispatch, no socialising and no schedule sleep --
+    /// only player goto/prioritize/intent/queued orders move it.
+    /// Recorded as a player decision + command-log intent.
+    pub fn set_drafted(&mut self, pawn_id: u32, drafted: bool)
+        -> Result<(), String> {
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if self.pawns[pi].drafted == drafted { return Ok(()); }
+        if drafted {
+            let keep_player_order = self.pawns[pi].job.as_ref()
+                .map_or(false, |j| self.decisions.iter().rev()
+                    .find(|d| d.pawn_id == pawn_id
+                              && d.action_id == j.action_id)
+                    .map_or(false, |d| d.decided_by == "player"));
+            if self.pawns[pi].job.is_some() && !keep_player_order {
+                if self.pawns[pi].job.as_ref()
+                    .map_or(false, |j| j.carrying_object.is_some()) {
+                    // drafting mid-relocation: cancel reinstalls
+                    // the furniture on the spot instead of failing
+                    let queue = std::mem::take(
+                        &mut self.pawns[pi].job_queue);
+                    let r = self.cancel_pawn_job(pawn_id);
+                    if let Some(p) = self.pawns.iter_mut()
+                        .find(|p| p.id == pawn_id) {
+                        p.job_queue = queue;
+                    }
+                    r?;
+                } else {
+                    self.interrupt_pawn(pawn_id)?;
+                }
+            }
+            let pi = self.pawns.iter()
+                .position(|p| p.id == pawn_id).unwrap();
+            self.pawns[pi].social_focus = None;
+        }
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id).unwrap();
+        self.pawns[pi].drafted = drafted;
+        self.pawns[pi].move_acc = 0.0;
+        self.record_decision(pawn_id,
+            if drafted { "core:draft" } else { "core:undraft" },
+            "player");
+        self.emit(if drafted { "pawn_drafted" }
+                  else { "pawn_undrafted" },
+                  Some(pawn_id), &[]);
+        self.log.push(LogEntry { tick: self.tick, intent: Intent {
+            pawn_id, action_id: "core:draft".into(),
+            params: serde_json::json!({"drafted": drafted}),
+            source: "player".into() } });
+        Ok(())
+    }
+    /// Set a pawn's medical policy: "none" | "herbal" |
+    /// "advanced" (which medicine tier may be used on them once
+    /// treatment exists; stored + saved + shown meanwhile).
+    pub fn set_medical_policy(&mut self, pawn_id: u32,
+                              policy: &str) -> Result<(), String> {
+        if !MEDICAL_POLICIES.contains(&policy) {
+            return Err(format!("unknown medical policy {policy}"));
+        }
+        let p = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        p.medical_policy = policy.into();
+        self.record_decision(pawn_id, "core:medical_policy",
+                             "player");
+        self.emit("medical_policy_set", Some(pawn_id),
+                  &[("policy", policy.into())]);
+        self.log.push(LogEntry { tick: self.tick, intent: Intent {
+            pawn_id, action_id: "core:medical_policy".into(),
+            params: serde_json::json!({"policy": policy}),
+            source: "player".into() } });
+        Ok(())
+    }
+    /// Shared JSON command for draft / medical policy (serve TCP,
+    /// web HTTP and WASM cmd all delegate here). Contract:
+    /// {"type":"draft","pawn_id":N,"drafted":bool}
+    /// {"type":"medical_policy","pawn_id":N,
+    ///  "policy":"none|herbal|advanced"}
+    pub fn apply_pawn_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let pawn_id = v["pawn_id"].as_u64()
+            .ok_or("pawn_id required")? as u32;
+        match v["type"].as_str().unwrap_or("") {
+            "draft" => {
+                let drafted = v["drafted"].as_bool()
+                    .ok_or("drafted bool required")?;
+                self.set_drafted(pawn_id, drafted)?;
+                Ok(serde_json::json!({"pawn_id": pawn_id,
+                                      "drafted": drafted}))
+            }
+            "medical_policy" => {
+                let policy = v["policy"].as_str()
+                    .ok_or("policy required")?;
+                self.set_medical_policy(pawn_id, policy)?;
+                Ok(serde_json::json!({"pawn_id": pawn_id,
+                                      "medical_policy": policy}))
+            }
+            t => Err(format!("unknown pawn cmd {t}")),
+        }
+    }
     /// Set one pawn's work-group priority (Work panel): 1..=4, 0=disabled.
     pub fn set_work_priority(&mut self, pawn_id: u32, group: &str,
                              priority: u8) -> Result<(), String> {
@@ -8696,7 +9431,7 @@ impl Sim {
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: "player".into(), ai_summary: String::new(),
-            direction_influence: false,
+            direction_influence: false, drafted: p.drafted,
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:build_blueprint".into(),
@@ -8980,6 +9715,7 @@ impl Sim {
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
             decided_by: decided_by.into(), ai_summary: String::new(),
             direction_influence: decided_by == "l2_direction",
+            drafted: p.drafted,
         });
     }
     /// Idle pawns pick up published designations. Worker choice is by
@@ -9485,7 +10221,8 @@ impl Sim {
         if id < 0 { None } else {
             self.room_infos.iter().find(|r| r.id == id) }
     }
-    /// Outdoor temperature: seasonal + day/night swing.
+    /// Outdoor temperature: seasonal + day/night swing + weather
+    /// delta (rain/snow/wind cool the day; params.weather).
     pub fn outdoor_temp(&self) -> f32 {
         let p = &self.params.indoor;
         let season_offset = match self.season() {
@@ -9495,6 +10232,7 @@ impl Sim {
         };
         p.outdoor_base_temp + season_offset
             + (self.daylight() as f32 - 0.5) * 2.0 * p.day_temp_swing
+            + self.weather_temp_delta()
     }
     /// Temperature at a cell: indoors is buffered toward comfort,
     /// a heater in the room warms it further.
@@ -11462,6 +12200,7 @@ impl Sim {
             "next_mission_id": self.next_mission_id,
             "leader_id": self.leader_id,
             "last_election_tick": self.last_election_tick,
+            "weather": self.weather,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -11669,6 +12408,24 @@ impl Sim {
         self.leader_id = v["leader_id"].as_u64().map(|x| x as u32);
         self.last_election_tick = v["last_election_tick"].as_u64()
             .unwrap_or(0);
+        // weather: old saves have none -> clear default, first
+        // step re-rolls for the loaded season
+        self.weather = serde_json::from_value::<Weather>(
+            v["weather"].clone()).unwrap_or_default();
+        if !WEATHER_KINDS.contains(&self.weather.kind.as_str()) {
+            self.weather.kind = "clear".into();
+            self.weather.precipitation = 0.0;
+        }
+        self.weather.precipitation =
+            self.weather.precipitation.clamp(0.0, 1.0);
+        // pawn fields from old saves default via serde; sanitise
+        // a hand-edited medical policy back to a known value
+        for p in &mut self.pawns {
+            if !MEDICAL_POLICIES.contains(
+                &p.medical_policy.as_str()) {
+                p.medical_policy = default_medical_policy();
+            }
+        }
         self.rooms_dirty = true;
         self.autosave_due = false;
         self.ai_requests.clear();
@@ -11860,6 +12617,8 @@ mod wasm {
                 };
             }
             Some("dialogue") => { let _ = sim.apply_dialogue_cmd(&v); }
+            Some("draft") | Some("medical_policy") => {
+                let _ = sim.apply_pawn_cmd(&v); }
             Some("cancel_blueprint") => {
                 if let Some(g) = v["group_id"].as_u64() {
                     let _ = sim.cancel_blueprint_group(g as u32);
@@ -11895,6 +12654,7 @@ impl Sim {
         self.diff_decision_cursor = self.decisions.len();
         serde_json::json!({
             "tick": self.tick, "tile_changes": changes,
+            "weather": self.weather_snapshot(),
             "stock": self.stock_map(),
             "pawns": self.snapshot()["pawns"].clone(),
             "items": self.items, "blueprints": self.blueprints,
@@ -11921,7 +12681,79 @@ pub struct Params {
     #[serde(default)] pub indoor: IndoorParams,
     #[serde(default)] pub events: EventParams,
     #[serde(default)] pub power: PowerParams,
+    #[serde(default)] pub weather: WeatherParams,
+    #[serde(default)] pub gear: GearParams,
 }
+/// Weather (params.json "weather"): seasonal kind chances,
+/// temperature deltas, and effect factors. Old params files
+/// without the group parse via serde default.
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct WeatherParams {
+    pub change_interval_min_ticks: u64,
+    pub change_interval_max_ticks: u64,
+    pub spring_rain_chance: f32, pub summer_rain_chance: f32,
+    pub autumn_rain_chance: f32, pub winter_rain_chance: f32,
+    pub spring_snow_chance: f32, pub summer_snow_chance: f32,
+    pub autumn_snow_chance: f32, pub winter_snow_chance: f32,
+    pub wind_chance: f32,
+    pub clear_temp_delta: f32, pub rain_temp_delta: f32,
+    pub snow_temp_delta: f32, pub wind_temp_delta: f32,
+    pub rain_move_factor: f32, pub snow_move_factor: f32,
+    pub wind_move_factor: f32,
+    pub rain_mood: f32, pub snow_mood: f32, pub wind_mood: f32,
+    pub rain_crop_growth_factor: f32,
+    pub snow_crop_growth_factor: f32,
+    pub wind_crop_growth_factor: f32,
+    pub rain_fire_spread_factor: f32,
+    pub snow_fire_spread_factor: f32,
+    pub wind_fire_spread_factor: f32,
+    pub base_wind_speed: f32, pub wind_weather_speed: f32,
+}
+impl Default for WeatherParams { fn default() -> Self { WeatherParams {
+    change_interval_min_ticks: 600,
+    change_interval_max_ticks: 1800,
+    spring_rain_chance: 0.25, summer_rain_chance: 0.35,
+    autumn_rain_chance: 0.3, winter_rain_chance: 0.05,
+    spring_snow_chance: 0.02, summer_snow_chance: 0.0,
+    autumn_snow_chance: 0.05, winter_snow_chance: 0.4,
+    wind_chance: 0.15,
+    clear_temp_delta: 0.0, rain_temp_delta: -2.0,
+    snow_temp_delta: -4.0, wind_temp_delta: -1.0,
+    rain_move_factor: 0.8, snow_move_factor: 0.65,
+    wind_move_factor: 0.9,
+    rain_mood: -4.0, snow_mood: -3.0, wind_mood: -2.0,
+    rain_crop_growth_factor: 1.25,
+    snow_crop_growth_factor: 0.5,
+    wind_crop_growth_factor: 1.0,
+    rain_fire_spread_factor: 0.3,
+    snow_fire_spread_factor: 0.2,
+    wind_fire_spread_factor: 1.8,
+    base_wind_speed: 2.0, wind_weather_speed: 10.0 } } }
+/// Gear/load (params.json "gear"): carry capacity fallback (a
+/// pawn's Attributes.carry_kg wins when present) and per-item
+/// weights for the Inspector load readout. Unknown items weigh
+/// 1 kg. Clothing/weapon systems do not exist yet, so gear
+/// clothing/weapon snapshot fields stay null (never faked).
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct GearParams {
+    pub default_carry_kg: f32,
+    pub furniture_kg: f32,
+    pub item_kg: BTreeMap<String, f32>,
+}
+fn default_item_kg() -> BTreeMap<String, f32> {
+    [("food", 0.5), ("preserved_food", 0.5), ("potato", 0.3),
+     ("rice", 0.3), ("herb", 0.1), ("medicine", 0.2),
+     ("advanced_medicine", 0.2), ("wood", 2.0), ("plank", 1.5),
+     ("stone", 3.0), ("stone_block", 4.0), ("iron_ore", 3.0),
+     ("gold_ore", 3.0), ("coal", 1.5), ("scrap_metal", 2.5),
+     ("parts", 1.0), ("steel", 3.0), ("raw_water", 1.0),
+     ("clean_water", 1.0), ("saw", 1.5), ("pot", 1.0),
+     ("wrench", 0.8)]
+        .iter().map(|(k, v)| (k.to_string(), *v)).collect()
+}
+impl Default for GearParams { fn default() -> Self { GearParams {
+    default_carry_kg: 35.0, furniture_kg: 15.0,
+    item_kg: default_item_kg() } } }
 /// Physical power (Hu 2026-12-29): generation/capacity come from
 /// actual solar/wind/wood-generator/battery entities. No abstract
 /// formula and no wiring grid in the basic model; outage disables

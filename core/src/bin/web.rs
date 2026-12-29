@@ -455,6 +455,19 @@ fn main() {
                             "error": e}).to_string(),
                     })
                 }
+                ("POST", "/draft") | ("POST", "/medical_policy") => {
+                    let mut v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    v["type"] = serde_json::json!(
+                        path.trim_start_matches('/'));
+                    let r = sim.lock().unwrap().apply_pawn_cmd(&v);
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
                 ("POST", "/dialogue") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().apply_dialogue_cmd(&v);
