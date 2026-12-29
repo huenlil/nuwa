@@ -29,6 +29,8 @@
   "ui.hud.clear_direction": "Clear Dir",
   "ui.hud.orders_title": "Direct Orders (Live)",
   "ui.hud.pawns_title": "Colonists",
+  "ui.hud.social_title": "Recent Chat",
+  "ui.hud.social_empty": "No recent chat",
   "ui.hud.events": "Recent Events",
   "ui.hud.events_empty": "No events yet",
   "ui.hud.controls": "WASD/Arrows/Mid-Right Drag: Pan | Wheel: Zoom | Left Click: Select Pawn | Space: Pause | 1/2/3: 1x/3x/6x | C: Center | F: Follow | Esc: Close",
@@ -72,12 +74,14 @@
   "ui.ai.pending_info": "Pending: {pending}; Latest: {last}",
   "ui.ai.none": "(none)",
   "ui.menu.title": "Display & Menu Settings",
-  "ui.menu.font_size": "UI Font Size",
+  "ui.menu.font_size": "UI Font Size (Menu / Panels / Buttons)",
+  "ui.menu.content_font_size": "Content Font Size (Names / Chat / Events)",
+  "ui.menu.c_preset_sm": "Small (12)",
   "ui.menu.preset_sm": "Small (14)",
   "ui.menu.preset_md": "Standard (16)",
   "ui.menu.preset_lg": "Large (20)",
   "ui.menu.preset_xl": "XL (24)",
   "ui.menu.reset": "Reset Default",
   "ui.menu.close": "Close",
-  "ui.menu.hint": "Changes apply immediately and save to user://ui_settings.json. You can also use A- / A+ in the top bar."
+  "ui.menu.hint": "Both sizes apply immediately and save to user://ui_settings.json. Top-bar A- / A+ adjusts both together."
 }

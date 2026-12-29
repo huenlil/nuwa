@@ -29,6 +29,8 @@
   "ui.hud.clear_direction": "清除方向",
   "ui.hud.orders_title": "手動指令（需連線）",
   "ui.hud.pawns_title": "殖民者列表",
+  "ui.hud.social_title": "最近對話",
+  "ui.hud.social_empty": "暫無對話",
   "ui.hud.events": "最近事件",
   "ui.hud.events_empty": "暫無事件",
   "ui.hud.controls": "WASD/方向鍵/中右鍵拖曳：移動鏡頭｜滾輪：縮放｜左鍵：選取角色｜空白：暫停｜1/2/3：1x/3x/6x｜C：置中｜F：跟隨｜Esc：關閉視窗",
@@ -72,12 +74,14 @@
   "ui.ai.pending_info": "待處理請求：{pending}；最近：{last}",
   "ui.ai.none": "（尚無）",
   "ui.menu.title": "顯示與選單設定",
-  "ui.menu.font_size": "介面字型大小",
+  "ui.menu.font_size": "介面字型大小（選單／面板／按鈕）",
+  "ui.menu.content_font_size": "遊戲內容字型大小（角色名稱／對話／事件）",
+  "ui.menu.c_preset_sm": "小 (12)",
   "ui.menu.preset_sm": "小 (14)",
   "ui.menu.preset_md": "標準 (16)",
   "ui.menu.preset_lg": "大 (20)",
   "ui.menu.preset_xl": "特大 (24)",
   "ui.menu.reset": "恢復預設",
   "ui.menu.close": "關閉",
-  "ui.menu.hint": "調整會即時套用並儲存在本機 user://ui_settings.json，也可直接點上方 A- / A+ 微調。"
+  "ui.menu.hint": "兩組字型皆會即時套用並儲存在本機 user://ui_settings.json；上方 A- / A+ 會同步微調兩者。"
 }

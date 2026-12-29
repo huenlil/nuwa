@@ -53,6 +53,9 @@ const UI_SETTINGS_PATH := "user://ui_settings.json"
 const DEFAULT_FONT_SIZE := 16
 const MIN_FONT_SIZE := 12
 const MAX_FONT_SIZE := 28
+const DEFAULT_CONTENT_FONT_SIZE := 16
+const MIN_CONTENT_FONT_SIZE := 10
+const MAX_CONTENT_FONT_SIZE := 28
 
 var snap: Dictionary = {}
 var locale_dict: Dictionary = {}
@@ -89,7 +92,9 @@ var screenshot_countdown := -1
 var open_ai_on_start := false
 var open_menu_on_start := false
 var ui_font_size := DEFAULT_FONT_SIZE
+var content_font_size := DEFAULT_CONTENT_FONT_SIZE
 var font_size_override := -1
+var content_font_override := -1
 var _syncing_font_controls := false
 
 # AI settings (persisted to user://ai_settings.json)
@@ -135,6 +140,7 @@ var btn_clear_dir: Button
 var action_buttons: Array[Button] = []
 var pawn_list_box: VBoxContainer
 var pawn_list_buttons: Dictionary = {}
+var social_label: Label
 var events_label: Label
 var hud_dirty := true
 var last_hud_tick := -1
@@ -156,6 +162,8 @@ var menu_win: PanelContainer
 var lbl_menu_title: Label
 var slider_font_size: HSlider
 var spin_font_size: SpinBox
+var slider_content_font_size: HSlider
+var spin_content_font_size: SpinBox
 var lbl_menu_hint: Label
 
 func _ready() -> void:
@@ -165,11 +173,14 @@ func _ready() -> void:
 	_parse_user_args()
 	if font_size_override > 0:
 		ui_font_size = clampi(font_size_override, MIN_FONT_SIZE, MAX_FONT_SIZE)
+	if content_font_override > 0:
+		content_font_size = clampi(content_font_override, MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
 	_setup_font_and_theme()
 	_setup_camera()
 	_setup_daynight_overlay()
 	_setup_hud()
 	_apply_font_size(ui_font_size)
+	_apply_content_font_size(content_font_size)
 	if open_ai_on_start:
 		_open_ai_window(true)
 	elif open_menu_on_start:
@@ -223,13 +234,19 @@ func _load_ui_settings() -> void:
 	if not f:
 		return
 	var parsed = JSON.parse_string(f.get_as_text())
-	if parsed is Dictionary and parsed.has("font_size"):
-		ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
+	if parsed is Dictionary:
+		if parsed.has("font_size"):
+			ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
+		if parsed.has("content_font_size"):
+			content_font_size = clampi(int(parsed["content_font_size"]), MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
 
 func _save_ui_settings_disk() -> void:
 	var f := FileAccess.open(UI_SETTINGS_PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"font_size": ui_font_size}, "  "))
+		f.store_string(JSON.stringify({
+			"font_size": ui_font_size,
+			"content_font_size": content_font_size,
+		}, "  "))
 
 func _set_font_size(sz: int, persist: bool) -> void:
 	ui_font_size = clampi(sz, MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -237,6 +254,23 @@ func _set_font_size(sz: int, persist: bool) -> void:
 	if persist:
 		_save_ui_settings_disk()
 	queue_redraw()
+
+func _set_content_font_size(sz: int, persist: bool) -> void:
+	content_font_size = clampi(sz, MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
+	_apply_content_font_size(content_font_size)
+	if persist:
+		_save_ui_settings_disk()
+	queue_redraw()
+
+func _apply_content_font_size(sz: int) -> void:
+	if lbl_sel_dir: lbl_sel_dir.add_theme_font_size_override("font_size", sz)
+	if lbl_sel_dir_meta: lbl_sel_dir_meta.add_theme_font_size_override("font_size", maxi(10, sz - 1))
+	if social_label: social_label.add_theme_font_size_override("font_size", sz)
+	if events_label: events_label.add_theme_font_size_override("font_size", sz)
+	_syncing_font_controls = true
+	if slider_content_font_size: slider_content_font_size.value = sz
+	if spin_content_font_size: spin_content_font_size.value = sz
+	_syncing_font_controls = false
 
 func _apply_font_size(sz: int) -> void:
 	if ui_theme:
@@ -265,17 +299,13 @@ func _apply_font_size(sz: int) -> void:
 
 	var title_sz := sz + 3
 	var sub_sz := maxi(11, sz - 1)
-	var detail_sz := maxi(10, sz - 2)
 	if lbl_sel_name: lbl_sel_name.add_theme_font_size_override("font_size", title_sz)
 	if lbl_ai_title: lbl_ai_title.add_theme_font_size_override("font_size", title_sz)
 	if lbl_menu_title: lbl_menu_title.add_theme_font_size_override("font_size", title_sz)
-	if lbl_sel_dir: lbl_sel_dir.add_theme_font_size_override("font_size", sub_sz)
-	if events_label: events_label.add_theme_font_size_override("font_size", sub_sz)
 	if hint_label: hint_label.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_ai_info: lbl_ai_info.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_ai_hint: lbl_ai_hint.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_menu_hint: lbl_menu_hint.add_theme_font_size_override("font_size", sub_sz)
-	if lbl_sel_dir_meta: lbl_sel_dir_meta.add_theme_font_size_override("font_size", detail_sz)
 
 	var bar_h := maxf(12.0, roundf(sz * 0.85))
 	var val_w := maxf(32.0, roundf(sz * 2.3))
@@ -305,6 +335,10 @@ func _parse_user_args() -> void:
 			var fs := int(arg.substr(12))
 			if fs >= MIN_FONT_SIZE and fs <= MAX_FONT_SIZE:
 				font_size_override = fs
+		elif arg.begins_with("--content-font-size="):
+			var cfs := int(arg.substr(20))
+			if cfs >= MIN_CONTENT_FONT_SIZE and cfs <= MAX_CONTENT_FONT_SIZE:
+				content_font_override = cfs
 		elif arg.begins_with("--port="):
 			var pv := int(arg.substr(7))
 			if pv > 0 and pv <= 65535:
@@ -424,13 +458,19 @@ func _setup_hud() -> void:
 	var btn_font_dec := Button.new()
 	btn_font_dec.text = "A-"
 	btn_font_dec.focus_mode = Control.FOCUS_NONE
-	btn_font_dec.pressed.connect(func() -> void: _set_font_size(ui_font_size - 2, true))
+	btn_font_dec.pressed.connect(func() -> void:
+		_set_font_size(ui_font_size - 2, false)
+		_set_content_font_size(content_font_size - 2, true)
+	)
 	row1.add_child(btn_font_dec)
 
 	var btn_font_inc := Button.new()
 	btn_font_inc.text = "A+"
 	btn_font_inc.focus_mode = Control.FOCUS_NONE
-	btn_font_inc.pressed.connect(func() -> void: _set_font_size(ui_font_size + 2, true))
+	btn_font_inc.pressed.connect(func() -> void:
+		_set_font_size(ui_font_size + 2, false)
+		_set_content_font_size(content_font_size + 2, true)
+	)
 	row1.add_child(btn_font_inc)
 
 	var btn_center := Button.new()
@@ -591,6 +631,19 @@ func _setup_hud() -> void:
 	pawn_list_box = VBoxContainer.new()
 	pawn_list_box.add_theme_constant_override("separation", 3)
 	col.add_child(pawn_list_box)
+
+	col.add_child(HSeparator.new())
+
+	var soc_header := Label.new()
+	soc_header.text = tr_key("ui.hud.social_title")
+	soc_header.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
+	col.add_child(soc_header)
+
+	social_label = Label.new()
+	social_label.text = tr_key("ui.hud.social_empty")
+	social_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	social_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
+	col.add_child(social_label)
 
 	col.add_child(HSeparator.new())
 
@@ -830,6 +883,58 @@ func _setup_menu_window(root: Control) -> void:
 		pb.pressed.connect(func() -> void: _set_font_size(psz, true))
 		preset_row.add_child(pb)
 
+	v.add_child(HSeparator.new())
+
+	var csz_lbl := Label.new()
+	csz_lbl.text = tr_key("ui.menu.content_font_size")
+	v.add_child(csz_lbl)
+
+	var cctrl_row := HBoxContainer.new()
+	cctrl_row.add_theme_constant_override("separation", 10)
+	v.add_child(cctrl_row)
+
+	slider_content_font_size = HSlider.new()
+	slider_content_font_size.min_value = MIN_CONTENT_FONT_SIZE
+	slider_content_font_size.max_value = MAX_CONTENT_FONT_SIZE
+	slider_content_font_size.step = 1
+	slider_content_font_size.value = content_font_size
+	slider_content_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider_content_font_size.value_changed.connect(func(val: float) -> void:
+		if not _syncing_font_controls:
+			_set_content_font_size(int(round(val)), true)
+	)
+	cctrl_row.add_child(slider_content_font_size)
+
+	spin_content_font_size = SpinBox.new()
+	spin_content_font_size.min_value = MIN_CONTENT_FONT_SIZE
+	spin_content_font_size.max_value = MAX_CONTENT_FONT_SIZE
+	spin_content_font_size.step = 1
+	spin_content_font_size.value = content_font_size
+	spin_content_font_size.value_changed.connect(func(val: float) -> void:
+		if not _syncing_font_controls:
+			_set_content_font_size(int(round(val)), true)
+	)
+	cctrl_row.add_child(spin_content_font_size)
+
+	var cpreset_row := HBoxContainer.new()
+	cpreset_row.add_theme_constant_override("separation", 6)
+	v.add_child(cpreset_row)
+
+	var cpresets := [
+		{"key": "ui.menu.c_preset_sm", "sz": 12},
+		{"key": "ui.menu.preset_md", "sz": 16},
+		{"key": "ui.menu.preset_lg", "sz": 20},
+		{"key": "ui.menu.preset_xl", "sz": 24},
+	]
+	for pr in cpresets:
+		var cpb := Button.new()
+		cpb.text = tr_key(pr.key)
+		cpb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cpb.focus_mode = Control.FOCUS_NONE
+		var cpsz: int = pr.sz
+		cpb.pressed.connect(func() -> void: _set_content_font_size(cpsz, true))
+		cpreset_row.add_child(cpb)
+
 	lbl_menu_hint = Label.new()
 	lbl_menu_hint.text = tr_key("ui.menu.hint")
 	lbl_menu_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -844,7 +949,10 @@ func _setup_menu_window(root: Control) -> void:
 	var b_reset := Button.new()
 	b_reset.text = tr_key("ui.menu.reset")
 	b_reset.focus_mode = Control.FOCUS_NONE
-	b_reset.pressed.connect(func() -> void: _set_font_size(DEFAULT_FONT_SIZE, true))
+	b_reset.pressed.connect(func() -> void:
+		_set_font_size(DEFAULT_FONT_SIZE, false)
+		_set_content_font_size(DEFAULT_CONTENT_FONT_SIZE, true)
+	)
 	foot.add_child(b_reset)
 
 	var b_close := Button.new()
@@ -1415,6 +1523,19 @@ func _refresh_hud() -> void:
 			ob.queue_free()
 			pawn_list_buttons.erase(old_id)
 
+	# Social chat log (latest 4 lines for selected pawn)
+	if social_label:
+		var slog_v = snap.get("social_log", [])
+		var s_lines: Array[String] = []
+		if slog_v is Array:
+			for entry in slog_v:
+				if entry is Dictionary and int(entry.get("pawn_id", -1)) == selected:
+					var prefix := "🤖 " if str(entry.get("source", "")) == "ai" else "💬 "
+					s_lines.append(prefix + str(entry.get("text", "")))
+					if s_lines.size() >= 4:
+						break
+		social_label.text = tr_key("ui.hud.social_empty") if s_lines.is_empty() else "\n".join(s_lines)
+
 	# Events (latest 8)
 	var evs: Array = snap.get("events", [])
 	if evs.is_empty():
@@ -1491,7 +1612,7 @@ func _draw() -> void:
 			draw_circle(c, TILE * 0.30, col)
 			draw_arc(c, TILE * 0.30, 0.0, TAU, 14, col.darkened(0.35), 1.5)
 			if cam.zoom.x >= 0.85:
-				draw_string(ui_font, c + Vector2(-12, TILE * 0.55), kind, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.9, 0.9, 0.9, 0.85))
+				draw_string(ui_font, c + Vector2(-12, TILE * 0.55), kind, HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color(0.9, 0.9, 0.9, 0.85))
 
 	# --- Layer 3b: Objects ---
 	if snap.has("objects") and (snap.get("objects") is Array):
@@ -1544,7 +1665,7 @@ func _draw() -> void:
 			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), icol)
 			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), Color(0.1, 0.1, 0.1, 0.7), false, 1.0)
 			if cam.zoom.x >= 0.75:
-				draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(ui_font_size - 4, 10, 16), Color.WHITE)
+				draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color.WHITE)
 
 	# --- Layer 5a: Selected pawn job target line ---
 	var sel_p := _find_pawn(selected)
@@ -1581,12 +1702,51 @@ func _draw() -> void:
 
 		# Name label & mood bar
 		var nm := str(p.get("name", "?"))
-		var nm_sz := clampi(ui_font_size - 1, 12, 22)
-		draw_string(ui_font, c + Vector2(-18, -14), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, nm_sz, Color(0.98, 0.98, 0.95))
+		draw_string(ui_font, c + Vector2(-18, -14), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(0.98, 0.98, 0.95))
 		var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
 		var bar_col := Color(0.35, 0.85, 0.45) if mood >= 0.55 else (Color(0.92, 0.72, 0.25) if mood >= 0.3 else Color(0.90, 0.32, 0.28))
 		draw_rect(Rect2(c.x - 10, c.y + 11, 20, 3), Color(0.08, 0.08, 0.10, 0.8))
 		draw_rect(Rect2(c.x - 10, c.y + 11, 20 * mood, 3), bar_col)
+		# Speech bubble (if active)
+		var sp_v = p.get("speech", null)
+		if sp_v is Dictionary:
+			var sp_text := str(sp_v.get("text", ""))
+			if sp_text != "":
+				_draw_speech_bubble(sp_text, str(sp_v.get("source", "")), c + Vector2(0, -18 - content_font_size), content_font_size)
+
+func _draw_speech_bubble(text: String, source: String, center_top: Vector2, font_sz: int) -> void:
+	var prefix := "🤖 " if source == "ai" else "💬 "
+	var full := prefix + text
+	var max_chars := maxi(10, int(round(220.0 / float(maxi(font_sz, 10)))))
+	var lines: Array[String] = []
+	var cur := ""
+	for i in range(full.length()):
+		cur += full[i]
+		if cur.length() >= max_chars or full[i] == "\n":
+			lines.append(cur.strip_edges())
+			cur = ""
+	if not cur.strip_edges().is_empty():
+		lines.append(cur.strip_edges())
+	if lines.is_empty():
+		return
+	var line_h := float(font_sz) * 1.32
+	var max_w := 0.0
+	for ln in lines:
+		var m := ui_font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz)
+		if m.x > max_w:
+			max_w = m.x
+	var pad_x := 8.0
+	var pad_y := 5.0
+	var bw := max_w + pad_x * 2.0
+	var bh := float(lines.size()) * line_h + pad_y * 2.0
+	var rect := Rect2(center_top.x - bw * 0.5, center_top.y - bh, bw, bh)
+	var bg := Color(0.08, 0.14, 0.22, 0.90) if source == "ai" else Color(0.10, 0.12, 0.14, 0.86)
+	var border := Color(0.42, 0.78, 0.96, 0.90) if source == "ai" else Color(0.76, 0.80, 0.86, 0.75)
+	draw_rect(rect, bg, true)
+	draw_rect(rect, border, false, 1.2)
+	for i in range(lines.size()):
+		var pos := Vector2(rect.position.x + pad_x, rect.position.y + pad_y + float(i + 1) * line_h - line_h * 0.22)
+		draw_string(ui_font, pos, lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(0.98, 0.98, 0.96))
 
 func _draw_object(ox: int, oy: int, kind: int) -> void:
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
