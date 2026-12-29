@@ -235,8 +235,9 @@ const SPECIES_COLORS := {
 }
 
 const QUICK_ACTIONS := [
-	"core:chop", "core:gather", "core:eat", "core:sleep",
+	"core:chop", "core:gather", "core:eat", "core:charge", "core:sleep",
 	"core:fetch_water", "example.survival_workshop:purify_water",
+	"core:relax", "core:socialize",
 ]
 
 const SPEEDS := [0, 1, 3, 6]
@@ -456,6 +457,7 @@ var lbl_sel_name: Label
 var lbl_sel_meta: Label
 var lbl_sel_job: Label
 var need_bars: Dictionary = {}
+var need_labels: Dictionary = {}
 var need_vals: Dictionary = {}
 var lbl_sel_dir: Label
 var lbl_sel_dir_meta: Label
@@ -653,7 +655,7 @@ var terrain_cache_has := false
 var terrain_cache_snow := -1.0
 var terrain_cache_w := 0
 # Option D incremental sync + static object chunk cache (ADR-27).
-const DYNAMIC_OBJ_KINDS := {4: true, 6: true, 8: true, 12: true, 14: true, 15: true, 16: true, 21: true, 22: true, 24: true, 25: true}
+const DYNAMIC_OBJ_KINDS := {4: true, 6: true, 8: true, 12: true, 14: true, 15: true, 16: true, 21: true, 22: true, 24: true, 25: true, 26: true}
 const KEYED_SYNC_FIELDS := ["objects", "zones", "resources", "crops", "pawns", "items", "blueprints", "animals", "hostiles", "bills", "incidents", "expeditions", "missions"]
 var snap_key_idx: Dictionary = {}      # field -> {id_str -> Array index}
 var dynamic_objs: Dictionary = {}      # Vector2i -> Dictionary
@@ -2348,6 +2350,7 @@ func _setup_hud() -> void:
 		var nk: String = nd[0]
 		var nl := Label.new(); nl.text = tr_key(nd[1]); needs_grid.add_child(nl)
 		var nb := _make_bar(nd[2]); nb.custom_minimum_size = Vector2(54, 11); needs_grid.add_child(nb)
+		need_labels[nk] = nl
 		need_bars[nk] = nb
 
 	lbl_sel_dir = Label.new()
@@ -6840,7 +6843,7 @@ func _cmd_animal(aid: int, op: String, toast_msg: String, immediate_pawn_action:
 		_show_toast("未連線：動物指令未送出", true)
 		return
 	if immediate_pawn_action != "" and selected >= 0:
-		_send_json_line({"type": "intent", "pawn_id": int(selected), "action_id": immediate_pawn_action, "params": {}})
+		_send_json_line({"type": "intent", "pawn_id": int(selected), "action_id": immediate_pawn_action, "params": {"animal_id": int(aid)}})
 	_show_toast(toast_msg)
 	hud_dirty = true
 	queue_redraw()
@@ -7879,6 +7882,13 @@ func _refresh_pawn_inspector() -> void:
 	for nk in need_bars.keys():
 		var b: ProgressBar = need_bars[nk]
 		b.value = float(sel_p.get(nk, 50.0))
+	if need_labels.has("hunger"):
+		var hl: Label = need_labels["hunger"]
+		hl.text = "電量" if (sp_raw == "Robot" or sp_raw == "Android") else tr_key("ui.hud.need_hunger")
+	var can_charge := (sp_raw == "Robot" or sp_raw == "Android" or sp_raw == "Uploaded")
+	for ab in action_buttons:
+		if ab is Button and ab.tooltip_text == "core:charge":
+			ab.visible = can_charge
 
 	_refresh_health_gear(sel_p)
 
@@ -10253,6 +10263,28 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			elif not bool(st["powered"]):
 				canvas.draw_string(ui_font, c + Vector2(6, -8), "🔌",
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+		26: # Campfire: stone ring, crossed logs, warm glowing flames + smoke
+			for si in range(8):
+				var sa := float(si) * TAU / 8.0
+				var sp := c + Vector2(cos(sa), sin(sa)) * 9.5
+				canvas.draw_circle(sp, 3.0, Color(0.46, 0.44, 0.40))
+				canvas.draw_arc(sp, 3.0, 0.0, TAU, 8, Color(0.28, 0.26, 0.24), 0.9)
+			canvas.draw_line(c + Vector2(-7, -4), c + Vector2(7, 4), Color(0.42, 0.27, 0.14), 3.2)
+			canvas.draw_line(c + Vector2(-7, 4), c + Vector2(7, -4), Color(0.36, 0.23, 0.12), 3.2)
+			canvas.draw_circle(c, 5.2, Color(0.98, 0.48, 0.16, 0.85))
+			canvas.draw_circle(c, 2.8, Color(1.0, 0.84, 0.36, 0.95))
+			_draw_flames(c.x, c.y + 2.0, _tile_hash(ox, oy), 0.72)
+			_draw_smoke_puffs(c.x, r.position.y + 3.0, _tile_hash(ox, oy), 0.65, false)
+		27: # ChessTable: wood table + 4x4 checkered board
+			canvas.draw_rect(r.grow(-3.0), Color(0.56, 0.40, 0.24))
+			canvas.draw_rect(r.grow(-3.0), Color(0.32, 0.22, 0.12), false, 1.2)
+			var board := r.grow(-6.5)
+			var cell_s := board.size / 4.0
+			for bi in range(4):
+				for bj in range(4):
+					var sq := Rect2(board.position + Vector2(float(bi) * cell_s.x, float(bj) * cell_s.y), cell_s)
+					var light := (bi + bj) % 2 == 0
+					canvas.draw_rect(sq, Color(0.93, 0.89, 0.78) if light else Color(0.24, 0.21, 0.19))
 		_:
 			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 
@@ -10473,6 +10505,13 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		elif ok == 3 or ok == 19:
 			if has_active_pawn:
 				oitems.append({"label": "優先睡覺" + who, "fn": func() -> void: send_prio.call("", "core:sleep")})
+		elif ok == 26 or ok == 27 or ok == 9:
+			if has_active_pawn:
+				oitems.append({"label": "🎲 放鬆／娛樂" + who, "fn": func() -> void: send_prio.call("", "core:relax")})
+		elif ok == 20 or ok == 21 or ok == 22 or ok == 23:
+			var sel_sp := str(sel_p.get("species", "")) if sel_p is Dictionary else ""
+			if has_active_pawn and (sel_sp == "Robot" or sel_sp == "Android" or sel_sp == "Uploaded"):
+				oitems.append({"label": "⚡ 充電" + who, "fn": func() -> void: send_prio.call("", "core:charge")})
 		elif ok == 14:
 			if has_active_pawn:
 				oitems.append({"label": "優先研究" + who, "fn": func() -> void: send_prio.call("", "core:research")})

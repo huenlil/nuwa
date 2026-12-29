@@ -3,7 +3,7 @@
     "hunger_decay": 0.045,
     "sleep_decay": 0.05,
     "belonging_decay": 0.04,
-    "entertainment_decay": 0.045,
+    "entertainment_decay": 0.015,
     "hygiene_decay": 0.035,
     "safety_decay_isolated": 0.02,
     "safety_recover_near": 0.03,
@@ -15,7 +15,7 @@
     "sleep_rest": 25,
     "belonging_socialize": 35,
     "hygiene_wash": 30,
-    "entertainment_relax": 30,
+    "entertainment_relax": 22,
     "mood_drink": 35,
     "mood_critical": 25,
     "hunger_eat_late": 60
@@ -34,7 +34,7 @@
     "socialize_belonging": 35,
     "socialize_other_belonging": 15,
     "wash_hygiene": 45,
-    "relax_entertainment": 40,
+    "relax_entertainment": 50,
     "drink_safety": 10
   },
   "personality": {

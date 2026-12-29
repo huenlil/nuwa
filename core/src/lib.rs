@@ -58,7 +58,8 @@ impl Terrain {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
     ResearchBench, Stove, CraftingBench, BerryBush, Well, SleepingBag,
-    SolarPanel, WindTurbine, WoodGenerator, Battery, Relay, Sprinkler }
+    SolarPanel, WindTurbine, WoodGenerator, Battery, Relay, Sprinkler,
+    Campfire, ChessTable }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -70,7 +71,8 @@ impl ObjKind {
         ObjKind::BerryBush=>17, ObjKind::Well=>18, ObjKind::SleepingBag=>19,
         ObjKind::SolarPanel=>20, ObjKind::WindTurbine=>21,
         ObjKind::WoodGenerator=>22, ObjKind::Battery=>23,
-        ObjKind::Relay=>24, ObjKind::Sprinkler=>25 } }
+        ObjKind::Relay=>24, ObjKind::Sprinkler=>25,
+        ObjKind::Campfire=>26, ObjKind::ChessTable=>27 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
@@ -81,7 +83,9 @@ impl ObjKind {
         20=>Some(ObjKind::SolarPanel), 21=>Some(ObjKind::WindTurbine),
         22=>Some(ObjKind::WoodGenerator), 23=>Some(ObjKind::Battery),
         24=>Some(ObjKind::Relay),
-        25=>Some(ObjKind::Sprinkler), _=>None } }
+        25=>Some(ObjKind::Sprinkler),
+        26=>Some(ObjKind::Campfire),
+        27=>Some(ObjKind::ChessTable), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
@@ -94,7 +98,8 @@ impl ObjKind {
         | ObjKind::CraftingBench | ObjKind::Well
         | ObjKind::SolarPanel | ObjKind::WindTurbine
         | ObjKind::WoodGenerator | ObjKind::Battery
-        | ObjKind::Relay | ObjKind::Sprinkler => None } }
+        | ObjKind::Relay | ObjKind::Sprinkler
+        | ObjKind::Campfire | ObjKind::ChessTable => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -222,6 +227,7 @@ pub struct Pawn {
     #[serde(default)] pub defiance: f32,
     #[serde(default)] pub faction: Option<String>,
     #[serde(default)] pub mission_thought: Option<(String, f32, u64)>,
+    #[serde(default)] pub charge_thought: Option<(String, f32, u64)>,
     /// Drafted (徵召, combat precursor): stops autonomous work and
     /// socialising; only direct player orders (goto / prioritize /
     /// player intent / queued player orders) move this pawn, and
@@ -662,6 +668,14 @@ pub struct Job {
     #[serde(default)] pub target_id: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HuntPrep {
+    Ready,
+    WaitForEquip,
+    NeedWood,
+    NeedBill(&'static str),
+}
+
 /// Durability / remaining quantity of a world object (tree, structure).
 /// Berry bushes: durability == remaining gather charges; gather
 /// consumes one charge and depleted bushes regrow. Trees only yield
@@ -740,6 +754,8 @@ impl ObjectState {
             ObjKind::Battery => (100, 1, None, 0),
             ObjKind::Relay => (100, 1, None, 0),
             ObjKind::Sprinkler => (80, 1, None, 0),
+            ObjKind::Campfire => (80, 1, None, 0),
+            ObjKind::ChessTable => (80, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
@@ -855,6 +871,7 @@ pub fn core_actions() -> Vec<ActionDef> {
     vec![
         mk("core:chop", "Chop a tree for wood.", 20, "tree", &[], &[("wood", 3)]),
         mk("core:eat", "Eat one food from the stockpile.", 10, "stockpile", &[("food", 1)], &[]),
+        mk("core:charge", "Recharge power from a colony battery, generator, or standard battery (robots/androids & cyborgs).", 15, "battery", &[], &[]),
         mk("core:research", "Research at a research bench to accumulate research points.", 40, "research_bench", &[], &[]),
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
@@ -1441,7 +1458,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -2229,6 +2246,9 @@ impl Sim {
         if station == "water_source" {
             return self.find_water_source(from, pawn_id);
         }
+        if action_id == "core:charge" {
+            return self.find_charge_station(from);
+        }
         // drink / wash draw from a clean-water tank when one holds
         // water (deduct() already prefers tanks); else stockpile
         if (action_id == "core:drink_water" || action_id == "core:wash")
@@ -2245,6 +2265,25 @@ impl Sim {
                 }
             }
             if let Some((_, x, y)) = best { return Some((x, y)); }
+        }
+        // Recreation facilities are shared: prefer chess table /
+        // campfire (rank 0), then table (rank 1), else stockpile.
+        if action_id == "core:relax" {
+            let mut best_rec: Option<(u8, i32, i32, i32)> = None;
+            for &(y, x) in &self.structure_cells {
+                let rank = match self.object_at(x, y) {
+                    Some(ObjKind::ChessTable | ObjKind::Campfire) => 0,
+                    Some(ObjKind::Table) => 1,
+                    _ => continue,
+                };
+                let d = (x - from.0).abs() + (y - from.1).abs();
+                if best_rec.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
+                    best_rec = Some((rank, d, x, y));
+                }
+            }
+            if let Some((_, _, x, y)) = best_rec {
+                return Some((x, y));
+            }
         }
         // (rank, dist, x, y): dedicated station (rank 0) beats the
         // generic workbench fallback (rank 1) regardless of distance.
@@ -2339,7 +2378,14 @@ impl Sim {
         if intent.source != "player" {
             if let Some(g) = action_work_group(&intent.action_id) {
                 if let Some(p) = self.pawns.iter().find(|p| p.id == intent.pawn_id) {
-                    if p.work_priority(g) == 0 {
+                    let starving_forage = p.hunger < 20.0
+                        && self.edible_stock(p) <= 0
+                        && matches!(intent.action_id.as_str(),
+                            "core:gather" | "core:harvest" | "core:hunt");
+                    let thirsty_fetch = self.needs_drink(p)
+                        && self.stock_of("clean_water") <= 0
+                        && intent.action_id == "core:fetch_water";
+                    if p.work_priority(g) == 0 && !starving_forage && !thirsty_fetch {
                         return Err(format!("work group {g} disabled for pawn"));
                     }
                 }
@@ -2350,6 +2396,14 @@ impl Sim {
         let pi = self.pawns.iter().position(|p| p.id == intent.pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {} not available", intent.pawn_id))?;
         // eat consumes one diet-policy edible, not fixed "food"
+        if intent.action_id == "core:charge" {
+            if Self::pawn_species(&self.pawns[pi]) == Species::Human {
+                return Err("humans cannot charge; eat food instead".into());
+            }
+            if !self.has_power_for_charge() {
+                return Err("insufficient power for charging".into());
+            }
+        }
         let eat_item: Option<String> = if intent.action_id == "core:eat" {
             let p = &self.pawns[pi];
             match self.edible_items(p).iter()
@@ -2364,11 +2418,100 @@ impl Sim {
             }
         }
         let from = (self.pawns[pi].x, self.pawns[pi].y);
+        let is_animal_action = matches!(
+            intent.action_id.as_str(),
+            "core:hunt" | "core:tame" | "core:slaughter"
+        );
         // Targeted intent (right-click menu): params {x,y} pins the job
         // to that exact cell instead of the nearest station.
         let target = match (intent.params["x"].as_i64(), intent.params["y"].as_i64()) {
             (Some(x), Some(y)) => Some((x as i32, y as i32)), _ => None };
-        let (mut tx, mut ty) = if let Some((x, y)) = target {
+        let mut animal_target_id: Option<u32> = None;
+        let mut tame_food: Option<(String, i64)> = None;
+        let (mut tx, mut ty) = if is_animal_action {
+            let want_tamed = intent.action_id == "core:slaughter";
+            let is_claimed = |aid: u32| {
+                self.pawns.iter().any(|q| {
+                    q.alive
+                        && q.id != intent.pawn_id
+                        && q.job.as_ref().map_or(false, |j| {
+                            j.action_id == intent.action_id && j.target_id == Some(aid)
+                        })
+                })
+            };
+            let explicit_aid = intent.params.get("animal_id").and_then(|val| {
+                if val.is_null() {
+                    None
+                } else {
+                    val.as_u64().map(|n| n as u32).or_else(|| {
+                        val.as_f64()
+                            .filter(|f| f.is_finite() && *f >= 0.0)
+                            .map(|f| f.round() as u32)
+                    })
+                }
+            });
+            let chosen = if let Some(aid) = explicit_aid {
+                self.animals
+                    .iter()
+                    .find(|a| a.id == aid && a.tamed == want_tamed)
+                    .ok_or_else(|| "invalid target animal".to_string())?
+            } else if let Some((x, y)) = target {
+                if !self.in_bounds(x, y) {
+                    return Err("target out of bounds".into());
+                }
+                self.animals
+                    .iter()
+                    .filter(|a| a.tamed == want_tamed && a.x == x && a.y == y)
+                    .min_by_key(|a| (is_claimed(a.id), a.id))
+                    .or_else(|| {
+                        self.animals
+                            .iter()
+                            .filter(|a| {
+                                a.tamed == want_tamed
+                                    && !is_claimed(a.id)
+                                    && (intent.source == "player"
+                                        || self.pawns[pi].in_allowed_area(a.x, a.y))
+                            })
+                            .min_by_key(|a| ((a.x - x).abs() + (a.y - y).abs(), a.id))
+                    })
+                    .ok_or_else(|| format!("no target animal for {}", intent.action_id))?
+            } else {
+                self.animals
+                    .iter()
+                    .filter(|a| {
+                        a.tamed == want_tamed
+                            && !is_claimed(a.id)
+                            && (intent.source == "player"
+                                || self.pawns[pi].in_allowed_area(a.x, a.y))
+                    })
+                    .min_by_key(|a| {
+                        let designated = match intent.action_id.as_str() {
+                            "core:hunt" => a.hunt_designated,
+                            "core:tame" => a.tame_designated,
+                            _ => a.slaughter_designated,
+                        };
+                        (
+                            !designated,
+                            (a.x - from.0).abs() + (a.y - from.1).abs(),
+                            a.id,
+                        )
+                    })
+                    .ok_or_else(|| format!("no target animal for {}", intent.action_id))?
+            };
+            let (ax, ay, aid) = (chosen.x, chosen.y, chosen.id);
+            if intent.source != "player" && !self.pawns[pi].in_allowed_area(ax, ay) {
+                return Err("target outside allowed area".into());
+            }
+            if intent.action_id == "core:tame" {
+                let cost = self.params.animals.tame_food_cost;
+                if self.stock_of("food") < cost {
+                    return Err("insufficient food".into());
+                }
+                tame_food = Some(("food".into(), cost));
+            }
+            animal_target_id = Some(aid);
+            (ax, ay)
+        } else if let Some((x, y)) = target {
             if !self.in_bounds(x, y) { return Err("target out of bounds".into()); }
             let ok = match intent.action_id.as_str() {
                 // demolish: any built object except trees (chop those);
@@ -2387,6 +2530,25 @@ impl Sim {
                     && self.crop_at(x, y).is_none(),
                 "core:harvest" => self.crop_at(x, y)
                     .map_or(false, |c| c.growth >= 1.0),
+                "core:relax" => matches!(
+                    self.object_at(x, y),
+                    Some(ObjKind::Campfire | ObjKind::ChessTable | ObjKind::Table)
+                ) || self.zone_at(x, y) == Some(ZoneKind::Stockpile),
+                "core:charge" => self
+                    .object_at(x, y)
+                    .map_or(false, |k| {
+                        matches!(
+                            k,
+                            ObjKind::Battery
+                                | ObjKind::SolarPanel
+                                | ObjKind::WindTurbine
+                                | ObjKind::WoodGenerator
+                                | ObjKind::Terminal
+                                | ObjKind::Relay
+                        ) && self.object_operational(x, y)
+                    })
+                    || (self.zone_at(x, y) == Some(ZoneKind::Stockpile)
+                        && self.stock_of("standard_battery") > 0),
                 _ if station_kind(&def.station).is_some() =>
                     self.object_at(x, y)
                         .map_or(false, |k| station_matches(&def.station, k)),
@@ -2399,6 +2561,8 @@ impl Sim {
             let (x, y) = if intent.action_id == "core:chop" {
                 self.tree_anchor(x, y) } else { (x, y) };
             if def.station != "stockpile"
+                && intent.action_id != "core:relax"
+                && intent.action_id != "core:charge"
                 && self.target_claimed(x, y, intent.pawn_id) {
                 return Err("target already claimed by another pawn".into());
             }
@@ -2429,13 +2593,20 @@ impl Sim {
             return Err("target outside allowed area".into());
         }
         if let Some(item) = &eat_item { self.deduct(item, 1); }
+        else if let Some((item, n)) = &tame_food { self.deduct(item, *n); }
         else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
         let work_ticks = if def.id == "core:fetch_water" {
             self.params.water.fetch_work
+        } else if def.id == "core:hunt" {
+            self.params.animals.hunt_work
+        } else if def.id == "core:tame" {
+            self.params.animals.tame_work
+        } else if def.id == "core:slaughter" {
+            self.params.animals.slaughter_work
         } else if def.id == "core:chop" && self.is_big_tree(tx, ty) {
             def.work_ticks * 2 // big tree: double felling work
         } else { def.work_ticks };
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)).or(tame_food), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: animal_target_id });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             "l2_direction" => "l2_direction",
@@ -2670,6 +2841,9 @@ impl Sim {
     /// Sleep schedule: at night pawns head to bed well before exhaustion
     /// (raised threshold); night owls keep the daytime threshold.
     fn sleep_threshold_for(&self, p: &Pawn) -> f32 {
+        if Self::is_robot(p) {
+            return 0.0;
+        }
         // Schedule panel drives this: a sleep block sends the pawn to
         // bed unless nearly fully rested; work/recreation blocks only
         // sleep when exhausted; anything keeps the night rule.
@@ -2713,6 +2887,117 @@ impl Sim {
     /// dispatch also prefers the directed pawn for chain groups
     /// (see idle_worker_for_target), so the whole chain -- not just
     /// one action -- follows the direction.
+    fn has_crafting_station(&self) -> bool {
+        self.structure_cells.iter().any(|&(y, x)| {
+            self.object_at(x, y)
+                .map_or(false, |k| station_matches("crafting_bench", k))
+        })
+    }
+    fn has_choppable_tree(&self) -> bool {
+        for y in 0..self.h {
+            for x in 0..self.w {
+                if self.object_at(x, y) == Some(ObjKind::Tree) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    fn bill_suspended_by_player(&self, recipe_id: &str) -> bool {
+        self.bills
+            .iter()
+            .any(|b| b.recipe_id == recipe_id && b.suspended && !b.auto)
+    }
+    fn hunt_satiated(&self) -> bool {
+        if self.animals.iter().any(|a| a.hunt_designated && !a.tamed) {
+            return false;
+        }
+        let mult = self.params.ai.direction_target_multiplier.max(1);
+        self.stock_of("food") + self.stock_of("meat")
+            >= self.params.production.food_target * mult
+    }
+    fn find_hunt_animal(&self, p: &Pawn) -> Option<u32> {
+        self.animals
+            .iter()
+            .filter(|a| {
+                !a.tamed
+                    && p.in_allowed_area(a.x, a.y)
+                    && !self.pawns.iter().any(|q| {
+                        q.alive
+                            && q.id != p.id
+                            && q.job.as_ref().map_or(false, |j| {
+                                j.action_id == "core:hunt" && j.target_id == Some(a.id)
+                            })
+                    })
+            })
+            .min_by_key(|a| (!a.hunt_designated, (a.x - p.x).abs() + (a.y - p.y).abs(), a.id))
+            .map(|a| a.id)
+    }
+    fn hunt_prep_step(&self, p: &Pawn) -> HuntPrep {
+        let can_craft = self.has_crafting_station()
+            && self
+                .pawns
+                .iter()
+                .any(|q| q.alive && !q.away && q.work_priority("production") > 0);
+        let can_chop = p.work_priority("gathering") > 0 && self.has_choppable_tree();
+        match p.weapon.as_deref() {
+            Some("bow") => {
+                if p.ammo > 0 {
+                    HuntPrep::Ready
+                } else if self.stock_of("arrow") > 0 {
+                    HuntPrep::WaitForEquip
+                } else if !can_craft || self.bill_suspended_by_player("make_arrows") {
+                    HuntPrep::Ready
+                } else if self.stock_of("wood") >= 1 {
+                    HuntPrep::NeedBill("make_arrows")
+                } else if can_chop {
+                    HuntPrep::NeedWood
+                } else {
+                    HuntPrep::Ready
+                }
+            }
+            Some("club") => HuntPrep::Ready,
+            None => {
+                if self.stock_of("bow") > 0 || self.stock_of("club") > 0 {
+                    return HuntPrep::WaitForEquip;
+                }
+                if !can_craft {
+                    return HuntPrep::Ready;
+                }
+                if self.stock_of("saw") > 0 && !self.bill_suspended_by_player("make_bow") {
+                    if self.stock_of("plank") >= 2 {
+                        return if self.stock_of("wood") >= 1 {
+                            HuntPrep::NeedBill("make_bow")
+                        } else if can_chop {
+                            HuntPrep::NeedWood
+                        } else {
+                            HuntPrep::Ready
+                        };
+                    } else if !self.bill_suspended_by_player("make_plank") {
+                        return if self.stock_of("wood") >= 1 {
+                            HuntPrep::NeedBill("make_plank")
+                        } else if can_chop {
+                            HuntPrep::NeedWood
+                        } else {
+                            HuntPrep::Ready
+                        };
+                    }
+                }
+                // Club fallback (no saw, or bow/plank suspended by player)
+                if self.bill_suspended_by_player("make_club") {
+                    HuntPrep::Ready
+                } else if self.stock_of("wood") >= 2 {
+                    HuntPrep::NeedBill("make_club")
+                } else if can_chop {
+                    HuntPrep::NeedWood
+                } else {
+                    HuntPrep::Ready
+                }
+            }
+            _ => HuntPrep::Ready,
+        }
+    }
+
     fn direction_chain(&self, p: &Pawn)
         -> Option<(String, Option<(i32, i32)>)> {
         let a = p.direction.as_ref()?.focus_action.clone()?;
@@ -2813,6 +3098,19 @@ impl Sim {
                 }
                 return Some((a, None));
             }
+            "core:hunt" => {
+                if self.find_hunt_animal(p).is_none() {
+                    return None;
+                }
+                return match self.hunt_prep_step(p) {
+                    HuntPrep::NeedWood => Some(("core:chop".into(), None)),
+                    HuntPrep::NeedBill(_) | HuntPrep::WaitForEquip => None,
+                    HuntPrep::Ready => self
+                        .find_hunt_animal(p)
+                        .and_then(|aid| self.animals.iter().find(|a| a.id == aid))
+                        .map(|a| ("core:hunt".into(), Some((a.x, a.y)))),
+                };
+            }
             _ => {}
         }
         // generic: missing input -> the action that produces it
@@ -2852,6 +3150,8 @@ impl Sim {
             &["gathering", "production", "construction", "hauling"]
         } else if focus.contains("repair_machine") {
             &["gathering", "production", "hauling"]
+        } else if focus == "core:hunt" {
+            &["animals", "production", "gathering", "hauling"]
         } else if focus == "core:research" {
             &["research"]
         } else { &[] }
@@ -2867,6 +3167,9 @@ impl Sim {
                            | "core:build_blueprint") {
             vec!["core:chop", "make_plank", "core:deliver",
                  "core:build_blueprint"]
+        } else if focus == "core:hunt" {
+            vec!["core:chop", "make_plank", "make_bow", "make_arrows",
+                 "make_club", "core:hunt", "core:haul"]
         } else { vec![] }
     }
 
@@ -2889,13 +3192,34 @@ impl Sim {
         let chain_group_disabled = chain.as_ref()
             .and_then(|(step, _)| action_work_group(step))
             .map_or(false, |g| p.work_priority(g) == 0);
+        let starving_override = if Self::is_robot(p) {
+            p.hunger < self.params.thresholds.hunger_eat
+                && self.has_power_for_charge()
+                && a != "core:charge"
+        } else if Self::is_cyborg(p) {
+            p.hunger < self.params.thresholds.hunger_eat
+                && (self.edible_stock(p) > 0
+                    || !matches!(a.as_str(),
+                        "core:eat" | "core:charge" | "core:gather" | "core:harvest" | "core:hunt"))
+        } else {
+            p.hunger < self.params.thresholds.hunger_eat
+                && (self.edible_stock(p) > 0
+                    || !matches!(a.as_str(),
+                        "core:eat" | "core:gather" | "core:harvest" | "core:hunt"))
+        };
+        let drink_override = self.needs_drink(p)
+            && !matches!(a.as_str(), "core:drink_water" | "core:fetch_water")
+            && !a.contains("purify_water");
+        let leisure_in_crisis = matches!(a.as_str(), "core:relax" | "core:socialize")
+            && self.survival_critical(p);
         if action_work_group(a)
             .map_or(false, |g| p.work_priority(g) == 0)
             || chain_group_disabled {
             status = "disabled"; // Work panel group switched off
         } else if p.sleep < self.sleep_threshold_for(p)
-            || (p.hunger < self.params.thresholds.hunger_eat
-                && self.edible_stock(p) > 0) {
+            || starving_override
+            || drink_override
+            || leisure_in_crisis {
             status = "need_override"; // survival still first
         } else if let Some(def) = def {
             if !def.produces.is_empty() {
@@ -2927,13 +3251,33 @@ impl Sim {
                 }
                 if all_full { status = "satiated"; }
             }
+            if a == "core:hunt" {
+                let mult = self.params.ai.direction_target_multiplier.max(1);
+                let food_goal = self.params.production.food_target * mult;
+                let cur_food = self.stock_of("food") + self.stock_of("meat");
+                target = Some(food_goal);
+                stock = Some(cur_food);
+                if !self.animals.iter().any(|an| !an.tamed && p.in_allowed_area(an.x, an.y)) {
+                    status = "missing_input";
+                } else if self.hunt_satiated() {
+                    status = "satiated";
+                }
+            }
             if status == "active" && chain.is_none()
                 && !def.consumes.iter()
                     .all(|(k, v)| self.stock_of(k) >= *v) {
                 status = "missing_input";
             }
         }
-        let chain_step = chain.as_ref().map(|(step, _)| step.clone());
+        let chain_step = if a == "core:hunt" && status == "active" {
+            Some(match self.hunt_prep_step(p) {
+                HuntPrep::NeedBill(r) => r.to_string(),
+                HuntPrep::NeedWood => "core:chop".to_string(),
+                HuntPrep::WaitForEquip | HuntPrep::Ready => "core:hunt".to_string(),
+            })
+        } else {
+            chain.as_ref().map(|(step, _)| step.clone())
+        };
         serde_json::json!({"status": status, "focus": a,
             "goal": self.locale.tr(&d.goal_key),
             "source": d.source, "target_stock": target, "stock": stock,
@@ -2964,14 +3308,85 @@ impl Sim {
     /// socialising, relaxing is off the table, and conversation
     /// that does happen is about the shortage and the counter-
     /// measure (pick_social_topic), not leisure.
+    fn pawn_species(p: &Pawn) -> Species {
+        p.attr.as_ref().map(|a| a.species).unwrap_or(Species::Human)
+    }
+    fn is_robot(p: &Pawn) -> bool {
+        Self::pawn_species(p) == Species::Robot
+    }
+    fn is_cyborg(p: &Pawn) -> bool {
+        Self::pawn_species(p) == Species::Uploaded
+    }
+    fn has_power_for_charge(&self) -> bool {
+        self.power_stored >= 5.0
+            || self.power_gen > 0.0
+            || self.stock_of("standard_battery") > 0
+            || self.structure_cells.iter().any(|&(y, x)| {
+                self.object_at(x, y) == Some(ObjKind::Battery)
+                    && self.object_operational(x, y)
+                    && self.object_state_at(x, y).map_or(false, |st| st.charge >= 5.0)
+            })
+    }
+    fn find_charge_station(&self, from: (i32, i32)) -> Option<(i32, i32)> {
+        let mut best: Option<(u8, i32, i32, i32)> = None;
+        for &(y, x) in &self.structure_cells {
+            let Some(k) = self.object_at(x, y) else { continue };
+            if !self.object_operational(x, y) {
+                continue;
+            }
+            let rank = match k {
+                ObjKind::Battery
+                    if self.object_state_at(x, y).map_or(false, |st| st.charge >= 5.0)
+                        || self.power_gen > 0.0 =>
+                {
+                    0
+                }
+                ObjKind::SolarPanel
+                | ObjKind::WindTurbine
+                | ObjKind::WoodGenerator
+                | ObjKind::Terminal
+                | ObjKind::Relay
+                    if self.object_power_output(x, y) > 0.0 || self.object_powered(x, y) =>
+                {
+                    1
+                }
+                _ => continue,
+            };
+            let d = (x - from.0).abs() + (y - from.1).abs();
+            if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
+                best = Some((rank, d, x, y));
+            }
+        }
+        if let Some((_, _, x, y)) = best {
+            return Some((x, y));
+        }
+        if self.stock_of("standard_battery") > 0 {
+            return self.nearest_stockpile(from).or(Some(from));
+        }
+        None
+    }
+    fn needs_drink(&self, p: &Pawn) -> bool {
+        if Self::is_robot(p) {
+            return false;
+        }
+        p.safety < self.params.thresholds.mood_drink
+    }
     fn survival_critical(&self, p: &Pawn) -> bool {
-        p.hunger < self.params.thresholds.hunger_eat
-            || p.sleep < self.sleep_threshold_for(p)
-            || self.stock_of("clean_water") <= 0
+        let colony_shortage = self.stock_of("clean_water") <= 0
             || self.stock_of("food") + self.stock_of("preserved_food")
                 + self.stock_of("meal") + self.stock_of("egg")
                 + self.stock_of("milk") + self.stock_of("meat")
-                + self.stock_of("cheese") <= 0
+                + self.stock_of("cheese") <= 0;
+        if Self::is_robot(p) {
+            return p.hunger < self.params.thresholds.hunger_eat
+                || self.power_outage
+                || !self.has_power_for_charge()
+                || colony_shortage
+                || Self::pawn_max_severity(p) >= 0.3;
+        }
+        p.hunger < self.params.thresholds.hunger_eat
+            || p.sleep < self.sleep_threshold_for(p)
+            || colony_shortage
             || Self::pawn_max_severity(p) >= 0.3
     }
     fn utility_choice_ex(&self, p: &Pawn)
@@ -2979,21 +3394,79 @@ impl Sim {
         // drafted: no autonomous work/social/sleep, whatever the
         // schedule or needs say (player orders only)
         if p.drafted || p.away { return None; }
-        if p.sleep < self.sleep_threshold_for(p) {
+        let is_bot = Self::is_robot(p);
+        let is_cyb = Self::is_cyborg(p);
+        if is_bot {
+            // Robot / Android: ONLY requires power (core:charge).
+            // Never eats food, drinks water, or sleeps for fatigue.
+            if p.hunger < self.params.thresholds.hunger_eat
+                && self.has_power_for_charge()
+                && !self.pawn_downed(p) {
+                return Some(("core:charge".into(), false, None));
+            }
+        } else {
+            // Priority #1: Hunger/food is the highest biological survival need,
+            // above drink, sleep, bed rest (unless downed), work, social, and relax.
+            if p.hunger < self.params.thresholds.hunger_eat
+                && self.edible_stock(p) > 0 {
+                return Some(("core:eat".into(), false, None)); }
+            // Starving with no food in stock: cyborg falls back to charging
+            // (with mood penalty); otherwise urgently forage / hunt.
+            if p.hunger < self.params.thresholds.hunger_eat
+                && self.edible_stock(p) <= 0
+                && !self.pawn_downed(p) {
+                if is_cyb && self.has_power_for_charge() {
+                    return Some(("core:charge".into(), false, None));
+                }
+                let critical_starve = p.hunger < 20.0;
+                if p.work_priority("gathering") > 0 || critical_starve {
+                    if let Some(cell) = self.crops.iter()
+                        .filter(|c| c.growth >= 1.0 && p.in_allowed_area(c.x, c.y))
+                        .min_by_key(|c| (c.x - p.x).abs() + (c.y - p.y).abs())
+                        .map(|c| (c.x, c.y)) {
+                        return Some(("core:harvest".into(), false, Some(cell)));
+                    }
+                    if self.find_station("berry_bush", (p.x, p.y), p.id, "core:gather").is_some() {
+                        return Some(("core:gather".into(), false, None));
+                    }
+                }
+                if (p.work_priority("animals") > 0 || critical_starve)
+                    && self.find_hunt_animal(p).is_some() {
+                    return Some(("core:hunt".into(), false, None));
+                }
+            }
+        }
+        // Priority #2: Drinking water (strictly above sleep & other tasks; skipped for robots)
+        if self.needs_drink(p) && !self.pawn_downed(p) {
+            if self.stock_of("clean_water") > 0 {
+                return Some(("core:drink_water".into(), false, None));
+            }
+            // No clean water available: urgently purify or fetch raw water
+            if self.stock_of("raw_water") >= 2
+                && self.registry.get("example.survival_workshop:purify_water").is_some()
+                && p.work_priority("production") > 0
+                && self.find_station("stove", (p.x, p.y), p.id,
+                    "example.survival_workshop:purify_water").is_some() {
+                return Some(("example.survival_workshop:purify_water".into(), false, None));
+            }
+            if self.stock_of("raw_water") < 2
+                && self.find_water_source((p.x, p.y), p.id).is_some() {
+                return Some(("core:fetch_water".into(), false, None));
+            }
+        }
+        // Priority #3: Sleep / exhaustion (0.0 threshold for robots)
+        if !is_bot && p.sleep < self.sleep_threshold_for(p) {
             return Some(("core:sleep".into(), false, None)); }
-        if p.hunger < self.params.thresholds.hunger_eat
-            && self.edible_stock(p) > 0 {
-            return Some(("core:eat".into(), false, None)); }
-        // medical bed rest outranks direction/discretionary work
+        // Priority #4: Medical bed rest outranks direction/discretionary work
         if self.needs_bed_rest(p) {
             return Some(("core:sleep".into(), false, None)); }
         // Direction focus outranks every other autonomous choice
         // (non-critical needs, recreation block, discretionary work);
         // only survival (above), player designations/orders (dispatch
         // runs before L2) and a disabled Work group beat it. Critical
-        // belonging/entertainment (<15) still breaks through so a
-        // directed pawn does not socially collapse.
-        if p.belonging >= 15.0 && p.entertainment >= 15.0 {
+        // belonging (<15) / entertainment (<10) still breaks through so
+        // a directed pawn does not socially collapse.
+        if p.belonging >= 15.0 && p.entertainment >= 10.0 {
             if let Some((a, target)) = self.direction_drives(p) {
                 return Some((a, true, target));
             }
@@ -3022,7 +3495,7 @@ impl Sim {
             - p.attr.as_ref().map(|a| a.personality.diligence as f32)
                 .unwrap_or(0.0) / 100.0
                 * self.params.personality.diligence_entertainment_threshold;
-        let ent_floor = if sched == "work" { 15.0 } else { ent_threshold };
+        let ent_floor = if sched == "work" { 10.0 } else { ent_threshold };
         if !crisis && p.entertainment < ent_floor
             && p.work_priority("social") > 0 {
             return Some(("core:relax".into(), false, None)); }
@@ -3033,6 +3506,8 @@ impl Sim {
                 false, None));
         }
         if p.mood < self.params.thresholds.mood_drink
+            && !is_bot
+            && p.safety < 90.0
             && self.stock_of("clean_water") > 0 {
             return Some(("core:drink_water".into(), false, None)); }
         // Discretionary work candidates, chosen by Work-panel priority
@@ -3088,7 +3563,12 @@ impl Sim {
         if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 {
             push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
         }
-        if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
+        if is_bot {
+            if p.hunger < self.params.thresholds.hunger_eat_late
+                && self.has_power_for_charge() {
+                return Some(("core:charge".into(), false, None));
+            }
+        } else if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
             return Some(("core:eat".into(), false, None));
         }
         let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
@@ -3360,7 +3840,7 @@ impl Sim {
             | ObjKind::Door | ObjKind::Workbench
             | ObjKind::ResearchBench | ObjKind::Stove
             | ObjKind::CraftingBench | ObjKind::BerryBush
-            | ObjKind::WoodGenerator)
+            | ObjKind::WoodGenerator | ObjKind::ChessTable)
     }
     pub fn is_power_equipment(kind: ObjKind) -> bool {
         matches!(kind, ObjKind::SolarPanel | ObjKind::WindTurbine
@@ -4174,24 +4654,27 @@ impl Sim {
             if v != 0.0 { sources.push((key.into(), v)); }
         };
         // dedicated bed / sleeping bag / none (persistent thought)
-        match p.bed {
-            Some((bx, by)) => match self.object_at(bx, by) {
-                Some(ObjKind::Bed) => {
-                    add(&mut sources, "mood.own_bed", m.own_bed);
-                    if self.room_at(bx, by).map_or(false, |r|
-                        r.purpose == "bedroom" || r.purpose == "cabin") {
-                        add(&mut sources, "mood.bedroom_room",
-                            m.bedroom_room);
+        let is_bot = Self::is_robot(p);
+        if !is_bot {
+            match p.bed {
+                Some((bx, by)) => match self.object_at(bx, by) {
+                    Some(ObjKind::Bed) => {
+                        add(&mut sources, "mood.own_bed", m.own_bed);
+                        if self.room_at(bx, by).map_or(false, |r|
+                            r.purpose == "bedroom" || r.purpose == "cabin") {
+                            add(&mut sources, "mood.bedroom_room",
+                                m.bedroom_room);
+                        }
                     }
-                }
-                Some(ObjKind::SleepingBag) =>
-                    add(&mut sources, "mood.own_sleeping_bag",
-                        m.own_sleeping_bag),
-                _ => add(&mut sources, "mood.no_dedicated_bed",
-                         m.no_dedicated_bed),
-            },
-            None => add(&mut sources, "mood.no_dedicated_bed",
-                        m.no_dedicated_bed),
+                    Some(ObjKind::SleepingBag) =>
+                        add(&mut sources, "mood.own_sleeping_bag",
+                            m.own_sleeping_bag),
+                    _ => add(&mut sources, "mood.no_dedicated_bed",
+                             m.no_dedicated_bed),
+                },
+                None => add(&mut sources, "mood.no_dedicated_bed",
+                            m.no_dedicated_bed),
+            }
         }
         // lingering sleep thought (outdoors etc.)
         if let Some((key, v, until)) = &p.sleep_thought {
@@ -4247,21 +4730,30 @@ impl Sim {
             + stock_get("meal") + stock_get("egg")
             + stock_get("milk") + stock_get("meat")
             + stock_get("cheese");
-        if clean <= 0 {
-            add(&mut sources, "mood.water_shortage",
-                m.water_shortage);
-        } else if clean < pop {
-            add(&mut sources, "mood.water_low", m.water_low);
-        }
-        if food <= 0 {
-            add(&mut sources, "mood.food_shortage",
-                m.food_shortage);
-        } else if food < pop {
-            add(&mut sources, "mood.food_low", m.food_low);
-        }
-        if clean <= 0 && food <= 0 {
-            add(&mut sources, "mood.resource_crisis",
-                m.resource_crisis);
+        if is_bot {
+            if self.power_outage || !self.has_power_for_charge() {
+                add(&mut sources, "mood.power_outage", -10.0);
+            }
+            if p.hunger < 15.0 {
+                add(&mut sources, "mood.low_power", -12.0);
+            }
+        } else {
+            if clean <= 0 {
+                add(&mut sources, "mood.water_shortage",
+                    m.water_shortage);
+            } else if clean < pop {
+                add(&mut sources, "mood.water_low", m.water_low);
+            }
+            if food <= 0 {
+                add(&mut sources, "mood.food_shortage",
+                    m.food_shortage);
+            } else if food < pop {
+                add(&mut sources, "mood.food_low", m.food_low);
+            }
+            if clean <= 0 && food <= 0 {
+                add(&mut sources, "mood.resource_crisis",
+                    m.resource_crisis);
+            }
         }
         let severity = Self::pawn_max_severity(p);
         if severity > 0.0 {
@@ -4270,6 +4762,9 @@ impl Sim {
                     .pain_mood_per_severity);
         }
         if let Some((key, v, until)) = &p.mission_thought {
+            if self.tick < *until { add(&mut sources, key, *v); }
+        }
+        if let Some((key, v, until)) = &p.charge_thought {
             if self.tick < *until { add(&mut sources, key, *v); }
         }
         if p.social_status >= 10.0 {
@@ -4368,9 +4863,56 @@ impl Sim {
         self.ensure_blueprint_material_bills();
         self.ensure_water_chain(); // 缺淨水 -> 自動取水 + 淨化訂單
         self.ensure_animal_product_bills();
+        self.ensure_hunt_chain(); // 狩獵方向 -> 自動裝備/製作武器 + 箭矢
         self.equip_clothing();
         self.assign_bills(); // production queue (bills) at workbenches
         self.assign_animals(); // designated taming
+        // Critical starvation (Tier 1) or urgent dehydration (Tier 2) interrupts
+        // running non-survival jobs when food/water is obtainable, gated on auto_l2
+        // so replay stays deterministic.
+        if self.auto_l2 {
+            let interrupt_ids: Vec<u32> = self.pawns.iter()
+                .filter(|p| {
+                    if !p.alive || p.away || p.drafted || self.pawn_downed(p) {
+                        return false;
+                    }
+                    let Some(j) = p.job.as_ref() else { return false };
+                    if j.carrying_object.is_some() {
+                        return false;
+                    }
+                    let is_bot = Self::is_robot(p);
+                    let is_cyb = Self::is_cyborg(p);
+                    let starving = if is_bot {
+                        p.hunger < 20.0
+                            && self.has_power_for_charge()
+                            && !matches!(j.action_id.as_str(),
+                                "core:charge" | "core:treat" | "core:rescue")
+                    } else {
+                        p.hunger < 20.0
+                            && !matches!(j.action_id.as_str(),
+                                "core:eat" | "core:charge" | "core:gather" | "core:harvest"
+                                | "core:hunt" | "core:treat" | "core:rescue")
+                            && (self.edible_stock(p) > 0
+                                || (is_cyb && self.has_power_for_charge())
+                                || self.crops.iter().any(|c| c.growth >= 1.0 && p.in_allowed_area(c.x, c.y))
+                                || self.find_station("berry_bush", (p.x, p.y), p.id, "core:gather").is_some()
+                                || self.find_hunt_animal(p).is_some())
+                    };
+                    let dehydrated = !is_bot
+                        && p.safety < 20.0
+                        && self.stock_of("clean_water") > 0
+                        && !matches!(j.action_id.as_str(),
+                            "core:eat" | "core:charge" | "core:gather" | "core:harvest"
+                            | "core:hunt" | "core:drink_water" | "core:fetch_water"
+                            | "core:treat" | "core:rescue");
+                    starving || dehydrated
+                })
+                .map(|p| p.id)
+                .collect();
+            for pid in interrupt_ids {
+                let _ = self.interrupt_pawn(pid);
+            }
+        }
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && !p.away && !p.drafted && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
@@ -4407,11 +4949,19 @@ impl Sim {
         // move / work
         for i in 0..self.pawns.len() {
             if !self.pawns[i].alive || self.pawns[i].away { continue; }
-            self.pawns[i].hunger = (self.pawns[i].hunger - self.params.needs.hunger_decay).max(0.0);
-            let sleep_decay = self.params.needs.sleep_decay
-                * if self.is_night() && !Self::is_night_owl(&self.pawns[i]) {
-                    self.params.daynight.night_sleep_decay_multiplier } else { 1.0 };
-            self.pawns[i].sleep = (self.pawns[i].sleep - sleep_decay).max(0.0);
+            if Self::is_robot(&self.pawns[i]) {
+                if self.pawns[i].job.as_ref().map(|j| j.action_id.as_str()) != Some("core:charge") {
+                    self.pawns[i].hunger =
+                        (self.pawns[i].hunger - self.params.needs.hunger_decay * 0.7).max(0.0);
+                }
+            } else {
+                self.pawns[i].hunger =
+                    (self.pawns[i].hunger - self.params.needs.hunger_decay).max(0.0);
+                let sleep_decay = self.params.needs.sleep_decay
+                    * if self.is_night() && !Self::is_night_owl(&self.pawns[i]) {
+                        self.params.daynight.night_sleep_decay_multiplier } else { 1.0 };
+                self.pawns[i].sleep = (self.pawns[i].sleep - sleep_decay).max(0.0);
+            }
             // personality multipliers (docs/character-parameters.md)
             let (ext, cur) = self.pawns[i].attr.as_ref()
                 .map(|a| (a.personality.extraversion as f32, a.personality.curiosity as f32))
@@ -4419,7 +4969,12 @@ impl Sim {
             let belonging_decay = self.params.needs.belonging_decay * (1.0 + ext / 100.0 * self.params.personality.extraversion_belonging);
             let entertainment_decay = self.params.needs.entertainment_decay * (1.0 + cur / 100.0 * self.params.personality.curiosity_entertainment);
             self.pawns[i].belonging = (self.pawns[i].belonging - belonging_decay).max(0.0);
-            self.pawns[i].entertainment = (self.pawns[i].entertainment - entertainment_decay).max(0.0);
+            if !matches!(
+                self.pawns[i].job.as_ref().map(|j| j.action_id.as_str()),
+                Some("core:sleep") | Some("core:relax")
+            ) {
+                self.pawns[i].entertainment = (self.pawns[i].entertainment - entertainment_decay).max(0.0);
+            }
             self.pawns[i].hygiene = (self.pawns[i].hygiene - self.params.needs.hygiene_decay).max(0.0);
             // safety recovers near others / walls, decays when isolated
             let (px0, py0) = (self.pawns[i].x, self.pawns[i].y);
@@ -4449,7 +5004,7 @@ impl Sim {
                 let pid = self.pawns[i].id;
                 self.emit("mood_critical", Some(pid), &[("mood", format!("{mood:.0}"))]);
             }
-            if self.pawns[i].hunger <= 0.0 {
+            if self.pawns[i].hunger <= 0.0 && !Self::is_robot(&self.pawns[i]) {
                 // drop relocated furniture on the spot rather than lose it
                 if let Some(j) = self.pawns[i].job.clone() {
                     if let Some(st) = &j.carrying_object {
@@ -5211,8 +5766,9 @@ impl Sim {
                     }
                 } }
             "core:eat" => {
-                let gain = match job.carrying.as_ref()
-                    .map(|(i, _)| i.as_str()) {
+                let carried_item = job.carrying.as_ref()
+                    .map(|(i, _)| i.as_str());
+                let gain = match carried_item {
                     Some("meal") => 75.0,
                     Some("preserved_food") => 65.0,
                     Some("cheese") => 60.0,
@@ -5225,10 +5781,93 @@ impl Sim {
                 };
                 self.pawns[pi].hunger =
                     (self.pawns[pi].hunger + gain).min(100.0);
+                let ent_bonus = match carried_item {
+                    Some("meal") => 12.0,
+                    Some("cheese") | Some("preserved_food") => 6.0,
+                    _ => 0.0,
+                };
+                if ent_bonus > 0.0 {
+                    self.pawns[pi].entertainment =
+                        (self.pawns[pi].entertainment + ent_bonus).min(100.0);
+                }
+                if Self::is_cyborg(&self.pawns[pi]) {
+                    self.pawns[pi].charge_thought = None;
+                }
+            }
+            "core:charge" => {
+                // Draw power from target battery, else any battery, else a standard_battery item.
+                let mut drew = false;
+                if self.object_at(job.tx, job.ty) == Some(ObjKind::Battery) {
+                    if let Some(st) = self.object_state.get_mut(&(job.tx, job.ty)) {
+                        if st.charge >= 1.0 {
+                            st.charge = (st.charge - 10.0).max(0.0);
+                            drew = true;
+                        }
+                    }
+                    if drew {
+                        self.record_object_dirty(job.tx, job.ty);
+                    }
+                }
+                if !drew {
+                    let bat_cell = self.structure_cells.iter().find_map(|&(y, x)| {
+                        if self.object_at(x, y) == Some(ObjKind::Battery)
+                            && self.object_operational(x, y)
+                            && self.object_state_at(x, y).map_or(false, |st| st.charge >= 1.0)
+                        {
+                            Some((x, y))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((bx, by)) = bat_cell {
+                        if let Some(st) = self.object_state.get_mut(&(bx, by)) {
+                            st.charge = (st.charge - 10.0).max(0.0);
+                        }
+                        self.record_object_dirty(bx, by);
+                        drew = true;
+                    }
+                }
+                if !drew && self.power_gen <= 0.0 && self.stock_of("standard_battery") > 0 {
+                    self.deduct("standard_battery", 1);
+                }
+                self.pawns[pi].hunger = (self.pawns[pi].hunger + 65.0).min(100.0);
+                if Self::is_robot(&self.pawns[pi]) {
+                    self.pawns[pi].sleep = (self.pawns[pi].sleep + 40.0).min(100.0);
+                    self.pawns[pi].safety = (self.pawns[pi].safety + 25.0).min(100.0);
+                } else if Self::is_cyborg(&self.pawns[pi]) {
+                    self.pawns[pi].charge_thought =
+                        Some(("mood.cyborg_charged".into(), -10.0, self.tick + 1800));
+                }
+                let pid = self.pawns[pi].id;
+                let sp = format!("{:?}", Self::pawn_species(&self.pawns[pi]));
+                self.emit("pawn_charged", Some(pid), &[("species", sp)]);
             }
             "core:socialize" => { self.socialize_completed(pi); }
             "core:wash" => { self.pawns[pi].hygiene = (self.pawns[pi].hygiene + self.params.recovery.wash_hygiene).min(100.0); }
-            "core:relax" => { self.pawns[pi].entertainment = (self.pawns[pi].entertainment + self.params.recovery.relax_entertainment).min(100.0); }
+            "core:relax" => {
+                let base = self.params.recovery.relax_entertainment;
+                match self.object_at(job.tx, job.ty) {
+                    Some(ObjKind::ChessTable) => {
+                        self.pawns[pi].entertainment =
+                            (self.pawns[pi].entertainment + base * 1.6).min(100.0);
+                        self.gain_skill_xp(pi, "research", 15);
+                    }
+                    Some(ObjKind::Campfire) => {
+                        self.pawns[pi].entertainment =
+                            (self.pawns[pi].entertainment + base * 1.4).min(100.0);
+                        self.pawns[pi].belonging =
+                            (self.pawns[pi].belonging + 8.0).min(100.0);
+                    }
+                    Some(ObjKind::Table) => {
+                        self.pawns[pi].entertainment =
+                            (self.pawns[pi].entertainment + base * 1.2).min(100.0);
+                    }
+                    _ => {
+                        self.pawns[pi].entertainment =
+                            (self.pawns[pi].entertainment + base).min(100.0);
+                    }
+                }
+            }
             "core:drink_water" => { self.pawns[pi].safety = (self.pawns[pi].safety + self.params.recovery.drink_safety).min(100.0);
                 if let Some(a) = &mut self.pawns[pi].attr { a.safety = (a.safety + 15.0).min(100.0); } }
             "example.survival_workshop:repair_machine" => {
@@ -5386,9 +6025,11 @@ impl Sim {
         self.set_social_focus(j, speaker_id);
         self.pawns[pi].belonging = (self.pawns[pi].belonging
             + self.params.recovery.socialize_belonging).min(100.0);
+        self.pawns[pi].entertainment = (self.pawns[pi].entertainment + 12.0).min(100.0);
         self.pawns[j].belonging = (self.pawns[j].belonging
             + self.params.recovery.socialize_other_belonging)
             .min(100.0);
+        self.pawns[j].entertainment = (self.pawns[j].entertainment + 8.0).min(100.0);
         let topic = self.pick_social_topic(pi, Some(j));
         self.pawns[pi].knowledge.insert(topic.clone());
         self.pawns[j].knowledge.insert(topic.clone()); // gossip
@@ -6728,6 +7369,8 @@ impl Sim {
                                 <= self.params.animals.pet_radius) {
                         p.belonging = (p.belonging + self.params
                             .animals.pet_belonging_per_tick).min(100.0);
+                        p.entertainment = (p.entertainment + self.params
+                            .animals.pet_belonging_per_tick * 1.5).min(100.0);
                     }
                 }
             }
@@ -6872,16 +7515,28 @@ impl Sim {
     fn complete_hunt(&mut self, pi: usize, job: &Job) {
         let Some(aid) = job.target_id else { return };
         let skill = self.pawns[pi].skill_level("shooting") as f32;
+        let weapon = self.pawns[pi].weapon.clone();
+        let has_arrow = weapon.as_deref() == Some("bow") && self.pawns[pi].ammo > 0;
+        if has_arrow {
+            self.pawns[pi].ammo -= 1;
+        }
+        let (hit_bonus, dmg_mult, retal_chance) = if has_arrow {
+            (0.15f32, 1.35f32, 0.02f32)
+        } else if weapon.as_deref() == Some("club") {
+            (0.08f32, 1.20f32, 0.10f32)
+        } else {
+            (0.0f32, 1.0f32, 0.12f32)
+        };
         let hit_chance = (self.params.animals
-            .hunt_base_hit_chance + skill * 0.02).clamp(0.05, 0.98);
+            .hunt_base_hit_chance + skill * 0.02 + hit_bonus).clamp(0.05, 0.98);
         let roll = Self::det_frac(0x4855_4E54, aid as u64, self.tick);
         let mut dead = false;
         let mut fled: Option<(i32, i32)> = None;
         if let Some(a) = self.animals.iter_mut()
             .find(|a| a.id == aid && !a.tamed) {
             if roll < hit_chance {
-                a.health -= self.params.animals.hunt_base_damage
-                    + skill * 3.0;
+                a.health -= (self.params.animals.hunt_base_damage
+                    + skill * 3.0) * dmg_mult;
                 dead = a.health <= 0.0;
             }
             if !dead {
@@ -6910,7 +7565,7 @@ impl Sim {
         let species = self.animals.iter().find(|a| a.id == aid)
             .map(|a| a.species.clone()).unwrap_or_default();
         if matches!(species.as_str(), "fox" | "deer")
-            && Self::det_frac(0x4249_5445, aid as u64, self.tick) < 0.12 {
+            && Self::det_frac(0x4249_5445, aid as u64, self.tick) < retal_chance {
             let pid = self.pawns[pi].id;
             self.inflict_condition(pid, "injury", 0.3,
                                    "animal_attack");
@@ -8226,6 +8881,103 @@ impl Sim {
                 "deadline_tick": c.deadline_tick,
                 "status": format!("{:?}", c.status)}))
             .collect();
+        let zh = self.locale.lang.starts_with("zh");
+        let known_edible: i64 = self.edible_items(p).iter()
+            .map(|k| p.known_stock.get(*k).copied().unwrap_or(0)).sum();
+        let known_clean_water: i64 = p.known_stock.get("clean_water")
+            .copied().unwrap_or(0);
+        let mood_breakdown: Vec<serde_json::Value> = p.mood_sources.iter()
+            .map(|(k, v)| serde_json::json!({
+                "key": k,
+                "reason": self.locale.tr(k),
+                "delta": (*v * 10.0).round() / 10.0,
+            }))
+            .collect();
+        let is_bot = Self::is_robot(p);
+        let is_cyb = Self::is_cyborg(p);
+        let mut urgent_status: Vec<String> = vec![];
+        if is_bot {
+            if p.hunger < self.params.thresholds.hunger_eat {
+                urgent_status.push(if zh {
+                    format!("電量過低（{:.0}/100，應優先 core:charge 充電；機器人不需要吃食物、喝水或睡覺）", p.hunger)
+                } else {
+                    format!("low battery ({:.0}/100; prioritize core:charge; robots do not eat, drink, or sleep)", p.hunger)
+                });
+            }
+            if self.power_outage || !self.has_power_for_charge() {
+                urgent_status.push(if zh {
+                    "聚落電力不足或停電（影響機器人充電）".into()
+                } else {
+                    "colony power shortage or outage (blocks robot charging)".into()
+                });
+            }
+        } else {
+            if p.hunger < self.params.thresholds.hunger_eat {
+                urgent_status.push(if zh {
+                    format!("嚴重飢餓（飽食度 {:.0}/100，低於 35 快餓死，應優先覓食或進食）", p.hunger)
+                } else {
+                    format!("critically starving (satiety {:.0}/100, below 35; prioritize eating or foraging)", p.hunger)
+                });
+            } else if p.hunger < self.params.thresholds.hunger_eat_late {
+                urgent_status.push(if zh {
+                    format!("飢餓（飽食度 {:.0}/100）", p.hunger)
+                } else {
+                    format!("hungry (satiety {:.0}/100)", p.hunger)
+                });
+            }
+            if p.sleep < self.sleep_threshold_for(p) {
+                urgent_status.push(if zh {
+                    format!("極度疲勞（睡眠 {:.0}/100，應優先休息睡覺）", p.sleep)
+                } else {
+                    format!("exhausted (sleep {:.0}/100; prioritize sleeping)", p.sleep)
+                });
+            }
+            if known_edible <= 0 {
+                urgent_status.push(if zh {
+                    "已知可食庫存為 0（缺糧，應優先採集／收穫／打獵）".into()
+                } else {
+                    "known edible food stock is 0 (famine; prioritize gathering/harvesting/hunting)".into()
+                });
+            }
+            if known_clean_water <= 0 {
+                urgent_status.push(if zh {
+                    "已知淨水庫存為 0（缺水，應優先取水／淨水）".into()
+                } else {
+                    "known clean water stock is 0 (water shortage; prioritize fetch_water/purify_water)".into()
+                });
+            }
+        }
+        if Self::pawn_max_severity(p) >= 0.3 {
+            urgent_status.push(if zh {
+                "受傷或生病，需要治療與臥床休息".into()
+            } else {
+                "injured or sick; needs treatment and bed rest".into()
+            });
+        }
+        if p.mood < self.params.thresholds.mood_critical {
+            urgent_status.push(if zh {
+                format!("心情極低（{:.0}/100，請依 mood_breakdown 處理主因而非盲目娛樂）", p.mood)
+            } else {
+                format!("critical mood ({:.0}/100; address root causes in mood_breakdown rather than relaxing)", p.mood)
+            });
+        }
+        let needs_scale = if is_bot {
+            if zh {
+                "機器人／仿生人只需電力：hunger=電量（0=沒電停機，100=滿電；用 core:charge 充電；不需要吃食物、喝水或睡覺）"
+            } else {
+                "robot/android only needs power: hunger=battery charge (0=depleted, 100=full; use core:charge; no food, water, or sleep needed)"
+            }
+        } else if is_cyb {
+            if zh {
+                "義體人偏好食物（hunger=飽食度 0-100，core:eat），缺糧時也可選擇 core:charge 充電但會降低心情"
+            } else {
+                "cyborg prefers food (hunger=satiety 0-100, core:eat); may also use core:charge when short on food at a mood penalty"
+            }
+        } else if zh {
+            "needs 皆為 0-100 滿足度（越高越好；hunger=飽食度：0=餓死、100=吃飽；低數值代表危急）"
+        } else {
+            "all needs are 0-100 satisfaction (higher is better; hunger=satiety: 0=starving, 100=full; low values are urgent)"
+        };
         serde_json::json!({
             "tick": self.tick,
             "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
@@ -8242,6 +8994,10 @@ impl Sim {
                     "entertainment": p.entertainment,
                     "hygiene": p.hygiene, "safety": p.safety,
                     "mood": p.mood},
+                "needs_scale": needs_scale,
+                "mood_breakdown": mood_breakdown,
+                "known_edible_stock": known_edible,
+                "urgent_status": urgent_status,
                 "personality": p.attr.as_ref().map(|a| serde_json::json!({
                     "summary": a.personality.summary(),
                     "extraversion": a.personality.extraversion,
@@ -8259,6 +9015,8 @@ impl Sim {
                     serde_json::json!({"goal": self.locale.tr(&d.goal_key),
                         "focus": d.focus_action, "source": d.source})),
                 "work_priorities": p.work_priorities,
+                "weapon": p.weapon,
+                "ammo": p.ammo,
                 "schedule_now": self.current_schedule(p)},
             // knowledge boundary: last-seen stock only
             "known_stock": p.known_stock,
@@ -11015,6 +11773,292 @@ mod tests {
     }
 
     #[test]
+    fn starving_pawn_never_relaxes_and_forages_instead() {
+        let mut sim = Sim::new(42);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        let edible = sim.edible_items(&sim.pawns[0]);
+        sim.items.retain(|s| !edible.contains(&s.item.as_str()));
+        sim.pawns[0].known_stock.clear();
+        sim.pawns[0].known_stock.insert("clean_water".into(), 10);
+        sim.pawns[0].hunger = 15.0;
+        sim.pawns[0].entertainment = 10.0;
+        sim.pawns[0].mood = 15.0;
+        sim.pawns[0].sleep = 80.0;
+        sim.pawns[0].belonging = 80.0;
+        sim.pawns[0].mood_sources = vec![("mood.needs".into(), 15.0)];
+        sim.set_direction(0, "direction.stockpile_food", Some("core:relax".into()), "l3")
+            .unwrap();
+        let eff = sim.direction_effect(&sim.pawns[0]);
+        assert_eq!(eff["status"], "need_override",
+            "relax direction must be overridden while starving: {eff}");
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert_eq!(choice.as_deref(), Some("core:gather"),
+            "starving pawn with 0 food must forage instead of relaxing: {choice:?}");
+        let obs = sim.observation(0);
+        assert!(obs.get("stock").is_none(), "observation must stay knowledge-bounded");
+        assert!(obs["pawn"]["needs_scale"].is_string());
+        assert!(obs["pawn"]["mood_breakdown"].is_array());
+        assert_eq!(obs["pawn"]["known_edible_stock"], 0);
+        let urgent = obs["pawn"]["urgent_status"].as_array().unwrap();
+        assert!(!urgent.is_empty(), "urgent_status must flag starvation/crisis");
+        let req = AiRequest {
+            id: 1, pawn_id: 0, reason: "manual".into(), detail: "test".into(),
+            queued_tick: sim.tick, status: "queued".into(), kind: "direction".into(),
+            topic: String::new(), listener_id: None,
+        };
+        let payload = sim.ai_payload(&req);
+        let sys = payload.messages[0]["content"].as_str().unwrap();
+        assert!(sys.contains("hunger") && sys.contains("core:relax"),
+            "AI system prompt must explain hunger scale and forbid relax in crisis");
+    }
+
+    #[test]
+    fn hunger_outranks_sleep_and_interrupts_running_job() {
+        let mut sim = Sim::new(42);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        sim.spawn_item("food", 5, 50, 50);
+        // 23:00 sleep block (sleep_threshold_for == 95.0)
+        sim.tick = 3450;
+        sim.pawns[0].sleep = 50.0;
+        sim.pawns[0].hunger = 15.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:eat"), "hunger must outrank sleep even in sleep block");
+        // Running core:sleep job must be interrupted on critical starvation
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:sleep".into(),
+            tx: sim.pawns[0].x, ty: sim.pawns[0].y, work_left: 50,
+            stack_id: None, blueprint_id: None, bill_id: None, carrying: None,
+            carrying_object: None, carrying_state: None, phase: 0,
+            work_acc: 0.0, target_id: None,
+        });
+        sim.step();
+        assert_eq!(sim.pawns[0].job.as_ref().map(|j| j.action_id.as_str()),
+            Some("core:eat"), "critical starvation must interrupt sleep and assign core:eat");
+        // With 0 edible stock and gathering disabled, critical starvation still forages
+        sim.pawns[0].job = None;
+        let edible = sim.edible_items(&sim.pawns[0]);
+        sim.items.retain(|s| !edible.contains(&s.item.as_str()));
+        sim.pawns[0].work_priorities.insert("gathering".into(), 0);
+        sim.pawns[0].hunger = 15.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:gather"), "critical starvation must bypass disabled gathering");
+        sim.step();
+        assert_eq!(sim.pawns[0].job.as_ref().map(|j| j.action_id.as_str()),
+            Some("core:gather"), "step() must start core:gather when critically starving");
+    }
+
+    #[test]
+    fn survival_priority_order_hunger_drink_sleep_other() {
+        let mut sim = Sim::new(42);
+        sim.spawn_item("clean_water", 5, 50, 50);
+        sim.spawn_item("food", 5, 50, 50);
+        sim.tick = 3450; // 23:00 sleep block
+        // 1. Hunger > Drink > Sleep
+        sim.pawns[0].hunger = 15.0;
+        sim.pawns[0].safety = 20.0;
+        sim.pawns[0].mood = 20.0;
+        sim.pawns[0].sleep = 20.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:eat"), "hunger must outrank drink and sleep");
+        // 2. Drink > Sleep (clean water available)
+        sim.pawns[0].hunger = 80.0;
+        sim.pawns[0].safety = 25.0;
+        sim.pawns[0].mood = 25.0;
+        sim.pawns[0].sleep = 20.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:drink_water"), "drink must outrank sleep when clean water exists");
+        // 3. Drink > Sleep (no clean water, no raw water -> fetch_water)
+        sim.items.retain(|s| s.item != "clean_water" && s.item != "raw_water");
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:fetch_water"), "fetching water must outrank sleep when thirsty and dry");
+        // 4. Sleep > Other (direction)
+        sim.pawns[0].hunger = 80.0;
+        sim.pawns[0].safety = 90.0;
+        sim.pawns[0].mood = 80.0;
+        sim.pawns[0].sleep = 20.0;
+        sim.set_direction(0, "direction.chop", Some("core:chop".into()), "l3").unwrap();
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:sleep"), "sleep must outrank other tasks/directions");
+    }
+
+    #[test]
+    fn robot_uses_power_only_and_never_eats_or_starves() {
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        // pawns[2] is Species::Robot
+        assert_eq!(sim.pawns[2].attr.as_ref().unwrap().species, Species::Robot);
+        sim.pawns[2].hunger = 15.0;
+        sim.pawns[2].safety = 20.0;
+        sim.pawns[2].sleep = 20.0;
+        assert!(!sim.needs_drink(&sim.pawns[2]));
+        assert_eq!(sim.utility_choice(&sim.pawns[2].clone()).as_deref(),
+            Some("core:charge"), "robot must charge instead of eat/drink/sleep");
+        sim.run(80);
+        assert!(sim.has_event("pawn_charged", Some(("species", "Robot"))),
+            "robot should complete charging");
+        assert!(sim.pawns[2].hunger > 50.0,
+            "charging should restore robot battery level");
+        // Depleted battery with no power never kills a robot (no pawn_starved)
+        sim.power_stored = 0.0;
+        sim.power_gen = 0.0;
+        for &(y, x) in &sim.structure_cells.clone() {
+            if sim.object_at(x, y) == Some(ObjKind::Battery) {
+                if let Some(st) = sim.object_state.get_mut(&(x, y)) {
+                    st.charge = 0.0;
+                }
+            }
+        }
+        sim.pawns[2].hunger = 0.0;
+        sim.step();
+        assert!(sim.pawns[2].alive, "robot must not starve to death at 0 power");
+        assert!(!sim.events.iter().any(|e| e.kind == "pawn_starved" && e.pawn_id == Some(2)));
+    }
+
+    #[test]
+    fn cyborg_prefers_food_and_charging_lowers_mood() {
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        // pawns[1] is Species::Uploaded (cyborg)
+        assert_eq!(sim.pawns[1].attr.as_ref().unwrap().species, Species::Uploaded);
+        // Pure human cannot charge
+        assert!(sim.submit_intent(Intent {
+            pawn_id: 0, action_id: "core:charge".into(),
+            params: serde_json::json!({}), source: "player".into(),
+        }).is_err());
+        // With food available, cyborg prefers eating
+        sim.pawns[1].hunger = 20.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[1].clone()).as_deref(),
+            Some("core:eat"));
+        // With 0 edible food and battery available, cyborg charges with mood malus
+        let edible = sim.edible_items(&sim.pawns[1]);
+        sim.items.retain(|s| !edible.contains(&s.item.as_str()));
+        assert_eq!(sim.utility_choice(&sim.pawns[1].clone()).as_deref(),
+            Some("core:charge"));
+        sim.run(80);
+        assert!(sim.pawns[1].hunger > 50.0, "cyborg charge restores energy");
+        assert!(sim.pawns[1].charge_thought.is_some(),
+            "cyborg charging should apply negative mood thought");
+        let (_, srcs) = sim.compute_mood(1);
+        assert!(srcs.iter().any(|(k, v)| k == "mood.cyborg_charged" && *v < 0.0),
+            "mood sources should contain negative mood.cyborg_charged: {srcs:?}");
+        // Eating real food clears the negative charging thought
+        sim.spawn_item("food", 2, 50, 50);
+        sim.pawns[1].job = None;
+        sim.submit_intent(Intent {
+            pawn_id: 1, action_id: "core:eat".into(),
+            params: serde_json::json!({}), source: "player".into(),
+        }).unwrap();
+        sim.run(30);
+        assert!(sim.pawns[1].charge_thought.is_none(),
+            "eating real food should clear cyborg charge mood penalty");
+    }
+
+    #[test]
+    fn combat_response_fights_or_flees_by_personality_and_skill() {
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        // Pacifist always flees
+        sim.pawns[0].mood = 70.0;
+        sim.pawns[0].conditions.clear();
+        sim.pawns[0].attr.as_mut().unwrap().traits = vec!["pacifist".into()];
+        sim.pawns[0].weapon = Some("club".into());
+        assert_eq!(sim.decide_combat_response(&sim.pawns[0]), "flee");
+        // Timid unarmed flees
+        sim.pawns[0].attr.as_mut().unwrap().traits.clear();
+        sim.pawns[0].attr.as_mut().unwrap().personality.bravery = -50;
+        sim.pawns[0].attr.as_mut().unwrap().personality.caution = 80;
+        sim.pawns[0].weapon = None;
+        sim.pawns[0].attr.as_mut().unwrap().skills.get_mut("melee").unwrap().level = 0;
+        sim.pawns[0].attr.as_mut().unwrap().skills.get_mut("shooting").unwrap().level = 0;
+        assert_eq!(sim.decide_combat_response(&sim.pawns[0]), "flee");
+        // Brave skilled armed fights
+        sim.pawns[1].mood = 70.0;
+        sim.pawns[1].conditions.clear();
+        sim.pawns[1].attr.as_mut().unwrap().traits = vec!["bloodlust".into()];
+        sim.pawns[1].attr.as_mut().unwrap().personality.bravery = 80;
+        sim.pawns[1].attr.as_mut().unwrap().personality.caution = -20;
+        sim.pawns[1].weapon = Some("club".into());
+        sim.pawns[1].attr.as_mut().unwrap().skills.get_mut("melee").unwrap().level = 10;
+        assert_eq!(sim.decide_combat_response(&sim.pawns[1]), "fight");
+        // Severely injured flees even if brave/armed
+        sim.inflict_condition(1, "injury", 0.6, "test");
+        assert_eq!(sim.decide_combat_response(&sim.pawns[1]), "flee");
+        sim.pawns[1].conditions.clear();
+        // Mental break freezes in place
+        sim.pawns[2].mood = 5.0;
+        assert_eq!(sim.decide_combat_response(&sim.pawns[2]), "freeze");
+        // Live check: timid moves away, brave retaliates, broken stays put
+        for p in &mut sim.pawns {
+            p.x = 10; p.y = 10; p.hunger = 90.0; p.sleep = 90.0; p.safety = 90.0;
+        }
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        sim.pawns[1].x = 52; sim.pawns[1].y = 50;
+        sim.pawns[2].x = 51; sim.pawns[2].y = 51;
+        sim.pawns[2].mood = 5.0;
+        let hid = sim.spawn_hostile("wolf", 51, 50, None);
+        sim.tick_combat();
+        let d0 = (sim.pawns[0].x - 51).abs() + (sim.pawns[0].y - 50).abs();
+        assert!(d0 > 1, "timid pawn must flee instead of staying at (50,50), dist={d0}");
+        assert_eq!(sim.pawns[1].attack_target, Some(hid),
+            "brave armed pawn must retaliate");
+        assert_eq!((sim.pawns[2].x, sim.pawns[2].y), (51, 51),
+            "mentally broken pawn freezes in place");
+        assert!(sim.pawns[2].attack_target.is_none());
+    }
+
+    #[test]
+    fn recreation_facilities_and_balanced_entertainment() {
+        assert_eq!(blueprint_category("campfire"), "recreation");
+        assert_eq!(blueprint_category("chess_table"), "recreation");
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        sim.set_object(52, 51, Some(ObjKind::Campfire));
+        sim.set_object(53, 51, Some(ObjKind::ChessTable));
+        // core:relax prefers chess table (rank 0, bonus x1.6)
+        sim.pawns[0].x = 53;
+        sim.pawns[0].y = 50;
+        sim.pawns[0].entertainment = 0.0;
+        sim.submit_intent(Intent {
+            pawn_id: 0,
+            action_id: "core:relax".into(),
+            params: serde_json::json!({}),
+            source: "player".into(),
+        }).unwrap();
+        let j = sim.pawns[0].job.clone().unwrap();
+        assert_eq!(sim.object_at(j.tx, j.ty), Some(ObjKind::ChessTable));
+        sim.run(30);
+        assert!(sim.pawns[0].entertainment >= 79.0,
+            "chess table relax should recover ~80 ent (50*1.6), got {}",
+            sim.pawns[0].entertainment);
+        // entertainment does not decay during sleep
+        let ent_before = 60.0;
+        sim.pawns[0].entertainment = ent_before;
+        sim.pawns[0].sleep = 40.0;
+        sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:sleep".into(),
+            tx: sim.pawns[0].x, ty: sim.pawns[0].y, work_left: 50,
+            stack_id: None, blueprint_id: None, bill_id: None, carrying: None,
+            carrying_object: None, carrying_state: None, phase: 0,
+            work_acc: 0.0, target_id: None,
+        });
+        sim.step();
+        assert_eq!(sim.pawns[0].entertainment, ent_before,
+            "entertainment must not decay while sleeping");
+        // socialize_completed boosts entertainment for both speaker and listener
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        sim.pawns[1].x = 51; sim.pawns[1].y = 50;
+        sim.pawns[0].entertainment = 40.0;
+        sim.pawns[1].entertainment = 40.0;
+        sim.pawns[0].social_focus = Some(1);
+        sim.socialize_completed(0);
+        assert!(sim.pawns[0].entertainment >= 52.0,
+            "speaker should gain +12 entertainment");
+        assert!(sim.pawns[1].entertainment >= 48.0,
+            "listener should gain +8 entertainment");
+    }
+
+    #[test]
     fn commander_dialogue_ai_reply_keeps_decided_outcome() {
         let mut sim = Sim::new(42);
         sim.load_mod_actions(WORKSHOP).unwrap();
@@ -11903,6 +12947,89 @@ mod tests {
         assert!(!sim.animals.iter().any(|a| a.id == goat_id),
             "goat slaughtered");
         assert!(sim.has_event("animal_slaughtered", None));
+    }
+
+    #[test]
+    fn hunt_direction_crafts_bow_equips_and_hunts_wild_animal() {
+        let mut sim = Sim::new(42);
+        // Keep starting CraftingBench + saw, no wood/weapons seeded
+        sim.spawn_item("food", 6, 50, 50);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].sleep = 90.0;
+        sim.pawns[0].belonging = 90.0;
+        sim.pawns[0].entertainment = 90.0;
+        sim.pawns[0].hygiene = 90.0;
+        let di = sim.animals.iter()
+            .position(|a| a.species == "deer" && !a.tamed)
+            .unwrap();
+        sim.animals[di].x = 56;
+        sim.animals[di].y = 50;
+        sim.animals[di].hunt_designated = false;
+        sim.set_direction(0, "direction.hunt", Some("core:hunt".into()), "l3")
+            .unwrap();
+        sim.run(1200);
+        assert_eq!(sim.pawns[0].weapon.as_deref(), Some("bow"),
+            "hunter should equip crafted bow");
+        assert!(sim.has_event("bill_completed", Some(("recipe", "make_bow"))),
+            "should craft bow");
+        assert!(sim.has_event("bill_completed", Some(("recipe", "make_arrows"))),
+            "should craft arrows");
+        assert!(sim.has_event("weapon_equipped", Some(("item", "bow"))),
+            "should equip bow");
+        assert!(sim.has_event("animal_hunted", None),
+            "should hunt a wild animal without manual designation");
+        assert!(sim.stock_of("meat") > 0, "hunt should yield meat");
+    }
+
+    #[test]
+    fn hunt_direction_without_saw_crafts_club_and_hunts() {
+        let mut sim = Sim::new(42);
+        sim.items.retain(|s| s.item != "saw");
+        sim.spawn_item("food", 6, 50, 50);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        sim.pawns[0].hunger = 90.0;
+        sim.pawns[0].sleep = 90.0;
+        sim.pawns[0].belonging = 90.0;
+        sim.pawns[0].entertainment = 90.0;
+        sim.pawns[0].hygiene = 90.0;
+        let di = sim.animals.iter()
+            .position(|a| a.species == "deer" && !a.tamed)
+            .unwrap();
+        sim.animals[di].x = 56;
+        sim.animals[di].y = 50;
+        sim.animals[di].hunt_designated = false;
+        sim.set_direction(0, "direction.hunt", Some("core:hunt".into()), "l3")
+            .unwrap();
+        sim.run(1000);
+        assert_eq!(sim.pawns[0].weapon.as_deref(), Some("club"),
+            "hunter without saw should craft and equip club");
+        assert!(sim.has_event("bill_completed", Some(("recipe", "make_club"))),
+            "should craft club");
+        assert!(sim.has_event("animal_hunted", None),
+            "should hunt a wild animal");
+        assert!(sim.stock_of("meat") > 0, "hunt should yield meat");
+    }
+
+    #[test]
+    fn submit_intent_hunt_targets_specific_animal() {
+        let mut sim = Sim::new(42);
+        let di = sim.animals.iter()
+            .position(|a| a.species == "deer" && !a.tamed)
+            .unwrap();
+        let deer_id = sim.animals[di].id;
+        sim.animals[di].x = 56;
+        sim.animals[di].y = 50;
+        sim.submit_intent(Intent {
+            pawn_id: 0,
+            action_id: "core:hunt".into(),
+            params: serde_json::json!({"animal_id": deer_id}),
+            source: "player".into(),
+        }).unwrap();
+        assert_eq!(sim.pawns[0].job.as_ref().and_then(|j| j.target_id), Some(deer_id));
+        sim.step();
+        assert_eq!(sim.pawns[0].job.as_ref().and_then(|j| j.target_id), Some(deer_id),
+            "hunt job must remain active after step()");
     }
 
     #[test]
@@ -13194,7 +14321,7 @@ impl Personality {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Species { Human, Robot, Uploaded }
+pub enum Species { Human, #[serde(alias = "Android")] Robot, Uploaded }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Attributes {
@@ -13293,7 +14420,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -13613,6 +14740,8 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "sleeping_bag" => m(&[("plank", 1)]),
         "table" => m(&[("plank", 3)]),
         "chair" => m(&[("plank", 1)]),
+        "campfire" => m(&[("wood", 4)]),
+        "chess_table" => m(&[("plank", 4)]),
         "lamp" => m(&[("plank", 2)]),
         "heater" => m(&[("plank", 3)]),
         "water_tank" => m(&[("plank", 3)]),
@@ -13636,6 +14765,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
     match structure {
         "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
         "lamp" => 40, "table" => 60, "door" => 60,
+        "campfire" => 40, "chess_table" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "sleeping_bag" => 30, "heater" => 80, "water_tank" => 80, "stove" => 80,
         "well" => 120,
@@ -13658,6 +14788,7 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
     "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
+    "campfire", "chess_table",
     "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler", "wire",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
@@ -13681,6 +14812,8 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "battery" => Some(ObjKind::Battery),
         "relay" => Some(ObjKind::Relay),
         "sprinkler" => Some(ObjKind::Sprinkler),
+        "campfire" => Some(ObjKind::Campfire),
+        "chess_table" => Some(ObjKind::ChessTable),
         _ => None,
     }
 }
@@ -13704,6 +14837,8 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Battery => "battery",
         ObjKind::Relay => "relay",
         ObjKind::Sprinkler => "sprinkler",
+        ObjKind::Campfire => "campfire",
+        ObjKind::ChessTable => "chess_table",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -13715,7 +14850,8 @@ pub fn is_movable(kind: ObjKind) -> bool {
         | ObjKind::WaterTank | ObjKind::Terminal
         | ObjKind::SolarPanel | ObjKind::WoodGenerator
         | ObjKind::Battery | ObjKind::Relay
-        | ObjKind::Sprinkler)
+        | ObjKind::Sprinkler | ObjKind::Campfire
+        | ObjKind::ChessTable)
 }
 /// Single-blueprint catalogue for clients (Architect menu + costs);
 /// the client renders this instead of carrying its own price list.
@@ -13725,6 +14861,7 @@ pub fn blueprint_category(structure: &str) -> &'static str {
         "wall_wood" | "wall_stone" | "wall_metal" | "door"
         | "floor" | "road" => "structure",
         "bed" | "sleeping_bag" | "table" | "chair" => "furniture",
+        "campfire" | "chess_table" => "recreation",
         "workbench" | "research_bench" | "stove" | "crafting_bench"
         | "water_tank" | "well" | "sprinkler" => "production",
         "lamp" | "heater" | "terminal" | "solar_panel"
@@ -15753,6 +16890,126 @@ impl Sim {
             }
         }
     }
+    /// Hunting direction chain: auto-equip/reload weapons and arrows
+    /// from stock, then auto-queue missing plank/bow/arrow/club bills
+    /// so a pawn directed to core:hunt arms up and actually hunts.
+    fn ensure_hunt_chain(&mut self) {
+        if self.hunt_satiated() || !self.animals.iter().any(|a| !a.tamed) {
+            return;
+        }
+        let hunters: Vec<usize> = self
+            .pawns
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.alive
+                    && !p.away
+                    && !p.drafted
+                    && p.direction
+                        .as_ref()
+                        .and_then(|d| d.focus_action.as_deref())
+                        == Some("core:hunt")
+                    && p.work_priority("animals") > 0
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if hunters.is_empty() {
+            return;
+        }
+        // Phase 1: Auto-equip / reload from stock
+        for &i in &hunters {
+            let pid = self.pawns[i].id;
+            if self.pawns[i].weapon.as_deref() == Some("bow") {
+                if self.pawns[i].ammo <= 0 && self.stock_of("arrow") > 0 {
+                    let _ = self.reload_ammo(pid);
+                }
+            } else if self.pawns[i].weapon.is_none() {
+                if self.stock_of("bow") > 0 {
+                    let _ = self.equip_weapon(pid, "bow");
+                } else if self.stock_of("club") > 0 {
+                    let _ = self.equip_weapon(pid, "club");
+                }
+            }
+        }
+        // Phase 2: Auto-queue missing weapon/plank/arrow bills
+        let mut need_plank = 0usize;
+        let mut need_bow = 0usize;
+        let mut need_arrows = 0usize;
+        let mut need_club = 0usize;
+        for &i in &hunters {
+            match self.hunt_prep_step(&self.pawns[i]) {
+                HuntPrep::NeedBill("make_plank") => need_plank += 1,
+                HuntPrep::NeedBill("make_bow") => need_bow += 1,
+                HuntPrep::NeedBill("make_arrows") => need_arrows += 1,
+                HuntPrep::NeedBill("make_club") => need_club += 1,
+                _ => {}
+            }
+        }
+        for (recipe_id, hunter_count) in [
+            ("make_plank", need_plank),
+            ("make_bow", need_bow),
+            ("make_arrows", need_arrows),
+            ("make_club", need_club),
+        ] {
+            if hunter_count == 0 {
+                continue;
+            }
+            let batches = match recipe_id {
+                "make_plank" => {
+                    let missing = (hunter_count as i64 * 2 - self.stock_of("plank")).max(0);
+                    ((missing + 2) / 3).max(1)
+                }
+                "make_arrows" => 1,
+                _ => hunter_count as i64,
+            };
+            let in_progress = self
+                .pawns
+                .iter()
+                .filter(|q| {
+                    q.alive
+                        && q.job
+                            .as_ref()
+                            .and_then(|j| j.bill_id)
+                            .and_then(|bid| self.bills.iter().find(|b| b.id == bid))
+                            .map_or(false, |b| b.recipe_id == recipe_id)
+                })
+                .count() as i64;
+            let need = (batches - in_progress).max(0);
+            if need <= 0 {
+                continue;
+            }
+            if self.bills.iter().any(|b| {
+                b.recipe_id == recipe_id
+                    && (b.suspended
+                        || b.mode == "forever"
+                        || b.mode == "until"
+                        || (b.mode == "count" && b.remaining >= need))
+            }) {
+                continue;
+            }
+            if let Some(b) = self
+                .bills
+                .iter_mut()
+                .find(|b| b.auto && b.recipe_id == recipe_id)
+            {
+                b.remaining = b.remaining.max(need);
+                b.amount = b.amount.max(need);
+            } else {
+                let id = self.next_bill_id;
+                self.next_bill_id += 1;
+                self.bills.push(Bill {
+                    id,
+                    recipe_id: recipe_id.into(),
+                    mode: "count".into(),
+                    amount: need,
+                    remaining: need,
+                    done_count: 0,
+                    suspended: false,
+                    auto: true,
+                });
+            }
+        }
+    }
     /// Tailored clothing is worn, not stockpiled forever: naked
     /// settlers take one from stock (warm policy prefers leather).
     fn equip_clothing(&mut self) {
@@ -15835,12 +17092,16 @@ impl Sim {
             Some("core:gather".into())
         } else if has(&["砍樹", "木材", "chop", "wood"]) {
             Some("core:chop".into())
+        } else if has(&["打獵", "狩獵", "獵殺", "hunt"]) {
+            Some("core:hunt".into())
         } else if has(&["建造", "蓋房", "施工", "build", "construct"]) {
             Some("core:build_wall".into())
         } else if has(&["研究", "research"]) {
             Some("core:research".into())
         } else if has(&["休息", "睡覺", "rest", "sleep"]) {
             Some("core:sleep".into())
+        } else if has(&["放鬆", "娛樂", "休閒", "relax"]) {
+            Some("core:relax".into())
         } else { None }
     }
     fn dialogue_goal_key(action: &str) -> &'static str {
@@ -15848,6 +17109,7 @@ impl Sim {
         else if action == "core:fetch_water" { "direction.fetch_water" }
         else if action == "core:gather" { "direction.stockpile_food" }
         else if action == "core:chop" { "direction.chop" }
+        else if action == "core:hunt" { "direction.hunt" }
         else if action == "core:build_wall" { "direction.build" }
         else { "direction.stockpile_food" }
     }
@@ -16198,12 +17460,45 @@ impl L3Provider for MockL3 {
             &payload.observation["known_stock"]
         } else { &payload.observation["stock"] };
         let get = |k: &str| stock[k].as_i64().unwrap_or(0);
-        let (goal, focus) =
-            if get("clean_water") < 4 && get("raw_water") < 2 {
+        let hunger = payload.observation["pawn"]["needs"]["hunger"]
+            .as_f64().unwrap_or(100.0);
+        let sleep = payload.observation["pawn"]["needs"]["sleep"]
+            .as_f64().unwrap_or(100.0);
+        let mood = payload.observation["pawn"]["needs"]["mood"]
+            .as_f64().unwrap_or(100.0);
+        let safety = payload.observation["pawn"]["needs"]["safety"]
+            .as_f64().unwrap_or(100.0);
+        let edible = payload.observation["pawn"]["known_edible_stock"]
+            .as_i64().unwrap_or_else(|| get("food"));
+        let species = payload.observation["pawn"]["species"].as_str().unwrap_or("Human");
+        let is_bot = species == "Robot" || species == "Android";
+        let (goal, focus) = if is_bot {
+            if hunger < 35.0 {
+                ("direction.stockpile_food", Some("core:charge"))
+            } else if get("clean_water") < 4 && get("raw_water") < 2 {
                 ("direction.fetch_water", Some("core:fetch_water"))
             } else if get("clean_water") < 4 && get("raw_water") >= 2 {
                 ("direction.purify",
                  Some("example.survival_workshop:purify_water"))
+            } else if get("wood") < 8 {
+                ("direction.chop", Some("core:chop"))
+            } else {
+                ("direction.stockpile_food", Some("core:gather"))
+            }
+        } else if hunger < 35.0 && edible > 0 {
+                ("direction.stockpile_food", Some("core:eat"))
+            } else if hunger < 35.0 {
+                ("direction.stockpile_food", Some("core:gather"))
+            } else if ((mood < 35.0 && safety < 90.0) || safety < 35.0)
+                && get("clean_water") > 0 {
+                ("direction.fetch_water", Some("core:drink_water"))
+            } else if get("clean_water") < 4 && get("raw_water") < 2 {
+                ("direction.fetch_water", Some("core:fetch_water"))
+            } else if get("clean_water") < 4 && get("raw_water") >= 2 {
+                ("direction.purify",
+                 Some("example.survival_workshop:purify_water"))
+            } else if sleep < 25.0 {
+                ("direction.stockpile_food", Some("core:sleep"))
             } else if get("food") < 8 {
                 ("direction.stockpile_food", Some("core:gather"))
             } else if get("wood") < 8 {
@@ -16528,6 +17823,15 @@ impl Sim {
             "你是殖民模擬遊戲中一名定居者的內心決策層（L3）。你只決定行為方向，\
              不逐步控制：遊戲模擬（L2）會把方向轉成日常工作，玩家可介入改向。\
              你只能根據觀察 JSON 中該角色親自知道的資訊判斷，不得假設未提供的全域狀態。\
+             重要判讀規則：needs 皆為 0–100 滿足度（越高越好；hunger 是飽食度，0=餓死、100=吃飽，低數值代表快餓死）。\
+             飢餓／飽食度（hunger）是人類最優先的生存需求（高於睡眠、工作、建造、社交、娛樂）。\
+             生存優先順序：飢餓（飽食度 hunger）> 飲水（淨水 clean_water、core:drink_water、取水／淨水）> 睡眠（sleep）> 其它任務（工作、建造、社交、娛樂）。\
+             物種差異：Robot／Android 只需要電力（hunger 為電量，用 core:charge 充電，不需吃食物、喝水或睡覺）；Uploaded（義體人）偏好食物（core:eat），缺糧時也可選 core:charge 充電但心情會變差。\
+             必須綜合評估整體狀態（urgent_status、needs、mood_breakdown、health、known_edible_stock、known_stock）：\
+             若處於飢餓（hunger < 35）、極度疲勞（sleep < 25）、傷病、或已知缺食物／缺淨水，\
+             嚴禁選擇 core:relax 或 core:socialize，應優先選擇解決生存危機的工具\
+             （如 core:eat、core:gather、core:hunt、core:fetch_water、purify_water、core:sleep 等）；\
+             心情低落時請依據 mood_breakdown 解決主因，而非盲目選娛樂。\
              只回覆一個 JSON 物件，不要 markdown、不要解釋文字，格式：\
              {\"goal\":\"一句話目標\",\"focus_action\":\"工具名稱或 null\",\"rationale\":\"一句話理由\"}。\
              focus_action 必須是 tools 清單中的 name 或 null。goal 與 rationale 用繁體中文。"
@@ -16537,7 +17841,19 @@ impl Sim {
              control: the simulation (L2) turns direction into daily work and \
              the player may intervene. Judge only from what this character \
              personally knows in the observation JSON; never assume global \
-             state that is not provided. Reply with exactly one JSON object, \
+             state that is not provided. \
+             Critical scale rule: all needs are 0-100 satisfaction (higher is better; \
+             hunger is satiety: 0=starving, 100=full; low numbers mean urgent danger). \
+             Hunger/food (satiety `hunger`) is the #1 survival need above sleep, work, building, social, and recreation. \
+             Survival priority order: Hunger (satiety `hunger`) > Drinking water (`clean_water`, `core:drink_water`, fetch/purify water) > Sleep (`sleep`) > Other tasks (work, building, social, recreation). \
+             Species rules: Robot/Android only needs power (hunger = battery charge, use core:charge; no food/water/sleep); Uploaded (cyborg) prefers food (core:eat) and may optionally use core:charge at a mood penalty. \
+             Always consider the whole state (urgent_status, needs, mood_breakdown, health, \
+             known_edible_stock, known_stock): when hungry (hunger < 35), exhausted (sleep < 25), \
+             injured/sick, or short on known food/clean water, NEVER pick core:relax or core:socialize; \
+             prioritize survival actions (core:eat, core:gather, core:hunt, core:fetch_water, \
+             purify_water, core:sleep, etc.). When mood is low, address the root cause in \
+             mood_breakdown instead of blindly choosing recreation. \
+             Reply with exactly one JSON object, \
              no markdown, no prose: {\"goal\":\"one-sentence goal\",\
              \"focus_action\":\"tool name or null\",\"rationale\":\"one-sentence reason\"}. \
              focus_action must be a name from tools or null."
@@ -17469,7 +18785,7 @@ impl Sim {
                     sleep_thought: None, social_status: 0.0,
                     social_influence: 0.0, jealousy: 0.0,
                     defiance: 0.0, faction: None,
-                    mission_thought: None, drafted: false,
+                    mission_thought: None, charge_thought: None, drafted: false,
                     medical_policy: default_medical_policy(),
                     move_acc: 0.0, conditions: vec![],
                     clothing: None, prosthetics: vec![],
@@ -19352,6 +20668,7 @@ impl Sim {
             | ObjKind::SolarPanel | ObjKind::WindTurbine
             | ObjKind::WoodGenerator | ObjKind::Battery
             | ObjKind::Relay | ObjKind::Sprinkler
+            | ObjKind::Campfire | ObjKind::ChessTable
             | ObjKind::Door => c.cover_furniture,
         }
     }
@@ -19846,6 +21163,129 @@ impl Sim {
                 }
             }
         }
+        // Autonomous threat response for undrafted settlers (RimWorld Hostility Response):
+        // fight or flee based on personality/skills/gear/injury; only freeze on mental break.
+        if self.auto_l2 && !self.hostiles.is_empty() {
+            for pi in 0..self.pawns.len() {
+                if !self.pawns[pi].alive
+                    || self.pawns[pi].away
+                    || self.pawns[pi].drafted
+                    || self.pawn_downed(&self.pawns[pi])
+                {
+                    continue;
+                }
+                let pid = self.pawns[pi].id;
+                let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+                let threat = self
+                    .hostiles
+                    .iter()
+                    .filter(|h| {
+                        let d = (h.x - px).abs() + (h.y - py).abs();
+                        d <= 6 || (h.target_pawn_id == Some(pid) && d <= 8)
+                    })
+                    .min_by_key(|h| ((h.x - px).abs() + (h.y - py).abs(), h.id))
+                    .cloned();
+                let Some(h) = threat else { continue };
+                match self.decide_combat_response(&self.pawns[pi]) {
+                    "freeze" => {
+                        self.pawns[pi].attack_target = None;
+                    }
+                    "fight" => {
+                        if self.pawns[pi].job.is_some() {
+                            let _ = self.interrupt_pawn(pid);
+                        }
+                        if self.pawns[pi].attack_target != Some(h.id) {
+                            self.pawns[pi].attack_target = Some(h.id);
+                            self.emit(
+                                "combat_retaliate",
+                                Some(pid),
+                                &[("hostile", h.id.to_string())],
+                            );
+                        }
+                    }
+                    _ => {
+                        self.pawns[pi].attack_target = None;
+                        if self.pawns[pi].job.is_some() {
+                            let _ = self.interrupt_pawn(pid);
+                        }
+                        let cur_d = (px - h.x).abs() + (py - h.y).abs();
+                        let camp = self
+                            .nearest_stockpile((px, py))
+                            .unwrap_or((self.w / 2, self.h / 2));
+                        let best_step = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .iter()
+                            .map(|(dx, dy)| (px + dx, py + dy))
+                            .filter(|&(nx, ny)| {
+                                self.walkable_at(nx, ny)
+                                    && ((nx - h.x).abs() + (ny - h.y).abs()) >= cur_d
+                            })
+                            .max_by_key(|&(nx, ny)| {
+                                (
+                                    (nx - h.x).abs() + (ny - h.y).abs(),
+                                    -((nx - camp.0).abs() + (ny - camp.1).abs()),
+                                )
+                            });
+                        if let Some((nx, ny)) = best_step {
+                            self.pawns[pi].x = nx;
+                            self.pawns[pi].y = ny;
+                        }
+                        let recently_fled = self.events.iter().rev().take(40).any(|e| {
+                            e.kind == "combat_flee"
+                                && e.pawn_id == Some(pid)
+                                && self.tick.saturating_sub(e.tick) < 30
+                        });
+                        if !recently_fled {
+                            self.emit(
+                                "combat_flee",
+                                Some(pid),
+                                &[("hostile", h.id.to_string())],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub fn is_mental_break(&self, p: &Pawn) -> bool {
+        p.mood < 10.0
+    }
+    pub fn decide_combat_response(&self, p: &Pawn) -> &'static str {
+        if self.is_mental_break(p) {
+            return "freeze";
+        }
+        let attr = p.attr.as_ref();
+        if attr.map_or(false, |a| a.traits.iter().any(|t| t == "pacifist")) {
+            return "flee";
+        }
+        let sev = Self::pawn_max_severity(p);
+        if sev >= 0.55 {
+            return "flee";
+        }
+        let (bravery, caution) = attr
+            .map(|a| (a.personality.bravery as f32, a.personality.caution as f32))
+            .unwrap_or((0.0, 0.0));
+        let mut score = bravery * 0.45 - caution * 0.20;
+        if attr.map_or(false, |a| a.traits.iter().any(|t| t == "bloodlust")) {
+            score += 30.0;
+        }
+        if attr.map_or(false, |a| a.traits.iter().any(|t| t == "nervous")) {
+            score -= 20.0;
+        }
+        let bow_with_ammo = p.weapon.as_deref() == Some("bow") && p.ammo > 0;
+        score += if bow_with_ammo {
+            28.0
+        } else if p.weapon.as_deref() == Some("club") {
+            20.0
+        } else {
+            -18.0
+        };
+        let skill = if bow_with_ammo {
+            p.skill_level("shooting")
+        } else {
+            p.skill_level("melee").max(p.skill_level("shooting"))
+        };
+        score += skill as f32 * 2.5 - sev * 35.0;
+        if score >= 15.0 { "fight" } else { "flee" }
     }
     pub fn hostiles_snapshot(&self) -> serde_json::Value {
         serde_json::json!(self.hostiles.iter().map(|h| {
@@ -22039,17 +23479,17 @@ impl Default for Params { fn default() -> Self {
 // Sub-defaults are literals matching mods/core-params/params.json;
 // partial mod overrides fall back to these, never recurse.
 impl Default for NeedParams { fn default() -> Self { NeedParams { hunger_decay: 0.045, sleep_decay: 0.05,
-    belonging_decay: 0.04, entertainment_decay: 0.045, hygiene_decay: 0.035,
+    belonging_decay: 0.04, entertainment_decay: 0.015, hygiene_decay: 0.035,
     safety_decay_isolated: 0.02, safety_recover_near: 0.03, belonging_recover_near: 0.02,
     social_radius: 4 } } }
 impl Default for ThresholdParams { fn default() -> Self { ThresholdParams { hunger_eat: 35.0,
-    sleep_rest: 25.0, belonging_socialize: 35.0, hygiene_wash: 30.0, entertainment_relax: 30.0,
+    sleep_rest: 25.0, belonging_socialize: 35.0, hygiene_wash: 30.0, entertainment_relax: 22.0,
     mood_drink: 35.0, mood_critical: 25.0, hunger_eat_late: 60.0 } } }
 impl Default for MoodWeights { fn default() -> Self { MoodWeights { hunger: 0.25, sleep: 0.20,
     belonging: 0.20, safety: 0.15, entertainment: 0.10, hygiene: 0.10 } } }
 impl Default for RecoveryParams { fn default() -> Self { RecoveryParams { eat_hunger: 55.0,
     sleep_per_tick: 2.0, socialize_belonging: 35.0, socialize_other_belonging: 15.0,
-    wash_hygiene: 45.0, relax_entertainment: 40.0, drink_safety: 10.0 } } }
+    wash_hygiene: 45.0, relax_entertainment: 50.0, drink_safety: 10.0 } } }
 impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
     extraversion_belonging: 0.3, curiosity_entertainment: 0.2, bravery_safety: 0.45,
     diligence_entertainment_threshold: 12.0 } } }

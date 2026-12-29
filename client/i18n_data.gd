@@ -39,6 +39,8 @@ const OBJECTS_ZH := {
 	23: "電池",
 	24: "中繼站",
 	25: "灑水器",
+	26: "營火",
+	27: "棋桌",
 }
 
 const ZONES_ZH := {
@@ -158,6 +160,8 @@ const ACTIONS_ZH := {
 	"irrigate": "灌溉",
 	"core:attack": "攻擊",
 	"attack": "攻擊",
+	"core:charge": "充電",
+	"charge": "充電",
 	"core:equip": "裝備武器",
 	"equip": "裝備武器",
 }
@@ -165,6 +169,7 @@ const ACTIONS_ZH := {
 const ACTION_ICONS := {
 	"core:sleep": "💤",
 	"core:eat": "🍖",
+	"core:charge": "⚡",
 	"core:socialize": "💬",
 	"core:relax": "🎵",
 	"core:research": "🔬",
@@ -325,6 +330,8 @@ const STRUCTURES_ZH := {
 	"rice_crop": "稻米作物",
 	"workshop": "工作間",
 	"sprinkler": "灑水器",
+	"campfire": "營火",
+	"chess_table": "棋桌",
 	"wire": "電線",
 	"arrow": "箭矢",
 	"cook_potato_meal": "烹煮馬鈴薯餐",
@@ -338,6 +345,7 @@ const CATEGORIES_ZH := {
 	"structure": "結構",
 	"structures": "結構",
 	"furniture": "家具",
+	"recreation": "娛樂",
 	"production": "生產",
 	"power": "電力",
 	"zone": "區域",

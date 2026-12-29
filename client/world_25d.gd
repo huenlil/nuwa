@@ -707,6 +707,23 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 				25: # Sprinkler
 					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.18, cz), Vector3(0.14, 0.36, 0.14), Color(0.45, 0.50, 0.54))
 					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.40, cz), Vector3(0.32, 0.10, 0.32), Color(0.30, 0.62, 0.86))
+				26: # Campfire (stone ring + crossed logs + warm flame core)
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.08, cz), Vector3(0.84, 0.16, 0.84), Color(0.46, 0.44, 0.40))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.56, 0.12, 0.16), Color(0.40, 0.25, 0.12))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.20, cz), Vector3(0.16, 0.12, 0.56), Color(0.36, 0.22, 0.11))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.34, cz), Vector3(0.28, 0.26, 0.28), Color(0.98, 0.52, 0.16))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.46, cz), Vector3(0.16, 0.18, 0.16), Color(1.0, 0.86, 0.36))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.88, 0.28)
+				27: # ChessTable (pedestal + wood top + checkered squares)
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.20, 0.44, 0.20), Color(0.42, 0.30, 0.18))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.58, 0.42, 0.25))
+					for bi in range(4):
+						for bj in range(4):
+							var sq_col := Color(0.92, 0.88, 0.76) if (bi + bj) % 2 == 0 else Color(0.22, 0.20, 0.18)
+							var bx := cx + (float(bi) - 1.5) * 0.15
+							var bz := cz + (float(bj) - 1.5) * 0.15
+							_add_box(box_xforms, box_cols, Vector3(bx, 0.535, bz), Vector3(0.15, 0.02, 0.15), sq_col)
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
 				5:
 					pass
 				_:
