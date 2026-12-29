@@ -169,6 +169,23 @@ const extra = vm.runInContext(`
     menuHtml, savedMenu})
 `, sandbox);
 const tick = els.get('tick')?.textContent || '';
+// Survival top bar / fixed pawn cards / debug bullets (2026-12-29):
+// force clean_water absent from stock (the reported bug) and assert
+// the top bar still shows 飲水 0 with crit class; debug AI audit
+// renders bullets without literal &quot;.
+const surv = vm.runInContext(`
+  snap.stock = {food:1, saw:1};
+  renderSurvival();
+  dbgLog.push({tick:9999,pawn_id:snap.pawns[0].id,action_id:'core:gather',
+    decided_by:'l3',ai_audit:{status:'ok',reason:'manual',goal:'補水',
+    focus_action:'core:gather',rationale:'飲水不足',
+    raw_summary:JSON.stringify({goal:'補水',focus_action:'core:gather',
+      rationale:'飲水不足'})}});
+  renderDebug();
+  ({survHtml:document.getElementById('survival').innerHTML,
+    resHtml:document.getElementById('resources').innerHTML,
+    dbgText:document.getElementById('debuglog').textContent})
+`, sandbox);
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -205,6 +222,20 @@ const checks = [
   ['no squash/bob deformation left',
     !html.includes('face*1.06') && !html.includes('ph*0.82')
     && !html.includes('bob=')],
+  ['survival top bar shows drink at zero + alerts',
+    surv.survHtml.includes('飲水') && surv.survHtml.includes('<b>0</b>')
+    && surv.survHtml.includes('crit') && surv.survHtml.includes('人口')
+    && surv.survHtml.includes('電力') && html.includes('survivalbar')],
+  ['left stock excludes top-bar items, keeps others',
+    surv.resHtml.includes('鋸子') && !surv.resHtml.includes('食物')],
+  ['pawn cards fixed size + ellipsis',
+    html.includes('width:92px;height:64px')
+    && html.includes('text-overflow:ellipsis')],
+  ['debug AI audit bullets, no &quot;',
+    surv.dbgText.includes('• 目標：補水')
+    && surv.dbgText.includes('• 焦點：')
+    && surv.dbgText.includes('• 理由：飲水不足')
+    && !surv.dbgText.includes('&quot;')],
   ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
 ];
 let fail = 0;

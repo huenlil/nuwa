@@ -6,8 +6,13 @@ body{font-family:system-ui,sans-serif;background:#101216;color:#e8e8e8;margin:0;
 #stage{position:relative;width:100vw;height:100vh}
 canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630}
 .hud{position:absolute;background:rgba(16,20,24,.82);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:8px 12px;backdrop-filter:blur(4px);z-index:5}
-#topbar{top:10px;left:10px;font-size:14px;line-height:1.7}
-#events{top:10px;right:10px;max-width:340px;font-size:12px;color:#cfd8cf;pointer-events:none}
+#survivalbar{top:0;left:0;right:0;border-radius:0;border-left:0;border-right:0;border-top:0;display:flex;align-items:center;gap:6px;padding:5px 10px;min-height:36px;box-sizing:border-box;overflow-x:auto;white-space:nowrap;z-index:8}
+#survivalbar .brand{font-weight:700;margin-right:2px}
+#survivalbar .surv{display:inline-flex;gap:4px;align-items:center;padding:3px 9px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(255,255,255,.06);font-size:13px}
+#survivalbar .surv.warn{color:#ffd27d;border-color:#a97a2f;background:rgba(160,110,20,.22)}
+#survivalbar .surv.crit{color:#ffb0a6;border-color:#b94a3f;background:rgba(150,35,25,.32);font-weight:700}
+#topbar{top:52px;left:10px;font-size:14px;line-height:1.7}
+#events{top:52px;right:10px;max-width:340px;font-size:12px;color:#cfd8cf;pointer-events:none}
 #clockbar{bottom:52px;right:10px;font-size:13px;text-align:right;line-height:1.6}
 #terraininfo{bottom:52px;left:10px;font-size:12px;pointer-events:none;min-width:150px}
 #bottombar{bottom:0;left:0;right:0;border-radius:0;display:flex;gap:2px;justify-content:center;padding:6px}
@@ -17,8 +22,10 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630}
 #ctxmenu .ctx-head{padding:4px 8px;opacity:.75;font-size:12px}
 #ctxmenu button{display:block;width:100%;text-align:left;margin:1px 0;background:transparent;border:0}
 #ctxmenu button:hover{background:#3a4a3a}
-#pawnbar{top:10px;left:50%;transform:translateX(-50%);display:flex;gap:6px}
-#pawnbar button{display:flex;flex-direction:column;align-items:center;min-width:64px;padding:6px}
+#pawnbar{top:52px;left:50%;transform:translateX(-50%);display:flex;gap:6px}
+#pawnbar button{display:flex;flex-direction:column;align-items:center;width:92px;height:64px;box-sizing:border-box;padding:6px;overflow:hidden}
+#pawnbar .pname,#pawnbar small{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#pawnbar small{font-size:11px;line-height:1.35}
 #pawnbar .mood{width:100%;height:5px;background:#333;border-radius:3px;overflow:hidden}
 #pawnbar .mood i{display:block;height:100%;background:#7fd47f}
 #inspector{bottom:150px;right:10px;width:330px;max-height:72vh;overflow:auto;font-size:13px;line-height:1.5}
@@ -36,7 +43,8 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas>
-<div class="hud" id="topbar"><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.6;font-size:12px"></span><div id="resources"></div></div>
+<div class="hud" id="survivalbar"><span class="brand">Nuwa（女媧）</span> <span id="ver" style="opacity:.6;font-size:12px"></span><span id="survival"></span></div>
+<div class="hud" id="topbar"><b>其他庫存</b><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:420px;max-width:90vw"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物）、加工台（鋸木板／工具／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
 <div class="hud" id="events"><div id="matalert" style="color:#ffb84d;font-weight:bold"></div><pre id="ev"></pre></div>
@@ -75,7 +83,7 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <pre id="debuglog"></pre></div>
 </div>
 <script>
-const VERSION='b0ef9c6';document.getElementById('ver').textContent=VERSION;
+const VERSION='89f12ed';document.getElementById('ver').textContent=VERSION;
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
 function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
 const TILES={};
@@ -367,6 +375,38 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
 const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草'};
+
+// Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
+// including at zero. Root cause of "no drinking water in the table":
+// the old list rendered only Object.entries(snap.stock), and the core
+// stock map omits items with no stacks, so clean_water vanished at 0.
+// Left panel now lists only non-top-bar stock to avoid duplication.
+const SURVIVAL_KEYS=['food','preserved_food','clean_water','wood','plank'];
+function renderSurvival(){
+ const st=snap.stock||{}, pop=(snap.pawns||[]).filter(p=>p.alive!==false).length||1;
+ const food=(st.food||0)+(st.preserved_food||0);
+ const chip=(label,val,cls,title)=>`<span class="surv ${cls||''}" title="${title||''}">${label} <b>${val}</b></span>`;
+ const lvl=(v,warn,crit)=>v<=crit?'crit':v<warn?'warn':'';
+ let h='';
+ h+=chip('🍖 食物',st.food||0,lvl(food,pop*2,pop-1),'食物+保存食物低於人口時紅色警示');
+ h+=chip('🥫 保存食物',st.preserved_food||0,lvl(food,pop*2,pop-1),'食物+保存食物低於人口時紅色警示');
+ h+=chip('💧 飲水',st.clean_water||0,lvl(st.clean_water||0,pop,0),'淨水；0 為紅色、少於人口為黃色');
+ h+=chip('🪵 木材',st.wood||0,lvl(st.wood||0,12,0),'木材低於 12 黃色、0 紅色');
+ h+=chip('🪵 木板',st.plank||0,(st.plank||0)===0?'warn':'','木板為 0 時黃色（建造材料）');
+ if(snap.power){const net=snap.power.gen-snap.power.use;
+  h+=chip('⚡ 電力',Math.floor(snap.power.stored)+'/'+snap.power.cap,
+   snap.power.stored<=5?'crit':net<0?'warn':'',
+   '發電 '+snap.power.gen.toFixed(0)+'／耗電 '+snap.power.use.toFixed(0));}
+ h+=chip('👥 人口',pop,'','存活小人數');
+ if(snap.season)h+=chip('🗓 '+(I18N.season[snap.season.name]||snap.season.name)+'季',
+  '第'+snap.season.day+'天','','第 '+(Math.floor(snap.tick/3600)+1)+' 天');
+ document.getElementById('survival').innerHTML=h;
+ const other=Object.entries(st).filter(([k,v])=>!SURVIVAL_KEYS.includes(k)&&v>0)
+  .sort((a,b)=>a[0].localeCompare(b[0]));
+ document.getElementById('resources').innerHTML=other.length
+  ?other.map(([k,v])=>(STOCK_ZH[k]||k)+' '+v).join('<br>')
+  :'（無其他庫存）';
+}
 const OBJ_INFO={
  1:{name:'樹',desc:'只能砍伐取得木材，不產食物；食物請採集漿果叢。樹冠遮擋視線。',move:'移動成本 ×1.5（可穿越）'},
  17:{name:'漿果叢',desc:'野生食物來源：指定採集取得食物，枯竭後會再生。',move:'移動成本 ×1.2（可穿越）'},
@@ -496,7 +536,7 @@ function renderObjInfo(){
  if(o.type==='zone'&&o.kind===5){
   const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   extra='<div>此格物品：'+(here.length?here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'無')
-   +'<br>全體庫存：<br>'+Object.entries(snap.stock).map(([k,v])=>'　'+(STOCK_ZH[k]||k)+' '+v).join('<br>')
+   +'<br>全體庫存：<br>'+Object.entries({...Object.fromEntries(SURVIVAL_KEYS.map(k=>[k,0])),...snap.stock}).map(([k,v])=>'　'+(STOCK_ZH[k]||k)+' '+v).join('<br>')
    +'<br>刪除區域只移除標記，物品保留在地面並改搬到其他儲物區；無儲物區時搬運暫停。</div>';
  }else if(o.type==='zone'&&o.kind===7){
    const z=(snap.zones||[]).find(z=>z.x===o.x&&z.y===o.y)||{};
@@ -1031,7 +1071,7 @@ async function loopOnce(){
   const clock=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
   const di=dayInfo();
   document.getElementById('tick').textContent=PHASE_ZH[di.phase]+' '+clock+'　第 '+(Math.floor(snap.tick/3600)+1)+' 天'+(snap.season?'　'+I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'')+'　tick '+snap.tick+'　天氣：—';
-  document.getElementById('resources').innerHTML=Object.entries(snap.stock).map(([k,v])=>({clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬'}[k]||k)+' '+v).join('<br>');
+  renderSurvival();
   // ground layer: seamless pre-rendered terrain (no per-tile seams)
   if(!window._terrain||window._terrainKey!==snap.w){
     window._terrainKey=snap.w;
@@ -1307,7 +1347,7 @@ async function loopOnce(){
    ctx.font='15px sans-serif';ctx.textAlign='center';
    ctx.fillText(di.phase==='night'?'🌙':di.phase==='day'?'☀️':di.phase==='dawn'?'🌅':'🌇',sx,ty-5);}
   document.getElementById('pawnbar').innerHTML=snap.pawns.map(p=>
-    `<button class="${selSet.has(p.id)?'sel':''}" title="${p.direction?esc(p.direction.goal):''}" onclick="setSel(${p.id},event.shiftKey)">${p.name.split('（')[0]}<span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${p.job?jobZh(p.job):'閒置'}${p.direction&&p.direction.focus?' 🧭'+jobZh(p.direction.focus):''}</small></button>`).join('');
+    `<button class="${selSet.has(p.id)?'sel':''}" title="${esc(p.name+'｜'+(p.job?jobZh(p.job):'閒置')+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${esc(p.name.split('（')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc((p.job?jobZh(p.job):'閒置')+(p.direction&&p.direction.focus?' 🧭'+jobZh(p.direction.focus):''))}</small></button>`).join('');
   if(selObj){renderObjInfo();renderObjActs();}else if(sel!==null)renderActs();
   const p=snap.pawns.find(p=>p.id===sel);
   if(p&&!selObj){
@@ -1811,10 +1851,30 @@ applyMenuLayout();
 // ---- debug console: decision audit log (docs/ui-spec.md) ----
 let dbgLog=[], dbgSeen=new Set(), dbgNames={};
 function clearDebug(){dbgLog=[];renderDebug();}
+function dbgRawBullets(raw){
+ // raw_summary is JSON text; show fields as bullets. Debug log is
+ // textContent (not innerHTML), so do NOT esc() here: escaping into
+ // textContent is what showed literal &quot; (Hu 2026-12-29).
+ if(!raw)return[];
+ try{const o=JSON.parse(raw);
+  if(o&&typeof o==='object')return Object.entries(o).map(([k,v])=>
+   '  • '+({goal:'目標',focus_action:'焦點',rationale:'理由'}[k]||k)+'：'
+   +(k==='focus_action'?jobZh(v):String(v)));}catch(e){}
+ return ['  • 原始回應：'+raw];}
 function renderDebug(){
  const pf=document.getElementById('dbgpawn').value, sf=document.getElementById('dbgsrc').value;
  const lines=dbgLog.filter(d=>(!pf||String(d.pawn_id)===pf)&&(!sf||d.decided_by.startsWith(sf)))
-  .map(d=>`t${String(d.tick).padStart(6)}  ${dbgNames[d.pawn_id]||('#'+d.pawn_id)}  ${d.ai_text?esc(d.ai_text):jobZh(d.action_id)+(d.ai_summary?' | AI: '+esc(d.ai_summary):'')}  ← ${sourceZh(d.decided_by)}${d.direction_influence?' 🧭方向影響':''}`);
+  .flatMap(d=>{
+   const head=`t${String(d.tick).padStart(6)}  ${dbgNames[d.pawn_id]||('#'+d.pawn_id)}  `;
+   if(d.ai_audit){const a=d.ai_audit;
+    return [head+`AI[${a.status}/${a.reason}]  ← ${sourceZh(d.decided_by)}`,
+     ...(a.goal?['  • 目標：'+a.goal]:[]),
+     ...(a.focus_action?['  • 焦點：'+jobZh(a.focus_action)]:[]),
+     ...(a.rationale?['  • 理由：'+a.rationale]:[]),
+     ...dbgRawBullets(a.raw_summary),
+     ...(a.error?['  • 錯誤：'+a.error]:[])];}
+   return [head+jobZh(d.action_id)+(d.ai_summary?' | AI: '+d.ai_summary:'')
+    +'  ← '+sourceZh(d.decided_by)+(d.direction_influence?' 🧭方向影響':'')];});
  const el=document.getElementById('debuglog');
  el.textContent=lines.join('\n')||'（無符合的決策）';
  if(document.getElementById('dbgauto').checked)el.scrollTop=el.scrollHeight;
@@ -1832,10 +1892,7 @@ function feedDebug(snap){
   const k='ai|'+a.tick+'|'+a.pawn_id+'|'+a.reason+'|'+a.status+'|'+a.goal;
   if(!dbgSeen.has(k)){dbgSeen.add(k);dbgLog.push({tick:a.tick,
    pawn_id:a.pawn_id,action_id:a.focus_action||'core:relax',
-   decided_by:'l3',ai_text:'AI['+a.status+'/'+a.reason+'] '+a.goal
-    +(a.rationale?' — '+a.rationale:'')
-    +(a.raw_summary?' | raw: '+a.raw_summary:'')
-    +(a.error?' | err: '+a.error:'')});added=true;}
+   decided_by:'l3',ai_audit:a});added=true;}
  }
  for(const d of [...(snap.decisions||[])].reverse()){
   const k=d.tick+'|'+d.pawn_id+'|'+d.action_id+'|'+d.decided_by;
