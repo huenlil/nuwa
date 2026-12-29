@@ -1,25 +1,36 @@
 extends Node2D
-## Nuwa Godot 4 client: renders 3-layer 100x100 snapshots from nuwa-core.
-## Automatically connects to / launches nuwa-core-serve.exe on 127.0.0.1:7777.
-## No authoritative simulation state is held here (spec ch. 4A).
+## Nuwa Godot 4 client — RimWorld-style basic GUI aligned with docs/ui-spec.md.
+## Auto-connects to / launches nuwa-core-serve.exe on a free local port.
+## No authoritative simulation state is held in the client (spec ch. 4A).
+
+const I18n := preload("res://i18n_data.gd")
+const MinimapScript := preload("res://minimap.gd")
+const NuwaWindowScript := preload("res://nuwa_window.gd")
 
 const TILE := 28.0
 const CORE_HOST := "127.0.0.1"
-var core_port := 17777
-const PANEL_W := 300.0
-const TOPBAR_H := 52.0
-const BOTTOM_H := 28.0
 const MIN_ZOOM := 0.35
 const MAX_ZOOM := 3.0
 const PAN_SPEED := 520.0
+const AI_SETTINGS_PATH := "user://ai_settings.json"
+const UI_SETTINGS_PATH := "user://ui_settings.json"
+const DEFAULT_FONT_SIZE := 16
+const MIN_FONT_SIZE := 12
+const MAX_FONT_SIZE := 28
+const DEFAULT_CONTENT_FONT_SIZE := 16
+const MIN_CONTENT_FONT_SIZE := 10
+const MAX_CONTENT_FONT_SIZE := 28
+const MAX_DEBUG_ENTRIES := 500
+const SURVIVAL_KEYS := ["food", "preserved_food", "clean_water", "dirty_water", "wood", "plank"]
 
 const TERRAIN_COLORS := {
-	0: Color(0.24, 0.34, 0.21),  # Grass
-	1: Color(0.36, 0.30, 0.22),  # Dirt
-	2: Color(0.46, 0.44, 0.40),  # Floor
-	3: Color(0.40, 0.39, 0.36),  # Road
-	4: Color(0.62, 0.56, 0.40),  # Sand
-	5: Color(0.20, 0.36, 0.48),  # ShallowWater
+	0: Color(0.24, 0.35, 0.21),  # Grass
+	1: Color(0.38, 0.30, 0.21),  # Dirt
+	2: Color(0.49, 0.46, 0.40),  # Floor
+	3: Color(0.42, 0.41, 0.38),  # Road
+	4: Color(0.66, 0.59, 0.42),  # Sand
+	5: Color(0.24, 0.46, 0.62),  # ShallowWater
+	6: Color(0.10, 0.22, 0.38),  # DeepWater
 }
 
 const RESOURCE_COLORS := {
@@ -29,6 +40,7 @@ const RESOURCE_COLORS := {
 	"scrap": Color(0.50, 0.40, 0.32),
 	"wreck": Color(0.42, 0.36, 0.34),
 	"parts": Color(0.42, 0.66, 0.72),
+	"stone": Color(0.68, 0.68, 0.70),
 }
 
 const SPECIES_COLORS := {
@@ -39,24 +51,39 @@ const SPECIES_COLORS := {
 	"AI": Color(0.56, 0.88, 0.98),
 }
 
-const ACTIONS := [
-	{"id": "core:chop", "key": "ui.action.chop"},
-	{"id": "core:gather", "key": "ui.action.gather"},
-	{"id": "core:eat", "key": "ui.action.eat"},
-	{"id": "core:sleep", "key": "ui.action.sleep"},
-	{"id": "example.survival_workshop:purify_water", "key": "ui.action.purify_water"},
+const QUICK_ACTIONS := [
+	"core:chop", "core:gather", "core:eat", "core:sleep",
+	"core:fetch_water", "example.survival_workshop:purify_water",
 ]
 
 const SPEEDS := [0, 1, 3, 6]
-const AI_SETTINGS_PATH := "user://ai_settings.json"
-const UI_SETTINGS_PATH := "user://ui_settings.json"
-const DEFAULT_FONT_SIZE := 16
-const MIN_FONT_SIZE := 12
-const MAX_FONT_SIZE := 28
-const DEFAULT_CONTENT_FONT_SIZE := 16
-const MIN_CONTENT_FONT_SIZE := 10
-const MAX_CONTENT_FONT_SIZE := 28
+const SPEED_LABELS := ["⏸", "▶", "⏩", "⏭"]
 
+const DESIGNATION_ICONS := {
+	"chop": "🪓",
+	"gather": "🧺",
+	"mine": "⛏",
+	"haul": "📦",
+	"demolish": "✖",
+	"build": "🔨",
+	"fetch_water": "🪣",
+	"sow": "🌱",
+	"harvest": "🌾",
+}
+
+# Day/night color temperature keyframes (hour, Color)
+const TINT_KEYS := [
+	[0.0, Color(0.04, 0.08, 0.22, 0.48)],
+	[5.0, Color(0.10, 0.10, 0.28, 0.36)],
+	[7.0, Color(1.00, 0.59, 0.31, 0.16)],
+	[9.0, Color(1.00, 0.96, 0.90, 0.00)],
+	[16.5, Color(1.00, 0.95, 0.88, 0.00)],
+	[18.5, Color(1.00, 0.43, 0.24, 0.20)],
+	[20.5, Color(0.08, 0.10, 0.26, 0.38)],
+	[24.0, Color(0.04, 0.08, 0.22, 0.48)],
+]
+
+var core_port := 17777
 var snap: Dictionary = {}
 var locale_dict: Dictionary = {}
 var fallback_dict: Dictionary = {}
@@ -71,8 +98,17 @@ var follow_selected := false
 var dragging := false
 var drag_last := Vector2.ZERO
 var selected := 0
+var inspect_cell := Vector2i(-1, -1)  # >= 0 shows cell/object card instead of pawn card
+var hover_cell := Vector2i(-1, -1)
 var current_speed := 1
 var last_nonzero_speed := 1
+
+# Placement / tool modes: "" | "blueprint" | "prefab" | "erase" | "designate"
+var tool_mode := ""
+var tool_structure := ""
+var tool_prefab := ""
+var tool_prefab_rot := 0
+var tool_designate_kind := ""
 
 # Network & core subprocess
 var peer := StreamPeerTCP.new()
@@ -85,19 +121,14 @@ var conn_wait_timer := 0.0
 var reconnect_timer := 0.0
 var elapsed_total := 0.0
 
-# Screenshot automation
-var screenshot_requested := false
-var screenshot_path := "res://screenshot.png"
-var screenshot_countdown := -1
-var open_ai_on_start := false
-var open_menu_on_start := false
+# Font & UI settings
 var ui_font_size := DEFAULT_FONT_SIZE
 var content_font_size := DEFAULT_CONTENT_FONT_SIZE
 var font_size_override := -1
 var content_font_override := -1
 var _syncing_font_controls := false
 
-# AI settings (persisted to user://ai_settings.json)
+# AI settings
 var ai_settings: Dictionary = {
 	"enabled": false,
 	"endpoint": "http://localhost:11434/v1",
@@ -109,44 +140,110 @@ var ai_settings: Dictionary = {
 var ai_settings_loaded := false
 var ai_config_synced := false
 
-# HUD nodes
+# Draggable / resizable window layout persistence
+var all_windows: Array = []
+var saved_win_rects: Dictionary = {}
+
+# Automation / CLI flags
+var screenshot_requested := false
+var screenshot_path := "res://screenshot.png"
+var screenshot_countdown := -1
+var open_ai_on_start := false
+var open_menu_on_start := false
+var open_work_on_start := false
+var open_debug_on_start := false
+
+# Inspector collapsible states
+var skills_open := false
+var traits_open := false
+
+# Debug console log cache (deduped)
+var debug_entries: Array[Dictionary] = []
+var debug_seen: Dictionary = {}
+var debug_cleared_before_tick := -1
+
+# Fast per-snapshot lookup maps (rebuilt on _apply_snapshot)
+var obj_map: Dictionary = {}       # Vector2i -> Dictionary
+var zone_map: Dictionary = {}      # Vector2i -> int
+var bp_map: Dictionary = {}        # Vector2i -> Dictionary (pending)
+
+# Toast
+var toast_timer := 0.0
+
+# HUD root & major regions
 var daynight_rect: ColorRect
+var speech_overlay: Control
+var pawn_vis_pos: Dictionary = {}   # int pawn_id -> Vector2 interpolated world pos
 var top_panel: PanelContainer
-var right_panel: PanelContainer
-var bottom_panel: PanelContainer
-var hint_label: Label
+var other_stock_panel: PanelContainer
+var pawn_bar_scroll: ScrollContainer
+var pawn_bar_box: HBoxContainer
+var alerts_panel: PanelContainer
+var minimap_panel: PanelContainer
+var minimap_ctrl: Control
+var tile_info_panel: PanelContainer
+var inspector_panel: PanelContainer
+var clock_panel: PanelContainer
+var bottom_bar_panel: PanelContainer
+var tool_banner: PanelContainer
+var tool_banner_label: Label
+var toast_panel: PanelContainer
+var toast_label: Label
+
+# Top survival bar widgets
 var lbl_status: Label
-var lbl_time: Label
-var lbl_tick: Label
-var lbl_power: Label
-var lbl_stock: Label
-var btn_ai: Button
-var btn_menu: Button
+var surv_labels: Dictionary = {}
+var lbl_surv_power: Label
+var lbl_surv_pop: Label
+var lbl_surv_season: Label
+
+# Side/corner widgets
+var lbl_other_stock: Label
+var lbl_alerts: Label
+var lbl_events: Label
+var lbl_tile_info: Label
+var lbl_clock_time: Label
+var lbl_clock_sub: Label
 var btn_follow: Button
 var speed_buttons: Dictionary = {}
+var pawn_cards: Dictionary = {}  # id -> Dictionary of card nodes
+var menu_buttons: Dictionary = {}
+
+# Inspector widgets
+var insp_scroll: ScrollContainer
+var insp_pawn_box: VBoxContainer
+var insp_cell_box: VBoxContainer
 var lbl_sel_name: Label
 var lbl_sel_meta: Label
 var lbl_sel_job: Label
-var bar_hunger: ProgressBar
-var bar_sleep: ProgressBar
-var bar_mood: ProgressBar
-var lbl_hunger_val: Label
-var lbl_sleep_val: Label
-var lbl_mood_val: Label
+var need_bars: Dictionary = {}
+var need_vals: Dictionary = {}
 var lbl_sel_dir: Label
 var lbl_sel_dir_meta: Label
 var btn_ai_pawn: Button
 var btn_clear_dir: Button
+var btn_cancel_job: Button
+var btn_skills_toggle: Button
+var lbl_skills_body: Label
+var btn_traits_toggle: Button
+var lbl_traits_body: Label
+var lbl_social: Label
 var action_buttons: Array[Button] = []
-var pawn_list_box: VBoxContainer
-var pawn_list_buttons: Dictionary = {}
-var social_label: Label
-var events_label: Label
-var hud_dirty := true
-var last_hud_tick := -1
+var lbl_cell_title: Label
+var lbl_cell_body: Label
+var cell_actions_box: VBoxContainer
+
+# Modals
+var all_modals: Array[PanelContainer] = []
+var ai_win: PanelContainer
+var menu_win: PanelContainer
+var arch_win: PanelContainer
+var prefab_win: PanelContainer
+var work_win: PanelContainer
+var research_win: PanelContainer
+var debug_win: PanelContainer
 
 # AI modal nodes
-var ai_win: PanelContainer
 var lbl_ai_title: Label
 var chk_ai_enabled: CheckBox
 var edt_ai_endpoint: LineEdit
@@ -157,14 +254,31 @@ var lbl_ai_status: Label
 var lbl_ai_info: Label
 var lbl_ai_hint: Label
 
-# Display / Menu modal nodes
-var menu_win: PanelContainer
+# Menu modal nodes
 var lbl_menu_title: Label
 var slider_font_size: HSlider
 var spin_font_size: SpinBox
 var slider_content_font_size: HSlider
 var spin_content_font_size: SpinBox
 var lbl_menu_hint: Label
+
+# Architect / Prefab / Work / Research / Debug nodes
+var arch_content: VBoxContainer
+var arch_built_sig := ""
+var prefab_content: VBoxContainer
+var prefab_built_sig := ""
+var work_grid: GridContainer
+var work_built_sig := ""
+var lbl_res_points: Label
+var lbl_res_current: Label
+var res_list_box: VBoxContainer
+var opt_dbg_pawn: OptionButton
+var opt_dbg_src: OptionButton
+var txt_dbg_log: Label
+var dbg_last_sig := ""
+
+var hud_dirty := true
+var last_hud_tick := -1
 
 func _ready() -> void:
 	_load_locale()
@@ -178,17 +292,24 @@ func _ready() -> void:
 	_setup_font_and_theme()
 	_setup_camera()
 	_setup_daynight_overlay()
+	_setup_speech_overlay()
 	_setup_hud()
 	_apply_font_size(ui_font_size)
 	_apply_content_font_size(content_font_size)
-	if open_ai_on_start:
-		_open_ai_window(true)
-	elif open_menu_on_start:
-		_open_menu_window(true)
+	_apply_saved_window_rects()
 	_load_fallback_snapshot()
+	if open_ai_on_start:
+		_toggle_modal(ai_win)
+	elif open_menu_on_start:
+		_toggle_modal(menu_win)
+	elif open_work_on_start:
+		_toggle_modal(work_win)
+	elif open_debug_on_start:
+		_toggle_modal(debug_win)
 	_try_connect()
 	queue_redraw()
 
+# ---- Locale & Fonts ----
 func _load_locale() -> void:
 	var ff := FileAccess.open("res://locales/en.json", FileAccess.READ)
 	if ff:
@@ -239,14 +360,67 @@ func _load_ui_settings() -> void:
 			ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
 		if parsed.has("content_font_size"):
 			content_font_size = clampi(int(parsed["content_font_size"]), MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
+		if parsed.has("windows") and parsed["windows"] is Dictionary:
+			saved_win_rects = (parsed["windows"] as Dictionary).duplicate(true)
+		elif parsed.has("alerts_w") and parsed.has("alerts_h"):
+			var aw := float(parsed["alerts_w"])
+			var ah := float(parsed["alerts_h"])
+			if aw >= 200.0 and ah >= 110.0:
+				saved_win_rects["alerts_legacy_sz"] = {"w": aw, "h": ah}
 
 func _save_ui_settings_disk() -> void:
 	var f := FileAccess.open(UI_SETTINGS_PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({
+		var clean_wins: Dictionary = {}
+		for k in saved_win_rects.keys():
+			if k != "alerts_legacy_sz":
+				clean_wins[k] = saved_win_rects[k]
+		var data := {
 			"font_size": ui_font_size,
 			"content_font_size": content_font_size,
-		}, "  "))
+			"windows": clean_wins,
+		}
+		f.store_string(JSON.stringify(data, "  "))
+
+func _win_has_custom(w: PanelContainer) -> bool:
+	return w != null and bool(w.get("has_custom_rect"))
+
+func _make_nuwa_window(win_id: String, corner: String, min_sz: Vector2, is_resizable: bool = true) -> PanelContainer:
+	var w: PanelContainer = NuwaWindowScript.new()
+	w.win_id = win_id
+	w.resize_corner = corner
+	w.min_win_size = min_sz
+	w.resizable = is_resizable
+	w.layout_changed.connect(_on_win_layout_changed)
+	w.layout_dragging.connect(_on_win_layout_dragging)
+	all_windows.append(w)
+	return w
+
+func _on_win_layout_dragging(win_id: String, rect: Rect2) -> void:
+	if win_id == "alerts" and pawn_bar_scroll:
+		var vp_w := get_viewport_rect().size.x
+		var right_edge := rect.position.x + rect.size.x
+		if right_edge > vp_w - 80.0 and rect.position.y < 220.0:
+			pawn_bar_scroll.offset_right = -(vp_w - rect.position.x + 8.0)
+
+func _on_win_layout_changed(win_id: String, rect: Rect2) -> void:
+	saved_win_rects[win_id] = {
+		"x": int(round(rect.position.x)),
+		"y": int(round(rect.position.y)),
+		"w": int(round(rect.size.x)),
+		"h": int(round(rect.size.y)),
+	}
+	_save_ui_settings_disk()
+
+func _apply_saved_window_rects() -> void:
+	for w in all_windows:
+		var wid := str(w.get("win_id"))
+		if saved_win_rects.has(wid) and saved_win_rects[wid] is Dictionary:
+			var d: Dictionary = saved_win_rects[wid]
+			if d.has("x") and d.has("y") and d.has("w") and d.has("h"):
+				w.apply_saved_rect(Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"])))
+				if wid == "alerts":
+					_on_win_layout_dragging(wid, Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"])))
 
 func _set_font_size(sz: int, persist: bool) -> void:
 	ui_font_size = clampi(sz, MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -263,56 +437,157 @@ func _set_content_font_size(sz: int, persist: bool) -> void:
 	queue_redraw()
 
 func _apply_content_font_size(sz: int) -> void:
+	var detail_sz := maxi(10, sz - 1)
 	if lbl_sel_dir: lbl_sel_dir.add_theme_font_size_override("font_size", sz)
-	if lbl_sel_dir_meta: lbl_sel_dir_meta.add_theme_font_size_override("font_size", maxi(10, sz - 1))
-	if social_label: social_label.add_theme_font_size_override("font_size", sz)
-	if events_label: events_label.add_theme_font_size_override("font_size", sz)
+	if lbl_sel_dir_meta: lbl_sel_dir_meta.add_theme_font_size_override("font_size", detail_sz)
+	if lbl_social: lbl_social.add_theme_font_size_override("font_size", sz)
+	if lbl_events: lbl_events.add_theme_font_size_override("font_size", sz)
+	if lbl_alerts: lbl_alerts.add_theme_font_size_override("font_size", sz)
+	if lbl_cell_body: lbl_cell_body.add_theme_font_size_override("font_size", sz)
+	if lbl_skills_body: lbl_skills_body.add_theme_font_size_override("font_size", detail_sz)
+	if lbl_traits_body: lbl_traits_body.add_theme_font_size_override("font_size", detail_sz)
+	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
 	_syncing_font_controls = true
 	if slider_content_font_size: slider_content_font_size.value = sz
 	if spin_content_font_size: spin_content_font_size.value = sz
 	_syncing_font_controls = false
 
+func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh: Control.GrowDirection, gv: Control.GrowDirection) -> void:
+	w.anchor_left = al
+	w.anchor_top = at
+	w.anchor_right = ar
+	w.anchor_bottom = ab
+	w.grow_horizontal = gh
+	w.grow_vertical = gv
+
+func _pawn_card_size(sz: int) -> Vector2:
+	return Vector2(clampf(roundf(sz * 8.2), 112.0, 210.0), roundf(sz * 3.8 + 16.0))
+
 func _apply_font_size(sz: int) -> void:
 	if ui_theme:
 		ui_theme.default_font_size = sz
-	var scale := float(sz) / 14.0
-	var top_h := roundf(sz * 3.8 + 16.0)
-	var bottom_h := roundf(sz * 1.9 + 12.0)
-	var panel_w := clampf(roundf(295.0 * scale), 295.0, 480.0)
+	var sc := float(sz) / 15.0
+	var top_h := roundf(sz * 2.25 + 12.0)
+	var bottom_h := roundf(sz * 2.0 + 14.0)
+	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
+	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
+	var insp_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
+	var insp_h := clampf(roundf(250.0 * sc), 225.0, 310.0)
+	var bar_y := top_h + 6.0
+	var card_sz := _pawn_card_size(sz)
+	var card_bar_h := card_sz.y + 14.0
+
 	if top_panel:
 		top_panel.offset_bottom = top_h
-	if bottom_panel:
-		bottom_panel.offset_top = -bottom_h
-	if right_panel:
-		right_panel.offset_left = -panel_w
-		right_panel.offset_top = top_h + 4.0
-		right_panel.offset_bottom = -bottom_h - 4.0
-	var modal_shift := -panel_w * 0.5
-	if ai_win:
-		ai_win.custom_minimum_size = Vector2(clampf(roundf(460.0 * scale), 460.0, 680.0), 0.0)
-		ai_win.offset_left = modal_shift
-		ai_win.offset_right = modal_shift
-	if menu_win:
-		menu_win.custom_minimum_size = Vector2(clampf(roundf(390.0 * scale), 390.0, 560.0), 0.0)
-		menu_win.offset_left = modal_shift
-		menu_win.offset_right = modal_shift
+	if bottom_bar_panel:
+		bottom_bar_panel.offset_top = -bottom_h
+	if other_stock_panel and not _win_has_custom(other_stock_panel):
+		_restore_anchors(other_stock_panel, 0.0, 0.0, 0.0, 0.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_END)
+		other_stock_panel.offset_left = 4.0
+		other_stock_panel.offset_top = bar_y
+		other_stock_panel.offset_right = side_w
+		other_stock_panel.offset_bottom = bar_y
+	if pawn_bar_scroll:
+		pawn_bar_scroll.offset_left = side_w + 8.0
+		pawn_bar_scroll.offset_right = -(alert_w + 10.0)
+		pawn_bar_scroll.offset_top = bar_y
+		pawn_bar_scroll.offset_bottom = bar_y + card_bar_h
+	for pid_k in pawn_cards.keys():
+		var ce: Dictionary = pawn_cards[pid_k]
+		(ce["btn"] as Button).custom_minimum_size = card_sz
+		(ce["name"] as Label).add_theme_font_size_override("font_size", sz)
+		(ce["bar"] as ProgressBar).custom_minimum_size = Vector2(0.0, maxf(7.0, roundf(sz * 0.45)))
+		(ce["job"] as Label).add_theme_font_size_override("font_size", maxi(12, sz - 2))
+	if alerts_panel and not _win_has_custom(alerts_panel):
+		var aw := alert_w
+		var ah := clampf(roundf(155.0 * sc), 140.0, 230.0)
+		if saved_win_rects.has("alerts_legacy_sz") and saved_win_rects["alerts_legacy_sz"] is Dictionary:
+			var leg: Dictionary = saved_win_rects["alerts_legacy_sz"]
+			aw = float(leg.get("w", aw))
+			ah = float(leg.get("h", ah))
+		_restore_anchors(alerts_panel, 1.0, 0.0, 1.0, 0.0, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_END)
+		alerts_panel.offset_right = -4.0
+		alerts_panel.offset_left = -aw - 4.0
+		alerts_panel.offset_top = bar_y
+		alerts_panel.offset_bottom = bar_y + ah
+		if pawn_bar_scroll:
+			pawn_bar_scroll.offset_right = -(aw + 12.0)
+	if minimap_panel and not _win_has_custom(minimap_panel):
+		var mm_w := 196.0
+		var clk_h := roundf(sz * 4.2 + 28.0)
+		_restore_anchors(minimap_panel, 1.0, 1.0, 1.0, 1.0, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BEGIN)
+		minimap_panel.offset_left = -mm_w - 6.0
+		minimap_panel.offset_right = -6.0
+		minimap_panel.offset_bottom = -bottom_h - clk_h - 10.0
+		minimap_panel.offset_top = minimap_panel.offset_bottom - 236.0
+	if clock_panel and not _win_has_custom(clock_panel):
+		_restore_anchors(clock_panel, 1.0, 1.0, 1.0, 1.0, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BEGIN)
+		clock_panel.offset_right = -4.0
+		clock_panel.offset_left = -4.0
+		clock_panel.offset_bottom = -bottom_h - 4.0
+		clock_panel.offset_top = -bottom_h - 4.0
+	if tile_info_panel and not _win_has_custom(tile_info_panel):
+		_restore_anchors(tile_info_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		tile_info_panel.offset_left = 4.0
+		tile_info_panel.offset_top = -bottom_h - roundf(sz * 3.8 + 16.0)
+		tile_info_panel.offset_bottom = -bottom_h - 4.0
+		tile_info_panel.offset_right = clampf(roundf(230.0 * sc), 210.0, 320.0)
+	if inspector_panel and not _win_has_custom(inspector_panel):
+		var ti_r := tile_info_panel.offset_right if tile_info_panel else 230.0
+		_restore_anchors(inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		inspector_panel.offset_left = ti_r + 6.0
+		inspector_panel.offset_right = ti_r + 6.0 + insp_w
+		inspector_panel.offset_bottom = -bottom_h - 4.0
+		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
+	if tool_banner:
+		tool_banner.offset_top = bar_y + card_bar_h + 4.0
+		tool_banner.offset_bottom = bar_y + card_bar_h + 4.0 + roundf(sz * 1.9 + 10.0)
+	if toast_panel:
+		toast_panel.offset_bottom = -bottom_h - 8.0
+		toast_panel.offset_top = -bottom_h - roundf(sz * 2.1 + 18.0)
 
-	var title_sz := sz + 3
+	var title_sz := sz + 2
 	var sub_sz := maxi(11, sz - 1)
 	if lbl_sel_name: lbl_sel_name.add_theme_font_size_override("font_size", title_sz)
+	if lbl_cell_title: lbl_cell_title.add_theme_font_size_override("font_size", title_sz)
 	if lbl_ai_title: lbl_ai_title.add_theme_font_size_override("font_size", title_sz)
 	if lbl_menu_title: lbl_menu_title.add_theme_font_size_override("font_size", title_sz)
-	if hint_label: hint_label.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_ai_info: lbl_ai_info.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_ai_hint: lbl_ai_hint.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_menu_hint: lbl_menu_hint.add_theme_font_size_override("font_size", sub_sz)
+	if lbl_clock_time: lbl_clock_time.add_theme_font_size_override("font_size", title_sz)
 
-	var bar_h := maxf(12.0, roundf(sz * 0.85))
-	var val_w := maxf(32.0, roundf(sz * 2.3))
-	for bar in [bar_hunger, bar_sleep, bar_mood]:
-		if bar: bar.custom_minimum_size = Vector2(0.0, bar_h)
-	for vl in [lbl_hunger_val, lbl_sleep_val, lbl_mood_val]:
-		if vl: vl.custom_minimum_size = Vector2(val_w, 0.0)
+	var bar_h := maxf(10.0, roundf(sz * 0.72))
+	for k in need_bars.keys():
+		var b: ProgressBar = need_bars[k]
+		b.custom_minimum_size = Vector2(0.0, bar_h)
+
+	var centered_modals := [
+		[ai_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 680.0), 0.0)],
+		[menu_win, Vector2(clampf(roundf(410.0 * sc), 390.0, 580.0), 0.0)],
+		[arch_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 660.0), 0.0)],
+		[prefab_win, Vector2(clampf(roundf(420.0 * sc), 400.0, 600.0), 0.0)],
+		[work_win, Vector2(clampf(roundf(580.0 * sc), 540.0, 860.0), 0.0)],
+		[research_win, Vector2(clampf(roundf(460.0 * sc), 440.0, 640.0), 0.0)],
+	]
+	for entry in centered_modals:
+		var mw: PanelContainer = entry[0]
+		if mw and not _win_has_custom(mw):
+			_restore_anchors(mw, 0.5, 0.5, 0.5, 0.5, Control.GROW_DIRECTION_BOTH, Control.GROW_DIRECTION_BOTH)
+			mw.offset_left = 0.0
+			mw.offset_right = 0.0
+			mw.offset_top = 0.0
+			mw.offset_bottom = 0.0
+			mw.custom_minimum_size = entry[1]
+	if debug_win and not _win_has_custom(debug_win):
+		var dbg_w := clampf(roundf(660.0 * sc), 600.0, 960.0)
+		var dbg_h := clampf(roundf(360.0 * sc), 320.0, 520.0)
+		_restore_anchors(debug_win, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		debug_win.offset_left = 6.0
+		debug_win.offset_right = 6.0 + dbg_w
+		debug_win.offset_bottom = -bottom_h - 6.0
+		debug_win.offset_top = -bottom_h - 6.0 - dbg_h
+		debug_win.custom_minimum_size = Vector2.ZERO
 
 	_syncing_font_controls = true
 	if slider_font_size: slider_font_size.value = sz
@@ -331,6 +606,10 @@ func _parse_user_args() -> void:
 			open_ai_on_start = true
 		elif arg == "--open-menu":
 			open_menu_on_start = true
+		elif arg == "--open-work":
+			open_work_on_start = true
+		elif arg == "--open-debug":
+			open_debug_on_start = true
 		elif arg.begins_with("--font-size="):
 			var fs := int(arg.substr(12))
 			if fs >= MIN_FONT_SIZE and fs <= MAX_FONT_SIZE:
@@ -344,6 +623,7 @@ func _parse_user_args() -> void:
 			if pv > 0 and pv <= 65535:
 				core_port = pv
 
+# ---- Setup Camera & Overlay ----
 func _setup_camera() -> void:
 	cam = Camera2D.new()
 	cam.enabled = true
@@ -362,16 +642,45 @@ func _setup_daynight_overlay() -> void:
 	daynight_rect.color = Color(0.05, 0.09, 0.22, 0.0)
 	layer.add_child(daynight_rect)
 
-func _make_panel_style(bg: Color, border: Color = Color(0.32, 0.36, 0.42, 0.9)) -> StyleBoxFlat:
+func _setup_speech_overlay() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 6
+	add_child(layer)
+	speech_overlay = Control.new()
+	speech_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	speech_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	speech_overlay.draw.connect(_draw_speech_overlay)
+	layer.add_child(speech_overlay)
+
+func _pawn_world_pos(p: Dictionary) -> Vector2:
+	var pid := int(p.get("id", -1))
+	if pawn_vis_pos.has(pid):
+		return pawn_vis_pos[pid]
+	return Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+
+func _sample_daynight_tint(hour: float) -> Color:
+	var h := fposmod(hour, 24.0)
+	for i in range(TINT_KEYS.size() - 1):
+		var h0: float = TINT_KEYS[i][0]
+		var c0: Color = TINT_KEYS[i][1]
+		var h1: float = TINT_KEYS[i + 1][0]
+		var c1: Color = TINT_KEYS[i + 1][1]
+		if h >= h0 and h <= h1:
+			var t := (h - h0) / maxf(0.001, h1 - h0)
+			return c0.lerp(c1, t)
+	return Color(0, 0, 0, 0)
+
+# ---- Style helpers ----
+func _make_panel_style(bg: Color, border: Color = Color(0.30, 0.35, 0.42, 0.92), pad: int = 7) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 8
-	sb.content_margin_right = 8
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
+	sb.content_margin_left = pad
+	sb.content_margin_right = pad
+	sb.content_margin_top = pad - 1
+	sb.content_margin_bottom = pad - 1
 	return sb
 
 func _make_bar(fill_color: Color) -> ProgressBar:
@@ -380,10 +689,10 @@ func _make_bar(fill_color: Color) -> ProgressBar:
 	bar.max_value = 100.0
 	bar.value = 50.0
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(0, 12)
+	bar.custom_minimum_size = Vector2(0, 11)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.10, 0.12, 0.15)
+	bg.bg_color = Color(0.10, 0.12, 0.16)
 	bg.set_corner_radius_all(2)
 	var fg := StyleBoxFlat.new()
 	fg.bg_color = fill_color
@@ -392,6 +701,67 @@ func _make_bar(fill_color: Color) -> ProgressBar:
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
 
+func _make_modal(win_id: String, min_w: float) -> PanelContainer:
+	var p := _make_nuwa_window(win_id, "br", Vector2(min_w * 0.65, 160.0), true)
+	p.visible = false
+	p.anchor_left = 0.5
+	p.anchor_right = 0.5
+	p.anchor_top = 0.5
+	p.anchor_bottom = 0.5
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+	p.custom_minimum_size = Vector2(min_w, 0)
+	p.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.14, 0.97), Color(0.45, 0.52, 0.64, 0.98), 12))
+	all_modals.append(p)
+	return p
+
+func _toggle_modal(target: PanelContainer) -> void:
+	if not target:
+		return
+	var will_show := not target.visible
+	for m in all_modals:
+		m.visible = false
+	target.visible = will_show
+	if will_show:
+		if target == ai_win: _fill_ai_form()
+		elif target == arch_win: _rebuild_architect_window()
+		elif target == prefab_win: _rebuild_prefab_window()
+		elif target == work_win: _rebuild_work_window()
+		elif target == research_win: _rebuild_research_window()
+		elif target == debug_win: _refresh_debug_log()
+		hud_dirty = true
+	else:
+		var fo := get_viewport().gui_get_focus_owner()
+		if fo:
+			fo.release_focus()
+
+func _close_all_modals() -> bool:
+	var closed := false
+	for m in all_modals:
+		if m.visible:
+			m.visible = false
+			closed = true
+	if closed:
+		var fo := get_viewport().gui_get_focus_owner()
+		if fo:
+			fo.release_focus()
+	return closed
+
+func _any_modal_visible() -> bool:
+	for m in all_modals:
+		if m.visible:
+			return true
+	return false
+
+func _show_toast(msg: String, is_err: bool = false) -> void:
+	if not toast_panel or not toast_label:
+		return
+	toast_label.text = msg
+	toast_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.56) if is_err else Color(0.95, 0.92, 0.72))
+	toast_panel.visible = true
+	toast_timer = 3.2
+
+# ---- Build RimWorld HUD ----
 func _setup_hud() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 10
@@ -403,185 +773,273 @@ func _setup_hud() -> void:
 	root.theme = ui_theme
 	layer.add_child(root)
 
-	# --- Top bar ---
+	# 1. Top Survival Bar
 	top_panel = PanelContainer.new()
-	top_panel.anchor_left = 0.0
-	top_panel.anchor_right = 1.0
-	top_panel.anchor_top = 0.0
-	top_panel.anchor_bottom = 0.0
-	top_panel.offset_bottom = TOPBAR_H
-	top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.13, 0.92), Color(0.26, 0.30, 0.36, 0.95)))
+	top_panel.anchor_left = 0.0; top_panel.anchor_right = 1.0
+	top_panel.anchor_top = 0.0; top_panel.anchor_bottom = 0.0
+	top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.12, 0.94), Color(0.26, 0.31, 0.38, 0.95), 6))
 	root.add_child(top_panel)
 
-	var top_v := VBoxContainer.new()
-	top_v.add_theme_constant_override("separation", 2)
-	top_panel.add_child(top_v)
-
-	var row1 := HBoxContainer.new()
-	row1.add_theme_constant_override("separation", 8)
-	top_v.add_child(row1)
+	var top_h := HBoxContainer.new()
+	top_h.add_theme_constant_override("separation", 10)
+	top_panel.add_child(top_h)
 
 	lbl_status = Label.new()
 	lbl_status.text = tr_key("ui.status.connecting")
-	row1.add_child(lbl_status)
+	top_h.add_child(lbl_status)
 
-	lbl_time = Label.new()
-	lbl_time.text = "--"
-	row1.add_child(lbl_time)
+	for k in SURVIVAL_KEYS:
+		var l := Label.new()
+		l.text = "%s 0" % I18n.item_name(k)
+		top_h.add_child(l)
+		surv_labels[k] = l
 
-	lbl_tick = Label.new()
-	lbl_tick.text = tr_key("ui.hud.tick").format({"tick": 0})
-	lbl_tick.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88))
-	row1.add_child(lbl_tick)
+	lbl_surv_power = Label.new()
+	lbl_surv_power.text = "⚡ 50/200"
+	top_h.add_child(lbl_surv_power)
 
-	lbl_power = Label.new()
-	lbl_power.text = ""
-	lbl_power.add_theme_color_override("font_color", Color(0.95, 0.84, 0.42))
-	row1.add_child(lbl_power)
+	lbl_surv_pop = Label.new()
+	lbl_surv_pop.text = "👥 0"
+	top_h.add_child(lbl_surv_pop)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row1.add_child(spacer)
+	lbl_surv_season = Label.new()
+	lbl_surv_season.text = "春 1"
+	lbl_surv_season.add_theme_color_override("font_color", Color(0.82, 0.90, 0.78))
+	top_h.add_child(lbl_surv_season)
 
-	btn_ai = Button.new()
-	btn_ai.text = tr_key("ui.hud.btn_ai")
-	btn_ai.focus_mode = Control.FOCUS_NONE
-	btn_ai.pressed.connect(func() -> void: _open_ai_window(not ai_win.visible))
-	row1.add_child(btn_ai)
+	var tsp := Control.new()
+	tsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_h.add_child(tsp)
 
-	btn_menu = Button.new()
-	btn_menu.text = tr_key("ui.hud.btn_menu")
-	btn_menu.focus_mode = Control.FOCUS_NONE
-	btn_menu.pressed.connect(func() -> void: _open_menu_window(not menu_win.visible))
-	row1.add_child(btn_menu)
-
-	var btn_font_dec := Button.new()
-	btn_font_dec.text = "A-"
-	btn_font_dec.focus_mode = Control.FOCUS_NONE
-	btn_font_dec.pressed.connect(func() -> void:
+	var btn_dec := Button.new()
+	btn_dec.text = "A-"
+	btn_dec.focus_mode = Control.FOCUS_NONE
+	btn_dec.pressed.connect(func() -> void:
 		_set_font_size(ui_font_size - 2, false)
 		_set_content_font_size(content_font_size - 2, true)
 	)
-	row1.add_child(btn_font_dec)
+	top_h.add_child(btn_dec)
 
-	var btn_font_inc := Button.new()
-	btn_font_inc.text = "A+"
-	btn_font_inc.focus_mode = Control.FOCUS_NONE
-	btn_font_inc.pressed.connect(func() -> void:
+	var btn_inc := Button.new()
+	btn_inc.text = "A+"
+	btn_inc.focus_mode = Control.FOCUS_NONE
+	btn_inc.pressed.connect(func() -> void:
 		_set_font_size(ui_font_size + 2, false)
 		_set_content_font_size(content_font_size + 2, true)
 	)
-	row1.add_child(btn_font_inc)
+	top_h.add_child(btn_inc)
 
-	var btn_center := Button.new()
-	btn_center.text = tr_key("ui.hud.btn_center")
-	btn_center.focus_mode = Control.FOCUS_NONE
-	btn_center.pressed.connect(center_on_camp)
-	row1.add_child(btn_center)
+	# 2. Top-left: Other Stock
+	other_stock_panel = _make_nuwa_window("other_stock", "br", Vector2(140, 80), true)
+	other_stock_panel.anchor_left = 0.0; other_stock_panel.anchor_right = 0.0
+	other_stock_panel.anchor_top = 0.0; other_stock_panel.anchor_bottom = 0.0
+	other_stock_panel.offset_left = 4.0
+	other_stock_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.12, 0.84), Color(0.24, 0.29, 0.36, 0.88), 6))
+	root.add_child(other_stock_panel)
 
-	btn_follow = Button.new()
-	btn_follow.text = tr_key("ui.hud.btn_follow")
-	btn_follow.focus_mode = Control.FOCUS_NONE
-	btn_follow.pressed.connect(toggle_follow)
-	row1.add_child(btn_follow)
+	var os_v := VBoxContainer.new()
+	os_v.add_theme_constant_override("separation", 3)
+	other_stock_panel.add_child(os_v)
 
-	for s in SPEEDS:
-		var b := Button.new()
-		b.text = "⏸" if s == 0 else "%dx" % s
-		b.custom_minimum_size = Vector2(36, 0)
-		b.focus_mode = Control.FOCUS_NONE
-		var sp_val: int = s
-		b.pressed.connect(func() -> void: send_speed(sp_val))
-		row1.add_child(b)
-		speed_buttons[sp_val] = b
+	var os_hdr := Label.new()
+	os_hdr.text = tr_key("ui.hud.other_stock_title")
+	os_hdr.add_theme_color_override("font_color", Color(0.92, 0.82, 0.44))
+	os_v.add_child(os_hdr)
 
-	lbl_stock = Label.new()
-	lbl_stock.text = tr_key("ui.hud.stock_empty")
-	lbl_stock.add_theme_color_override("font_color", Color(0.86, 0.90, 0.84))
-	lbl_stock.clip_text = true
-	top_v.add_child(lbl_stock)
+	lbl_other_stock = Label.new()
+	lbl_other_stock.text = tr_key("ui.hud.other_stock_empty")
+	lbl_other_stock.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	os_v.add_child(lbl_other_stock)
 
-	# --- Right inspector panel ---
-	right_panel = PanelContainer.new()
-	right_panel.anchor_left = 1.0
-	right_panel.anchor_right = 1.0
-	right_panel.anchor_top = 0.0
-	right_panel.anchor_bottom = 1.0
-	right_panel.offset_left = -PANEL_W
-	right_panel.offset_top = TOPBAR_H + 4.0
-	right_panel.offset_bottom = -BOTTOM_H - 4.0
-	right_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.13, 0.90), Color(0.26, 0.30, 0.36, 0.95)))
-	root.add_child(right_panel)
+	# 3. Top-center: Colonist Bar (fixed card size 96x64)
+	pawn_bar_scroll = ScrollContainer.new()
+	pawn_bar_scroll.anchor_left = 0.0; pawn_bar_scroll.anchor_right = 1.0
+	pawn_bar_scroll.anchor_top = 0.0; pawn_bar_scroll.anchor_bottom = 0.0
+	pawn_bar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pawn_bar_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	root.add_child(pawn_bar_scroll)
 
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	right_panel.add_child(scroll)
+	pawn_bar_box = HBoxContainer.new()
+	pawn_bar_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pawn_bar_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	pawn_bar_box.add_theme_constant_override("separation", 5)
+	pawn_bar_scroll.add_child(pawn_bar_box)
 
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 6)
-	scroll.add_child(col)
+	# 4. Top-right: Alerts & Events (header pinned above ScrollContainer for dragging)
+	alerts_panel = _make_nuwa_window("alerts", "bl", Vector2(200, 110), true)
+	alerts_panel.anchor_left = 1.0; alerts_panel.anchor_right = 1.0
+	alerts_panel.anchor_top = 0.0; alerts_panel.anchor_bottom = 0.0
+	alerts_panel.offset_right = -4.0
+	alerts_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.12, 0.84), Color(0.26, 0.30, 0.36, 0.88), 6))
+	root.add_child(alerts_panel)
 
-	var sel_header := Label.new()
-	sel_header.text = tr_key("ui.hud.selected_title")
-	sel_header.add_theme_color_override("font_color", Color(0.95, 0.82, 0.42))
-	col.add_child(sel_header)
+	var al_outer := VBoxContainer.new()
+	al_outer.add_theme_constant_override("separation", 3)
+	alerts_panel.add_child(al_outer)
 
+	var al_hdr := Label.new()
+	al_hdr.text = tr_key("ui.hud.alerts_title")
+	al_hdr.add_theme_color_override("font_color", Color(0.95, 0.72, 0.42))
+	al_outer.add_child(al_hdr)
+
+	var al_scroll := ScrollContainer.new()
+	al_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	al_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	al_outer.add_child(al_scroll)
+
+	var al_v := VBoxContainer.new()
+	al_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	al_v.add_theme_constant_override("separation", 3)
+	al_scroll.add_child(al_v)
+
+	lbl_alerts = Label.new()
+	lbl_alerts.text = ""
+	lbl_alerts.visible = false
+	lbl_alerts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_alerts.add_theme_color_override("font_color", Color(1.0, 0.62, 0.42))
+	al_v.add_child(lbl_alerts)
+
+	lbl_events = Label.new()
+	lbl_events.text = tr_key("ui.hud.events_empty")
+	lbl_events.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_events.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92))
+	al_v.add_child(lbl_events)
+
+	# 5. Mid-right: Minimap + 24h Sun/Moon Orbit (with drag title strip)
+	minimap_panel = _make_nuwa_window("minimap", "bl", Vector2(160, 180), true)
+	minimap_panel.anchor_left = 1.0; minimap_panel.anchor_right = 1.0
+	minimap_panel.anchor_top = 1.0; minimap_panel.anchor_bottom = 1.0
+	minimap_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.90), Color(0.28, 0.34, 0.42, 0.92), 4))
+	root.add_child(minimap_panel)
+
+	var mm_outer := VBoxContainer.new()
+	mm_outer.add_theme_constant_override("separation", 2)
+	minimap_panel.add_child(mm_outer)
+
+	var mm_hdr := Label.new()
+	mm_hdr.text = "小地圖"
+	mm_hdr.add_theme_font_size_override("font_size", 11)
+	mm_hdr.add_theme_color_override("font_color", Color(0.76, 0.82, 0.88))
+	mm_outer.add_child(mm_hdr)
+
+	minimap_ctrl = MinimapScript.new()
+	minimap_ctrl.ui_font = ui_font
+	minimap_ctrl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	minimap_ctrl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minimap_ctrl.jump_requested.connect(func(wt: Vector2) -> void:
+		follow_selected = false
+		cam.position = wt * TILE
+		queue_redraw()
+		hud_dirty = true
+	)
+	mm_outer.add_child(minimap_ctrl)
+
+	# 6. Bottom-left: Hovered Terrain Info
+	tile_info_panel = _make_nuwa_window("tile_info", "br", Vector2(150, 72), true)
+	tile_info_panel.anchor_left = 0.0; tile_info_panel.anchor_right = 0.0
+	tile_info_panel.anchor_top = 1.0; tile_info_panel.anchor_bottom = 1.0
+	tile_info_panel.offset_left = 4.0
+	tile_info_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.12, 0.86), Color(0.26, 0.31, 0.38, 0.90), 6))
+	root.add_child(tile_info_panel)
+
+	lbl_tile_info = Label.new()
+	lbl_tile_info.text = "—"
+	lbl_tile_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_tile_info.add_theme_color_override("font_color", Color(0.84, 0.89, 0.92))
+	tile_info_panel.add_child(lbl_tile_info)
+
+	# 7. Bottom-left/center: Inspector Card (Pawn / Cell, with drag bar)
+	inspector_panel = _make_nuwa_window("inspector", "br", Vector2(240, 160), true)
+	inspector_panel.anchor_left = 0.0; inspector_panel.anchor_right = 0.0
+	inspector_panel.anchor_top = 1.0; inspector_panel.anchor_bottom = 1.0
+	inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.13, 0.92), Color(0.32, 0.38, 0.46, 0.95), 7))
+	root.add_child(inspector_panel)
+
+	var insp_outer := VBoxContainer.new()
+	insp_outer.add_theme_constant_override("separation", 3)
+	inspector_panel.add_child(insp_outer)
+
+	var insp_drag_hdr := Label.new()
+	insp_drag_hdr.text = "資訊卡"
+	insp_drag_hdr.add_theme_font_size_override("font_size", 11)
+	insp_drag_hdr.add_theme_color_override("font_color", Color(0.70, 0.78, 0.86))
+	insp_outer.add_child(insp_drag_hdr)
+
+	insp_scroll = ScrollContainer.new()
+	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	insp_outer.add_child(insp_scroll)
+
+	var insp_root := VBoxContainer.new()
+	insp_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_scroll.add_child(insp_root)
+
+	# -- Pawn Inspector --
+	insp_pawn_box = VBoxContainer.new()
+	insp_pawn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_pawn_box.add_theme_constant_override("separation", 4)
+	insp_root.add_child(insp_pawn_box)
+
+	var pn_hdr := HBoxContainer.new()
+	insp_pawn_box.add_child(pn_hdr)
 	lbl_sel_name = Label.new()
 	lbl_sel_name.text = tr_key("ui.hud.no_pawn")
-	lbl_sel_name.add_theme_font_size_override("font_size", 16)
-	col.add_child(lbl_sel_name)
+	lbl_sel_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pn_hdr.add_child(lbl_sel_name)
+
+	btn_cancel_job = Button.new()
+	btn_cancel_job.text = tr_key("ui.hud.cancel_job")
+	btn_cancel_job.focus_mode = Control.FOCUS_NONE
+	btn_cancel_job.pressed.connect(func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": selected}))
+	pn_hdr.add_child(btn_cancel_job)
 
 	lbl_sel_meta = Label.new()
 	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_meta.add_theme_color_override("font_color", Color(0.70, 0.76, 0.84))
-	col.add_child(lbl_sel_meta)
+	lbl_sel_meta.add_theme_color_override("font_color", Color(0.72, 0.78, 0.86))
+	insp_pawn_box.add_child(lbl_sel_meta)
 
 	lbl_sel_job = Label.new()
 	lbl_sel_job.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	col.add_child(lbl_sel_job)
+	insp_pawn_box.add_child(lbl_sel_job)
 
 	var needs_grid := GridContainer.new()
-	needs_grid.columns = 3
+	needs_grid.columns = 4
 	needs_grid.add_theme_constant_override("h_separation", 6)
-	needs_grid.add_theme_constant_override("v_separation", 4)
-	col.add_child(needs_grid)
+	needs_grid.add_theme_constant_override("v_separation", 3)
+	insp_pawn_box.add_child(needs_grid)
 
-	var l_h := Label.new(); l_h.text = tr_key("ui.hud.need_hunger"); needs_grid.add_child(l_h)
-	bar_hunger = _make_bar(Color(0.84, 0.56, 0.28)); needs_grid.add_child(bar_hunger)
-	lbl_hunger_val = Label.new(); lbl_hunger_val.custom_minimum_size = Vector2(28, 0); lbl_hunger_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; needs_grid.add_child(lbl_hunger_val)
+	var need_defs := [
+		["mood", "ui.hud.need_mood", Color(0.46, 0.78, 0.48)],
+		["hunger", "ui.hud.need_hunger", Color(0.84, 0.56, 0.28)],
+		["sleep", "ui.hud.need_sleep", Color(0.38, 0.62, 0.90)],
+		["belonging", "ui.hud.need_belonging", Color(0.84, 0.52, 0.72)],
+		["entertainment", "ui.hud.need_entertainment", Color(0.86, 0.78, 0.34)],
+		["hygiene", "ui.hud.need_hygiene", Color(0.38, 0.82, 0.86)],
+		["safety", "ui.hud.need_safety", Color(0.68, 0.74, 0.88)],
+	]
+	for nd in need_defs:
+		var nk: String = nd[0]
+		var nl := Label.new(); nl.text = tr_key(nd[1]); needs_grid.add_child(nl)
+		var nb := _make_bar(nd[2]); nb.custom_minimum_size = Vector2(54, 11); needs_grid.add_child(nb)
+		need_bars[nk] = nb
 
-	var l_s := Label.new(); l_s.text = tr_key("ui.hud.need_sleep"); needs_grid.add_child(l_s)
-	bar_sleep = _make_bar(Color(0.38, 0.62, 0.90)); needs_grid.add_child(bar_sleep)
-	lbl_sleep_val = Label.new(); lbl_sleep_val.custom_minimum_size = Vector2(28, 0); lbl_sleep_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; needs_grid.add_child(lbl_sleep_val)
-
-	var l_m := Label.new(); l_m.text = tr_key("ui.hud.need_mood"); needs_grid.add_child(l_m)
-	bar_mood = _make_bar(Color(0.46, 0.78, 0.48)); needs_grid.add_child(bar_mood)
-	lbl_mood_val = Label.new(); lbl_mood_val.custom_minimum_size = Vector2(28, 0); lbl_mood_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; needs_grid.add_child(lbl_mood_val)
-
-	col.add_child(HSeparator.new())
-
-	var dir_header := Label.new()
-	dir_header.text = tr_key("ui.hud.direction_title")
-	dir_header.add_theme_color_override("font_color", Color(0.76, 0.66, 0.96))
-	col.add_child(dir_header)
+	insp_pawn_box.add_child(HSeparator.new())
 
 	lbl_sel_dir = Label.new()
 	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_dir.add_theme_font_size_override("font_size", 12)
-	col.add_child(lbl_sel_dir)
+	lbl_sel_dir.add_theme_color_override("font_color", Color(0.82, 0.72, 0.98))
+	insp_pawn_box.add_child(lbl_sel_dir)
 
 	lbl_sel_dir_meta = Label.new()
 	lbl_sel_dir_meta.text = ""
 	lbl_sel_dir_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_dir_meta.add_theme_font_size_override("font_size", 11)
-	lbl_sel_dir_meta.add_theme_color_override("font_color", Color(0.72, 0.76, 0.84))
-	col.add_child(lbl_sel_dir_meta)
+	lbl_sel_dir_meta.add_theme_color_override("font_color", Color(0.74, 0.78, 0.86))
+	insp_pawn_box.add_child(lbl_sel_dir_meta)
 
 	var dir_btns := HBoxContainer.new()
 	dir_btns.add_theme_constant_override("separation", 6)
-	col.add_child(dir_btns)
+	insp_pawn_box.add_child(dir_btns)
 
 	btn_ai_pawn = Button.new()
 	btn_ai_pawn.text = tr_key("ui.hud.ai_update_pawn")
@@ -597,114 +1055,691 @@ func _setup_hud() -> void:
 	btn_clear_dir.pressed.connect(func() -> void: send_clear_direction(selected))
 	dir_btns.add_child(btn_clear_dir)
 
-	col.add_child(HSeparator.new())
+	# Collapsible Skills & Traits
+	btn_skills_toggle = Button.new()
+	btn_skills_toggle.text = "▸ " + tr_key("ui.hud.skills_toggle")
+	btn_skills_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_skills_toggle.focus_mode = Control.FOCUS_NONE
+	btn_skills_toggle.pressed.connect(func() -> void:
+		skills_open = not skills_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_skills_toggle)
 
-	var ord_header := Label.new()
-	ord_header.text = tr_key("ui.hud.orders_title")
-	ord_header.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
-	col.add_child(ord_header)
+	lbl_skills_body = Label.new()
+	lbl_skills_body.visible = false
+	lbl_skills_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_skills_body.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92))
+	insp_pawn_box.add_child(lbl_skills_body)
 
-	var act_grid := GridContainer.new()
-	act_grid.columns = 2
-	act_grid.add_theme_constant_override("h_separation", 6)
-	act_grid.add_theme_constant_override("v_separation", 4)
-	col.add_child(act_grid)
+	btn_traits_toggle = Button.new()
+	btn_traits_toggle.text = "▸ " + tr_key("ui.hud.traits_toggle")
+	btn_traits_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_traits_toggle.focus_mode = Control.FOCUS_NONE
+	btn_traits_toggle.pressed.connect(func() -> void:
+		traits_open = not traits_open
+		hud_dirty = true
+	)
+	insp_pawn_box.add_child(btn_traits_toggle)
 
-	for a in ACTIONS:
+	lbl_traits_body = Label.new()
+	lbl_traits_body.visible = false
+	lbl_traits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_traits_body.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92))
+	insp_pawn_box.add_child(lbl_traits_body)
+
+	# Recent chat
+	var soc_hdr := Label.new()
+	soc_hdr.text = tr_key("ui.hud.social_title")
+	soc_hdr.add_theme_color_override("font_color", Color(0.66, 0.86, 0.96))
+	insp_pawn_box.add_child(soc_hdr)
+
+	lbl_social = Label.new()
+	lbl_social.text = tr_key("ui.hud.social_empty")
+	lbl_social.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_pawn_box.add_child(lbl_social)
+
+	# Quick Orders
+	var qa_grid := GridContainer.new()
+	qa_grid.columns = 3
+	qa_grid.add_theme_constant_override("h_separation", 4)
+	qa_grid.add_theme_constant_override("v_separation", 4)
+	insp_pawn_box.add_child(qa_grid)
+
+	for aid in QUICK_ACTIONS:
 		var ab := Button.new()
-		ab.text = tr_key(a.key)
-		ab.tooltip_text = a.id
+		ab.text = I18n.action_name(aid)
+		ab.tooltip_text = aid
 		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ab.focus_mode = Control.FOCUS_NONE
-		var aid: String = a.id
-		ab.pressed.connect(func() -> void: send_intent(aid))
-		act_grid.add_child(ab)
+		var act_id: String = aid
+		ab.pressed.connect(func() -> void: send_intent(act_id))
+		qa_grid.add_child(ab)
 		action_buttons.append(ab)
 
-	col.add_child(HSeparator.new())
+	# -- Cell / Object Inspector --
+	insp_cell_box = VBoxContainer.new()
+	insp_cell_box.visible = false
+	insp_cell_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_cell_box.add_theme_constant_override("separation", 5)
+	insp_root.add_child(insp_cell_box)
 
-	var pawns_header := Label.new()
-	pawns_header.text = tr_key("ui.hud.pawns_title")
-	pawns_header.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
-	col.add_child(pawns_header)
+	var cell_hdr := HBoxContainer.new()
+	insp_cell_box.add_child(cell_hdr)
+	lbl_cell_title = Label.new()
+	lbl_cell_title.text = tr_key("ui.hud.tile_info_title")
+	lbl_cell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_cell_title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.42))
+	cell_hdr.add_child(lbl_cell_title)
 
-	pawn_list_box = VBoxContainer.new()
-	pawn_list_box.add_theme_constant_override("separation", 3)
-	col.add_child(pawn_list_box)
+	var btn_cell_close := Button.new()
+	btn_cell_close.text = "✕"
+	btn_cell_close.focus_mode = Control.FOCUS_NONE
+	btn_cell_close.pressed.connect(func() -> void:
+		inspect_cell = Vector2i(-1, -1)
+		hud_dirty = true
+		queue_redraw()
+	)
+	cell_hdr.add_child(btn_cell_close)
 
-	col.add_child(HSeparator.new())
+	lbl_cell_body = Label.new()
+	lbl_cell_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_cell_box.add_child(lbl_cell_body)
 
-	var soc_header := Label.new()
-	soc_header.text = tr_key("ui.hud.social_title")
-	soc_header.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
-	col.add_child(soc_header)
+	cell_actions_box = VBoxContainer.new()
+	cell_actions_box.add_theme_constant_override("separation", 4)
+	insp_cell_box.add_child(cell_actions_box)
 
-	social_label = Label.new()
-	social_label.text = tr_key("ui.hud.social_empty")
-	social_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	social_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
-	col.add_child(social_label)
+	# 8. Bottom-right: Clock / Season / Weather / Speed (draggable)
+	clock_panel = _make_nuwa_window("clock", "bl", Vector2(180, 90), false)
+	clock_panel.anchor_left = 1.0; clock_panel.anchor_right = 1.0
+	clock_panel.anchor_top = 1.0; clock_panel.anchor_bottom = 1.0
+	clock_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	clock_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	clock_panel.offset_right = -4.0
+	clock_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.13, 0.92), Color(0.30, 0.36, 0.44, 0.95), 6))
+	root.add_child(clock_panel)
 
-	col.add_child(HSeparator.new())
+	var clk_v := VBoxContainer.new()
+	clk_v.add_theme_constant_override("separation", 2)
+	clock_panel.add_child(clk_v)
 
-	var ev_header := Label.new()
-	ev_header.text = tr_key("ui.hud.events")
-	ev_header.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
-	col.add_child(ev_header)
+	lbl_clock_time = Label.new()
+	lbl_clock_time.text = "☀️ 06:00"
+	lbl_clock_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	clk_v.add_child(lbl_clock_time)
 
-	events_label = Label.new()
-	events_label.text = tr_key("ui.hud.events_empty")
-	events_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	events_label.add_theme_font_size_override("font_size", 12)
-	events_label.add_theme_color_override("font_color", Color(0.82, 0.84, 0.88))
-	col.add_child(events_label)
+	lbl_clock_sub = Label.new()
+	lbl_clock_sub.text = "春 1 · Tick 0 · " + tr_key("ui.hud.weather_placeholder")
+	lbl_clock_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	lbl_clock_sub.add_theme_color_override("font_color", Color(0.76, 0.82, 0.88))
+	clk_v.add_child(lbl_clock_sub)
 
-	# --- Bottom controls hint ---
-	bottom_panel = PanelContainer.new()
-	bottom_panel.anchor_left = 0.0
-	bottom_panel.anchor_right = 1.0
-	bottom_panel.anchor_top = 1.0
-	bottom_panel.anchor_bottom = 1.0
-	bottom_panel.offset_top = -BOTTOM_H
-	bottom_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.88), Color(0.22, 0.25, 0.30, 0.9)))
-	root.add_child(bottom_panel)
+	var sp_row := HBoxContainer.new()
+	sp_row.alignment = BoxContainer.ALIGNMENT_END
+	sp_row.add_theme_constant_override("separation", 4)
+	clk_v.add_child(sp_row)
 
-	hint_label = Label.new()
-	hint_label.text = tr_key("ui.hud.controls")
-	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.84))
-	hint_label.clip_text = true
-	bottom_panel.add_child(hint_label)
+	var btn_ctr := Button.new()
+	btn_ctr.text = tr_key("ui.hud.btn_center")
+	btn_ctr.focus_mode = Control.FOCUS_NONE
+	btn_ctr.pressed.connect(center_on_camp)
+	sp_row.add_child(btn_ctr)
 
+	btn_follow = Button.new()
+	btn_follow.text = tr_key("ui.hud.btn_follow")
+	btn_follow.focus_mode = Control.FOCUS_NONE
+	btn_follow.pressed.connect(toggle_follow)
+	sp_row.add_child(btn_follow)
+
+	for i in range(SPEEDS.size()):
+		var sp_val: int = SPEEDS[i]
+		var sb := Button.new()
+		sb.text = SPEED_LABELS[i]
+		sb.custom_minimum_size = Vector2(30, 0)
+		sb.focus_mode = Control.FOCUS_NONE
+		sb.pressed.connect(func() -> void: send_speed(sp_val))
+		sp_row.add_child(sb)
+		speed_buttons[sp_val] = sb
+
+	# 9. Bottom RimWorld 14-button Function Bar
+	bottom_bar_panel = PanelContainer.new()
+	bottom_bar_panel.anchor_left = 0.0; bottom_bar_panel.anchor_right = 1.0
+	bottom_bar_panel.anchor_top = 1.0; bottom_bar_panel.anchor_bottom = 1.0
+	bottom_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.96), Color(0.28, 0.34, 0.42, 0.96), 4))
+	root.add_child(bottom_bar_panel)
+
+	var b_row := HBoxContainer.new()
+	b_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	b_row.add_theme_constant_override("separation", 4)
+	bottom_bar_panel.add_child(b_row)
+
+	for mdef in I18n.MENU_DEFS:
+		var mid: String = mdef["id"]
+		var mlabel: String = mdef["label"]
+		var mb := Button.new()
+		mb.text = mlabel
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.pressed.connect(func() -> void: _on_menu_button(mid, mlabel))
+		b_row.add_child(mb)
+		menu_buttons[mid] = mb
+
+	# 10. Tool banner & Toast
+	tool_banner = PanelContainer.new()
+	tool_banner.visible = false
+	tool_banner.anchor_left = 0.5; tool_banner.anchor_right = 0.5
+	tool_banner.anchor_top = 0.0; tool_banner.anchor_bottom = 0.0
+	tool_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	tool_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tool_banner.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.24, 0.34, 0.92), Color(0.42, 0.80, 0.96, 0.95), 5))
+	root.add_child(tool_banner)
+	tool_banner_label = Label.new()
+	tool_banner.add_child(tool_banner_label)
+
+	toast_panel = PanelContainer.new()
+	toast_panel.visible = false
+	toast_panel.anchor_left = 0.5; toast_panel.anchor_right = 0.5
+	toast_panel.anchor_top = 1.0; toast_panel.anchor_bottom = 1.0
+	toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.12, 0.10, 0.14, 0.95), Color(0.86, 0.68, 0.36, 0.95), 6))
+	root.add_child(toast_panel)
+	toast_label = Label.new()
+	toast_panel.add_child(toast_label)
+
+	# Build Modals
+	_setup_architect_window(root)
+	_setup_prefab_window(root)
+	_setup_work_window(root)
+	_setup_research_window(root)
 	_setup_ai_window(root)
+	_setup_debug_window(root)
 	_setup_menu_window(root)
 
-func _setup_ai_window(root: Control) -> void:
-	ai_win = PanelContainer.new()
-	ai_win.visible = false
-	ai_win.anchor_left = 0.5
-	ai_win.anchor_right = 0.5
-	ai_win.anchor_top = 0.5
-	ai_win.anchor_bottom = 0.5
-	ai_win.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	ai_win.grow_vertical = Control.GROW_DIRECTION_BOTH
-	ai_win.custom_minimum_size = Vector2(510, 0)
-	var style := _make_panel_style(Color(0.09, 0.11, 0.15, 0.97), Color(0.45, 0.52, 0.64, 0.98))
-	style.content_margin_left = 14
-	style.content_margin_right = 14
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	ai_win.add_theme_stylebox_override("panel", style)
-	root.add_child(ai_win)
+func _on_menu_button(mid: String, mlabel: String) -> void:
+	match mid:
+		"architect": _toggle_modal(arch_win)
+		"prefab": _toggle_modal(prefab_win)
+		"work": _toggle_modal(work_win)
+		"research": _toggle_modal(research_win)
+		"ai": _toggle_modal(ai_win)
+		"debug": _toggle_modal(debug_win)
+		"menu": _toggle_modal(menu_win)
+		_: _show_toast(tr_key("ui.hud.placeholder_msg").format({"name": mlabel}))
 
+# ---- Architect Modal ----
+func _setup_architect_window(root: Control) -> void:
+	arch_win = _make_modal("arch", 460.0)
+	root.add_child(arch_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	arch_win.add_child(v)
+	var title := Label.new()
+	title.text = tr_key("ui.arch.title")
+	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
+	v.add_child(title)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(0, 290)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	arch_content = VBoxContainer.new()
+	arch_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arch_content.add_theme_constant_override("separation", 6)
+	sc.add_child(arch_content)
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(foot)
+	var bc := Button.new()
+	bc.text = tr_key("ui.arch.close")
+	bc.focus_mode = Control.FOCUS_NONE
+	bc.pressed.connect(func() -> void: arch_win.visible = false)
+	foot.add_child(bc)
+
+func _rebuild_architect_window() -> void:
+	if not arch_content:
+		return
+	var defs_v = snap.get("blueprint_defs", [])
+	var defs: Array = defs_v if defs_v is Array else []
+	var sig := str(defs.size())
+	if sig == arch_built_sig and arch_content.get_child_count() > 0:
+		return
+	arch_built_sig = sig
+	for ch in arch_content.get_children():
+		ch.queue_free()
+
+	# Tools row (Erase & Designate Fetch Water)
+	var tool_row := HBoxContainer.new()
+	tool_row.add_theme_constant_override("separation", 6)
+	arch_content.add_child(tool_row)
+	var b_erase := Button.new()
+	b_erase.text = "✖ " + tr_key("ui.arch.erase_btn")
+	b_erase.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_erase.focus_mode = Control.FOCUS_NONE
+	b_erase.pressed.connect(func() -> void:
+		_enter_tool_mode("erase", "", "", "")
+		arch_win.visible = false
+	)
+	tool_row.add_child(b_erase)
+	var b_fw := Button.new()
+	b_fw.text = "🪣 " + tr_key("ui.arch.fetch_water")
+	b_fw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_fw.focus_mode = Control.FOCUS_NONE
+	b_fw.pressed.connect(func() -> void:
+		_enter_tool_mode("designate", "", "", "fetch_water")
+		arch_win.visible = false
+	)
+	tool_row.add_child(b_fw)
+
+	var by_cat: Dictionary = {}
+	for d in defs:
+		if not (d is Dictionary): continue
+		var cat := str(d.get("category", "misc"))
+		if not by_cat.has(cat):
+			by_cat[cat] = []
+		(by_cat[cat] as Array).append(d)
+
+	var cats: Array = by_cat.keys()
+	cats.sort()
+	for cat in cats:
+		var chdr := Label.new()
+		chdr.text = I18n.category_name(str(cat))
+		chdr.add_theme_color_override("font_color", Color(0.68, 0.86, 0.96))
+		arch_content.add_child(chdr)
+		var g := GridContainer.new()
+		g.columns = 2
+		g.add_theme_constant_override("h_separation", 6)
+		g.add_theme_constant_override("v_separation", 4)
+		arch_content.add_child(g)
+		for d in by_cat[cat]:
+			var st := str(d.get("structure", ""))
+			var cost_parts: Array[String] = []
+			var needs = d.get("needs", {})
+			if needs is Dictionary:
+				var nk: Array = needs.keys()
+				nk.sort()
+				for k in nk:
+					cost_parts.append("%s×%d" % [I18n.item_name(str(k)), int(needs[k])])
+			var label := I18n.structure_name(st)
+			if not cost_parts.is_empty():
+				label += " (" + " ".join(cost_parts) + ")"
+			var btn := Button.new()
+			btn.text = label
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.focus_mode = Control.FOCUS_NONE
+			var st_cap := st
+			btn.pressed.connect(func() -> void:
+				_enter_tool_mode("blueprint", st_cap, "", "")
+				arch_win.visible = false
+			)
+			g.add_child(btn)
+
+# ---- Prefab Modal ----
+func _setup_prefab_window(root: Control) -> void:
+	prefab_win = _make_modal("prefab", 420.0)
+	root.add_child(prefab_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	prefab_win.add_child(v)
+	var title := Label.new()
+	title.text = tr_key("ui.prefab.title")
+	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
+	v.add_child(title)
+	prefab_content = VBoxContainer.new()
+	prefab_content.add_theme_constant_override("separation", 6)
+	v.add_child(prefab_content)
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(foot)
+	var bc := Button.new()
+	bc.text = tr_key("ui.prefab.close")
+	bc.focus_mode = Control.FOCUS_NONE
+	bc.pressed.connect(func() -> void: prefab_win.visible = false)
+	foot.add_child(bc)
+
+func _rebuild_prefab_window() -> void:
+	if not prefab_content:
+		return
+	var prefabs_v = snap.get("prefabs", [])
+	var prefabs: Array = prefabs_v if prefabs_v is Array else []
+	var sig := str(prefabs.size())
+	if sig == prefab_built_sig and prefab_content.get_child_count() > 0:
+		return
+	prefab_built_sig = sig
+	for ch in prefab_content.get_children():
+		ch.queue_free()
+	if prefabs.is_empty():
+		var empty := Label.new()
+		empty.text = tr_key("ui.prefab.empty")
+		prefab_content.add_child(empty)
+		return
+	for pf in prefabs:
+		if not (pf is Dictionary): continue
+		var pid := str(pf.get("id", ""))
+		var w := int(pf.get("w", 1))
+		var h := int(pf.get("h", 1))
+		var total_parts: Array[String] = []
+		var tn = pf.get("total_needs", {})
+		if tn is Dictionary:
+			for k in tn.keys():
+				total_parts.append("%s×%d" % [I18n.item_name(str(k)), int(tn[k])])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		prefab_content.add_child(row)
+		var l := Label.new()
+		l.text = "%s (%dx%d) — %s" % [I18n.structure_name(pid), w, h, " ".join(total_parts)]
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(l)
+		var b := Button.new()
+		b.text = tr_key("ui.prefab.place")
+		b.focus_mode = Control.FOCUS_NONE
+		var pid_cap := pid
+		b.pressed.connect(func() -> void:
+			tool_prefab_rot = 0
+			_enter_tool_mode("prefab", "", pid_cap, "")
+			prefab_win.visible = false
+		)
+		row.add_child(b)
+
+# ---- Work Priority Modal ----
+func _setup_work_window(root: Control) -> void:
+	work_win = _make_modal("work", 580.0)
+	root.add_child(work_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	work_win.add_child(v)
+	var title := Label.new()
+	title.text = tr_key("ui.work.title")
+	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
+	v.add_child(title)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(0, 260)
+	v.add_child(sc)
+	work_grid = GridContainer.new()
+	work_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	work_grid.add_theme_constant_override("h_separation", 6)
+	work_grid.add_theme_constant_override("v_separation", 4)
+	sc.add_child(work_grid)
+	var hint := Label.new()
+	hint.text = tr_key("ui.work.hint")
+	hint.add_theme_color_override("font_color", Color(0.72, 0.78, 0.86))
+	v.add_child(hint)
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(foot)
+	var bc := Button.new()
+	bc.text = tr_key("ui.work.close")
+	bc.focus_mode = Control.FOCUS_NONE
+	bc.pressed.connect(func() -> void: work_win.visible = false)
+	foot.add_child(bc)
+
+func _rebuild_work_window() -> void:
+	if not work_grid:
+		return
+	var groups_v = snap.get("work_groups", ["construction", "hauling", "gathering", "production", "research", "social"])
+	var groups: Array = groups_v if groups_v is Array else []
+	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	# Always render into work_grid; track signature for live snapshot refreshes
+	var wsig_build := ""
+	for wp_p in pawns:
+		if wp_p is Dictionary: wsig_build += str(wp_p.get("id", "")) + ","
+	work_built_sig = wsig_build
+	for ch in work_grid.get_children():
+		ch.queue_free()
+	work_grid.columns = groups.size() + 1
+	var corner := Label.new(); corner.text = ""; work_grid.add_child(corner)
+	for g in groups:
+		var gh := Label.new()
+		gh.text = I18n.work_group_name(str(g))
+		gh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		gh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gh.add_theme_color_override("font_color", Color(0.68, 0.86, 0.96))
+		work_grid.add_child(gh)
+	for p in pawns:
+		if not (p is Dictionary): continue
+		var pid := int(p.get("id", 0))
+		var pl := Label.new()
+		pl.text = str(p.get("name", "?"))
+		work_grid.add_child(pl)
+		var wp: Dictionary = p.get("work_priorities", {}) if p.get("work_priorities") is Dictionary else {}
+		for g in groups:
+			var gstr := str(g)
+			var cur := int(wp.get(gstr, 3))
+			var b := Button.new()
+			b.text = "✕" if cur == 0 else str(cur)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.focus_mode = Control.FOCUS_NONE
+			var col := Color(0.65, 0.65, 0.65)
+			if cur == 1: col = Color(0.45, 0.95, 0.55)
+			elif cur == 2: col = Color(0.85, 0.92, 0.45)
+			elif cur == 3: col = Color(0.95, 0.78, 0.42)
+			elif cur == 4: col = Color(0.88, 0.58, 0.42)
+			elif cur == 0: col = Color(0.88, 0.36, 0.36)
+			b.add_theme_color_override("font_color", col)
+			var next_val := (cur + 1) if cur < 4 else 0
+			var cap_pid := pid
+			var cap_g := gstr
+			var cap_next := next_val
+			b.pressed.connect(func() -> void:
+				_send_json_line({"type": "work", "pawn_id": cap_pid, "group": cap_g, "priority": cap_next})
+				# optimistic visual update until next snapshot
+				if p.has("work_priorities") and p["work_priorities"] is Dictionary:
+					p["work_priorities"][cap_g] = cap_next
+				_rebuild_work_window()
+			)
+			work_grid.add_child(b)
+
+# ---- Research Modal ----
+func _setup_research_window(root: Control) -> void:
+	research_win = _make_modal("research", 460.0)
+	root.add_child(research_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	research_win.add_child(v)
+	var title := Label.new()
+	title.text = tr_key("ui.research.title")
+	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
+	v.add_child(title)
+	lbl_res_points = Label.new()
+	v.add_child(lbl_res_points)
+	lbl_res_current = Label.new()
+	v.add_child(lbl_res_current)
+	res_list_box = VBoxContainer.new()
+	res_list_box.add_theme_constant_override("separation", 5)
+	v.add_child(res_list_box)
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(foot)
+	var bc := Button.new()
+	bc.text = tr_key("ui.research.close")
+	bc.focus_mode = Control.FOCUS_NONE
+	bc.pressed.connect(func() -> void: research_win.visible = false)
+	foot.add_child(bc)
+
+func _rebuild_research_window() -> void:
+	if not res_list_box:
+		return
+	var r_v = snap.get("research", {})
+	var pts := float(r_v.get("points", 0.0)) if r_v is Dictionary else 0.0
+	var cur := ""
+	var unlocked: Array = []
+	if r_v is Dictionary:
+		var cv = r_v.get("current", null)
+		cur = "" if (cv == null or str(cv) == "") else str(cv)
+		var uv = r_v.get("unlocked", [])
+		if uv is Array: unlocked = uv
+	lbl_res_points.text = tr_key("ui.research.points").format({"points": "%.1f" % pts})
+	lbl_res_current.text = tr_key("ui.research.current").format({
+		"tech": tr_key("ui.research.none") if cur == "" else I18n.tech_name(cur)
+	})
+	for ch in res_list_box.get_children():
+		ch.queue_free()
+	for td in I18n.TECHS:
+		var tid: String = td["id"]
+		var tname: String = td["name"]
+		var tcost: int = td["cost"]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		res_list_box.add_child(row)
+		var l := Label.new()
+		l.text = "%s (%d)" % [tname, tcost]
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		if unlocked.has(tid):
+			b.text = tr_key("ui.research.unlocked")
+			b.disabled = true
+		elif tid == cur:
+			b.text = "● " + tr_key("ui.research.select")
+			b.disabled = true
+		else:
+			b.text = tr_key("ui.research.select")
+			var cap_tid := tid
+			b.pressed.connect(func() -> void:
+				_send_json_line({"type": "tech", "id": cap_tid})
+			)
+		row.add_child(b)
+
+# ---- Debug Console Modal ----
+func _setup_debug_window(root: Control) -> void:
+	debug_win = _make_modal("debug", 660.0)
+	_restore_anchors(debug_win, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+	root.add_child(debug_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	debug_win.add_child(v)
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 6)
+	v.add_child(hdr)
+	var title := Label.new()
+	title.text = tr_key("ui.debug.title")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
+	hdr.add_child(title)
+	opt_dbg_pawn = OptionButton.new()
+	opt_dbg_pawn.add_item(tr_key("ui.debug.all_pawns"), 0)
+	opt_dbg_pawn.item_selected.connect(func(_i: int) -> void: _refresh_debug_log())
+	hdr.add_child(opt_dbg_pawn)
+	opt_dbg_src = OptionButton.new()
+	opt_dbg_src.add_item(tr_key("ui.debug.all_sources"), 0)
+	opt_dbg_src.add_item(tr_key("ui.debug.src_l2"), 1)
+	opt_dbg_src.add_item(tr_key("ui.debug.src_l3"), 2)
+	opt_dbg_src.add_item(tr_key("ui.debug.src_player"), 3)
+	opt_dbg_src.item_selected.connect(func(_i: int) -> void: _refresh_debug_log())
+	hdr.add_child(opt_dbg_src)
+	var b_clr := Button.new()
+	b_clr.text = tr_key("ui.debug.clear")
+	b_clr.focus_mode = Control.FOCUS_NONE
+	b_clr.pressed.connect(func() -> void:
+		debug_entries.clear()
+		debug_cleared_before_tick = int(snap.get("tick", 0))
+		dbg_last_sig = ""
+		_refresh_debug_log()
+	)
+	hdr.add_child(b_clr)
+	var b_cls := Button.new()
+	b_cls.text = tr_key("ui.debug.close")
+	b_cls.focus_mode = Control.FOCUS_NONE
+	b_cls.pressed.connect(func() -> void: debug_win.visible = false)
+	hdr.add_child(b_cls)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(0, 290)
+	v.add_child(sc)
+	txt_dbg_log = Label.new()
+	txt_dbg_log.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	txt_dbg_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt_dbg_log.text = tr_key("ui.debug.empty")
+	sc.add_child(txt_dbg_log)
+
+func _ingest_debug_records() -> void:
+	var decs = snap.get("decisions", [])
+	if decs is Array:
+		for d in decs:
+			if not (d is Dictionary): continue
+			var tk := int(d.get("tick", 0))
+			if tk <= debug_cleared_before_tick: continue
+			var pname := str(d.get("pawn_name", d.get("pawn_id", "?")))
+			var act := str(d.get("action", d.get("chosen", "")))
+			var src := str(d.get("decided_by", ""))
+			var key := "d|%d|%s|%s|%s" % [tk, pname, act, src]
+			if debug_seen.has(key): continue
+			debug_seen[key] = true
+			debug_entries.push_front({
+				"tick": tk,
+				"pawn": pname,
+				"src": src,
+				"text": "[%d] %s：%s ← %s" % [tk, pname, I18n.action_name(act), I18n.source_name(src)],
+			})
+	var ai_obj = snap.get("ai", null)
+	if ai_obj is Dictionary:
+		var audits = ai_obj.get("audit", [])
+		if audits is Array:
+			for a in audits:
+				if not (a is Dictionary): continue
+				var tk := int(a.get("tick", 0))
+				if tk <= debug_cleared_before_tick: continue
+				var pid := int(a.get("pawn_id", -1))
+				var p_obj := _find_pawn(pid)
+				var pname := str(p_obj.get("name", "#%d" % pid)) if not p_obj.is_empty() else "#%d" % pid
+				var st := str(a.get("status", ""))
+				var rs := str(a.get("reason", ""))
+				var goal := str(a.get("goal", ""))
+				var key := "a|%d|%d|%s|%s|%s" % [tk, pid, st, rs, goal]
+				if debug_seen.has(key): continue
+				debug_seen[key] = true
+				var rat := str(a.get("rationale", ""))
+				var err := str(a.get("error", ""))
+				var line := "[%d] %s AI[%s/%s] 目標：%s" % [tk, pname, st, rs, goal]
+				if rat != "": line += " | 理由：" + rat
+				if err != "": line += " | 錯誤：" + err
+				debug_entries.push_front({"tick": tk, "pawn": pname, "src": "l3", "text": line})
+	while debug_entries.size() > MAX_DEBUG_ENTRIES:
+		debug_entries.pop_back()
+
+func _refresh_debug_log() -> void:
+	if not txt_dbg_log or not debug_win or not debug_win.visible:
+		return
+	# Sync pawn filter options
+	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	if opt_dbg_pawn.item_count != pawns.size() + 1:
+		var prev_sel := opt_dbg_pawn.selected
+		opt_dbg_pawn.clear()
+		opt_dbg_pawn.add_item(tr_key("ui.debug.all_pawns"), 0)
+		for i in range(pawns.size()):
+			if pawns[i] is Dictionary:
+				opt_dbg_pawn.add_item(str(pawns[i].get("name", "?")), i + 1)
+		opt_dbg_pawn.selected = clampi(prev_sel, 0, opt_dbg_pawn.item_count - 1)
+	var filter_pawn := "" if opt_dbg_pawn.selected <= 0 else opt_dbg_pawn.get_item_text(opt_dbg_pawn.selected)
+	var src_mode := opt_dbg_src.selected
+	var lines: Array[String] = []
+	for e in debug_entries:
+		if filter_pawn != "" and str(e.get("pawn", "")) != filter_pawn:
+			continue
+		var src := str(e.get("src", ""))
+		if src_mode == 1 and not src.begins_with("l2"): continue
+		if src_mode == 2 and src != "l3": continue
+		if src_mode == 3 and src != "player": continue
+		lines.append(str(e.get("text", "")))
+		if lines.size() >= 120:
+			break
+	txt_dbg_log.text = tr_key("ui.debug.empty") if lines.is_empty() else "\n".join(lines)
+
+# ---- AI Settings Modal ----
+func _setup_ai_window(root: Control) -> void:
+	ai_win = _make_modal("ai", 460.0)
+	root.add_child(ai_win)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
 	ai_win.add_child(v)
 
 	lbl_ai_title = Label.new()
 	lbl_ai_title.text = tr_key("ui.ai.title")
-	lbl_ai_title.add_theme_font_size_override("font_size", 16)
 	lbl_ai_title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
 	v.add_child(lbl_ai_title)
 
@@ -749,33 +1784,12 @@ func _setup_ai_window(root: Control) -> void:
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 6)
 	v.add_child(btn_row)
-
-	var b_save := Button.new()
-	b_save.text = tr_key("ui.ai.save")
-	b_save.focus_mode = Control.FOCUS_NONE
-	b_save.pressed.connect(_on_ai_save)
-	btn_row.add_child(b_save)
-
-	var b_test := Button.new()
-	b_test.text = tr_key("ui.ai.test")
-	b_test.focus_mode = Control.FOCUS_NONE
-	b_test.pressed.connect(_on_ai_test)
-	btn_row.add_child(b_test)
-
-	var b_sel := Button.new()
-	b_sel.text = tr_key("ui.ai.update_sel")
-	b_sel.focus_mode = Control.FOCUS_NONE
-	b_sel.pressed.connect(func() -> void: _on_ai_manual(false))
-	btn_row.add_child(b_sel)
-
-	var b_all := Button.new()
-	b_all.text = tr_key("ui.ai.update_all")
-	b_all.focus_mode = Control.FOCUS_NONE
-	b_all.pressed.connect(func() -> void: _on_ai_manual(true))
-	btn_row.add_child(b_all)
+	var b_save := Button.new(); b_save.text = tr_key("ui.ai.save"); b_save.focus_mode = Control.FOCUS_NONE; b_save.pressed.connect(_on_ai_save); btn_row.add_child(b_save)
+	var b_test := Button.new(); b_test.text = tr_key("ui.ai.test"); b_test.focus_mode = Control.FOCUS_NONE; b_test.pressed.connect(_on_ai_test); btn_row.add_child(b_test)
+	var b_sel := Button.new(); b_sel.text = tr_key("ui.ai.update_sel"); b_sel.focus_mode = Control.FOCUS_NONE; b_sel.pressed.connect(func() -> void: _on_ai_manual(false)); btn_row.add_child(b_sel)
+	var b_all := Button.new(); b_all.text = tr_key("ui.ai.update_all"); b_all.focus_mode = Control.FOCUS_NONE; b_all.pressed.connect(func() -> void: _on_ai_manual(true)); btn_row.add_child(b_all)
 
 	lbl_ai_status = Label.new()
-	lbl_ai_status.text = ""
 	lbl_ai_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_ai_status.add_theme_color_override("font_color", Color(0.75, 0.90, 0.80))
 	v.add_child(lbl_ai_status)
@@ -783,49 +1797,31 @@ func _setup_ai_window(root: Control) -> void:
 	lbl_ai_info = Label.new()
 	lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": 0, "last": tr_key("ui.ai.none")})
 	lbl_ai_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_ai_info.add_theme_font_size_override("font_size", 12)
 	lbl_ai_info.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 	v.add_child(lbl_ai_info)
 
 	lbl_ai_hint = Label.new()
 	lbl_ai_hint.text = tr_key("ui.ai.hint")
 	lbl_ai_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_ai_hint.add_theme_font_size_override("font_size", 12)
 	lbl_ai_hint.add_theme_color_override("font_color", Color(0.68, 0.74, 0.80))
 	v.add_child(lbl_ai_hint)
 
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
-
 	var b_close := Button.new()
 	b_close.text = tr_key("ui.ai.close")
 	b_close.focus_mode = Control.FOCUS_NONE
-	b_close.pressed.connect(func() -> void: _open_ai_window(false))
+	b_close.pressed.connect(func() -> void: ai_win.visible = false)
 	foot.add_child(b_close)
-
 	_fill_ai_form()
 
+# ---- Menu / Font Settings Modal ----
 func _setup_menu_window(root: Control) -> void:
-	menu_win = PanelContainer.new()
-	menu_win.visible = false
-	menu_win.anchor_left = 0.5
-	menu_win.anchor_right = 0.5
-	menu_win.anchor_top = 0.5
-	menu_win.anchor_bottom = 0.5
-	menu_win.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	menu_win.grow_vertical = Control.GROW_DIRECTION_BOTH
-	menu_win.custom_minimum_size = Vector2(430, 0)
-	var style := _make_panel_style(Color(0.09, 0.11, 0.15, 0.97), Color(0.45, 0.52, 0.64, 0.98))
-	style.content_margin_left = 14
-	style.content_margin_right = 14
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	menu_win.add_theme_stylebox_override("panel", style)
+	menu_win = _make_modal("menu", 410.0)
 	root.add_child(menu_win)
-
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 8)
 	menu_win.add_child(v)
 
 	lbl_menu_title = Label.new()
@@ -833,105 +1829,67 @@ func _setup_menu_window(root: Control) -> void:
 	lbl_menu_title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.44))
 	v.add_child(lbl_menu_title)
 
-	var sz_lbl := Label.new()
-	sz_lbl.text = tr_key("ui.menu.font_size")
-	v.add_child(sz_lbl)
-
+	var sz_lbl := Label.new(); sz_lbl.text = tr_key("ui.menu.font_size"); v.add_child(sz_lbl)
 	var ctrl_row := HBoxContainer.new()
 	ctrl_row.add_theme_constant_override("separation", 10)
 	v.add_child(ctrl_row)
-
 	slider_font_size = HSlider.new()
-	slider_font_size.min_value = MIN_FONT_SIZE
-	slider_font_size.max_value = MAX_FONT_SIZE
-	slider_font_size.step = 1
-	slider_font_size.value = ui_font_size
-	slider_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider_font_size.min_value = MIN_FONT_SIZE; slider_font_size.max_value = MAX_FONT_SIZE; slider_font_size.step = 1
+	slider_font_size.value = ui_font_size; slider_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls:
-			_set_font_size(int(round(val)), true)
+		if not _syncing_font_controls: _set_font_size(int(round(val)), true)
 	)
 	ctrl_row.add_child(slider_font_size)
-
 	spin_font_size = SpinBox.new()
-	spin_font_size.min_value = MIN_FONT_SIZE
-	spin_font_size.max_value = MAX_FONT_SIZE
-	spin_font_size.step = 1
+	spin_font_size.min_value = MIN_FONT_SIZE; spin_font_size.max_value = MAX_FONT_SIZE; spin_font_size.step = 1
 	spin_font_size.value = ui_font_size
 	spin_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls:
-			_set_font_size(int(round(val)), true)
+		if not _syncing_font_controls: _set_font_size(int(round(val)), true)
 	)
 	ctrl_row.add_child(spin_font_size)
 
 	var preset_row := HBoxContainer.new()
 	preset_row.add_theme_constant_override("separation", 6)
 	v.add_child(preset_row)
-
-	var presets := [
-		{"key": "ui.menu.preset_sm", "sz": 14},
-		{"key": "ui.menu.preset_md", "sz": 16},
-		{"key": "ui.menu.preset_lg", "sz": 20},
-		{"key": "ui.menu.preset_xl", "sz": 24},
-	]
-	for pr in presets:
+	for pr in [["ui.menu.preset_sm", 14], ["ui.menu.preset_md", 16], ["ui.menu.preset_lg", 20], ["ui.menu.preset_xl", 24]]:
 		var pb := Button.new()
-		pb.text = tr_key(pr.key)
+		pb.text = tr_key(pr[0])
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.focus_mode = Control.FOCUS_NONE
-		var psz: int = pr.sz
+		var psz: int = pr[1]
 		pb.pressed.connect(func() -> void: _set_font_size(psz, true))
 		preset_row.add_child(pb)
 
 	v.add_child(HSeparator.new())
 
-	var csz_lbl := Label.new()
-	csz_lbl.text = tr_key("ui.menu.content_font_size")
-	v.add_child(csz_lbl)
-
+	var csz_lbl := Label.new(); csz_lbl.text = tr_key("ui.menu.content_font_size"); v.add_child(csz_lbl)
 	var cctrl_row := HBoxContainer.new()
 	cctrl_row.add_theme_constant_override("separation", 10)
 	v.add_child(cctrl_row)
-
 	slider_content_font_size = HSlider.new()
-	slider_content_font_size.min_value = MIN_CONTENT_FONT_SIZE
-	slider_content_font_size.max_value = MAX_CONTENT_FONT_SIZE
-	slider_content_font_size.step = 1
-	slider_content_font_size.value = content_font_size
-	slider_content_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider_content_font_size.min_value = MIN_CONTENT_FONT_SIZE; slider_content_font_size.max_value = MAX_CONTENT_FONT_SIZE; slider_content_font_size.step = 1
+	slider_content_font_size.value = content_font_size; slider_content_font_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider_content_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls:
-			_set_content_font_size(int(round(val)), true)
+		if not _syncing_font_controls: _set_content_font_size(int(round(val)), true)
 	)
 	cctrl_row.add_child(slider_content_font_size)
-
 	spin_content_font_size = SpinBox.new()
-	spin_content_font_size.min_value = MIN_CONTENT_FONT_SIZE
-	spin_content_font_size.max_value = MAX_CONTENT_FONT_SIZE
-	spin_content_font_size.step = 1
+	spin_content_font_size.min_value = MIN_CONTENT_FONT_SIZE; spin_content_font_size.max_value = MAX_CONTENT_FONT_SIZE; spin_content_font_size.step = 1
 	spin_content_font_size.value = content_font_size
 	spin_content_font_size.value_changed.connect(func(val: float) -> void:
-		if not _syncing_font_controls:
-			_set_content_font_size(int(round(val)), true)
+		if not _syncing_font_controls: _set_content_font_size(int(round(val)), true)
 	)
 	cctrl_row.add_child(spin_content_font_size)
 
 	var cpreset_row := HBoxContainer.new()
 	cpreset_row.add_theme_constant_override("separation", 6)
 	v.add_child(cpreset_row)
-
-	var cpresets := [
-		{"key": "ui.menu.c_preset_sm", "sz": 12},
-		{"key": "ui.menu.preset_md", "sz": 16},
-		{"key": "ui.menu.preset_lg", "sz": 20},
-		{"key": "ui.menu.preset_xl", "sz": 24},
-	]
-	for pr in cpresets:
+	for pr in [["ui.menu.c_preset_sm", 12], ["ui.menu.preset_md", 16], ["ui.menu.preset_lg", 20], ["ui.menu.preset_xl", 24]]:
 		var cpb := Button.new()
-		cpb.text = tr_key(pr.key)
+		cpb.text = tr_key(pr[0])
 		cpb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cpb.focus_mode = Control.FOCUS_NONE
-		var cpsz: int = pr.sz
+		var cpsz: int = pr[1]
 		cpb.pressed.connect(func() -> void: _set_content_font_size(cpsz, true))
 		cpreset_row.add_child(cpb)
 
@@ -945,43 +1903,45 @@ func _setup_menu_window(root: Control) -> void:
 	foot.add_theme_constant_override("separation", 8)
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
-
 	var b_reset := Button.new()
 	b_reset.text = tr_key("ui.menu.reset")
 	b_reset.focus_mode = Control.FOCUS_NONE
 	b_reset.pressed.connect(func() -> void:
+		saved_win_rects.clear()
+		for w in all_windows:
+			w.clear_custom_rect()
 		_set_font_size(DEFAULT_FONT_SIZE, false)
 		_set_content_font_size(DEFAULT_CONTENT_FONT_SIZE, true)
 	)
 	foot.add_child(b_reset)
-
 	var b_close := Button.new()
 	b_close.text = tr_key("ui.menu.close")
 	b_close.focus_mode = Control.FOCUS_NONE
-	b_close.pressed.connect(func() -> void: _open_menu_window(false))
+	b_close.pressed.connect(func() -> void: menu_win.visible = false)
 	foot.add_child(b_close)
 
+# ---- AI Persistence & Actions ----
 func _load_ai_settings() -> void:
 	if not FileAccess.file_exists(AI_SETTINGS_PATH):
 		return
 	var f := FileAccess.open(AI_SETTINGS_PATH, FileAccess.READ)
-	if not f:
-		return
+	if not f: return
 	var parsed = JSON.parse_string(f.get_as_text())
 	if parsed is Dictionary:
-		for k in ["enabled", "endpoint", "model", "api_key", "timeout_ms", "temperature"]:
-			if parsed.has(k):
-				ai_settings[k] = parsed[k]
+		if parsed.has("enabled"): ai_settings["enabled"] = bool(parsed["enabled"])
+		if parsed.has("endpoint"): ai_settings["endpoint"] = str(parsed["endpoint"])
+		if parsed.has("model"): ai_settings["model"] = str(parsed["model"])
+		if parsed.has("api_key"): ai_settings["api_key"] = str(parsed["api_key"])
+		if parsed.has("timeout_ms"): ai_settings["timeout_ms"] = clampi(int(round(float(parsed["timeout_ms"]))), 1000, 120000)
+		if parsed.has("temperature"): ai_settings["temperature"] = float(parsed["temperature"])
 		ai_settings_loaded = true
 
 func _save_ai_settings_disk() -> void:
 	var f := FileAccess.open(AI_SETTINGS_PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(ai_settings, "  "))
+	if f: f.store_string(JSON.stringify(ai_settings, "  "))
 
 func _fill_ai_form() -> void:
-	if not chk_ai_enabled:
-		return
+	if not chk_ai_enabled: return
 	chk_ai_enabled.button_pressed = bool(ai_settings.get("enabled", false))
 	edt_ai_endpoint.text = str(ai_settings.get("endpoint", "http://localhost:11434/v1"))
 	edt_ai_model.text = str(ai_settings.get("model", ""))
@@ -998,44 +1958,6 @@ func _read_ai_form() -> Dictionary:
 		"temperature": 0.7,
 	}
 	return ai_settings
-
-func _open_ai_window(show_win: bool) -> void:
-	if not ai_win:
-		return
-	if show_win and menu_win:
-		menu_win.visible = false
-	ai_win.visible = show_win
-	if show_win:
-		_fill_ai_form()
-		hud_dirty = true
-	else:
-		var fo := get_viewport().gui_get_focus_owner()
-		if fo:
-			fo.release_focus()
-
-func _open_menu_window(show_win: bool) -> void:
-	if not menu_win:
-		return
-	if show_win and ai_win:
-		ai_win.visible = false
-	menu_win.visible = show_win
-	if not show_win:
-		var fo := get_viewport().gui_get_focus_owner()
-		if fo:
-			fo.release_focus()
-
-func _is_typing_focus() -> bool:
-	if (ai_win and ai_win.visible) or (menu_win and menu_win.visible):
-		return true
-	var fo := get_viewport().gui_get_focus_owner()
-	return (fo is LineEdit) or (fo is TextEdit) or (fo is SpinBox)
-
-func _send_json_line(d: Dictionary) -> bool:
-	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		return false
-	var payload := JSON.stringify(d) + "\n"
-	peer.put_data(payload.to_utf8_buffer())
-	return true
 
 func _on_ai_save() -> void:
 	var cfg := _read_ai_form()
@@ -1078,8 +2000,7 @@ func _handle_ai_reply(v: Dictionary) -> void:
 	var op := str(v.get("op", ""))
 	var ok := bool(v.get("ok", false))
 	var err := str(v.get("error", "unknown"))
-	if not lbl_ai_status:
-		return
+	if not lbl_ai_status: return
 	match op:
 		"config":
 			if ok:
@@ -1088,11 +2009,7 @@ func _handle_ai_reply(v: Dictionary) -> void:
 				var ep := str(res.get("endpoint", ai_settings.get("endpoint", ""))) if res is Dictionary else str(ai_settings.get("endpoint", ""))
 				var md := str(res.get("model", ai_settings.get("model", ""))) if res is Dictionary else str(ai_settings.get("model", ""))
 				if md == "": md = tr_key("ui.ai.no_model")
-				lbl_ai_status.text = tr_key("ui.ai.saved").format({
-					"state": tr_key("ui.ai.state_on" if en else "ui.ai.state_off"),
-					"endpoint": ep,
-					"model": md,
-				})
+				lbl_ai_status.text = tr_key("ui.ai.saved").format({"state": tr_key("ui.ai.state_on" if en else "ui.ai.state_off"), "endpoint": ep, "model": md})
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.50, 0.90, 0.58))
 			else:
 				lbl_ai_status.text = tr_key("ui.ai.save_fail").format({"error": err})
@@ -1102,10 +2019,8 @@ func _handle_ai_reply(v: Dictionary) -> void:
 				var models_v = v.get("models", [])
 				var names: Array[String] = []
 				if models_v is Array:
-					for m in models_v:
-						names.append(str(m))
-				var joined := ", ".join(names) if not names.is_empty() else tr_key("ui.ai.test_empty")
-				lbl_ai_status.text = tr_key("ui.ai.test_ok").format({"models": joined})
+					for m in models_v: names.append(str(m))
+				lbl_ai_status.text = tr_key("ui.ai.test_ok").format({"models": ", ".join(names) if not names.is_empty() else tr_key("ui.ai.test_empty")})
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.50, 0.90, 0.58))
 			else:
 				lbl_ai_status.text = tr_key("ui.ai.test_fail").format({"error": err})
@@ -1121,6 +2036,46 @@ func _handle_ai_reply(v: Dictionary) -> void:
 				lbl_ai_status.add_theme_color_override("font_color", Color(0.95, 0.50, 0.45))
 	hud_dirty = true
 
+# ---- Tool Modes ----
+func _enter_tool_mode(mode: String, st: String, pf: String, dkind: String) -> void:
+	tool_mode = mode
+	tool_structure = st
+	tool_prefab = pf
+	tool_designate_kind = dkind
+	_update_tool_banner()
+	queue_redraw()
+
+func _clear_tool_mode() -> void:
+	tool_mode = ""
+	tool_structure = ""
+	tool_prefab = ""
+	tool_designate_kind = ""
+	_update_tool_banner()
+	queue_redraw()
+
+func _update_tool_banner() -> void:
+	if not tool_banner or not tool_banner_label: return
+	if tool_mode == "":
+		tool_banner.visible = false
+		return
+	tool_banner.visible = true
+	match tool_mode:
+		"blueprint":
+			tool_banner_label.text = tr_key("ui.hud.place_hint").format({"name": I18n.structure_name(tool_structure)})
+		"prefab":
+			tool_banner_label.text = tr_key("ui.hud.prefab_hint").format({"name": I18n.structure_name(tool_prefab)})
+		"erase":
+			tool_banner_label.text = tr_key("ui.hud.erase_hint")
+		"designate":
+			tool_banner_label.text = tr_key("ui.hud.designate_hint").format({"name": I18n.action_name("core:" + tool_designate_kind)})
+
+func _is_typing_focus() -> bool:
+	if _any_modal_visible():
+		return true
+	var fo := get_viewport().gui_get_focus_owner()
+	return (fo is LineEdit) or (fo is TextEdit) or (fo is SpinBox)
+
+# ---- Network & Core Subprocess ----
 func _load_fallback_snapshot() -> void:
 	var f := FileAccess.open("res://snapshot.json", FileAccess.READ)
 	if f:
@@ -1128,8 +2083,29 @@ func _load_fallback_snapshot() -> void:
 		if parsed is Dictionary:
 			_apply_snapshot(parsed, false)
 
+func _rebuild_lookup_maps() -> void:
+	obj_map.clear()
+	zone_map.clear()
+	bp_map.clear()
+	var objs = snap.get("objects", [])
+	if objs is Array:
+		for o in objs:
+			if o is Dictionary:
+				obj_map[Vector2i(int(o.get("x", 0)), int(o.get("y", 0)))] = o
+	var zones = snap.get("zones", [])
+	if zones is Array:
+		for z in zones:
+			if z is Dictionary:
+				zone_map[Vector2i(int(z.get("x", 0)), int(z.get("y", 0)))] = int(z.get("kind", 5))
+	var bps = snap.get("blueprints", [])
+	if bps is Array:
+		for b in bps:
+			if b is Dictionary and not bool(b.get("done", false)) and not bool(b.get("cancelled", false)):
+				bp_map[Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))] = b
+
 func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 	snap = v
+	_rebuild_lookup_maps()
 	if is_live:
 		live_snapshot_received = true
 		if v.has("speed"):
@@ -1144,30 +2120,42 @@ func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 			last_map_size = sz
 			centered_once = true
 			center_on_camp()
-	var pawns: Array = snap.get("pawns", [])
+	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	var alive_ids: Dictionary = {}
+	for p in pawns:
+		if p is Dictionary:
+			var pid := int(p.get("id", -1))
+			alive_ids[pid] = true
+			var tile_c := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+			if (not pawn_vis_pos.has(pid)) or screenshot_requested or (pawn_vis_pos[pid] as Vector2).distance_to(tile_c) > TILE * 4.0:
+				pawn_vis_pos[pid] = tile_c
+	for old_id in pawn_vis_pos.keys():
+		if not alive_ids.has(old_id):
+			pawn_vis_pos.erase(old_id)
 	if not pawns.is_empty():
 		var found := false
 		for p in pawns:
-			if int(p.get("id", -1)) == selected:
+			if p is Dictionary and int(p.get("id", -1)) == selected:
 				found = true
 				break
 		if not found:
 			selected = int(pawns[0].get("id", 0))
+	_ingest_debug_records()
 	hud_dirty = true
 	queue_redraw()
+	if speech_overlay:
+		speech_overlay.queue_redraw()
 
 func center_on_camp() -> void:
-	var pawns: Array = snap.get("pawns", [])
+	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
 	if not pawns.is_empty():
 		var sum := Vector2.ZERO
-		var cnt := 0
 		for p in pawns:
-			sum += Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
-			cnt += 1
-		if cnt > 0:
-			cam.position = sum / float(cnt)
-			queue_redraw()
-			return
+			if p is Dictionary:
+				sum += Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+		cam.position = sum / float(pawns.size())
+		queue_redraw()
+		return
 	var w := float(snap.get("w", 100))
 	var h := float(snap.get("h", 100))
 	cam.position = Vector2(w * 0.5, h * 0.5) * TILE
@@ -1225,22 +2213,30 @@ func _notification(what: int) -> void:
 func _exit_tree() -> void:
 	_cleanup_core()
 
-func send_intent(action_id: String) -> void:
-	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED:
-		var payload := JSON.stringify({"type": "intent", "pawn_id": selected, "action_id": action_id}) + "\n"
-		peer.put_data(payload.to_utf8_buffer())
+func _send_json_line(d: Dictionary) -> bool:
+	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return false
+	var payload := JSON.stringify(d) + "\n"
+	peer.put_data(payload.to_utf8_buffer())
+	return true
+
+func send_intent(action_id: String, params: Dictionary = {}) -> void:
+	_send_json_line({"type": "intent", "pawn_id": selected, "action_id": action_id, "params": params})
 
 func send_speed(v: int) -> void:
 	current_speed = v
-	if v > 0:
-		last_nonzero_speed = v
+	if v > 0: last_nonzero_speed = v
 	hud_dirty = true
-	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED:
-		var payload := JSON.stringify({"type": "speed", "value": v}) + "\n"
-		peer.put_data(payload.to_utf8_buffer())
+	_send_json_line({"type": "speed", "value": v})
 
+# ---- Main Loop ----
 func _process(delta: float) -> void:
 	elapsed_total += delta
+
+	if toast_timer > 0.0:
+		toast_timer -= delta
+		if toast_timer <= 0.0 and toast_panel:
+			toast_panel.visible = false
 
 	# Poll TCP stream
 	peer.poll()
@@ -1251,7 +2247,9 @@ func _process(delta: float) -> void:
 			hud_dirty = true
 			if ai_settings_loaded and not ai_config_synced:
 				ai_config_synced = true
-				_send_json_line({"type": "ai_config", "config": ai_settings})
+				var sync_cfg := ai_settings.duplicate()
+				sync_cfg["timeout_ms"] = clampi(int(round(float(sync_cfg.get("timeout_ms", 30000)))), 1000, 120000)
+				_send_json_line({"type": "ai_config", "config": sync_cfg})
 		var n := peer.get_available_bytes()
 		if n > 0:
 			buf += peer.get_utf8_string(n)
@@ -1268,6 +2266,8 @@ func _process(delta: float) -> void:
 							latest = v
 						elif msg_t == "ai_reply":
 							_handle_ai_reply(v)
+						elif msg_t == "cmd_reply" and not bool(v.get("ok", true)):
+							_show_toast("%s：%s" % [str(v.get("cmd", "")), str(v.get("error", "error"))], true)
 			if not latest.is_empty():
 				_apply_snapshot(latest, true)
 	else:
@@ -1286,51 +2286,79 @@ func _process(delta: float) -> void:
 				reconnect_timer = 0.0
 				_try_connect()
 
-	# Keyboard camera pan (disabled while typing or AI modal open)
+	# Smoothly interpolate pawn visual positions
+	var any_pawn_moved := false
+	var lerp_alpha := minf(1.0, delta * 14.0)
+	for p in snap.get("pawns", []):
+		if not (p is Dictionary): continue
+		var pid := int(p.get("id", -1))
+		var target_p := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+		if not pawn_vis_pos.has(pid):
+			pawn_vis_pos[pid] = target_p
+			any_pawn_moved = true
+		else:
+			var cur_p: Vector2 = pawn_vis_pos[pid]
+			if cur_p.distance_to(target_p) <= 0.25:
+				if cur_p != target_p:
+					pawn_vis_pos[pid] = target_p
+					any_pawn_moved = true
+			else:
+				pawn_vis_pos[pid] = cur_p.lerp(target_p, lerp_alpha)
+				any_pawn_moved = true
+	if any_pawn_moved:
+		queue_redraw()
+
+	# Keyboard camera pan
 	var move := Vector2.ZERO
 	if not _is_typing_focus():
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-			move.y -= 1.0
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-			move.y += 1.0
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-			move.x -= 1.0
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-			move.x += 1.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move.y -= 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move.x -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1.0
 	if move != Vector2.ZERO:
 		follow_selected = false
-		cam.position += move.normalized() * PAN_SPEED * delta / cam.zoom.x
+		var boost := 1.8 if Input.is_key_pressed(KEY_SHIFT) else 1.0
+		cam.position += move.normalized() * PAN_SPEED * boost * delta / cam.zoom.x
 		queue_redraw()
 		hud_dirty = true
 	elif follow_selected:
 		var sp := _find_pawn(selected)
 		if not sp.is_empty():
-			var target := Vector2(float(sp.get("x", 0)) + 0.5, float(sp.get("y", 0)) + 0.5) * TILE
+			var target := _pawn_world_pos(sp)
 			cam.position = cam.position.lerp(target, clampf(delta * 8.0, 0.0, 1.0))
 			queue_redraw()
 
-	# Keep camera inside reasonable bounds around map
 	var mw := float(snap.get("w", 100)) * TILE
 	var mh := float(snap.get("h", 100)) * TILE
 	cam.position.x = clampf(cam.position.x, -TILE * 4.0, mw + TILE * 4.0)
 	cam.position.y = clampf(cam.position.y, -TILE * 4.0, mh + TILE * 4.0)
 
-	# Day/night tint overlay
-	var t = snap.get("time", null)
-	if t is Dictionary:
-		var dl := clampf(float(t.get("daylight", 1.0)), 0.0, 1.0)
-		daynight_rect.color = Color(0.05, 0.09, 0.24, (1.0 - dl) * 0.42)
+	# Day/night color temperature overlay
+	var t_v = snap.get("time", null)
+	if t_v is Dictionary:
+		daynight_rect.color = _sample_daynight_tint(float(t_v.get("hour", 12.0)))
 	else:
-		daynight_rect.color = Color(0.05, 0.09, 0.24, 0.0)
+		daynight_rect.color = Color(0, 0, 0, 0)
+
+	# Update hovered tile coordinate
+	var wp := get_global_mouse_position()
+	var nh := Vector2i(int(floor(wp.x / TILE)), int(floor(wp.y / TILE)))
+	if nh != hover_cell:
+		hover_cell = nh
+		hud_dirty = true
+		if tool_mode != "":
+			queue_redraw()
 
 	if hud_dirty or int(snap.get("tick", -1)) != last_hud_tick:
 		_refresh_hud()
 		hud_dirty = false
 		last_hud_tick = int(snap.get("tick", -1))
 
-	# Automated screenshot verification
+	if speech_overlay:
+		speech_overlay.queue_redraw()
+
 	if screenshot_requested:
-		if screenshot_countdown < 0 and (live_snapshot_received or elapsed_total >= 4.0):
+		if screenshot_countdown < 0 and (live_snapshot_received or elapsed_total >= 4.5):
 			screenshot_countdown = 2
 		elif screenshot_countdown > 0:
 			screenshot_countdown -= 1
@@ -1341,13 +2369,19 @@ func _process(delta: float) -> void:
 				get_tree().quit()
 
 func _find_pawn(pid: int) -> Dictionary:
-	for p in snap.get("pawns", []):
-		if p is Dictionary and int(p.get("id", -1)) == pid:
-			return p
+	var pawns = snap.get("pawns", [])
+	if pawns is Array:
+		for p in pawns:
+			if p is Dictionary and int(p.get("id", -1)) == pid:
+				return p
 	return {}
 
+func _stock_val(stock: Dictionary, key: String) -> int:
+	return int(stock.get(key, 0))
+
+# ---- HUD Refresh ----
 func _refresh_hud() -> void:
-	# Status
+	# Connection status
 	if live_connected:
 		lbl_status.text = tr_key("ui.status.connected")
 		lbl_status.add_theme_color_override("font_color", Color(0.45, 0.90, 0.55))
@@ -1358,67 +2392,132 @@ func _refresh_hud() -> void:
 		lbl_status.text = tr_key("ui.status.offline")
 		lbl_status.add_theme_color_override("font_color", Color(0.85, 0.55, 0.45))
 
-	# Time / tick / power
-	var t = snap.get("time", null)
-	if t is Dictionary:
-		var phase_raw := str(t.get("phase", "day"))
-		var phase_label := tr_key("ui.phase." + phase_raw)
-		if phase_label == "ui.phase." + phase_raw:
-			phase_label = phase_raw
-		lbl_time.text = tr_key("ui.hud.time").format({
-			"day": int(t.get("day", 1)),
-			"hour": "%02d" % int(t.get("hour", 6)),
-			"phase": phase_label,
-		})
-	else:
-		lbl_time.text = ""
-	lbl_tick.text = tr_key("ui.hud.tick").format({"tick": int(snap.get("tick", 0))})
+	# Survival Top Bar (ALWAYS displays 0 values!)
+	var stock: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
+	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	var pop := 0
+	for p in pawns:
+		if p is Dictionary and bool(p.get("alive", true)): pop += 1
+	var food_total := _stock_val(stock, "food") + _stock_val(stock, "preserved_food")
+	var cw := _stock_val(stock, "clean_water")
+	var dw := _stock_val(stock, "raw_water") + _stock_val(stock, "dirty_water")
+
+	for k in SURVIVAL_KEYS:
+		var lbl: Label = surv_labels[k]
+		var val := dw if k == "dirty_water" else _stock_val(stock, k)
+		lbl.text = "%s %d" % [I18n.item_name(k), val]
+		var col := Color(0.90, 0.92, 0.90)
+		match k:
+			"clean_water":
+				if val == 0: col = Color(0.98, 0.40, 0.38)
+				elif val < pop: col = Color(0.98, 0.82, 0.34)
+			"dirty_water":
+				if cw < pop and val < 2: col = Color(0.98, 0.82, 0.34)
+			"food", "preserved_food":
+				if food_total < pop: col = Color(0.98, 0.40, 0.38)
+				elif food_total < pop * 2: col = Color(0.98, 0.82, 0.34)
+			"wood":
+				if val == 0: col = Color(0.98, 0.40, 0.38)
+				elif val < 12: col = Color(0.98, 0.82, 0.34)
+			"plank":
+				if val == 0: col = Color(0.98, 0.82, 0.34)
+		lbl.add_theme_color_override("font_color", col)
 
 	var pw = snap.get("power", null)
 	if pw is Dictionary:
-		lbl_power.text = tr_key("ui.hud.power").format({
-			"gen": int(pw.get("gen", 0)),
-			"use": int(pw.get("use", 0)),
-			"stored": int(pw.get("stored", 0)),
-			"cap": int(pw.get("cap", 200)),
-		})
-	else:
-		lbl_power.text = ""
+		var pst := int(pw.get("stored", 0))
+		var pcap := int(pw.get("cap", 200))
+		var pnet := int(pw.get("gen", 0)) - int(pw.get("use", 0))
+		lbl_surv_power.text = "⚡ %d/%d" % [pst, pcap]
+		lbl_surv_power.add_theme_color_override("font_color",
+			Color(0.98, 0.40, 0.38) if pst <= 5 else (Color(0.98, 0.82, 0.34) if pnet < 0 else Color(0.95, 0.88, 0.50)))
 
-	# Stock summary
-	var stock = snap.get("stock", {})
-	if stock is Dictionary and not stock.is_empty():
-		var parts: Array[String] = []
-		var keys: Array = stock.keys()
-		keys.sort()
-		for k in keys:
-			parts.append("%s: %d" % [str(k), int(stock[k])])
-		lbl_stock.text = tr_key("ui.hud.stock_title") + " " + "  |  ".join(parts)
-	else:
-		lbl_stock.text = tr_key("ui.hud.stock_empty")
+	lbl_surv_pop.text = "👥 %d" % pop
+	var seas_v = snap.get("season", null)
+	var seas_str := "春 1"
+	if seas_v is Dictionary:
+		seas_str = "%s %d" % [I18n.season_name(str(seas_v.get("name", "spring"))), int(seas_v.get("day", 1))]
+	lbl_surv_season.text = seas_str
 
-	# Follow, AI & speed buttons
+	# Other stock (only > 0 and NOT in survival bar)
+	var o_lines: Array[String] = []
+	var s_keys: Array = stock.keys()
+	s_keys.sort()
+	for k in s_keys:
+		var ks := str(k)
+		if SURVIVAL_KEYS.has(ks) or ks == "raw_water": continue
+		var v := int(stock[k])
+		if v > 0:
+			o_lines.append("%s：%d" % [I18n.item_name(ks), v])
+	lbl_other_stock.text = tr_key("ui.hud.other_stock_empty") if o_lines.is_empty() else "\n".join(o_lines)
+
+	# Colonist fixed-size card bar
+	_refresh_pawn_bar(pawns)
+
+	# Alerts & events
+	var alert_lines: Array[String] = []
+	var ma = snap.get("material_alerts", [])
+	if ma is Array:
+		for a in ma:
+			if a is Dictionary:
+				var it := I18n.item_name(str(a.get("item", "")))
+				var miss := int(a.get("missing", 0))
+				var lbl_txt := str(a.get("label", ""))
+				if lbl_txt != "":
+					alert_lines.append("⚠ 缺 %s×%d（%s）" % [it, miss, I18n.structure_name(lbl_txt)])
+				else:
+					alert_lines.append("⚠ 缺 %s×%d" % [it, miss])
+	var za = snap.get("zone_alerts", [])
+	if za is Array:
+		for z in za:
+			if z is Dictionary and str(z.get("kind", "")) == "no_stockpile":
+				alert_lines.append("⚠ 無儲物區：搬運暫停")
+	if alert_lines.is_empty():
+		lbl_alerts.visible = false
+	else:
+		lbl_alerts.visible = true
+		lbl_alerts.text = "\n".join(alert_lines)
+
+	var evs: Array = snap.get("events", []) if snap.get("events") is Array else []
+	if evs.is_empty():
+		lbl_events.text = tr_key("ui.hud.events_empty")
+	else:
+		var ev_lines: Array[String] = []
+		for i in range(mini(evs.size(), 8)):
+			ev_lines.append("• " + str(evs[i]))
+		lbl_events.text = "\n".join(ev_lines)
+
+	# Minimap
+	if minimap_ctrl:
+		var vp_size := get_viewport_rect().size
+		var half_t := (vp_size * 0.5 / cam.zoom.x) / TILE
+		var c_t := cam.position / TILE
+		var vr := Rect2(c_t - half_t, half_t * 2.0)
+		minimap_ctrl.update_from_snapshot(snap, vr)
+
+	# Hovered terrain info
+	_refresh_tile_info()
+
+	# Bottom-right Clock & Speed
+	var t_v = snap.get("time", null)
+	var day_n := 1
+	var hh := 6
+	var mm := 0
+	var phase := "dawn"
+	if t_v is Dictionary:
+		day_n = int(t_v.get("day", 1))
+		var hf := float(t_v.get("hour", 6.0))
+		hh = int(floor(hf))
+		mm = int(floor((hf - float(hh)) * 60.0))
+		phase = str(t_v.get("phase", "day"))
+	var p_icon := "🌙"
+	if phase == "dawn": p_icon = "🌅"
+	elif phase == "day": p_icon = "☀️"
+	elif phase == "dusk": p_icon = "🌇"
+	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
+	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s" % [day_n, seas_str, int(snap.get("tick", 0)), tr_key("ui.hud.weather_placeholder")]
+
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
-	var ai_obj = snap.get("ai", null)
-	var ai_enabled_now := false
-	if ai_obj is Dictionary:
-		var ai_cfg = ai_obj.get("config", null)
-		if ai_cfg is Dictionary:
-			ai_enabled_now = bool(ai_cfg.get("enabled", false))
-	if btn_ai:
-		btn_ai.text = tr_key("ui.hud.btn_ai_on" if ai_enabled_now else "ui.hud.btn_ai")
-		if ai_enabled_now:
-			btn_ai.add_theme_color_override("font_color", Color(0.45, 0.92, 0.56))
-		else:
-			btn_ai.remove_theme_color_override("font_color")
-	if lbl_ai_info and ai_obj is Dictionary:
-		var pending := int(ai_obj.get("pending", 0))
-		var audit_v = ai_obj.get("audit", [])
-		var last_txt := tr_key("ui.ai.none")
-		if audit_v is Array and not audit_v.is_empty() and audit_v[0] is Dictionary:
-			var a0: Dictionary = audit_v[0]
-			last_txt = "%s %s %s" % [str(a0.get("status", "")), str(a0.get("reason", "")), str(a0.get("goal", ""))]
-		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": pending, "last": last_txt})
 	for sp_val in speed_buttons.keys():
 		var b: Button = speed_buttons[sp_val]
 		if sp_val == current_speed:
@@ -1426,139 +2525,331 @@ func _refresh_hud() -> void:
 		else:
 			b.remove_theme_color_override("font_color")
 
-	# Action buttons enabled state
-	for ab in action_buttons:
-		ab.disabled = not live_connected
-	if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
-	if btn_clear_dir: btn_clear_dir.disabled = not live_connected
+	# Bottom AI button indicator
+	var ai_obj = snap.get("ai", null)
+	var ai_on := false
+	if ai_obj is Dictionary and ai_obj.get("config") is Dictionary:
+		ai_on = bool(ai_obj["config"].get("enabled", false))
+	if menu_buttons.has("ai"):
+		var ab: Button = menu_buttons["ai"]
+		ab.text = "AI ●" if ai_on else "AI"
+		if ai_on: ab.add_theme_color_override("font_color", Color(0.45, 0.92, 0.56))
+		else: ab.remove_theme_color_override("font_color")
+	if lbl_ai_info and ai_obj is Dictionary:
+		var pending := int(ai_obj.get("pending", 0))
+		var av = ai_obj.get("audit", [])
+		var last_txt := tr_key("ui.ai.none")
+		if av is Array and not av.is_empty() and av[0] is Dictionary:
+			var a0: Dictionary = av[0]
+			last_txt = "%s %s %s" % [str(a0.get("status", "")), str(a0.get("reason", "")), str(a0.get("goal", ""))]
+		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": pending, "last": last_txt})
 
-	# Selected pawn inspector
-	var sel_p := _find_pawn(selected)
-	if sel_p.is_empty():
-		lbl_sel_name.text = tr_key("ui.hud.no_pawn")
-		lbl_sel_meta.text = ""
-		lbl_sel_job.text = ""
-		if lbl_sel_dir: lbl_sel_dir.text = tr_key("ui.hud.direction_none")
-		if lbl_sel_dir_meta: lbl_sel_dir_meta.text = ""
-		bar_hunger.value = 0; lbl_hunger_val.text = "--"
-		bar_sleep.value = 0; lbl_sleep_val.text = "--"
-		bar_mood.value = 0; lbl_mood_val.text = "--"
+	# Inspector (Pawn vs Cell)
+	if inspect_cell.x >= 0 and inspect_cell.y >= 0:
+		insp_pawn_box.visible = false
+		insp_cell_box.visible = true
+		_refresh_cell_inspector()
 	else:
-		lbl_sel_name.text = str(sel_p.get("name", "?"))
-		var sp_str := str(sel_p.get("species", ""))
-		var bg_str := str(sel_p.get("background", ""))
-		var pers_str := str(sel_p.get("personality", ""))
-		var meta_parts: Array[String] = []
-		if sp_str != "" and sp_str != "<null>": meta_parts.append(sp_str)
-		if bg_str != "" and bg_str != "<null>": meta_parts.append(bg_str)
-		if pers_str != "" and pers_str != "<null>": meta_parts.append(pers_str)
-		lbl_sel_meta.text = " · ".join(meta_parts)
+		insp_pawn_box.visible = true
+		insp_cell_box.visible = false
+		_refresh_pawn_inspector()
 
-		var job_v = sel_p.get("job", null)
-		var job_str := tr_key("ui.hud.idle") if (job_v == null or str(job_v) == "") else str(job_v)
-		lbl_sel_job.text = tr_key("ui.hud.job").format({"job": job_str})
+	# Refresh open modals that depend on live tick
+	if research_win and research_win.visible: _rebuild_research_window()
+	if debug_win and debug_win.visible: _refresh_debug_log()
+	if work_win and work_win.visible:
+		var wsig := ""
+		for wp_p in pawns:
+			if wp_p is Dictionary: wsig += str(wp_p.get("id", "")) + ","
+		if wsig != work_built_sig:
+			work_built_sig = wsig
+			_rebuild_work_window()
 
-		var dir_v = sel_p.get("direction", null)
-		if dir_v is Dictionary and lbl_sel_dir:
-			var d_goal := str(dir_v.get("goal", ""))
-			var d_src := str(dir_v.get("source", ""))
-			lbl_sel_dir.text = "🧭 %s [%s]" % [d_goal, d_src]
-			var d_meta: Array[String] = []
-			var eff_v = sel_p.get("direction_effect", null)
-			if eff_v is Dictionary:
-				d_meta.append(tr_key("ui.hud.direction_status").format({"status": str(eff_v.get("status", "none"))}))
-			var rat := str(dir_v.get("rationale", ""))
-			if rat != "" and rat != "<null>":
-				d_meta.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
-			lbl_sel_dir_meta.text = "\n".join(d_meta)
-		elif lbl_sel_dir:
-			lbl_sel_dir.text = tr_key("ui.hud.direction_none")
-			lbl_sel_dir_meta.text = ""
-
-		var hv := float(sel_p.get("hunger", 0.0))
-		var sv := float(sel_p.get("sleep", 0.0))
-		var mv := float(sel_p.get("mood", 0.0))
-		bar_hunger.value = hv; lbl_hunger_val.text = str(int(hv))
-		bar_sleep.value = sv; lbl_sleep_val.text = str(int(sv))
-		bar_mood.value = mv; lbl_mood_val.text = str(int(mv))
-
-	# Pawn list buttons
-	var pawns: Array = snap.get("pawns", [])
-	var seen_ids: Dictionary = {}
+func _refresh_pawn_bar(pawns: Array) -> void:
+	var seen: Dictionary = {}
 	for p in pawns:
-		if not (p is Dictionary):
-			continue
+		if not (p is Dictionary): continue
 		var pid := int(p.get("id", -1))
-		seen_ids[pid] = true
-		var b: Button
-		if pawn_list_buttons.has(pid):
-			b = pawn_list_buttons[pid]
+		seen[pid] = true
+		var entry: Dictionary
+		if pawn_cards.has(pid):
+			entry = pawn_cards[pid]
 		else:
-			b = Button.new()
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.focus_mode = Control.FOCUS_NONE
-			var target_pid := pid
-			b.pressed.connect(func() -> void:
-				selected = target_pid
-				var tp := _find_pawn(target_pid)
+			var card_sz := _pawn_card_size(ui_font_size)
+			var btn := Button.new()
+			btn.custom_minimum_size = card_sz
+			btn.focus_mode = Control.FOCUS_NONE
+			var vb := VBoxContainer.new()
+			vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+			vb.offset_left = 5; vb.offset_right = -5; vb.offset_top = 4; vb.offset_bottom = -4
+			vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_theme_constant_override("separation", 3)
+			btn.add_child(vb)
+			var l_name := Label.new()
+			l_name.clip_text = true
+			l_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			l_name.add_theme_font_size_override("font_size", ui_font_size)
+			vb.add_child(l_name)
+			var mbar := _make_bar(Color(0.42, 0.86, 0.48))
+			mbar.custom_minimum_size = Vector2(0, maxf(7.0, roundf(ui_font_size * 0.45)))
+			mbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(mbar)
+			var l_job := Label.new()
+			l_job.clip_text = true
+			l_job.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			l_job.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
+			l_job.add_theme_color_override("font_color", Color(0.80, 0.86, 0.92))
+			vb.add_child(l_job)
+			var cap_pid := pid
+			btn.pressed.connect(func() -> void:
+				selected = cap_pid
+				inspect_cell = Vector2i(-1, -1)
+				var tp := _find_pawn(cap_pid)
 				if not tp.is_empty():
 					cam.position = Vector2(float(tp.get("x", 0)) + 0.5, float(tp.get("y", 0)) + 0.5) * TILE
 				hud_dirty = true
 				queue_redraw()
 			)
-			pawn_list_box.add_child(b)
-			pawn_list_buttons[pid] = b
+			pawn_bar_box.add_child(btn)
+			entry = {"btn": btn, "name": l_name, "bar": mbar, "job": l_job}
+			pawn_cards[pid] = entry
+		var btn_c: Button = entry["btn"]
+		var lname: Label = entry["name"]
+		var mbar_c: ProgressBar = entry["bar"]
+		var ljob: Label = entry["job"]
+		var pname := str(p.get("name", "?"))
+		var has_dir := p.get("direction") is Dictionary
 		var jv = p.get("job", null)
-		var jtxt := tr_key("ui.hud.idle") if (jv == null or str(jv) == "") else str(jv).get_slice(":", 1)
-		if jtxt == "": jtxt = str(jv)
-		var prefix := "▶ " if pid == selected else "  "
-		b.text = "%s%s  [%s]" % [prefix, str(p.get("name", "?")), jtxt]
-		if pid == selected:
-			b.add_theme_color_override("font_color", Color(1.0, 0.88, 0.35))
+		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
+		var jzh := I18n.action_name(jraw)
+		var jicon := I18n.action_icon(jraw)
+		lname.text = ("🧭" if has_dir else "") + pname
+		ljob.text = "%s %s" % [jicon, jzh]
+		var mood := float(p.get("mood", 50.0))
+		mbar_c.value = mood
+		btn_c.tooltip_text = "%s\n工作：%s\n心情：%d" % [pname, jzh, int(mood)]
+		if pid == selected and inspect_cell.x < 0:
+			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.18, 0.22, 0.30, 0.96), Color(1.0, 0.88, 0.30, 1.0), 2))
 		else:
-			b.remove_theme_color_override("font_color")
-	for old_id in pawn_list_buttons.keys():
-		if not seen_ids.has(old_id):
-			var ob: Button = pawn_list_buttons[old_id]
-			ob.queue_free()
-			pawn_list_buttons.erase(old_id)
+			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.09, 0.12, 0.16, 0.92), Color(0.28, 0.34, 0.42, 0.9), 2))
+	for old_id in pawn_cards.keys():
+		if not seen.has(old_id):
+			(pawn_cards[old_id]["btn"] as Button).queue_free()
+			pawn_cards.erase(old_id)
 
-	# Social chat log (latest 4 lines for selected pawn)
-	if social_label:
-		var slog_v = snap.get("social_log", [])
-		var s_lines: Array[String] = []
-		if slog_v is Array:
-			for entry in slog_v:
-				if entry is Dictionary and int(entry.get("pawn_id", -1)) == selected:
-					var prefix := "🤖 " if str(entry.get("source", "")) == "ai" else "💬 "
-					s_lines.append(prefix + str(entry.get("text", "")))
-					if s_lines.size() >= 4:
-						break
-		social_label.text = tr_key("ui.hud.social_empty") if s_lines.is_empty() else "\n".join(s_lines)
+func _refresh_tile_info() -> void:
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	if hover_cell.x < 0 or hover_cell.y < 0 or hover_cell.x >= w or hover_cell.y >= h:
+		lbl_tile_info.text = "—"
+		return
+	var idx := hover_cell.y * w + hover_cell.x
+	var terrain_arr = snap.get("terrain", [])
+	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
+	var parts: Array[String] = ["(%d, %d) %s" % [hover_cell.x, hover_cell.y, I18n.terrain_name(tcode)]]
+	if zone_map.has(hover_cell):
+		parts.append(I18n.zone_name(int(zone_map[hover_cell])))
+	if obj_map.has(hover_cell):
+		var o: Dictionary = obj_map[hover_cell]
+		var oname := I18n.object_name(int(o.get("kind", 0)))
+		var dur = o.get("durability", null)
+		var mdur = o.get("max_durability", null)
+		if dur != null and mdur != null:
+			parts.append("%s (%d/%d)" % [oname, int(dur), int(mdur)])
+		else:
+			parts.append(oname)
+	for p in snap.get("pawns", []):
+		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
+			parts.append(str(p.get("name", "?")))
+			break
+	lbl_tile_info.text = "\n".join(parts)
 
-	# Events (latest 8)
-	var evs: Array = snap.get("events", [])
-	if evs.is_empty():
-		events_label.text = tr_key("ui.hud.events_empty")
-	else:
-		var lines: Array[String] = []
-		var count := mini(evs.size(), 8)
-		for i in range(count):
-			lines.append("• " + str(evs[i]))
-		events_label.text = "\n".join(lines)
+func _refresh_pawn_inspector() -> void:
+	for ab in action_buttons: ab.disabled = not live_connected
+	if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
+	if btn_clear_dir: btn_clear_dir.disabled = not live_connected
+	if btn_cancel_job: btn_cancel_job.disabled = not live_connected
 
-func _draw() -> void:
-	if snap.is_empty():
-		draw_string(ui_font, cam.position + Vector2(-220, 0), tr_key("ui.missing_snapshot"),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+	var sel_p := _find_pawn(selected)
+	if sel_p.is_empty():
+		lbl_sel_name.text = tr_key("ui.hud.no_pawn")
+		lbl_sel_meta.text = ""
+		lbl_sel_job.text = ""
+		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+		lbl_sel_dir_meta.text = ""
 		return
 
+	lbl_sel_name.text = str(sel_p.get("name", "?"))
+	var sp_raw := str(sel_p.get("species", ""))
+	var bg_raw := str(sel_p.get("background", ""))
+	var pers_raw := str(sel_p.get("personality", ""))
+	var meta: Array[String] = []
+	if sp_raw != "" and sp_raw != "<null>": meta.append(I18n.species_name(sp_raw))
+	if bg_raw != "" and bg_raw != "<null>": meta.append(bg_raw)
+	if pers_raw != "" and pers_raw != "<null>": meta.append(pers_raw)
+	lbl_sel_meta.text = " · ".join(meta)
+
+	var jv = sel_p.get("job", null)
+	var jraw := "" if (jv == null or str(jv) == "") else str(jv)
+	lbl_sel_job.text = "%s %s" % [I18n.action_icon(jraw), tr_key("ui.hud.job").format({"job": I18n.action_name(jraw)})]
+
+	for nk in need_bars.keys():
+		var b: ProgressBar = need_bars[nk]
+		b.value = float(sel_p.get(nk, 50.0))
+
+	var dir_v = sel_p.get("direction", null)
+	if dir_v is Dictionary:
+		lbl_sel_dir.text = "🧭 %s [%s]" % [str(dir_v.get("goal", "")), I18n.source_name(str(dir_v.get("source", "")))]
+		var dm: Array[String] = []
+		var eff_v = sel_p.get("direction_effect", null)
+		if eff_v is Dictionary:
+			dm.append(tr_key("ui.hud.direction_status").format({"status": str(eff_v.get("status", "none"))}))
+		var rat := str(dir_v.get("rationale", ""))
+		if rat != "" and rat != "<null>":
+			dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
+		lbl_sel_dir_meta.text = "\n".join(dm)
+	else:
+		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+		lbl_sel_dir_meta.text = ""
+
+	# Collapsible Skills
+	btn_skills_toggle.text = ("▾ " if skills_open else "▸ ") + tr_key("ui.hud.skills_toggle")
+	lbl_skills_body.visible = skills_open
+	if skills_open:
+		var sk_v = sel_p.get("skills", {})
+		var s_lines: Array[String] = []
+		if sk_v is Dictionary:
+			for sk_id in I18n.SKILL_ORDER:
+				var info = sk_v.get(sk_id, null)
+				var lv := int(info.get("level", 0)) if info is Dictionary else 0
+				var pas := int(info.get("passion", 0)) if info is Dictionary else 0
+				var p_sym := "★" if pas >= 2 else ("☆" if pas == 1 else "")
+				s_lines.append("%s %d %s" % [I18n.skill_name(sk_id), lv, p_sym])
+		lbl_skills_body.text = "  ".join(s_lines)
+
+	# Collapsible Traits
+	btn_traits_toggle.text = ("▾ " if traits_open else "▸ ") + tr_key("ui.hud.traits_toggle")
+	lbl_traits_body.visible = traits_open
+	if traits_open:
+		var tr_v = sel_p.get("traits", [])
+		var t_names: Array[String] = []
+		if tr_v is Array:
+			for t in tr_v: t_names.append(I18n.trait_name(str(t)))
+		lbl_traits_body.text = "（無）" if t_names.is_empty() else "、".join(t_names)
+
+	# Recent chat
+	var slog_v = snap.get("social_log", [])
+	var c_lines: Array[String] = []
+	if slog_v is Array:
+		for entry in slog_v:
+			if entry is Dictionary and int(entry.get("pawn_id", -1)) == selected:
+				var pfx := "🤖 " if str(entry.get("source", "")) == "ai" else "💬 "
+				c_lines.append(pfx + str(entry.get("text", "")))
+				if c_lines.size() >= 4: break
+	lbl_social.text = tr_key("ui.hud.social_empty") if c_lines.is_empty() else "\n".join(c_lines)
+
+func _refresh_cell_inspector() -> void:
+	for ch in cell_actions_box.get_children():
+		ch.queue_free()
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	if inspect_cell.x < 0 or inspect_cell.y < 0 or inspect_cell.x >= w or inspect_cell.y >= h:
+		lbl_cell_title.text = tr_key("ui.hud.tile_info_title")
+		lbl_cell_body.text = ""
+		return
+	var idx := inspect_cell.y * w + inspect_cell.x
+	var terrain_arr = snap.get("terrain", [])
+	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
+	var lines: Array[String] = ["座標：(%d, %d)" % [inspect_cell.x, inspect_cell.y], "地形：%s" % I18n.terrain_name(tcode)]
+	var title_txt := I18n.terrain_name(tcode)
+
+	if bp_map.has(inspect_cell):
+		var bp: Dictionary = bp_map[inspect_cell]
+		var st := str(bp.get("structure", ""))
+		title_txt = "藍圖：" + I18n.structure_name(st)
+		var tot := float(bp.get("work_total", 1))
+		var left := float(bp.get("work_left", tot))
+		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
+		lines.append("施工進度：%d%%" % pct)
+		var b_cancel := Button.new()
+		b_cancel.text = "取消藍圖（退材料）"
+		b_cancel.focus_mode = Control.FOCUS_NONE
+		var cx := inspect_cell.x; var cy := inspect_cell.y
+		b_cancel.pressed.connect(func() -> void:
+			_send_json_line({"type": "cancel_blueprint", "x": cx, "y": cy})
+		)
+		cell_actions_box.add_child(b_cancel)
+
+	if obj_map.has(inspect_cell):
+		var o: Dictionary = obj_map[inspect_cell]
+		var ok := int(o.get("kind", 0))
+		title_txt = I18n.object_name(ok)
+		var mat := str(o.get("material", ""))
+		if mat != "" and mat != "<null>":
+			lines.append("材質：%s" % I18n.material_name(mat))
+		var dur = o.get("durability", null)
+		var mdur = o.get("max_durability", null)
+		if dur != null and mdur != null:
+			lines.append("耐久：%d / %d" % [int(dur), int(mdur)])
+		var qty = o.get("quantity", null)
+		if qty != null:
+			lines.append("剩餘數量：%d" % int(qty))
+		var regrow = o.get("regrow_in", null)
+		if regrow != null and int(regrow) > 0:
+			lines.append("再生倒數：%d tick" % int(regrow))
+		var cx := inspect_cell.x; var cy := inspect_cell.y
+		if ok == 1:
+			var b := Button.new(); b.text = "指定砍伐"; b.focus_mode = Control.FOCUS_NONE
+			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
+			cell_actions_box.add_child(b)
+		elif ok == 17:
+			var b := Button.new(); b.text = "指定採集"; b.focus_mode = Control.FOCUS_NONE
+			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
+			cell_actions_box.add_child(b)
+		elif ok == 18:
+			var b := Button.new(); b.text = "指定取水"; b.focus_mode = Control.FOCUS_NONE
+			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
+			cell_actions_box.add_child(b)
+		elif ok == 6 or ok == 14:
+			var b := Button.new(); b.text = "開啟研究視窗"; b.focus_mode = Control.FOCUS_NONE
+			b.pressed.connect(func() -> void: _toggle_modal(research_win))
+			cell_actions_box.add_child(b)
+
+	if zone_map.has(inspect_cell):
+		var zk := int(zone_map[inspect_cell])
+		lines.append("區域：%s" % I18n.zone_name(zk))
+		if zk == 5:
+			var stock: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
+			var sparts: Array[String] = []
+			for k in SURVIVAL_KEYS:
+				sparts.append("%s×%d" % [I18n.item_name(k), _stock_val(stock, k)])
+			lines.append("全體庫存：" + " ".join(sparts))
+		var b_dz := Button.new()
+		b_dz.text = "刪除區域"
+		b_dz.focus_mode = Control.FOCUS_NONE
+		var cx := inspect_cell.x; var cy := inspect_cell.y
+		b_dz.pressed.connect(func() -> void: _send_json_line({"type": "delete_zone", "x": cx, "y": cy}))
+		cell_actions_box.add_child(b_dz)
+
+	if tcode == 5 or tcode == 6:
+		var cx := inspect_cell.x; var cy := inspect_cell.y
+		var b_fw := Button.new(); b_fw.text = "指定取水"; b_fw.focus_mode = Control.FOCUS_NONE
+		b_fw.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
+		cell_actions_box.add_child(b_fw)
+
+	lbl_cell_title.text = title_txt
+	lbl_cell_body.text = "\n".join(lines)
+
+# ---- World Drawing ----
+func _draw() -> void:
+	if snap.is_empty():
+		draw_string(ui_font, cam.position + Vector2(-220, 0), tr_key("ui.missing_snapshot"), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+		return
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
 	if w <= 0 or h <= 0:
 		return
 
-	# Visible world tile bounds for culling
 	var vp_size := get_viewport_rect().size
 	var half_world := vp_size * 0.5 / cam.zoom.x
 	var x0 := clampi(int(floor((cam.position.x - half_world.x) / TILE)) - 1, 0, w - 1)
@@ -1566,45 +2857,46 @@ func _draw() -> void:
 	var x1 := clampi(int(ceil((cam.position.x + half_world.x) / TILE)) + 1, 0, w - 1)
 	var y1 := clampi(int(ceil((cam.position.y + half_world.y) / TILE)) + 1, 0, h - 1)
 
-	# --- Layer 1: Terrain (fallback to legacy tiles) ---
+	# Layer 1: Terrain
 	var has_terrain := snap.has("terrain") and (snap.get("terrain") is Array)
 	var terrain: Array = snap.get("terrain", []) if has_terrain else snap.get("tiles", [])
 	for y in range(y0, y1 + 1):
 		var row_off := y * w
 		for x in range(x0, x1 + 1):
 			var idx := row_off + x
-			if idx >= terrain.size():
-				continue
-			var code := int(terrain[idx])
-			var base_col: Color = TERRAIN_COLORS.get(code if has_terrain else 0, TERRAIN_COLORS[0])
-			# Subtle checkerboard variation for grid readability
+			if idx >= terrain.size(): continue
+			var code := int(terrain[idx]) if has_terrain else 0
+			var base_col: Color = TERRAIN_COLORS.get(code, TERRAIN_COLORS[0])
 			if ((x + y) & 1) == 1:
-				base_col = base_col.darkened(0.04)
+				base_col = base_col.darkened(0.035)
 			var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
 			draw_rect(rect, base_col)
+			if code == 6: # DeepWater ripples
+				draw_line(rect.position + Vector2(4, 9), rect.position + Vector2(TILE - 6, 9), Color(0.24, 0.44, 0.68, 0.55), 1.0)
+				draw_line(rect.position + Vector2(7, 19), rect.position + Vector2(TILE - 4, 19), Color(0.24, 0.44, 0.68, 0.45), 1.0)
+			elif code == 5: # ShallowWater shimmer
+				draw_line(rect.position + Vector2(5, 14), rect.position + Vector2(TILE - 9, 14), Color(0.55, 0.78, 0.94, 0.40), 1.0)
 
-	# --- Layer 2: Zones ---
+	# Layer 2: Zones
 	if snap.has("zones") and (snap.get("zones") is Array):
 		for z in snap.get("zones"):
 			if not (z is Dictionary): continue
-			var zx := int(z.get("x", 0))
-			var zy := int(z.get("y", 0))
+			var zx := int(z.get("x", 0)); var zy := int(z.get("y", 0))
 			if zx < x0 or zx > x1 or zy < y0 or zy > y1: continue
 			var zkind := int(z.get("kind", 5))
 			var r := Rect2(zx * TILE + 1.0, zy * TILE + 1.0, TILE - 2.0, TILE - 2.0)
-			if zkind == 5: # Stockpile
+			if zkind == 5:
 				draw_rect(r, Color(0.85, 0.72, 0.25, 0.22))
-				draw_rect(r, Color(0.92, 0.78, 0.30, 0.65), false, 1.0)
-			elif zkind == 7: # Growing
+				draw_rect(r, Color(0.92, 0.78, 0.30, 0.68), false, 1.0)
+			elif zkind == 7:
 				draw_rect(r, Color(0.28, 0.76, 0.34, 0.22))
-				draw_rect(r, Color(0.36, 0.85, 0.42, 0.65), false, 1.0)
+				draw_rect(r, Color(0.36, 0.85, 0.42, 0.68), false, 1.0)
 
-	# --- Layer 3a: Resources ---
+	# Layer 3a: Resources
 	if snap.has("resources") and (snap.get("resources") is Array):
 		for res_node in snap.get("resources"):
 			if not (res_node is Dictionary): continue
-			var rx := float(res_node.get("x", 0.0))
-			var ry := float(res_node.get("y", 0.0))
+			var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
 			if rx < x0 - 1 or rx > x1 + 1 or ry < y0 - 1 or ry > y1 + 1: continue
 			var kind := str(res_node.get("kind", "scrap"))
 			var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
@@ -1612,31 +2904,31 @@ func _draw() -> void:
 			draw_circle(c, TILE * 0.30, col)
 			draw_arc(c, TILE * 0.30, 0.0, TAU, 14, col.darkened(0.35), 1.5)
 			if cam.zoom.x >= 0.85:
-				draw_string(ui_font, c + Vector2(-12, TILE * 0.55), kind, HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color(0.9, 0.9, 0.9, 0.85))
+				draw_string(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color(0.92, 0.92, 0.92, 0.88))
 
-	# --- Layer 3b: Objects ---
+	# Layer 3b: Objects
 	if snap.has("objects") and (snap.get("objects") is Array):
 		for obj in snap.get("objects"):
 			if not (obj is Dictionary): continue
-			var ox := int(obj.get("x", 0))
-			var oy := int(obj.get("y", 0))
+			var ox := int(obj.get("x", 0)); var oy := int(obj.get("y", 0))
 			if ox < x0 - 1 or ox > x1 + 1 or oy < y0 - 1 or oy > y1 + 1: continue
-			_draw_object(ox, oy, int(obj.get("kind", 0)))
+			_draw_object(ox, oy, obj)
 	elif not has_terrain:
-		# Legacy tile fallback for old snapshot.json
 		for y in range(y0, y1 + 1):
 			for x in range(x0, x1 + 1):
 				var code := int(terrain[y * w + x])
 				if code > 0:
-					_draw_object(x, y, code)
+					_draw_object(x, y, {"kind": code})
 
-	# --- Layer 4a: Blueprints ---
+	# Layer 4a: Blueprints
+	var has_missing_alert := false
+	var ma = snap.get("material_alerts", [])
+	if ma is Array and not ma.is_empty(): has_missing_alert = true
 	if snap.has("blueprints") and (snap.get("blueprints") is Array):
 		for bp in snap.get("blueprints"):
 			if not (bp is Dictionary): continue
 			if bool(bp.get("done", false)) or bool(bp.get("cancelled", false)): continue
-			var bx := int(bp.get("x", 0))
-			var by := int(bp.get("y", 0))
+			var bx := int(bp.get("x", 0)); var by := int(bp.get("y", 0))
 			if bx < x0 - 1 or bx > x1 + 1 or by < y0 - 1 or by > y1 + 1: continue
 			var r := Rect2(bx * TILE + 2.0, by * TILE + 2.0, TILE - 4.0, TILE - 4.0)
 			draw_rect(r, Color(0.25, 0.72, 0.98, 0.25))
@@ -1646,13 +2938,14 @@ func _draw() -> void:
 			if total > 0.0:
 				var prog := clampf(1.0 - left / total, 0.0, 1.0)
 				draw_rect(Rect2(bx * TILE + 3.0, (by + 1) * TILE - 6.0, (TILE - 6.0) * prog, 3.0), Color(0.45, 0.92, 1.0))
+			if has_missing_alert:
+				draw_string(ui_font, Vector2((bx + 1) * TILE - 11, by * TILE + 11), "⚠", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.78, 0.24))
 
-	# --- Layer 4b: Ground Items ---
+	# Layer 4b: Ground Items
 	if snap.has("items") and (snap.get("items") is Array):
 		for it in snap.get("items"):
 			if not (it is Dictionary): continue
-			var ix := int(it.get("x", 0))
-			var iy := int(it.get("y", 0))
+			var ix := int(it.get("x", 0)); var iy := int(it.get("y", 0))
 			if ix < x0 or ix > x1 or iy < y0 or iy > y1: continue
 			var c := Vector2(ix + 0.5, iy + 0.5) * TILE
 			var iname := str(it.get("item", ""))
@@ -1667,88 +2960,194 @@ func _draw() -> void:
 			if cam.zoom.x >= 0.75:
 				draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color.WHITE)
 
-	# --- Layer 5a: Selected pawn job target line ---
+	# Layer 4c: Designations
+	var desigs = snap.get("designations", [])
+	if desigs is Array:
+		for d in desigs:
+			if not (d is Dictionary): continue
+			var dk := str(d.get("kind", ""))
+			if dk == "build": continue
+			var dx := int(d.get("x", 0)); var dy := int(d.get("y", 0))
+			if dx < x0 or dx > x1 or dy < y0 or dy > y1: continue
+			var sym := str(DESIGNATION_ICONS.get(dk, "•"))
+			var scol := Color(1.0, 0.32, 0.32) if dk == "demolish" else Color(1.0, 0.92, 0.48)
+			draw_string(ui_font, Vector2(dx * TILE + 6, dy * TILE + 18), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, scol)
+
+	# Layer 4d: Room labels
+	var rooms = snap.get("rooms", [])
+	if rooms is Array:
+		for rm in rooms:
+			if not (rm is Dictionary): continue
+			var cx := float(rm.get("cx", rm.get("x", 0)))
+			var cy := float(rm.get("cy", rm.get("y", 0)))
+			var rk := str(rm.get("label_key", ""))
+			if rk != "":
+				draw_string(ui_font, Vector2(cx * TILE - 18, cy * TILE), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.70))
+
+	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
-	if not sel_p.is_empty():
+	if not sel_p.is_empty() and inspect_cell.x < 0:
 		var jt = sel_p.get("job_target", null)
 		if jt is Dictionary:
-			var ppos := Vector2(float(sel_p.get("x", 0)) + 0.5, float(sel_p.get("y", 0)) + 0.5) * TILE
+			var via_dir := bool(jt.get("via_direction", false))
+			var lcol := Color(0.76, 0.50, 1.0, 0.92) if via_dir else Color(1.0, 0.88, 0.30, 0.88)
+			var ppos := _pawn_world_pos(sel_p)
 			var tpos := Vector2(float(jt.get("x", 0)) + 0.5, float(jt.get("y", 0)) + 0.5) * TILE
-			draw_line(ppos, tpos, Color(1.0, 0.88, 0.30, 0.88), 2.0, true)
-			draw_arc(tpos, 6.0, 0.0, TAU, 14, Color(1.0, 0.88, 0.30, 0.95), 2.0)
+			draw_dashed_line(ppos, tpos, lcol, 2.0, 6.0)
+			draw_arc(tpos, 6.0, 0.0, TAU, 14, lcol, 2.0)
 			var nxt = jt.get("then", null)
 			if nxt is Dictionary and nxt.has("x") and nxt.has("y"):
 				var npos := Vector2(float(nxt.get("x", 0)) + 0.5, float(nxt.get("y", 0)) + 0.5) * TILE
-				draw_dashed_line(tpos, npos, Color(0.50, 0.92, 1.0, 0.78), 1.5, 6.0)
-				draw_arc(npos, 5.0, 0.0, TAU, 12, Color(0.50, 0.92, 1.0, 0.85), 1.5)
+				draw_dashed_line(tpos, npos, Color(0.48, 0.92, 1.0, 0.82), 1.5, 6.0)
+				draw_arc(npos, 5.0, 0.0, TAU, 12, Color(0.48, 0.92, 1.0, 0.86), 1.5)
 
-	# --- Layer 5b: Pawns ---
+	# Layer 5b: Pawns + status badge
 	for p in snap.get("pawns", []):
 		if not (p is Dictionary): continue
 		var pid := int(p.get("id", -1))
 		var alive := bool(p.get("alive", true))
-		var c := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+		var c := _pawn_world_pos(p)
 		var sp := str(p.get("species", "Human"))
 		var pcol: Color = SPECIES_COLORS.get(sp, Color(0.95, 0.85, 0.60)) if alive else Color(0.45, 0.45, 0.45)
 
-		# Shadow
 		draw_circle(c + Vector2(0, 3), 9.0, Color(0.0, 0.0, 0.0, 0.35))
-		# Selection halo
-		if pid == selected:
+		if pid == selected and inspect_cell.x < 0:
 			draw_arc(c, 13.0, 0.0, TAU, 24, Color(1.0, 0.90, 0.28), 2.5)
-		# Body
 		draw_circle(c, 8.5, pcol)
 		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.12, 0.14, 0.18), 1.5)
 
-		# Name label & mood bar
+		var jv = p.get("job", null)
+		var jicon := I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+		draw_string(ui_font, c + Vector2(7, -6), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+
 		var nm := str(p.get("name", "?"))
-		draw_string(ui_font, c + Vector2(-18, -14), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(0.98, 0.98, 0.95))
+		var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
+		draw_string(ui_font, Vector2(c.x - nm_w * 0.5, c.y - 12.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(0.98, 0.98, 0.95))
 		var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
 		var bar_col := Color(0.35, 0.85, 0.45) if mood >= 0.55 else (Color(0.92, 0.72, 0.25) if mood >= 0.3 else Color(0.90, 0.32, 0.28))
 		draw_rect(Rect2(c.x - 10, c.y + 11, 20, 3), Color(0.08, 0.08, 0.10, 0.8))
 		draw_rect(Rect2(c.x - 10, c.y + 11, 20 * mood, 3), bar_col)
-		# Speech bubble (if active)
-		var sp_v = p.get("speech", null)
-		if sp_v is Dictionary:
-			var sp_text := str(sp_v.get("text", ""))
-			if sp_text != "":
-				_draw_speech_bubble(sp_text, str(sp_v.get("source", "")), c + Vector2(0, -18 - content_font_size), content_font_size)
 
-func _draw_speech_bubble(text: String, source: String, center_top: Vector2, font_sz: int) -> void:
+	# Selected cell highlight
+	if inspect_cell.x >= 0 and inspect_cell.y >= 0:
+		draw_rect(Rect2(inspect_cell.x * TILE, inspect_cell.y * TILE, TILE, TILE), Color(1.0, 0.88, 0.30, 0.92), false, 2.0)
+
+	# Tool placement preview
+	if tool_mode != "" and hover_cell.x >= 0 and hover_cell.y >= 0 and hover_cell.x < w and hover_cell.y < h:
+		if tool_mode == "prefab":
+			var pf := _find_prefab(tool_prefab)
+			if not pf.is_empty():
+				var pw := int(pf.get("w", 1)); var ph := int(pf.get("h", 1))
+				var cells = pf.get("cells", [])
+				if cells is Array:
+					for cl in cells:
+						if not (cl is Dictionary): continue
+						var rdx := int(cl.get("dx", 0)); var rdy := int(cl.get("dy", 0))
+						var rot := tool_prefab_rot % 4
+						var rx := rdx; var ry := rdy
+						if rot == 1: rx = ph - 1 - rdy; ry = rdx
+						elif rot == 2: rx = pw - 1 - rdx; ry = ph - 1 - rdy
+						elif rot == 3: rx = rdy; ry = pw - 1 - rdx
+						var tx := hover_cell.x + rx - int((pw if (rot % 2 == 0) else ph) / 2)
+						var ty := hover_cell.y + ry - int((ph if (rot % 2 == 0) else pw) / 2)
+						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.32, 0.88, 0.44, 0.45))
+						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.55, 1.0, 0.65, 0.9), false, 1.2)
+		else:
+			var pcol := Color(0.96, 0.36, 0.36, 0.40) if tool_mode == "erase" else Color(0.32, 0.88, 0.44, 0.40)
+			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol)
+			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol.lightened(0.3), false, 2.0)
+
+func _find_prefab(pf_id: String) -> Dictionary:
+	var pfs = snap.get("prefabs", [])
+	if pfs is Array:
+		for pf in pfs:
+			if pf is Dictionary and str(pf.get("id", "")) == pf_id:
+				return pf
+	return {}
+
+func _draw_speech_overlay() -> void:
+	if snap.is_empty() or not cam or not ui_font:
+		return
+	var xform := get_viewport().get_canvas_transform()
+	var vp_size := get_viewport_rect().size
+	var font_sz := clampi(content_font_size, 12, 22)
+	for p in snap.get("pawns", []):
+		if not (p is Dictionary): continue
+		if not bool(p.get("alive", true)): continue
+		var sp_v = p.get("speech", null)
+		if not (sp_v is Dictionary): continue
+		var sp_text := str(sp_v.get("text", ""))
+		if sp_text == "": continue
+		var world_c := _pawn_world_pos(p)
+		var screen_c := xform * world_c
+		if screen_c.x < -160.0 or screen_c.x > vp_size.x + 160.0 or screen_c.y < -120.0 or screen_c.y > vp_size.y + 200.0:
+			continue
+		var world_name_top := Vector2(world_c.x, world_c.y - 12.0 - ui_font.get_ascent(content_font_size))
+		var tail_tip := (xform * world_name_top) + Vector2(0.0, -4.0)
+		_draw_speech_bubble_overlay(speech_overlay, str(p.get("name", "")), sp_text, str(sp_v.get("source", "")), tail_tip, font_sz)
+
+func _draw_speech_bubble_overlay(canvas: Control, speaker: String, text: String, source: String, tail_tip: Vector2, font_sz: int) -> void:
 	var prefix := "🤖 " if source == "ai" else "💬 "
-	var full := prefix + text
-	var max_chars := maxi(10, int(round(220.0 / float(maxi(font_sz, 10)))))
+	var full := prefix + (speaker + "：" if speaker != "" else "") + text
+	var max_text_w := clampf(float(font_sz) * 14.5, 190.0, 320.0)
 	var lines: Array[String] = []
 	var cur := ""
 	for i in range(full.length()):
-		cur += full[i]
-		if cur.length() >= max_chars or full[i] == "\n":
-			lines.append(cur.strip_edges())
+		var ch := full[i]
+		if ch == "\n":
+			var trimmed := cur.strip_edges()
+			if not trimmed.is_empty():
+				lines.append(trimmed)
 			cur = ""
+			continue
+		var next_s := cur + ch
+		var next_w := ui_font.get_string_size(next_s, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz).x
+		if next_w > max_text_w and not cur.is_empty():
+			lines.append(cur.strip_edges())
+			cur = ch
+		else:
+			cur = next_s
 	if not cur.strip_edges().is_empty():
 		lines.append(cur.strip_edges())
 	if lines.is_empty():
 		return
-	var line_h := float(font_sz) * 1.32
+	var line_h := float(font_sz) * 1.3
 	var max_w := 0.0
 	for ln in lines:
 		var m := ui_font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz)
-		if m.x > max_w:
-			max_w = m.x
-	var pad_x := 8.0
-	var pad_y := 5.0
+		if m.x > max_w: max_w = m.x
+	var pad_x := 9.0
+	var pad_y := 6.0
+	var tail_h := 8.0
+	var tail_half_w := 6.0
 	var bw := max_w + pad_x * 2.0
 	var bh := float(lines.size()) * line_h + pad_y * 2.0
-	var rect := Rect2(center_top.x - bw * 0.5, center_top.y - bh, bw, bh)
-	var bg := Color(0.08, 0.14, 0.22, 0.90) if source == "ai" else Color(0.10, 0.12, 0.14, 0.86)
-	var border := Color(0.42, 0.78, 0.96, 0.90) if source == "ai" else Color(0.76, 0.80, 0.86, 0.75)
-	draw_rect(rect, bg, true)
-	draw_rect(rect, border, false, 1.2)
+	var rect := Rect2(tail_tip.x - bw * 0.5, tail_tip.y - tail_h - bh, bw, bh)
+	var bg := Color(0.08, 0.14, 0.24, 0.93) if source == "ai" else Color(0.09, 0.11, 0.15, 0.92)
+	var border := Color(0.42, 0.78, 0.98, 0.95) if source == "ai" else Color(0.76, 0.80, 0.86, 0.85)
+	canvas.draw_rect(rect, bg, true)
+	canvas.draw_rect(rect, border, false, 1.4)
+	var tri := PackedVector2Array([
+		Vector2(tail_tip.x - tail_half_w, rect.end.y - 1.0),
+		Vector2(tail_tip.x + tail_half_w, rect.end.y - 1.0),
+		tail_tip,
+	])
+	canvas.draw_colored_polygon(tri, bg)
+	canvas.draw_line(Vector2(tail_tip.x - tail_half_w, rect.end.y), tail_tip, border, 1.4)
+	canvas.draw_line(Vector2(tail_tip.x + tail_half_w, rect.end.y), tail_tip, border, 1.4)
 	for i in range(lines.size()):
 		var pos := Vector2(rect.position.x + pad_x, rect.position.y + pad_y + float(i + 1) * line_h - line_h * 0.22)
-		draw_string(ui_font, pos, lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(0.98, 0.98, 0.96))
+		canvas.draw_string(ui_font, pos, lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(0.98, 0.98, 0.96))
 
-func _draw_object(ox: int, oy: int, kind: int) -> void:
+func _is_wall_connect(x: int, y: int) -> bool:
+	var v = obj_map.get(Vector2i(x, y), null)
+	if v is Dictionary:
+		var k := int(v.get("kind", 0))
+		return k == 2 or k == 8
+	return false
+
+func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
+	var kind := int(obj.get("kind", 0))
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
 	var c := r.position + r.size * 0.5
 	match kind:
@@ -1757,9 +3156,17 @@ func _draw_object(ox: int, oy: int, kind: int) -> void:
 			draw_rect(Rect2(c.x - 2.5, c.y + 1, 5, 9), Color(0.36, 0.24, 0.14))
 			draw_circle(c + Vector2(0, -2), TILE * 0.40, Color(0.14, 0.38, 0.16))
 			draw_circle(c + Vector2(-3, -5), TILE * 0.24, Color(0.22, 0.48, 0.22))
-		2: # Wall
-			draw_rect(r.grow(-0.5), Color(0.46, 0.42, 0.38))
-			draw_rect(r.grow(-0.5), Color(0.26, 0.23, 0.20), false, 1.0)
+		2: # Wall (material + simple N/E/S/W autotile)
+			var mat := str(obj.get("material", "wood"))
+			var wcol := Color(0.52, 0.38, 0.24)
+			if mat == "stone": wcol = Color(0.56, 0.56, 0.58)
+			elif mat == "metal": wcol = Color(0.42, 0.48, 0.54)
+			draw_rect(r.grow(-0.5), wcol)
+			var bcol := wcol.darkened(0.42)
+			if not _is_wall_connect(ox, oy - 1): draw_line(r.position, r.position + Vector2(TILE, 0), bcol, 2.0)
+			if not _is_wall_connect(ox, oy + 1): draw_line(r.position + Vector2(0, TILE), r.position + Vector2(TILE, TILE), bcol, 2.0)
+			if not _is_wall_connect(ox - 1, oy): draw_line(r.position, r.position + Vector2(0, TILE), bcol, 2.0)
+			if not _is_wall_connect(ox + 1, oy): draw_line(r.position + Vector2(TILE, 0), r.position + Vector2(TILE, TILE), bcol, 2.0)
 		3: # Bed
 			draw_rect(r.grow(-3.0), Color(0.32, 0.38, 0.62))
 			draw_rect(Rect2(r.position.x + 5, r.position.y + 5, r.size.x - 10, 7), Color(0.86, 0.88, 0.92))
@@ -1778,9 +3185,14 @@ func _draw_object(ox: int, oy: int, kind: int) -> void:
 			draw_rect(r.grow(-3.0), Color(0.58, 0.42, 0.26))
 		10: # Chair
 			draw_rect(r.grow(-7.0), Color(0.50, 0.36, 0.22))
-		11: # Lamp
-			draw_circle(c, TILE * 1.15, Color(1.0, 0.90, 0.50, 0.14))
-			draw_circle(c, 5.5, Color(1.0, 0.92, 0.56))
+		11: # Lamp (night glow scaled by darkness)
+			var dl := 1.0
+			var tv = snap.get("time", null)
+			if tv is Dictionary: dl = clampf(float(tv.get("daylight", 1.0)), 0.0, 1.0)
+			var glow_r := TILE * (1.2 + (1.0 - dl) * 2.4)
+			var glow_a := 0.12 + (1.0 - dl) * 0.22
+			draw_circle(c, glow_r, Color(1.0, 0.86, 0.45, glow_a))
+			draw_circle(c, 5.5, Color(1.0, 0.94, 0.62))
 		12: # Heater
 			draw_rect(r.grow(-5.0), Color(0.76, 0.36, 0.20))
 			draw_circle(c, 4.0, Color(1.0, 0.65, 0.25))
@@ -1800,67 +3212,111 @@ func _draw_object(ox: int, oy: int, kind: int) -> void:
 			draw_rect(r.grow(-2.5), Color(0.58, 0.40, 0.20))
 			draw_rect(r.grow(-2.5), Color(0.30, 0.20, 0.10), false, 1.0)
 			draw_rect(Rect2(r.position.x + 5, c.y - 2, r.size.x - 10, 4), Color(0.74, 0.78, 0.82))
+		17: # BerryBush
+			var qty := int(obj.get("quantity", 1))
+			var rad := TILE * (0.28 if qty > 0 else 0.18)
+			draw_circle(c + Vector2(1, 2), rad, Color(0.0, 0.0, 0.0, 0.25))
+			draw_circle(c, rad, Color(0.18, 0.42, 0.20) if qty > 0 else Color(0.24, 0.32, 0.18))
+			if qty > 0:
+				for off in [Vector2(-4, -3), Vector2(4, -2), Vector2(0, 3), Vector2(-2, 4)]:
+					draw_circle(c + off, 2.3, Color(0.88, 0.24, 0.34))
+		18: # Well
+			draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
+			draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
+			draw_arc(c, TILE * 0.40, 0.0, TAU, 16, Color(0.76, 0.80, 0.84), 1.6)
 		_:
-			draw_rect(r.grow(-4.0), Color(0.85, 0.30, 0.75))
+			draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 
+# ---- Input ----
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if ai_win and ai_win.visible:
-				_open_ai_window(false)
+			if _close_all_modals(): return
+			if tool_mode != "":
+				_clear_tool_mode()
 				return
-			if menu_win and menu_win.visible:
-				_open_menu_window(false)
-				return
+			if inspect_cell.x >= 0:
+				inspect_cell = Vector2i(-1, -1)
+				hud_dirty = true
+				queue_redraw()
+			return
 		if _is_typing_focus():
 			return
 		match event.keycode:
-			KEY_SPACE:
-				send_speed(last_nonzero_speed if current_speed == 0 else 0)
-			KEY_1:
-				send_speed(1)
-			KEY_2:
-				send_speed(3)
-			KEY_3:
-				send_speed(6)
+			KEY_SPACE: send_speed(last_nonzero_speed if current_speed == 0 else 0)
+			KEY_1: send_speed(1)
+			KEY_2: send_speed(3)
+			KEY_3: send_speed(6)
 			KEY_C, KEY_HOME:
 				follow_selected = false
 				center_on_camp()
 				hud_dirty = true
-			KEY_F:
-				toggle_follow()
+			KEY_F: toggle_follow()
+			KEY_R:
+				if tool_mode == "prefab":
+					tool_prefab_rot = (tool_prefab_rot + 1) % 4
+					queue_redraw()
+			KEY_Q, KEY_MINUS:
+				cam.zoom = Vector2.ONE * clampf(cam.zoom.x / 1.12, MIN_ZOOM, MAX_ZOOM)
+				queue_redraw()
+			KEY_E, KEY_EQUAL:
+				cam.zoom = Vector2.ONE * clampf(cam.zoom.x * 1.12, MIN_ZOOM, MAX_ZOOM)
+				queue_redraw()
 
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			var before := get_global_mouse_position()
 			cam.zoom = Vector2.ONE * clampf(cam.zoom.x * 1.12, MIN_ZOOM, MAX_ZOOM)
-			var after := get_global_mouse_position()
-			cam.position += (before - after)
+			cam.position += (before - get_global_mouse_position())
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			var before := get_global_mouse_position()
 			cam.zoom = Vector2.ONE * clampf(cam.zoom.x / 1.12, MIN_ZOOM, MAX_ZOOM)
-			var after := get_global_mouse_position()
-			cam.position += (before - after)
+			cam.position += (before - get_global_mouse_position())
 			queue_redraw()
-		elif event.button_index == MOUSE_BUTTON_MIDDLE or event.button_index == MOUSE_BUTTON_RIGHT:
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			dragging = event.pressed
 			drag_last = event.position
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			if tool_mode != "":
+				_clear_tool_mode()
+			else:
+				dragging = true
+				drag_last = event.position
+		elif event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			dragging = false
 		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			var wpos := get_global_mouse_position()
+			var gx := int(floor(wpos.x / TILE))
+			var gy := int(floor(wpos.y / TILE))
+			if tool_mode != "":
+				match tool_mode:
+					"blueprint":
+						_send_json_line({"type": "blueprint", "structure": tool_structure, "x": gx, "y": gy})
+					"prefab":
+						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": gx, "y": gy, "rotation": tool_prefab_rot})
+					"erase":
+						_send_json_line({"type": "erase", "x": gx, "y": gy, "x2": gx, "y2": gy})
+					"designate":
+						_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": gx, "y": gy})
+				return
+			# Priority: pawn > cell/object
 			var best_id := -1
 			var best_dist := TILE * 0.85
 			for p in snap.get("pawns", []):
 				if not (p is Dictionary): continue
-				var pc := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
+				var pc := _pawn_world_pos(p)
 				var d := wpos.distance_to(pc)
 				if d < best_dist:
 					best_dist = d
 					best_id = int(p.get("id", -1))
 			if best_id >= 0:
 				selected = best_id
-				hud_dirty = true
-				queue_redraw()
+				inspect_cell = Vector2i(-1, -1)
+			else:
+				inspect_cell = Vector2i(gx, gy)
+			hud_dirty = true
+			queue_redraw()
 
 	elif event is InputEventMouseMotion and dragging:
 		var delta_px: Vector2 = event.position - drag_last

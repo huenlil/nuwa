@@ -1,0 +1,344 @@
+class_name NuwaI18n
+## Centralized display-name lookup tables for Nuwa Godot client.
+## Mirrors docs/ui-spec.md and mods/tech/tech.json.
+## Unknown keys fall back to the raw key (never blank).
+
+const TERRAIN_ZH := {
+	0: "草地",
+	1: "泥土",
+	2: "地板",
+	3: "道路",
+	4: "沙地",
+	5: "淺水",
+	6: "深水",
+}
+
+const OBJECTS_ZH := {
+	1: "樹",
+	2: "牆",
+	3: "床",
+	4: "通用工作台",
+	5: "儲物區",
+	6: "終端機",
+	7: "種植區",
+	8: "門",
+	9: "桌子",
+	10: "椅子",
+	11: "燈",
+	12: "暖爐",
+	13: "水缸",
+	14: "研究台",
+	15: "爐灶",
+	16: "加工台",
+	17: "漿果叢",
+	18: "水井",
+}
+
+const ZONES_ZH := {
+	5: "儲物區",
+	7: "種植區",
+}
+
+const ITEMS_ZH := {
+	"food": "食物",
+	"preserved_food": "保存食物",
+	"clean_water": "淨水",
+	"raw_water": "生水",
+	"dirty_water": "生水",
+	"wood": "木材",
+	"plank": "木板",
+	"stone": "石材",
+	"stone_brick": "石磚",
+	"iron": "鐵礦",
+	"steel": "鋼材",
+	"gold": "金礦",
+	"coal": "煤礦",
+	"scrap": "廢金屬",
+	"wreck": "殘骸",
+	"parts": "零件",
+	"saw": "鋸子",
+	"pot": "鍋具",
+	"wrench": "扳手",
+	"potato": "馬鈴薯",
+	"rice": "稻米",
+	"herb": "藥草",
+	"beer": "啤酒",
+}
+
+const ACTIONS_ZH := {
+	"core:chop": "砍樹",
+	"core:gather": "採集",
+	"core:mine": "開採",
+	"core:eat": "進食",
+	"core:sleep": "睡覺",
+	"core:socialize": "社交",
+	"core:relax": "放鬆",
+	"core:clean": "清洗",
+	"core:drink": "喝水",
+	"core:fetch_water": "取水",
+	"core:research": "研究",
+	"core:haul": "搬運",
+	"core:deliver": "運料",
+	"core:build": "建造",
+	"core:build_blueprint": "建造",
+	"core:build_wall": "砌牆",
+	"core:demolish": "拆除",
+	"core:goto": "移動",
+	"core:sow": "播種",
+	"core:harvest": "收穫",
+	"core:saw": "鋸木板",
+	"core:bill": "生產",
+	"core:drink_water": "喝水",
+	"core:move_object": "搬移",
+	"core:wash": "清洗",
+	"example.survival_workshop:purify_water": "淨水",
+	"example.survival_workshop:preserve_food": "保存食物",
+	"example.survival_workshop:repair_machine": "維修機器",
+	"example.survival_workshop:make_saw": "製作鋸子",
+	"example.survival_workshop:make_pot": "製作鍋具",
+	"example.survival_workshop:cut_stone": "切石磚",
+	"example.survival_workshop:smelt_steel": "冶煉鋼材",
+}
+
+const ACTION_ICONS := {
+	"core:sleep": "💤",
+	"core:eat": "🍖",
+	"core:socialize": "💬",
+	"core:relax": "🎵",
+	"core:research": "🔬",
+	"core:chop": "🪓",
+	"core:gather": "🧺",
+	"core:mine": "⛏️",
+	"core:haul": "📦",
+	"core:deliver": "🚚",
+	"core:build": "🔨",
+	"core:build_blueprint": "🔨",
+	"core:build_wall": "🧱",
+	"core:demolish": "💥",
+	"core:goto": "🚶",
+	"core:sow": "🌱",
+	"core:harvest": "🌾",
+	"core:clean": "🚿",
+	"core:drink": "🥤",
+	"core:drink_water": "💧",
+	"core:fetch_water": "🪣",
+	"core:bill": "⚙️",
+	"core:move_object": "📦",
+	"core:wash": "🧼",
+	"example.survival_workshop:purify_water": "💧",
+	"example.survival_workshop:preserve_food": "🥫",
+	"example.survival_workshop:repair_machine": "🔧",
+}
+
+const SKILL_ORDER := [
+	"gathering", "farming", "construction", "crafting",
+	"cooking", "medical", "research", "engineering",
+	"shooting", "melee", "social", "art",
+]
+
+const SKILLS_ZH := {
+	"gathering": "採集",
+	"farming": "農耕",
+	"construction": "建造",
+	"crafting": "製作",
+	"cooking": "烹飪",
+	"medical": "醫療",
+	"research": "研究",
+	"engineering": "工程",
+	"shooting": "射擊",
+	"melee": "近戰",
+	"social": "社交",
+	"art": "藝術",
+}
+
+const TRAITS_ZH := {
+	"afraid_of_dark": "怕黑",
+	"bloodlust": "嗜血",
+	"iron_stomach": "鐵胃",
+	"nervous": "緊張",
+	"night_owl": "夜貓子",
+	"optimist": "樂觀",
+	"pacifist": "和平主義",
+	"robot_friendly": "親近機器人",
+	"robot_wary": "提防機器人",
+	"workaholic": "工作狂",
+}
+
+const SPECIES_ZH := {
+	"Human": "人類",
+	"Android": "仿生人",
+	"Robot": "機器人",
+	"Uploaded": "意識上傳者",
+	"AI": "人工智慧",
+}
+
+const WORK_GROUPS_ZH := {
+	"construction": "建造",
+	"hauling": "搬運",
+	"gathering": "採集",
+	"production": "生產",
+	"research": "研究",
+	"social": "社交",
+}
+
+const SEASONS_ZH := {
+	"spring": "春",
+	"summer": "夏",
+	"autumn": "秋",
+	"fall": "秋",
+	"winter": "冬",
+}
+
+const PHASES_ZH := {
+	"dawn": "黎明",
+	"day": "白天",
+	"dusk": "黃昏",
+	"night": "夜晚",
+}
+
+const STRUCTURES_ZH := {
+	"wall": "木牆",
+	"wood_wall": "木牆",
+	"stone_wall": "石牆",
+	"metal_wall": "金屬牆",
+	"floor": "木地板",
+	"road": "道路",
+	"door": "門",
+	"terminal": "終端機",
+	"workbench": "通用工作台",
+	"research_bench": "研究台",
+	"stove": "爐灶",
+	"crafting_bench": "加工台",
+	"bed": "床",
+	"table": "桌子",
+	"chair": "椅子",
+	"lamp": "燈",
+	"heater": "暖爐",
+	"water_tank": "水缸",
+	"well": "水井",
+	"stockpile": "儲物區",
+	"growing": "種植區",
+	"cabin2": "小木屋（2人）",
+	"purify_water": "淨水",
+	"preserve_food": "保存食物",
+	"repair_machine": "維修機器",
+	"make_saw": "製作鋸子",
+	"make_pot": "製作鍋具",
+	"cut_stone": "切石磚",
+	"smelt_steel": "冶煉鋼材",
+}
+
+const CATEGORIES_ZH := {
+	"structure": "結構",
+	"structures": "結構",
+	"furniture": "家具",
+	"production": "生產",
+	"power": "電力",
+	"zone": "區域",
+	"zones": "區域",
+	"orders": "指定",
+	"designation": "指定",
+	"misc": "其他",
+}
+
+const MATERIALS_ZH := {
+	"wood": "木材",
+	"stone": "石材",
+	"metal": "金屬",
+	"steel": "鋼材",
+}
+
+const TECHS := [
+	{"id": "comms_terminal", "name": "通訊終端", "cost": 60, "unlocks": "terminal"},
+	{"id": "solar_power", "name": "太陽能發電", "cost": 80, "unlocks": "solar_panel"},
+	{"id": "relay_network", "name": "中繼網路", "cost": 200, "unlocks": "relay"},
+	{"id": "advanced_medicine", "name": "進階醫療", "cost": 350, "unlocks": "medicine"},
+]
+
+const TECHS_ZH := {
+	"comms_terminal": "通訊終端",
+	"solar_power": "太陽能發電",
+	"relay_network": "中繼網路",
+	"advanced_medicine": "進階醫療",
+}
+
+const MENU_DEFS := [
+	{"id": "architect", "label": "建築", "impl": true},
+	{"id": "prefab", "label": "藍圖", "impl": true},
+	{"id": "work", "label": "工作", "impl": true},
+	{"id": "schedule", "label": "作息", "impl": false},
+	{"id": "assign", "label": "指派", "impl": false},
+	{"id": "animals", "label": "動物", "impl": false},
+	{"id": "wildlife", "label": "野生", "impl": false},
+	{"id": "research", "label": "研究", "impl": true},
+	{"id": "world", "label": "世界", "impl": false},
+	{"id": "history", "label": "歷史", "impl": false},
+	{"id": "factions", "label": "派系", "impl": false},
+	{"id": "ai", "label": "AI", "impl": true},
+	{"id": "debug", "label": "除錯", "impl": true},
+	{"id": "menu", "label": "選單", "impl": true},
+]
+
+const SOURCE_ZH := {
+	"l2_need": "L2需求",
+	"l2_direction": "L2方向",
+	"l2_default": "L2預設",
+	"l3": "L3 AI",
+	"player": "玩家",
+	"default": "預設",
+}
+
+static func terrain_name(code: int) -> String:
+	return str(TERRAIN_ZH.get(code, str(code)))
+
+static func object_name(code: int) -> String:
+	return str(OBJECTS_ZH.get(code, str(code)))
+
+static func zone_name(code: int) -> String:
+	return str(ZONES_ZH.get(code, str(code)))
+
+static func item_name(id: String) -> String:
+	return str(ITEMS_ZH.get(id, id))
+
+static func action_name(id: String) -> String:
+	if id == "" or id == "<null>":
+		return "待機"
+	return str(ACTIONS_ZH.get(id, id))
+
+static func action_icon(id: String) -> String:
+	if id == "" or id == "<null>":
+		return "💭"
+	return str(ACTION_ICONS.get(id, "⚙️"))
+
+static func skill_name(id: String) -> String:
+	return str(SKILLS_ZH.get(id, id))
+
+static func trait_name(id: String) -> String:
+	return str(TRAITS_ZH.get(id, id))
+
+static func species_name(id: String) -> String:
+	return str(SPECIES_ZH.get(id, id))
+
+static func work_group_name(id: String) -> String:
+	return str(WORK_GROUPS_ZH.get(id, id))
+
+static func season_name(id: String) -> String:
+	return str(SEASONS_ZH.get(id, id))
+
+static func phase_name(id: String) -> String:
+	return str(PHASES_ZH.get(id, id))
+
+static func structure_name(id: String) -> String:
+	return str(STRUCTURES_ZH.get(id, id))
+
+static func category_name(id: String) -> String:
+	return str(CATEGORIES_ZH.get(id, id))
+
+static func material_name(id: String) -> String:
+	return str(MATERIALS_ZH.get(id, id))
+
+static func tech_name(id: String) -> String:
+	return str(TECHS_ZH.get(id, id))
+
+static func source_name(id: String) -> String:
+	return str(SOURCE_ZH.get(id, id))

@@ -1,14 +1,25 @@
 //! Live core server: JSON-lines over TCP (spec 04A batched snapshot + commands).
 //! Client -> core:
-//!   {"type":"intent","pawn_id":0,"action_id":"core:chop"}
+//!   {"type":"intent","pawn_id":0,"action_id":"core:chop","params":{}}
 //!   {"type":"speed","value":3}   (0=pause,1,3,6)
 //!   {"type":"clear_direction","pawn_id":0}
 //!   {"type":"ai_config","config":{...}}
 //!   {"type":"ai_manual","pawn_id":0|null}
 //!   {"type":"ai_test","config":{...}}
+//!   {"type":"blueprint","structure":"wall","x":50,"y":50} | {"type":"blueprint","prefab":"cabin2","x":50,"y":50,"rotation":0}
+//!   {"type":"work","pawn_id":0,"group":"construction","priority":1}
+//!   {"type":"tech","id":"comms_terminal"}
+//!   {"type":"cancel_blueprint","id":0 | "group_id":0 | "x":50,"y":50}
+//!   {"type":"goto","pawn_id":0,"x":50,"y":50}
+//!   {"type":"cancel_job","pawn_id":0}
+//!   {"type":"delete_zone","x":50,"y":50}
+//!   {"type":"erase","x":50,"y":50,"x2":52,"y2":52}
+//!   {"type":"designate"|"cancel_designation"|"prioritize",...}
+//!   {"type":"bill",...}
 //! Core -> client:
 //!   {"type":"snapshot", ...} every ~200ms
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
+//!   {"type":"cmd_reply","cmd":"...","ok":true|false,"error":...}
 use nuwa_core::{AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -17,6 +28,28 @@ use std::sync::{Arc, Mutex};
 fn send_line(writer: &Arc<Mutex<TcpStream>>, line: &str) -> bool {
     let Ok(mut w) = writer.lock() else { return false };
     writeln!(w, "{line}").is_ok()
+}
+
+fn reply_cmd(writer: &Arc<Mutex<TcpStream>>, cmd: &str, r: Result<(), String>) {
+    let msg = match r {
+        Ok(()) => serde_json::json!({"type": "cmd_reply", "cmd": cmd, "ok": true}),
+        Err(e) => serde_json::json!({"type": "cmd_reply", "cmd": cmd, "ok": false, "error": e}),
+    };
+    let _ = send_line(writer, &msg.to_string());
+}
+
+fn normalize_ai_config(mut v: serde_json::Value) -> serde_json::Value {
+    if let Some(obj) = v.as_object_mut() {
+        if let Some(tm) = obj.get("timeout_ms") {
+            if !tm.is_u64() {
+                if let Some(f) = tm.as_f64() {
+                    let clamped = f.round().clamp(1_000.0, 120_000.0) as u64;
+                    obj.insert("timeout_ms".into(), serde_json::json!(clamped));
+                }
+            }
+        }
+    }
+    v
 }
 
 fn main() {
@@ -83,6 +116,22 @@ fn main() {
     }
 
     let speed = Arc::new(Mutex::new(1u32));
+    // Single shared simulation loop (prevents double-stepping across reconnects/clients).
+    {
+        let sim = sim.clone();
+        let speed = speed.clone();
+        std::thread::spawn(move || loop {
+            let sp = *speed.lock().unwrap();
+            if sp > 0 {
+                let mut g = sim.lock().unwrap();
+                for _ in 0..sp {
+                    g.step();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+    }
+
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     println!("nuwa-core serving on 127.0.0.1:{port}");
     for stream in listener.incoming() {
@@ -105,33 +154,125 @@ fn main() {
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-                    match v["type"].as_str() {
-                        Some("intent") => {
+                    let msg_type = v["type"].as_str().unwrap_or("");
+                    match msg_type {
+                        "intent" => {
                             let intent = Intent {
                                 pawn_id: v["pawn_id"].as_u64().unwrap_or(0) as u32,
                                 action_id: v["action_id"].as_str().unwrap_or("").into(),
-                                params: serde_json::json!({}),
+                                params: if v["params"].is_null() {
+                                    serde_json::json!({})
+                                } else {
+                                    v["params"].clone()
+                                },
                                 source: "player".into(),
                             };
-                            let mut s = sim_r.lock().unwrap();
-                            if let Err(e) = s.submit_intent(intent) {
-                                eprintln!("intent rejected: {e}");
-                            }
+                            let r = sim_r.lock().unwrap().submit_intent(intent);
+                            reply_cmd(&writer_r, "intent", r);
                         }
-                        Some("speed") => {
+                        "speed" => {
                             *speed_r.lock().unwrap() = v["value"].as_u64().unwrap_or(1) as u32;
                         }
-                        Some("clear_direction") => {
+                        "clear_direction" => {
                             let pid = v["pawn_id"].as_u64().unwrap_or(0) as u32;
-                            let mut s = sim_r.lock().unwrap();
-                            if let Err(e) = s.clear_direction(pid) {
-                                eprintln!("clear_direction rejected: {e}");
-                            }
+                            let r = sim_r.lock().unwrap().clear_direction(pid);
+                            reply_cmd(&writer_r, "clear_direction", r);
                         }
-                        Some("ai_config") => {
+                        "blueprint" => {
+                            let x = v["x"].as_i64().unwrap_or(0) as i32;
+                            let y = v["y"].as_i64().unwrap_or(0) as i32;
+                            let mut g = sim_r.lock().unwrap();
+                            let r = if let Some(prefab) = v["prefab"].as_str() {
+                                let rot = v["rotation"].as_u64().unwrap_or(0) as u32;
+                                g.place_prefab(prefab, x, y, rot).map(|_| ())
+                            } else {
+                                g.place_blueprint(v["structure"].as_str().unwrap_or("wall"), x, y)
+                                    .map(|_| ())
+                            };
+                            reply_cmd(&writer_r, "blueprint", r);
+                        }
+                        "work" => {
+                            let r = sim_r.lock().unwrap().set_work_priority(
+                                v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                                v["group"].as_str().unwrap_or(""),
+                                v["priority"].as_u64().unwrap_or(3) as u8,
+                            );
+                            reply_cmd(&writer_r, "work", r);
+                        }
+                        "tech" => {
+                            let r = sim_r
+                                .lock()
+                                .unwrap()
+                                .choose_tech(v["id"].as_str().unwrap_or(""));
+                            reply_cmd(&writer_r, "tech", r);
+                        }
+                        "cancel_blueprint" => {
+                            let mut g = sim_r.lock().unwrap();
+                            let r = if let Some(gr) = v["group_id"].as_u64() {
+                                g.cancel_blueprint_group(gr as u32).map(|_| ())
+                            } else if let (Some(x), Some(y)) = (v["x"].as_i64(), v["y"].as_i64()) {
+                                match g
+                                    .blueprints
+                                    .iter()
+                                    .find(|b| !b.done && b.x == x as i32 && b.y == y as i32)
+                                    .map(|b| b.id)
+                                {
+                                    Some(id) => g.cancel_blueprint(id),
+                                    None => Err("no pending blueprint here".into()),
+                                }
+                            } else {
+                                g.cancel_blueprint(v["id"].as_u64().unwrap_or(0) as u32)
+                            };
+                            reply_cmd(&writer_r, "cancel_blueprint", r);
+                        }
+                        "goto" => {
+                            let r = sim_r.lock().unwrap().order_goto(
+                                v["pawn_id"].as_u64().unwrap_or(0) as u32,
+                                v["x"].as_i64().unwrap_or(0) as i32,
+                                v["y"].as_i64().unwrap_or(0) as i32,
+                            );
+                            reply_cmd(&writer_r, "goto", r);
+                        }
+                        "cancel_job" => {
+                            let r = sim_r
+                                .lock()
+                                .unwrap()
+                                .cancel_pawn_job(v["pawn_id"].as_u64().unwrap_or(0) as u32)
+                                .map(|_| ());
+                            reply_cmd(&writer_r, "cancel_job", r);
+                        }
+                        "delete_zone" => {
+                            let r = sim_r
+                                .lock()
+                                .unwrap()
+                                .delete_zone(
+                                    v["x"].as_i64().unwrap_or(0) as i32,
+                                    v["y"].as_i64().unwrap_or(0) as i32,
+                                )
+                                .map(|_| ());
+                            reply_cmd(&writer_r, "delete_zone", r);
+                        }
+                        "erase" => {
+                            let _ = sim_r.lock().unwrap().erase_rect(
+                                v["x"].as_i64().unwrap_or(0) as i32,
+                                v["y"].as_i64().unwrap_or(0) as i32,
+                                v["x2"].as_i64().unwrap_or(0) as i32,
+                                v["y2"].as_i64().unwrap_or(0) as i32,
+                            );
+                            reply_cmd(&writer_r, "erase", Ok(()));
+                        }
+                        "designate" | "cancel_designation" | "prioritize" => {
+                            let r = sim_r.lock().unwrap().apply_designation_cmd(&v).map(|_| ());
+                            reply_cmd(&writer_r, msg_type, r);
+                        }
+                        "bill" => {
+                            let r = sim_r.lock().unwrap().apply_bill_cmd(&v).map(|_| ());
+                            reply_cmd(&writer_r, "bill", r);
+                        }
+                        "ai_config" => {
                             let cmd = serde_json::json!({
                                 "op": "config",
-                                "config": v["config"],
+                                "config": normalize_ai_config(v["config"].clone()),
                             });
                             let r = sim_r.lock().unwrap().apply_ai_cmd(&cmd);
                             let reply = match r {
@@ -150,7 +291,7 @@ fn main() {
                             };
                             let _ = send_line(&writer_r, &reply.to_string());
                         }
-                        Some("ai_manual") => {
+                        "ai_manual" => {
                             let cmd = serde_json::json!({
                                 "op": "manual",
                                 "pawn_id": v["pawn_id"],
@@ -172,8 +313,8 @@ fn main() {
                             };
                             let _ = send_line(&writer_r, &reply.to_string());
                         }
-                        Some("ai_test") => {
-                            let cfg_val = v["config"].clone();
+                        "ai_test" => {
+                            let cfg_val = normalize_ai_config(v["config"].clone());
                             let sim_t = sim_r.clone();
                             let writer_t = writer_r.clone();
                             std::thread::spawn(move || {
@@ -208,14 +349,11 @@ fn main() {
                 }
             });
 
-            // writer loop: advance sim, broadcast batched snapshot
+            // writer loop: broadcast batched snapshot
             loop {
                 let sp = *speed.lock().unwrap();
                 let snap = {
-                    let mut s = sim.lock().unwrap();
-                    for _ in 0..sp {
-                        s.step();
-                    }
+                    let s = sim.lock().unwrap();
                     let mut v = s.snapshot();
                     v["type"] = serde_json::json!("snapshot");
                     v["speed"] = serde_json::json!(sp);
