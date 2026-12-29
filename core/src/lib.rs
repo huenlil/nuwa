@@ -483,6 +483,14 @@ pub struct Sim {
     pub power_stored: f64,
     pub power_gen: f64,
     pub power_use: f64,
+    /// L3 AI interface state. The core only queues requests and
+    /// validates results; the host performs HTTP (web server thread
+    /// or Pages browser fetch) so step() stays deterministic.
+    pub ai_config: AiConfig,
+    pub ai_requests: Vec<AiRequest>,
+    pub ai_audit: Vec<AiAudit>,
+    pub next_ai_request_id: u32,
+    pub ai_last_trigger: BTreeMap<String, u64>,
 }
 
 impl Sim {
@@ -539,7 +547,7 @@ impl Sim {
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(),
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -1045,6 +1053,9 @@ impl Sim {
             reason_key: format!("decision.{}", decided_by),
             direction_goal: self.pawns[pi].direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: self.pawns[pi].hunger, sleep: self.pawns[pi].sleep, mood: self.pawns[pi].mood,
+            ai_summary: self.pawns[pi].direction.as_ref()
+                .map(|d| if d.raw_summary.is_empty() { d.rationale.clone() }
+                     else { d.raw_summary.clone() }).unwrap_or_default(),
             decided_by,
         });
         self.log.push(LogEntry { tick: self.tick, intent });
@@ -1737,6 +1748,26 @@ impl Sim {
                 + lamps * 1.0 + heaters * 3.0;
             self.power_stored = (self.power_stored + (self.power_gen - self.power_use) * 0.01).clamp(0.0, 200.0);
         }
+        // L3 triggers: daily morning refresh (07:00) + commitment due soon
+        if self.ai_config.enabled {
+            let tpd = self.params.daynight.ticks_per_day.max(1);
+            if self.tick > tpd * 7 / 24 && self.tick % tpd == tpd * 7 / 24 {
+                let ids: Vec<u32> = self.pawns.iter()
+                    .filter(|q| q.alive).map(|q| q.id).collect();
+                for pid in ids {
+                    self.queue_ai_trigger(pid, "morning", "daily", false);
+                }
+            }
+            let due: Vec<(u32, u32)> = self.commitments.iter()
+                .filter(|c| c.status == CommitmentStatus::Pending
+                    && c.deadline_tick > self.tick
+                    && c.deadline_tick - self.tick <= 150)
+                .map(|c| (c.promiser, c.id)).collect();
+            for (pid, cid) in due {
+                self.queue_ai_trigger(pid, "commitment",
+                    &format!("due:{cid}"), false);
+            }
+        }
         self.tick += 1;
     }
 
@@ -2241,7 +2272,11 @@ impl Sim {
                 "background": p.attr.as_ref().map(|a| a.background.clone()),
                 "traits": p.attr.as_ref().map(|a| a.traits.clone()),
                 "personality": p.attr.as_ref().map(|a| a.personality.summary()),
-                "direction": p.direction.as_ref().map(|d| serde_json::json!({"goal": self.locale.tr(&d.goal_key), "focus": d.focus_action, "source": d.source})),
+                "direction": p.direction.as_ref().map(|d| serde_json::json!({
+                    "goal": self.locale.tr(&d.goal_key), "focus": d.focus_action,
+                    "source": d.source, "set_tick": d.set_tick,
+                    "rationale": d.rationale, "raw_summary": d.raw_summary,
+                    "trigger": d.trigger, "model": d.model})),
                 "knowledge": p.knowledge,
                 "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
                 "work_priorities": p.work_priorities,
@@ -2337,16 +2372,96 @@ impl Sim {
                         "x": b.x, "y": b.y, "structure": b.structure})))
                 .collect::<Vec<_>>(),
             "work_groups": WORK_GROUPS,
+            "ai": self.ai_snapshot(),
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
         })
     }
 
+    fn ai_snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "config": {"enabled": self.ai_config.enabled,
+                "endpoint": self.ai_config.endpoint,
+                "model": self.ai_config.model,
+                "timeout_ms": self.ai_config.timeout_ms,
+                "temperature": self.ai_config.temperature,
+                "has_api_key": !self.ai_config.api_key.is_empty()},
+            "pending": self.ai_requests.len(),
+            "requests": self.ai_requests.iter()
+                .filter(|r| r.status == "queued")
+                .map(|r| { let pl = self.ai_payload(r);
+                    serde_json::json!({"id": r.id, "pawn_id": r.pawn_id,
+                        "reason": r.reason, "detail": r.detail,
+                        "messages": pl.messages,
+                        "valid_actions": pl.valid_actions}) })
+                .collect::<Vec<_>>(),
+            "audit": self.ai_audit.iter().rev().take(12)
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// Semantic observation for L3, bounded by what THIS pawn knows:
+    /// own body/needs, personality, skills, personally-known topics,
+    /// last-seen stock (known_stock, never global truth), commitments
+    /// it is party to, and settlers currently nearby. Global stock,
+    /// other pawns' needs and unwitnessed events are NOT included.
     pub fn observation(&self, pawn_id: u32) -> serde_json::Value {
-        let p = &self.pawns[pawn_id as usize];
+        let Some(p) = self.pawns.iter().find(|q| q.id == pawn_id)
+            else { return serde_json::json!({}) };
+        let nearby: Vec<serde_json::Value> = self.pawns.iter()
+            .filter(|q| q.alive && q.id != pawn_id
+                && (q.x - p.x).abs() + (q.y - p.y).abs()
+                    <= self.params.needs.social_radius * 3)
+            .map(|q| { let r = self.rel(pawn_id, q.id);
+                serde_json::json!({"name": q.name,
+                    "affection": r.affection, "trust": r.trust,
+                    "respect": r.respect, "fear": r.fear,
+                    "debt": r.debt, "intimacy": r.intimacy}) })
+            .collect();
+        let commitments: Vec<serde_json::Value> = self.commitments.iter()
+            .filter(|c| c.promiser == pawn_id || c.promisee == pawn_id)
+            .map(|c| serde_json::json!({
+                "role": if c.promiser == pawn_id { "promiser" } else { "promisee" },
+                "action": c.action_id,
+                "deadline_tick": c.deadline_tick,
+                "status": format!("{:?}", c.status)}))
+            .collect();
         serde_json::json!({
             "tick": self.tick,
-            "pawn": {"id": p.id, "name": p.name, "hunger": p.hunger, "sleep": p.sleep, "mood": p.mood},
-            "stock": self.stock_map(),
+            "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
+                "hour": self.hour_of_day(), "phase": self.day_phase(),
+                "season": self.season()},
+            "pawn": {"id": p.id, "name": p.name,
+                "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
+                "background": p.attr.as_ref().map(|a| a.background.clone()),
+                "needs": {"hunger": p.hunger, "sleep": p.sleep,
+                    "belonging": p.belonging,
+                    "entertainment": p.entertainment,
+                    "hygiene": p.hygiene, "safety": p.safety,
+                    "mood": p.mood},
+                "personality": p.attr.as_ref().map(|a| serde_json::json!({
+                    "summary": a.personality.summary(),
+                    "extraversion": a.personality.extraversion,
+                    "bravery": a.personality.bravery,
+                    "diligence": a.personality.diligence,
+                    "compassion": a.personality.compassion,
+                    "caution": a.personality.caution,
+                    "curiosity": a.personality.curiosity})),
+                "traits": p.attr.as_ref().map(|a| a.traits.clone()),
+                "skills": p.attr.as_ref().map(|a| a.skills.iter()
+                    .map(|(k, v)| (k.clone(), v.level))
+                    .collect::<BTreeMap<_, _>>()),
+                "current_job": p.job.as_ref().map(|j| j.action_id.clone()),
+                "current_direction": p.direction.as_ref().map(|d|
+                    serde_json::json!({"goal": self.locale.tr(&d.goal_key),
+                        "focus": d.focus_action, "source": d.source})),
+                "work_priorities": p.work_priorities,
+                "schedule_now": self.current_schedule(p)},
+            // knowledge boundary: last-seen stock only
+            "known_stock": p.known_stock,
+            "knowledge_topics": p.knowledge.iter()
+                .map(|k| self.locale.tr(k)).collect::<Vec<_>>(),
+            "nearby_settlers": nearby,
+            "my_commitments": commitments,
             "tools": self.registry.tools_for_ai(),
         })
     }
@@ -2537,6 +2652,135 @@ mod tests {
         assert!(sim.events.iter().any(|e| e.kind == "action_completed"
             && e.params.get("action").map_or(false, |a| a == "core:socialize" || a == "core:relax" || a == "core:wash"))
             || p.belonging > 20.0, "L2 should address social/entertainment/hygiene needs");
+    }
+
+    /// One-shot mock OpenAI-compatible server: captures the request,
+    /// replies with the given body (optionally after a delay).
+    fn mock_ai_server(body: String, delay_ms: u64)
+        -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = vec![0u8; 65536];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                if delay_ms > 0 {
+                    std::thread::sleep(
+                        std::time::Duration::from_millis(delay_ms));
+                }
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: \
+                    application/json\r\nContent-Length: {}\r\n\
+                    Connection: close\r\n\r\n{}", body.len(), body);
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), rx)
+    }
+
+    #[test]
+    fn ai_provider_http_roundtrip_and_intent_validation() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.locale = Locale::new("zh-Hant");
+        let content = "```json\n{\"goal\":\"先囤木材蓋屋\",\
+            \"focus_action\":\"core:chop\",\"rationale\":\"木材不足\"}\n```";
+        let body = serde_json::json!({"choices": [{"message":
+            {"content": content}}]}).to_string();
+        let (endpoint, rx) = mock_ai_server(body, 0);
+        let provider = OpenAiCompatibleProvider::new(AiConfig {
+            enabled: true, endpoint, model: "local-test".into(),
+            api_key: "secret-key".into(), timeout_ms: 5_000,
+            temperature: 0.2 });
+        sim.apply_l3_direction(0, &provider).unwrap();
+        let d = sim.pawns[0].direction.as_ref().unwrap();
+        assert_eq!(d.goal_key, "先囤木材蓋屋");
+        assert_eq!(d.focus_action.as_deref(), Some("core:chop"));
+        assert_eq!(d.rationale, "木材不足");
+        assert!(d.raw_summary.contains("core:chop"));
+        assert_eq!(sim.ai_audit.last().unwrap().status, "ok");
+        let req = rx.recv().unwrap();
+        assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
+        assert!(req.contains("Authorization: Bearer secret-key"));
+        assert!(req.contains("\"model\":\"local-test\""));
+        assert!(req.contains("繁體中文"), "prompt must be player language");
+        // invalid focus action -> rejected by parser
+        assert!(parse_ai_direction(
+            "{\"goal\":\"x\",\"focus_action\":\"core:nope\"}",
+            &sim.registry.ids()).is_err());
+        assert!(parse_ai_direction("no json here",
+            &sim.registry.ids()).is_err());
+    }
+
+    #[test]
+    fn ai_timeout_and_bad_reply_fall_back_to_mock() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        // slow server vs 1s timeout -> fallback direction + audit
+        let (endpoint, _rx) = mock_ai_server("{}".into(), 2_500);
+        let provider = OpenAiCompatibleProvider::new(AiConfig {
+            enabled: true, endpoint, model: "slow".into(),
+            api_key: String::new(), timeout_ms: 1_000,
+            temperature: 0.7 });
+        sim.apply_l3_direction(0, &provider).unwrap();
+        assert!(sim.pawns[0].direction.is_some(),
+            "fallback must leave a usable direction");
+        let audit = sim.ai_audit.last().unwrap();
+        assert_eq!(audit.status, "fallback");
+        assert!(!audit.error.is_empty());
+        assert!(sim.has_event("ai_fallback", None));
+        // queued-result path: garbage content also falls back
+        sim.set_ai_config(AiConfig { enabled: true,
+            model: "m".into(), ..Default::default() }).unwrap();
+        assert_eq!(sim.queue_ai_manual(Some(1)), 1);
+        let id = sim.ai_requests[0].id;
+        sim.apply_ai_result(id, Ok("not json"), "m").unwrap();
+        assert_eq!(sim.ai_audit.last().unwrap().status, "fallback");
+        assert!(sim.ai_requests.is_empty());
+    }
+
+    #[test]
+    fn ai_triggers_queue_and_observation_is_knowledge_bounded() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.spawn_item("food", 99, 50, 50); // global truth
+        sim.pawns[0].known_stock.clear();
+        sim.pawns[0].known_stock.insert("food".into(), 3);
+        let obs = sim.observation(0);
+        assert_eq!(obs["known_stock"]["food"], 3,
+            "observation must use last-seen stock, not global");
+        assert!(obs.get("stock").is_none());
+        sim.set_ai_config(AiConfig { enabled: true,
+            model: "m".into(), api_key: "never-leak".into(),
+            ..Default::default() }).unwrap();
+        // manual
+        assert_eq!(sim.queue_ai_manual(Some(0)), 1);
+        assert_eq!(sim.queue_ai_manual(Some(0)), 0, "dedup pending");
+        // mood breakdown via event wiring
+        sim.emit("mood_critical", Some(1), &[]);
+        // commitment due soon (swept in step)
+        sim.propose_commitment(2, 3, "core:chop", 100).unwrap();
+        // morning: jump to just before 07:00 next day and step over
+        sim.tick = 3600 + 1050;
+        sim.step();
+        let reasons: Vec<&str> = sim.ai_requests.iter()
+            .map(|r| r.reason.as_str()).collect();
+        for want in ["manual", "mood_breakdown", "commitment", "morning"] {
+            assert!(reasons.contains(&want),
+                "missing trigger {want}: {reasons:?}");
+        }
+        // major event: tech unlock queues everyone (cooldown permitting)
+        sim.ai_requests.clear(); sim.ai_last_trigger.clear();
+        sim.emit("tech_unlocked", None, &[]);
+        assert!(sim.ai_requests.iter()
+            .all(|r| r.reason == "major_event"));
+        assert!(!sim.ai_requests.is_empty());
+        // api_key never in snapshot or save
+        assert!(!sim.snapshot().to_string().contains("never-leak"));
+        assert!(!sim.save_json().contains("never-leak"));
+        assert_eq!(sim.snapshot()["ai"]["config"]["has_api_key"], true);
     }
 
     #[test]
@@ -4189,6 +4433,49 @@ impl Sim {
             tick: self.tick, kind: kind.into(), pawn_id,
             params: params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
         });
+        // L3 trigger wiring (five triggers, spec): mood breakdown and
+        // major events queue a direction refresh. Morning / commitment
+        // due are swept in step(); manual comes from the player.
+        // Queueing only -- HTTP happens in the host, never in step().
+        if self.ai_config.enabled {
+            match kind {
+                "mood_critical" => if let Some(pid) = pawn_id {
+                    self.queue_ai_trigger(pid, "mood_breakdown", "mood_critical", false);
+                },
+                "commitment_breached" | "commitment_fulfilled" => {
+                    if let Some(pid) = pawn_id {
+                        self.queue_ai_trigger(pid, "commitment", kind, false);
+                    }
+                    if let Some(other) = params.iter()
+                        .find(|(k, _)| *k == "promisee")
+                        .and_then(|(_, v)| v.parse::<u32>().ok()) {
+                        self.queue_ai_trigger(other, "commitment", kind, false);
+                    }
+                }
+                "tech_unlocked" => {
+                    let ids: Vec<u32> = self.pawns.iter()
+                        .filter(|q| q.alive).map(|q| q.id).collect();
+                    for pid in ids {
+                        self.queue_ai_trigger(pid, "major_event", kind, false);
+                    }
+                }
+                "pawn_starved" => {
+                    // only witnesses nearby learn of it (knowledge boundary)
+                    if let Some(dead) = pawn_id.and_then(|pid|
+                        self.pawns.iter().find(|q| q.id == pid)
+                            .map(|q| (q.x, q.y))) {
+                        let ids: Vec<u32> = self.pawns.iter()
+                            .filter(|q| q.alive && Some(q.id) != pawn_id
+                                && (q.x - dead.0).abs() + (q.y - dead.1).abs() <= 12)
+                            .map(|q| q.id).collect();
+                        for pid in ids {
+                            self.queue_ai_trigger(pid, "major_event", kind, false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     /// Events since a tick, optionally filtered by kind (tutorial/achievement evaluation).
     pub fn events_since(&self, tick: u64, kind: Option<&str>) -> Vec<&Event> {
@@ -4241,10 +4528,15 @@ impl Sim {
 // ---------- direction layer (AI sets direction, sim walks, player intervenes) ----------
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direction {
-    pub goal_key: String,          // i18n key, e.g. "direction.stockpile_food"
+    pub goal_key: String,          // i18n key, or AI free-text goal in player language
     pub focus_action: Option<String>, // action the L2 should bias toward
     pub source: String,            // "l3" | "player" | "default"
     pub set_tick: u64,
+    /// AI rationale / raw-response summary / trigger, for audit.
+    #[serde(default)] pub rationale: String,
+    #[serde(default)] pub raw_summary: String,
+    #[serde(default)] pub trigger: String,
+    #[serde(default)] pub model: String,
 }
 
 impl Sim {
@@ -4257,7 +4549,9 @@ impl Sim {
             .ok_or_else(|| format!("pawn {pawn_id} not found"))?;
         let old = p.direction.as_ref().map(|d| d.goal_key.clone());
         p.direction = Some(Direction { goal_key: goal_key.into(), focus_action,
-                                       source: source.into(), set_tick: self.tick });
+                                       source: source.into(), set_tick: self.tick,
+                                       rationale: String::new(), raw_summary: String::new(),
+                                       trigger: String::new(), model: String::new() });
         self.emit("direction_set", Some(pawn_id),
                   &[("goal", goal_key.into()), ("source", source.into()),
                     ("replaced", old.unwrap_or_default())]);
@@ -4277,6 +4571,7 @@ pub struct DecisionRecord {
     pub direction_goal: Option<String>,
     pub hunger: f32, pub sleep: f32, pub mood: f32,
     pub reason_key: String, // i18n key explaining the choice
+    #[serde(default)] pub ai_summary: String,
 }
 
 impl Sim {
@@ -4640,7 +4935,7 @@ impl Sim {
             reason_key: "decision.player".into(),
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
-            decided_by: "player".into(),
+            decided_by: "player".into(), ai_summary: String::new(),
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:goto".into(),
@@ -4891,7 +5186,7 @@ impl Sim {
             reason_key: "decision.player".into(),
             direction_goal: p.direction.as_ref().map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
-            decided_by: "player".into(),
+            decided_by: "player".into(), ai_summary: String::new(),
         });
         self.log.push(LogEntry { tick: self.tick, intent: Intent {
             pawn_id, action_id: "core:build_blueprint".into(),
@@ -5160,7 +5455,7 @@ impl Sim {
             direction_goal: p.direction.as_ref()
                 .map(|d| d.goal_key.clone()),
             hunger: p.hunger, sleep: p.sleep, mood: p.mood,
-            decided_by: decided_by.into(),
+            decided_by: decided_by.into(), ai_summary: String::new(),
         });
     }
     /// Idle pawns pick up published designations. Worker choice is by
@@ -5784,34 +6079,516 @@ impl Sim {
     }
 }
 
-// ---------- L3 provider (mock) + save/load ----------
-/// L3 sets direction only. A provider receives a semantic observation and
-/// returns a Direction; invalid output falls back to default direction.
-pub trait L3Provider {
-    fn decide_direction(&self, obs: &serde_json::Value) -> Result<(String, Option<String>), String>;
+// ---------- L3 AI interface (OpenAI-compatible, local models) ----------
+// Architecture: the deterministic core NEVER does network I/O in
+// step(). It queues AiRequests on the five triggers (morning / major
+// event / manual / commitment / mood breakdown); the host performs
+// HTTP -- the web server worker thread via OpenAiCompatibleProvider,
+// or the Pages browser via fetch (CORS applies there) -- and submits
+// the raw content back through apply_ai_result(), which validates
+// the intent JSON and falls back to MockL3 on any failure. Direction
+// only: L3 sets goal+focus, L2 simulates daily behaviour, player
+// intervention replaces direction visibly. See docs/ai-interface.md.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiConfig {
+    #[serde(default)] pub enabled: bool,
+    /// Base URL, e.g. http://localhost:11434/v1 (Ollama) or
+    /// http://localhost:1234/v1 (LM Studio). A full
+    /// .../chat/completions URL is also accepted.
+    #[serde(default = "default_ai_endpoint")] pub endpoint: String,
+    #[serde(default)] pub model: String,
+    /// Local models usually need none. Never in snapshot/save.
+    #[serde(default, skip_serializing)] pub api_key: String,
+    #[serde(default = "default_ai_timeout")] pub timeout_ms: u64,
+    #[serde(default = "default_ai_temperature")] pub temperature: f32,
 }
-
-/// Deterministic mock: stands in for a real LLM in tests/offline play.
-pub struct MockL3;
-impl L3Provider for MockL3 {
-    fn decide_direction(&self, obs: &serde_json::Value) -> Result<(String, Option<String>), String> {
-        let stock = &obs["stock"];
-        let get = |k: &str| stock[k].as_i64().unwrap_or(0);
-        if get("clean_water") < 4 && get("dirty_water") >= 2 {
-            return Ok(("direction.purify".into(), Some("example.survival_workshop:purify_water".into())));
+fn default_ai_endpoint() -> String { "http://localhost:11434/v1".into() }
+fn default_ai_timeout() -> u64 { 30_000 }
+fn default_ai_temperature() -> f32 { 0.7 }
+impl Default for AiConfig {
+    fn default() -> Self { AiConfig { enabled: false,
+        endpoint: default_ai_endpoint(), model: String::new(),
+        api_key: String::new(), timeout_ms: default_ai_timeout(),
+        temperature: default_ai_temperature() } }
+}
+impl AiConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.endpoint.starts_with("http://")
+            || self.endpoint.starts_with("https://")) {
+            return Err("AI endpoint must start with http:// or https://".into());
         }
-        if get("food") < 8 { return Ok(("direction.stockpile_food".into(), Some("core:gather".into()))); }
-        if get("wood") < 8 { return Ok(("direction.chop".into(), Some("core:chop".into()))); }
-        Ok(("direction.stockpile_food".into(), Some("core:gather".into())))
+        if self.enabled && self.model.trim().is_empty() {
+            return Err("AI model is required when enabled".into());
+        }
+        Ok(())
+    }
+    pub fn chat_url(&self) -> String {
+        let e = self.endpoint.trim().trim_end_matches('/');
+        if e.ends_with("/chat/completions") { e.to_string() }
+        else { format!("{e}/chat/completions") }
+    }
+    pub fn models_url(&self) -> String {
+        let e = self.endpoint.trim().trim_end_matches('/');
+        if let Some(base) = e.strip_suffix("/chat/completions") {
+            format!("{base}/models")
+        } else { format!("{e}/models") }
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiRequest {
+    pub id: u32, pub pawn_id: u32,
+    /// morning | major_event | manual | commitment | mood_breakdown
+    pub reason: String,
+    #[serde(default)] pub detail: String,
+    pub queued_tick: u64,
+    /// queued | inflight (host has taken it)
+    #[serde(default)] pub status: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiAudit {
+    pub tick: u64, pub pawn_id: u32, pub reason: String,
+    /// ok | fallback
+    pub status: String,
+    pub goal: String, pub focus_action: Option<String>,
+    pub rationale: String, pub raw_summary: String,
+    pub model: String, pub error: String,
+}
+#[derive(Clone, Debug)]
+pub struct L3Decision {
+    pub goal: String, pub focus_action: Option<String>,
+    pub rationale: String, pub raw_summary: String,
+}
+#[derive(Clone, Debug)]
+pub struct AiPayload {
+    pub request_id: u32, pub pawn_id: u32, pub reason: String,
+    pub observation: serde_json::Value,
+    pub messages: Vec<serde_json::Value>,
+    pub valid_actions: Vec<String>,
+}
+
+pub trait L3Provider {
+    fn decide(&self, payload: &AiPayload) -> Result<L3Decision, String>;
+}
+
+/// Deterministic mock: offline play, tests, and the fallback whenever
+/// the real provider times out / errors / returns invalid intent.
+pub struct MockL3;
+impl L3Provider for MockL3 {
+    fn decide(&self, payload: &AiPayload) -> Result<L3Decision, String> {
+        let stock = if payload.observation.get("known_stock").is_some() {
+            &payload.observation["known_stock"]
+        } else { &payload.observation["stock"] };
+        let get = |k: &str| stock[k].as_i64().unwrap_or(0);
+        let (goal, focus) =
+            if get("clean_water") < 4 && get("dirty_water") >= 2 {
+                ("direction.purify",
+                 Some("example.survival_workshop:purify_water"))
+            } else if get("food") < 8 {
+                ("direction.stockpile_food", Some("core:gather"))
+            } else if get("wood") < 8 {
+                ("direction.chop", Some("core:chop"))
+            } else {
+                ("direction.stockpile_food", Some("core:gather"))
+            };
+        Ok(L3Decision { goal: goal.into(),
+            focus_action: focus.map(|f| f.to_string()),
+            rationale: "mock direction (offline/fallback)".into(),
+            raw_summary: String::new() })
+    }
+}
+
+/// OpenAI-compatible chat-completions provider over std TcpStream.
+/// No new dependency: local models (Ollama/LM Studio/llama.cpp) are
+/// plain HTTP on localhost. HTTPS endpoints are rejected with a
+/// clear error (no TLS stack in core); use a local model or a
+/// local reverse proxy. See docs/ai-interface.md.
+pub struct OpenAiCompatibleProvider { pub config: AiConfig }
+impl OpenAiCompatibleProvider {
+    pub fn new(config: AiConfig) -> Self { Self { config } }
+    /// GET /models -- panel "test connection". Returns model ids.
+    pub fn test_connection(&self) -> Result<Vec<String>, String> {
+        let body = self.http("GET", &self.config.models_url(), None)?;
+        let v: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| format!("models response not JSON: {e}"))?;
+        Ok(v["data"].as_array().map(|a| a.iter()
+            .filter_map(|m| m["id"].as_str().map(|s| s.to_string()))
+            .collect()).unwrap_or_default())
+    }
+    /// POST /chat/completions; returns raw assistant content.
+    pub fn chat(&self, messages: &[serde_json::Value])
+        -> Result<String, String> {
+        let req = serde_json::json!({
+            "model": self.config.model, "messages": messages,
+            "temperature": self.config.temperature, "stream": false,
+        });
+        let body = self.http("POST", &self.config.chat_url(),
+            Some(&req.to_string()))?;
+        extract_chat_content(&body)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn http(&self, method: &str, url: &str, body: Option<&str>)
+        -> Result<String, String> {
+        use std::io::{Read, Write};
+        use std::net::ToSocketAddrs;
+        let rest = url.strip_prefix("http://").ok_or_else(|| {
+            if url.starts_with("https://") {
+                "HTTPS endpoint not supported by core std HTTP; \
+                 use a local http:// model endpoint".to_string()
+            } else { format!("unsupported AI endpoint {url}") }
+        })?;
+        let (hostport, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        let timeout = std::time::Duration::from_millis(
+            self.config.timeout_ms.clamp(1_000, 120_000));
+        let addr = hostport.to_socket_addrs()
+            .map_err(|e| format!("AI endpoint resolve {hostport}: {e}"))?
+            .next().ok_or_else(|| format!("AI endpoint {hostport} unresolved"))?;
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, timeout)
+            .map_err(|e| format!("AI connect {hostport}: {e}"))?;
+        stream.set_read_timeout(Some(timeout)).ok();
+        stream.set_write_timeout(Some(timeout)).ok();
+        let payload = body.unwrap_or("");
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {hostport}\r\n\
+             Content-Type: application/json\r\nAccept: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n",
+            payload.len());
+        if !self.config.api_key.is_empty() {
+            req += &format!("Authorization: Bearer {}\r\n",
+                self.config.api_key);
+        }
+        req += "\r\n"; req += payload;
+        stream.write_all(req.as_bytes())
+            .map_err(|e| format!("AI request write: {e}"))?;
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw)
+            .map_err(|e| format!("AI response read (timeout {}ms?): {e}",
+                self.config.timeout_ms))?;
+        parse_http_response(&raw)
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn http(&self, _method: &str, _url: &str, _body: Option<&str>)
+        -> Result<String, String> {
+        Err("core HTTP unavailable in WASM; Pages client fetches directly".into())
+    }
+}
+impl L3Provider for OpenAiCompatibleProvider {
+    fn decide(&self, payload: &AiPayload) -> Result<L3Decision, String> {
+        let content = self.chat(&payload.messages)?;
+        parse_ai_direction(&content, &payload.valid_actions)
+    }
+}
+
+/// Split an HTTP/1.1 response, honouring Content-Length and chunked.
+pub fn parse_http_response(raw: &[u8]) -> Result<String, String> {
+    let text = String::from_utf8_lossy(raw);
+    let (head, body) = text.split_once("\r\n\r\n")
+        .ok_or("AI response: no HTTP headers")?;
+    let status: u32 = head.split_whitespace().nth(1)
+        .and_then(|s| s.parse().ok()).unwrap_or(0);
+    let chunked = head.to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let body = if chunked { decode_chunked(body) } else { body.to_string() };
+    if !(200..300).contains(&status) {
+        return Err(format!("AI HTTP {status}: {}",
+            body.chars().take(240).collect::<String>()));
+    }
+    Ok(body)
+}
+fn decode_chunked(body: &str) -> String {
+    let mut out = String::new(); let mut rest = body;
+    loop {
+        let Some((size_line, after)) = rest.split_once("\r\n") else { break };
+        let Ok(size) = usize::from_str_radix(size_line.trim(), 16)
+            else { break };
+        if size == 0 { break; }
+        let take = size.min(after.len());
+        out.push_str(&after[..take]);
+        rest = after[take..].strip_prefix("\r\n").unwrap_or(&after[take..]);
+    }
+    out
+}
+/// choices[0].message.content (string, or parts array).
+pub fn extract_chat_content(body: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| format!("AI response not JSON: {e}"))?;
+    if let Some(err) = v.get("error") {
+        return Err(format!("AI provider error: {}",
+            err.to_string().chars().take(240).collect::<String>()));
+    }
+    let content = &v["choices"][0]["message"]["content"];
+    if let Some(s) = content.as_str() { return Ok(s.to_string()); }
+    if let Some(parts) = content.as_array() {
+        let joined: String = parts.iter()
+            .filter_map(|p| p["text"].as_str()).collect();
+        if !joined.is_empty() { return Ok(joined); }
+    }
+    Err("AI response has no choices[0].message.content".into())
+}
+/// Validate the model's intent JSON. Tolerates markdown fences and
+/// prose around the object; focus_action must be a registered tool.
+pub fn parse_ai_direction(content: &str, valid_actions: &[String])
+    -> Result<L3Decision, String> {
+    let json = extract_json_object(content)
+        .ok_or("AI reply contains no JSON object")?;
+    let v: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|e| format!("AI intent JSON invalid: {e}"))?;
+    let goal = v.get("goal").or_else(|| v.get("goal_key"))
+        .and_then(|g| g.as_str()).unwrap_or("").trim().to_string();
+    if goal.is_empty() || goal.chars().count() > 120 {
+        return Err("AI intent goal missing or too long".into());
+    }
+    let focus = v.get("focus_action").or_else(|| v.get("focus"))
+        .or_else(|| v.get("action"));
+    let focus_action = match focus {
+        None | Some(serde_json::Value::Null) => None,
+        Some(f) => {
+            let f = f.as_str().ok_or("AI focus_action must be string/null")?;
+            if f.is_empty() { None }
+            else if valid_actions.iter().any(|a| a == f) {
+                Some(f.to_string())
+            } else {
+                return Err(format!("AI focus_action {f} is not a registered tool"));
+            }
+        }
+    };
+    let rationale = v.get("rationale").or_else(|| v.get("reason"))
+        .and_then(|r| r.as_str()).unwrap_or("")
+        .chars().take(300).collect::<String>();
+    Ok(L3Decision { goal, focus_action, rationale,
+        raw_summary: content.trim().chars().take(240).collect() })
+}
+fn extract_json_object(s: &str) -> Option<String> {
+    let start = s.find('{')?;
+    let mut depth = 0i32; let mut in_str = false; let mut esc = false;
+    for (i, c) in s[start..].char_indices() {
+        if in_str {
+            if esc { esc = false; }
+            else if c == '\\' { esc = true; }
+            else if c == '"' { in_str = false; }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '{' => depth += 1,
+            '}' => { depth -= 1;
+                if depth == 0 { return Some(s[start..start + i + 1].into()); } }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl Sim {
-    /// Ask L3 for a direction; on any failure keep current/default direction.
-    pub fn apply_l3_direction(&mut self, pawn_id: u32, provider: &dyn L3Provider) -> Result<(), String> {
-        let obs = self.observation(pawn_id);
-        let (goal, focus) = provider.decide_direction(&obs)?;
-        self.set_direction(pawn_id, &goal, focus, "l3")
+    pub fn set_ai_config(&mut self, config: AiConfig) -> Result<(), String> {
+        config.validate()?;
+        self.ai_config = config;
+        if !self.ai_config.enabled { self.ai_requests.clear(); }
+        Ok(())
+    }
+    /// Queue a direction refresh. Auto triggers dedupe + cooldown
+    /// (150 ticks/pawn/reason/detail); manual forces past cooldown.
+    pub fn queue_ai_trigger(&mut self, pawn_id: u32, reason: &str,
+                            detail: &str, force: bool) -> Option<u32> {
+        if !self.pawns.iter().any(|p| p.id == pawn_id && p.alive) {
+            return None;
+        }
+        if self.ai_requests.iter().any(|r| r.pawn_id == pawn_id
+            && r.reason == reason && r.detail == detail) {
+            return None;
+        }
+        let key = format!("{pawn_id}:{reason}:{detail}");
+        if !force {
+            if let Some(&last) = self.ai_last_trigger.get(&key) {
+                if self.tick.saturating_sub(last) < 150 { return None; }
+            }
+        }
+        self.ai_last_trigger.insert(key, self.tick);
+        let id = self.next_ai_request_id; self.next_ai_request_id += 1;
+        self.ai_requests.push(AiRequest { id, pawn_id,
+            reason: reason.into(), detail: detail.into(),
+            queued_tick: self.tick, status: "queued".into() });
+        Some(id)
+    }
+    /// Player manual trigger (panel button): one pawn or all alive.
+    pub fn queue_ai_manual(&mut self, pawn_id: Option<u32>) -> usize {
+        let ids: Vec<u32> = match pawn_id {
+            Some(pid) => vec![pid],
+            None => self.pawns.iter().filter(|p| p.alive)
+                .map(|p| p.id).collect(),
+        };
+        ids.iter().filter_map(|&pid|
+            self.queue_ai_trigger(pid, "manual", "player", true)).count()
+    }
+    /// Prompt assembly in the player's language, from the pawn's
+    /// knowledge-bounded observation only.
+    pub fn ai_payload(&self, req: &AiRequest) -> AiPayload {
+        let obs = self.observation(req.pawn_id);
+        let zh = self.locale.lang.starts_with("zh");
+        let tools: Vec<serde_json::Value> = self.registry.tools_for_ai()
+            .into_iter().map(|t| {
+                let desc_key = format!("action.{}.desc",
+                    t["name"].as_str().unwrap_or("").replace(':', "."));
+                let desc = self.locale.tr(&desc_key);
+                serde_json::json!({"name": t["name"],
+                    "description": if desc == desc_key {
+                        t["description"].clone()
+                    } else { serde_json::json!(desc) },
+                    "risk": t["risk"]})
+            }).collect();
+        let system = if zh {
+            "你是殖民模擬遊戲中一名定居者的內心決策層（L3）。你只決定行為方向，\
+             不逐步控制：遊戲模擬（L2）會把方向轉成日常工作，玩家可介入改向。\
+             你只能根據觀察 JSON 中該角色親自知道的資訊判斷，不得假設未提供的全域狀態。\
+             只回覆一個 JSON 物件，不要 markdown、不要解釋文字，格式：\
+             {\"goal\":\"一句話目標\",\"focus_action\":\"工具名稱或 null\",\"rationale\":\"一句話理由\"}。\
+             focus_action 必須是 tools 清單中的 name 或 null。goal 與 rationale 用繁體中文。"
+        } else {
+            "You are the inner decision layer (L3) of one settler in a colony \
+             simulation. You set behavioural direction only, never step-by-step \
+             control: the simulation (L2) turns direction into daily work and \
+             the player may intervene. Judge only from what this character \
+             personally knows in the observation JSON; never assume global \
+             state that is not provided. Reply with exactly one JSON object, \
+             no markdown, no prose: {\"goal\":\"one-sentence goal\",\
+             \"focus_action\":\"tool name or null\",\"rationale\":\"one-sentence reason\"}. \
+             focus_action must be a name from tools or null."
+        };
+        let user = format!("{}\n{}: {}\n{}: {}\n{}:\n{}",
+            if zh { "為這名定居者決定接下來的行為方向。" }
+            else { "Decide this settler's next behavioural direction." },
+            if zh { "觸發原因" } else { "Trigger" }, req.reason,
+            if zh { "細節" } else { "Detail" }, req.detail,
+            if zh { "觀察（僅該角色所知）" } else { "Observation (only what this character knows)" },
+            serde_json::json!({"observation": obs, "tools": tools}));
+        AiPayload { request_id: req.id, pawn_id: req.pawn_id,
+            reason: req.reason.clone(), observation: obs,
+            messages: vec![
+                serde_json::json!({"role": "system", "content": system}),
+                serde_json::json!({"role": "user", "content": user})],
+            valid_actions: self.registry.ids() }
+    }
+    /// Host takes up to `limit` queued requests (marks inflight).
+    pub fn take_ai_requests(&mut self, limit: usize) -> Vec<AiPayload> {
+        let mut out = vec![];
+        for i in 0..self.ai_requests.len() {
+            if out.len() >= limit { break; }
+            if self.ai_requests[i].status == "queued" {
+                self.ai_requests[i].status = "inflight".into();
+                let req = self.ai_requests[i].clone();
+                out.push(self.ai_payload(&req));
+            }
+        }
+        out
+    }
+    fn apply_ai_decision(&mut self, req: &AiRequest, dec: L3Decision,
+                         status: &str, model: &str, error: &str) {
+        let _ = self.set_direction(req.pawn_id, &dec.goal,
+            dec.focus_action.clone(), "l3");
+        if let Some(p) = self.pawns.iter_mut()
+            .find(|p| p.id == req.pawn_id) {
+            if let Some(d) = p.direction.as_mut() {
+                d.rationale = dec.rationale.clone();
+                d.raw_summary = dec.raw_summary.clone();
+                d.trigger = req.reason.clone();
+                d.model = model.to_string();
+            }
+        }
+        self.ai_audit.push(AiAudit { tick: self.tick,
+            pawn_id: req.pawn_id, reason: req.reason.clone(),
+            status: status.into(), goal: dec.goal,
+            focus_action: dec.focus_action, rationale: dec.rationale,
+            raw_summary: dec.raw_summary, model: model.into(),
+            error: error.into() });
+        if self.ai_audit.len() > 100 {
+            self.ai_audit.drain(..self.ai_audit.len() - 100);
+        }
+        if status == "fallback" {
+            self.emit("ai_fallback", Some(req.pawn_id),
+                &[("reason", req.reason.clone()),
+                  ("error", error.chars().take(120).collect())]);
+        }
+    }
+    /// Host submits raw model content (or error). Invalid intent,
+    /// timeout and provider errors all fall back to MockL3 so the
+    /// pawn always ends with a usable direction.
+    pub fn apply_ai_result(&mut self, request_id: u32,
+                           content: Result<&str, &str>, model: &str)
+        -> Result<(), String> {
+        let pos = self.ai_requests.iter().position(|r| r.id == request_id)
+            .ok_or_else(|| format!("ai request {request_id} not pending"))?;
+        let req = self.ai_requests.remove(pos);
+        let payload = self.ai_payload(&req);
+        let parsed = content.map_err(|e| e.to_string()).and_then(|c|
+            parse_ai_direction(c, &payload.valid_actions));
+        match parsed {
+            Ok(dec) => self.apply_ai_decision(&req, dec, "ok", model, ""),
+            Err(e) => {
+                let dec = MockL3.decide(&payload)
+                    .unwrap_or(L3Decision { goal: "direction.stockpile_food".into(),
+                        focus_action: Some("core:gather".into()),
+                        rationale: String::new(), raw_summary: String::new() });
+                self.apply_ai_decision(&req, dec, "fallback", model, &e);
+            }
+        }
+        Ok(())
+    }
+    /// Synchronous provider path (tests / native hosts): ask, apply,
+    /// fall back to Mock on any failure. Never leaves pawn directionless.
+    pub fn apply_l3_direction(&mut self, pawn_id: u32,
+                              provider: &dyn L3Provider) -> Result<(), String> {
+        let req = AiRequest { id: u32::MAX, pawn_id,
+            reason: "manual".into(), detail: "direct".into(),
+            queued_tick: self.tick, status: "inflight".into() };
+        let payload = self.ai_payload(&req);
+        match provider.decide(&payload) {
+            Ok(dec) => { self.apply_ai_decision(&req, dec, "ok", "", ""); Ok(()) }
+            Err(e) => {
+                let dec = MockL3.decide(&payload)?;
+                self.apply_ai_decision(&req, dec, "fallback", "", &e);
+                Ok(())
+            }
+        }
+    }
+    /// Shared command entry (web POST /ai/* and Pages WASM cmd).
+    /// op: config | manual | result. Test-connection is host-side.
+    pub fn apply_ai_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        match v["op"].as_str().unwrap_or("") {
+            "config" => {
+                let mut cfg: AiConfig = serde_json::from_value(
+                    v["config"].clone()).map_err(|e| e.to_string())?;
+                // api_key is write-only: empty means keep existing
+                if cfg.api_key.is_empty() {
+                    cfg.api_key = self.ai_config.api_key.clone();
+                }
+                cfg.timeout_ms = cfg.timeout_ms.clamp(1_000, 120_000);
+                self.set_ai_config(cfg)?;
+                Ok(serde_json::json!({"enabled": self.ai_config.enabled,
+                    "endpoint": self.ai_config.endpoint,
+                    "model": self.ai_config.model}))
+            }
+            "manual" => {
+                let n = self.queue_ai_manual(
+                    v["pawn_id"].as_u64().map(|x| x as u32));
+                Ok(serde_json::json!({"queued": n}))
+            }
+            "result" => {
+                let id = v["request_id"].as_u64()
+                    .ok_or("request_id required")? as u32;
+                let model = v["model"].as_str().unwrap_or("");
+                match v["content"].as_str() {
+                    Some(c) => self.apply_ai_result(id, Ok(c), model)?,
+                    None => self.apply_ai_result(id,
+                        Err(v["error"].as_str().unwrap_or("ai error")), model)?,
+                }
+                Ok(serde_json::json!({"applied": id}))
+            }
+            other => Err(format!("unknown ai op {other}")),
+        }
     }
     pub fn save_json(&self) -> String {
         serde_json::to_string(&serde_json::json!({
@@ -5841,6 +6618,8 @@ impl Sim {
             "log": self.log, "next_item_id": self.next_item_id,
             "object_state": self.object_state, "resources": self.resources,
             "growing_crop": self.growing_crop, "crops": self.crops,
+            // AI config minus api_key (skip_serializing), audit trail
+            "ai_config": self.ai_config, "ai_audit": self.ai_audit,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -5982,6 +6761,14 @@ impl Sim {
                     .or_insert_with(|| "potato".into());
             }
         }}
+        if let Ok(cfg) = serde_json::from_value::<AiConfig>(
+            v["ai_config"].clone()) {
+            // api_key never saved; host re-supplies it from settings
+            self.ai_config = cfg;
+        }
+        self.ai_audit = serde_json::from_value(
+            v["ai_audit"].clone()).unwrap_or_default();
+        self.ai_requests.clear();
         self.dirty_tiles.clear();
         Ok(())
     }
@@ -6137,6 +6924,7 @@ mod wasm {
             Some("cancel_demolish") => { let _ = sim.cancel_demolish(
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
+            Some("ai") => { let _ = sim.apply_ai_cmd(&v); }
             Some("cancel_blueprint") => {
                 if let Some(g) = v["group_id"].as_u64() {
                     let _ = sim.cancel_blueprint_group(g as u32);

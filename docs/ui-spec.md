@@ -465,3 +465,7 @@
   橫躺超出床；Debug 碰撞框畫 core 實際格（整格）、錨點同格。
   藍圖標籤字級依格寬縮放不溢出，缺料 ⚠ 改右上角小徽章不遮字。
   施工者不站在牆/家具藍圖格上施工，會先退到相鄰格。
+
+## AI 接口面板（L3）
+
+底部「AI」開啟設定面板：啟用開關、endpoint、模型、API key（本地可空）、timeout、儲存、測試連線、選中角色／全體手動更新方向、待處理請求與最近 audit。設定存 localStorage；api_key 不進 snapshot／存檔。角色 inspector 方向列顯示 trigger／model、AI 理由與原始回應摘要；除錯視窗混排 AI audit（ok/fallback、理由、raw、error）。server 版由 core worker 代呼叫模型，Pages 版瀏覽器直呼（CORS 見 docs/ai-interface.md）。Godot 待同步。
