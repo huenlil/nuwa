@@ -248,9 +248,10 @@ fn main() {
         }
         }
       }); }
-    // per-browser-session last-sent snapshot for diff responses
+    // per-browser-session Option D SyncSession (legacy pawns mode by default
+    // for web/index.html; pass ?v=2 for pawns_hot/pawns_cold channels).
     let snap_sessions: Arc<Mutex<std::collections::HashMap<
-        String, serde_json::Value>>> =
+        String, nuwa_core::SyncSession>>> =
         Arc::new(Mutex::new(std::collections::HashMap::new()));
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     println!("nuwa web client on http://127.0.0.1:{port}");
@@ -297,27 +298,35 @@ fn main() {
                     include_str!("../../../web/index.html")
                         .replace("__NUWA_VERSION__", nuwa_core::VERSION)),
                 ("GET", "/snapshot") => ("application/json", {
-                    let cur = sim.lock().unwrap().snapshot();
                     match qparam("session")
                         .filter(|id| valid_slot(id)) {
-                        // session client: full first, then diffs
-                        // against its last snapshot; &full=1 resets
+                        // session client: full first, then diffs; &full=1 resets;
+                        // &v=2 enables Option D pawns_hot/pawns_cold channels.
                         Some(id) => {
-                            let mut sessions =
-                                snap_sessions.lock().unwrap();
-                            if sessions.len() > 16
-                                && !sessions.contains_key(&id) {
-                                sessions.clear();
-                            }
-                            let prev = if qparam("full").is_some() {
-                                None
-                            } else { sessions.get(&id) };
-                            let (payload, _) = nuwa_core::snapshot_payload(
-                                prev, &cur);
-                            sessions.insert(id, cur);
-                            payload.to_string()
+                            let use_v2 = qparam("v").as_deref() == Some("2");
+                            let force_full = qparam("full").is_some();
+                            let sp = *speed.lock().unwrap();
+                            let frame = {
+                                let mut sessions = snap_sessions.lock().unwrap();
+                                if sessions.len() > 16
+                                    && !sessions.contains_key(&id) {
+                                    sessions.clear();
+                                }
+                                let sess = sessions.entry(id).or_insert_with(|| {
+                                    if use_v2 { nuwa_core::SyncSession::new() }
+                                    else { nuwa_core::SyncSession::new_legacy_pawns() }
+                                });
+                                if force_full { sess.reset(); }
+                                let s = sim.lock().unwrap();
+                                let (frame, _) = sess.next_frame(&s, sp);
+                                frame
+                            };
+                            frame.to_json_string(None, None)
                         }
-                        None => cur.to_string(),
+                        None => {
+                            let cur = sim.lock().unwrap().snapshot_v2();
+                            cur.to_string()
+                        }
                     }
                 }),
                 ("POST", "/intent") => {

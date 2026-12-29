@@ -127,17 +127,17 @@ fn main() {
     }
     stats("save_json", save_ms);
 
-    // Option D SyncSession benchmark (steady-state speed 1 & speed 6)
-    let mut sync = nuwa_core::SyncSession::new();
-    let (full_v2, _) = sync.next_payload(&sim, 1);
-    println!("snapshot_v2 full bytes: {}", full_v2.to_string().len());
+    // Option D SyncSession benchmark (exact serve.rs wire path: typed OptionDDiff)
+    let mut sync = nuwa_core::SyncSession::new().with_resync_interval(0);
+    let (full_frame, _) = sync.next_frame(&sim, 1);
+    println!("snapshot_v2 full bytes: {}", full_frame.to_json_string(Some("snapshot"), Some("snapshot_diff")).len());
     let mut optd_ms = vec![];
     let mut optd_bytes = vec![];
     for _ in 0..200 {
         let t = Instant::now();
         sim.step();
-        let (payload, is_diff) = sync.next_payload(&sim, 1);
-        let s = payload.to_string();
+        let (frame, is_diff) = sync.next_frame(&sim, 1);
+        let s = frame.to_json_string(Some("snapshot"), Some("snapshot_diff"));
         optd_ms.push(t.elapsed().as_secs_f64() * 1e3);
         optd_bytes.push(s.len() as f64);
         assert!(is_diff);
@@ -149,8 +149,8 @@ fn main() {
     for _ in 0..100 {
         let t = Instant::now();
         for _ in 0..6 { sim.step(); }
-        let (payload, _) = sync.next_payload(&sim, 6);
-        std::hint::black_box(payload.to_string());
+        let (frame, _) = sync.next_frame(&sim, 6);
+        std::hint::black_box(frame.to_json_string(Some("snapshot"), Some("snapshot_diff")));
         optd6_ms.push(t.elapsed().as_secs_f64() * 1e3);
     }
     stats("optd cycle speed6", optd6_ms);

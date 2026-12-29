@@ -709,14 +709,12 @@ fn main() {
                 }
                 let sp = *speed.lock().unwrap();
                 last_sp = sp;
-                let (mut payload, is_diff) = {
+                let (frame, _is_diff) = {
                     let s = sim.lock().unwrap();
-                    sync.next_payload(&s, sp)
+                    sync.next_frame(&s, sp)
                 };
                 initialized = true;
-                payload["type"] = serde_json::json!(
-                    if is_diff { "snapshot_diff" } else { "snapshot" });
-                let snap = payload.to_string();
+                let snap = frame.to_json_string(Some("snapshot"), Some("snapshot_diff"));
                 if !send_line(&writer, &snap) {
                     break;
                 }

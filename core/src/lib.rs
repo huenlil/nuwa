@@ -1132,6 +1132,14 @@ pub struct Sim {
     pub room_map: Vec<i32>,
     pub room_infos: Vec<RoomInfo>,
     pub rooms_dirty: bool,
+    // ADR-27 unique-mutator dirty tracking (runtime only, not serialized).
+    pub terrain_rev: u64,
+    pub terrain_log: Vec<(u64, usize)>,
+    pub object_rev: u64,
+    pub object_log: Vec<(u64, (i32, i32))>,
+    pub room_rev: u64,
+    pub resources_rev: u64,
+    pub state_epoch: u64,
     pub save_settings: SaveSettings,
     /// Set by step()/emit() when an autosave is due; the host
     /// writes the slot and clears it (take_autosave_due).
@@ -1284,7 +1292,7 @@ impl Sim {
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0,
             expeditions: vec![], next_expedition_id: 0,
             maps: vec![MapSite { id: 0, name: "home".into(), seed,
                 biome: "temperate".into(),
@@ -1498,10 +1506,38 @@ impl Sim {
         let c = self.legacy_code(x, y);
         self.dirty_tiles.push((x, y, c));
     }
+    fn record_terrain_dirty(&mut self, idx: usize) {
+        self.terrain_rev = self.terrain_rev.wrapping_add(1);
+        self.terrain_log.push((self.terrain_rev, idx));
+        if self.terrain_log.len() > 4096 {
+            let drop_n = self.terrain_log.len() - 4096;
+            self.terrain_log.drain(0..drop_n);
+        }
+    }
+    fn record_object_dirty(&mut self, x: i32, y: i32) {
+        self.object_rev = self.object_rev.wrapping_add(1);
+        self.object_log.push((self.object_rev, (x, y)));
+        if self.object_log.len() > 4096 {
+            let drop_n = self.object_log.len() - 4096;
+            self.object_log.drain(0..drop_n);
+        }
+    }
+    fn record_resources_dirty(&mut self) {
+        self.resources_rev = self.resources_rev.wrapping_add(1);
+    }
+    fn bump_state_epoch(&mut self) {
+        self.state_epoch = self.state_epoch.wrapping_add(1);
+        self.terrain_log.clear();
+        self.object_log.clear();
+    }
     pub fn set_terrain(&mut self, x: i32, y: i32, t: Terrain) {
         if !self.in_bounds(x, y) { return; }
         let i = self.idx(x, y);
-        if self.terrain[i] != t { self.terrain[i] = t; self.mark_dirty(x, y); }
+        if self.terrain[i] != t {
+            self.terrain[i] = t;
+            self.record_terrain_dirty(i);
+            self.mark_dirty(x, y);
+        }
     }
     pub fn set_object(&mut self, x: i32, y: i32, k: Option<ObjKind>) {
         if !self.in_bounds(x, y) { return; }
@@ -1542,6 +1578,7 @@ impl Sim {
                     self.object_state.insert((x, y), st); }
                 None => { self.object_state.remove(&(x, y)); }
             }
+            self.record_object_dirty(x, y);
             self.mark_dirty(x, y);
         }
     }
@@ -1553,6 +1590,7 @@ impl Sim {
             st.material = Some(material.to_string());
             st.durability = wall_durability(material);
             st.max_durability = wall_durability(material);
+            self.record_object_dirty(x, y);
         }
     }
     pub fn set_zone(&mut self, x: i32, y: i32, z: Option<ZoneKind>) {
@@ -1705,6 +1743,7 @@ impl Sim {
                 if self.objects[i] == Some(ObjKind::Tree) {
                     self.objects[i] = None;
                     self.object_state.remove(&(cx, cy));
+                    self.record_object_dirty(cx, cy);
                     self.mark_dirty(cx, cy);
                 }
             }
@@ -1751,6 +1790,7 @@ impl Sim {
                 st.anchor = Some((x, y));
             }
             self.object_state.insert((cx, cy), st);
+            self.record_object_dirty(cx, cy);
             self.mark_dirty(cx, cy);
         }
         true
@@ -1795,6 +1835,7 @@ impl Sim {
             st.species = Some(sp.to_string());
             st.footprint = 1;
             st.anchor = None;
+            self.record_object_dirty(*x, *y);
         }
         // Bamboo groves: a bamboo cell converts/claims neighbours
         // so groves are multi-tile, never a lone stalk. Empty dry
@@ -1831,17 +1872,21 @@ impl Sim {
                         st.species = Some("bamboo".into());
                         self.object_state
                             .insert((nx, ny), st);
+                        self.record_object_dirty(nx, ny);
                         self.mark_dirty(nx, ny);
                         added += 1;
                     }
                     Some(ObjKind::Tree) => {
+                        let mut touched = false;
                         if let Some(st) = self.object_state
                             .get_mut(&(nx, ny)) {
                             if st.species.as_deref() != Some("bamboo") {
                                 added += 1;
                             }
                             st.species = Some("bamboo".into());
+                            touched = true;
                         }
+                        if touched { self.record_object_dirty(nx, ny); }
                     }
                     _ => {}
                 }
@@ -1946,7 +1991,10 @@ impl Sim {
                     }
                 }
             }
-            for (x, y) in used_cells { self.use_object(x, y); }
+            for (x, y) in used_cells {
+                self.record_object_dirty(x, y);
+                self.use_object(x, y);
+            }
         }
         for s in &mut self.items {
             if s.item == item && n > 0 {
@@ -2033,6 +2081,7 @@ impl Sim {
             };
             if put <= 0 { break; }
             count -= put;
+            self.record_object_dirty(x, y);
             self.use_object(x, y);
         }
         count
@@ -3214,6 +3263,7 @@ impl Sim {
             if st.broken { return false; }
             st.broken = true;
         } else { return false; }
+        self.record_object_dirty(x, y);
         self.start_incident("equipment_break", x, y);
         true
     }
@@ -3253,6 +3303,7 @@ impl Sim {
             if st.burning { return false; }
             st.burning = true;
         } else { return false; }
+        self.record_object_dirty(x, y);
         self.start_incident("fire", x, y);
         true
     }
@@ -3264,6 +3315,7 @@ impl Sim {
             if st.broken { return false; }
             st.broken = true;
         } else { return false; }
+        self.record_object_dirty(x, y);
         self.start_incident("tank_leak", x, y);
         true
     }
@@ -3273,10 +3325,13 @@ impl Sim {
     pub fn use_object(&mut self, x: i32, y: i32) {
         let Some(kind) = self.object_at(x, y) else { return };
         let prob = self.fault_probability(x, y);
+        let mut used = false;
         if let Some(st) = self.object_state.get_mut(&(x, y)) {
             st.uses += 1;
             st.uses_since_maintenance += 1;
+            used = true;
         }
+        if used { self.record_object_dirty(x, y); }
         if prob <= 0.0 { return; }
         if (self.rng.below(10000) as f32) < prob * 10000.0 {
             if kind == ObjKind::WaterTank {
@@ -3557,6 +3612,7 @@ impl Sim {
                         .get_mut(&(x, y)) {
                         st.fuel += 1.0;
                     }
+                    self.record_object_dirty(x, y);
                 }
             }
         }
@@ -3585,6 +3641,7 @@ impl Sim {
                             want * cap_each / total_cap
                         } else { 0.0 };
                     }
+                    self.record_object_dirty(x, y);
                 }
             }
         }
@@ -3639,6 +3696,7 @@ impl Sim {
                                 + add * room / headroom)
                                 .clamp(0.0, cap_each);
                         }
+                        self.record_object_dirty(x, y);
                     }
                 } else if net.stored > 0.0 {
                     let frac = ((net.stored + delta).max(0.0))
@@ -3649,6 +3707,7 @@ impl Sim {
                             st.charge = (st.charge * frac)
                                 .clamp(0.0, cap_each);
                         }
+                        self.record_object_dirty(x, y);
                     }
                 }
             }
@@ -3667,6 +3726,7 @@ impl Sim {
                         .get_mut(&(x, y)) {
                         st.fuel = (st.fuel - burn).max(0.0);
                     }
+                    self.record_object_dirty(x, y);
                 }
             }
         } else {
@@ -3753,12 +3813,14 @@ impl Sim {
         for (x, y) in &burning {
             let (x, y) = (*x, *y);
             let destroyed = if self.tick % 10 == 0 {
-                if let Some(st) = self.object_state
+                let d = if let Some(st) = self.object_state
                     .get_mut(&(x, y)) {
                     st.durability -=
                         self.params.events.fire_damage_per_tick;
-                    st.durability <= 0
-                } else { false }
+                    Some(st.durability <= 0)
+                } else { None };
+                if d.is_some() { self.record_object_dirty(x, y); }
+                d.unwrap_or(false)
             } else { false };
             if destroyed {
                 let kind = self.object_at(x, y);
@@ -3802,6 +3864,7 @@ impl Sim {
                         st.stored_item = None;
                     }
                 }
+                self.record_object_dirty(x, y);
                 self.emit("tank_leaked", None,
                     &[("x", x.to_string()), ("y", y.to_string())]);
             }
@@ -4165,13 +4228,16 @@ impl Sim {
         }
         // depleted berry bushes regrow gather charges
         let tick = self.tick;
-        for st in self.object_state.values_mut() {
+        let mut regrown: Vec<(i32, i32)> = vec![];
+        for (&(x, y), st) in self.object_state.iter_mut() {
             if st.regrow_at.map_or(false, |t| tick >= t) {
                 st.quantity = st.max_durability as i64;
                 st.durability = st.max_durability;
                 st.regrow_at = None;
+                regrown.push((x, y));
             }
         }
+        for (x, y) in regrown { self.record_object_dirty(x, y); }
         self.dispatch_queued_orders(); // Shift-queued player orders first
         self.assign_rescue(); // carry bed-rest patients to a bed
         self.assign_medical(); // doctors to untreated patients
@@ -4274,6 +4340,7 @@ impl Sim {
                                 self.set_object(px, py, Some(kind));
                                 if let Some(state) = j.carrying_state {
                                     self.object_state.insert((px, py), state);
+                                    self.record_object_dirty(px, py);
                                 }
                                 if kind == ObjKind::Terminal {
                                     self.terminals.push((px, py));
@@ -4644,6 +4711,7 @@ impl Sim {
                 self.set_object(dx, dy, Some(kind));
                 if let Some(state) = &job.carrying_state {
                     self.object_state.insert((dx, dy), state.clone());
+                    self.record_object_dirty(dx, dy);
                 }
                 if kind == ObjKind::Terminal {
                     self.terminals.push((dx, dy));
@@ -4861,6 +4929,7 @@ impl Sim {
                     st.quantity = (st.quantity - 1).max(0);
                     st.durability = (st.durability - 1).max(0);
                     if st.quantity <= 0 { st.regrow_at = Some(regrow); }
+                    self.record_object_dirty(job.tx, job.ty);
                 }
                 // blueprint waiting on this cell: gathered out,
                 // clear the bush so construction can proceed
@@ -4921,6 +4990,7 @@ impl Sim {
                              Some(r.kind.clone()) } else { None })
                     });
                 if let Some((item, base, dep)) = mined {
+                    self.record_resources_dirty();
                     // gathering skill bonus: +1 yield per 10 levels
                     let bonus = (self.pawns[pi]
                         .skill_level("gathering") / 10) as i64;
@@ -5063,6 +5133,7 @@ impl Sim {
                     .get_mut(&(job.tx, job.ty)) {
                     st.burning = false;
                 }
+                self.record_object_dirty(job.tx, job.ty);
                 self.resolve_incident("fire", job.tx, job.ty);
             }
             "core:repair_object" => {
@@ -5077,6 +5148,7 @@ impl Sim {
                     st.durability = (st.durability
                         + st.max_durability / 2).min(st.max_durability);
                 }
+                self.record_object_dirty(job.tx, job.ty);
                 if was_broken {
                     self.resolve_incident("tank_leak", job.tx, job.ty);
                     self.resolve_incident("equipment_break",
@@ -14360,6 +14432,7 @@ impl Sim {
                             self.set_object(px, py, Some(kind));
                             if let Some(state) = j.carrying_state {
                                 self.object_state.insert((px, py), state);
+                                self.record_object_dirty(px, py);
                             }
                             if kind == ObjKind::Terminal {
                                 self.terminals.push((px, py));
@@ -15041,6 +15114,7 @@ impl Sim {
         let (map, infos) = self.compute_rooms();
         self.room_map = map;
         self.room_infos = infos;
+        self.room_rev = self.room_rev.wrapping_add(1);
     }
     fn compute_rooms(&self) -> (Vec<i32>, Vec<RoomInfo>) {
         let mut map = vec![-1i32; (self.w * self.h) as usize];
@@ -17138,6 +17212,7 @@ impl Sim {
             .get_mut(&(x, y)) {
             st.broken = true;
         }
+        self.record_object_dirty(x, y);
         let structure = self.object_at(x, y)
             .map(kind_structure).unwrap_or("").to_string();
         let id = self.next_incident_id;
@@ -18881,6 +18956,9 @@ impl Sim {
             }
         }
         self.rooms_dirty = true;
+        self.bump_state_epoch();
+        self.record_resources_dirty();
+        self.room_rev = self.room_rev.wrapping_add(1);
         self.autosave_due = false;
         self.ai_requests.clear();
         self.dirty_tiles.clear();
@@ -20396,21 +20474,73 @@ pub fn snapshot_payload(prev: Option<&serde_json::Value>,
     (cur.clone(), false)
 }
 
+/// Typed Option D diff payload (ADR-27). Serializes directly without
+/// building an intermediate top-level `serde_json::Value` tree.
+#[derive(Clone, Debug, Serialize)]
+pub struct OptionDDiff {
+    pub diff: bool,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub msg_type: Option<&'static str>,
+    pub base_tick: u64,
+    pub tick: u64,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub set: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<String>,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub arr: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub keyed: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub pawns_hot: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub pawns_cold: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pawns_remove: Vec<u32>,
+}
+
+pub enum SyncFrame {
+    Full(serde_json::Value),
+    Diff(OptionDDiff),
+}
+
+impl SyncFrame {
+    pub fn to_json_string(self, full_type: Option<&str>, diff_type: Option<&'static str>) -> String {
+        match self {
+            SyncFrame::Full(mut v) => {
+                if let Some(t) = full_type {
+                    v["type"] = serde_json::json!(t);
+                }
+                v.to_string()
+            }
+            SyncFrame::Diff(mut d) => {
+                d.msg_type = diff_type;
+                serde_json::to_string(&d).unwrap_or_else(|_| "{}".into())
+            }
+        }
+    }
+}
+
 /// Option D stateful sync session (ADR-27).
-/// Avoids rebuilding the full snapshot Value tree and diffing unchanged
-/// static objects/defs on every 200ms serve cycle.
+/// Uses Sim's unique-mutator dirty logs/revs to skip scanning unchanged
+/// terrain, static objects, resources, rooms, and append-only logs.
 pub struct SyncSession {
     initialized: bool,
     last_w: i32,
     last_h: i32,
     last_seed: u64,
     last_tick: u64,
+    last_state_epoch: u64,
+    last_terrain_rev: u64,
+    last_object_rev: u64,
+    last_room_rev: u64,
+    last_resources_rev: u64,
+    last_full_tick: u64,
+    pub resync_interval_ticks: u64,
+    pub compat_legacy_pawns: bool,
     last_unlocked_tech_len: usize,
     last_power_outage: bool,
-    last_terrain: Vec<u8>,
-    last_objects: Vec<Option<ObjKind>>,
-    last_object_state: BTreeMap<(i32, i32), ObjectState>,
-    last_room_map: Vec<i32>,
+    computed_obj_cells: std::collections::BTreeSet<(i32, i32)>,
     last_cell_network: BTreeMap<(i32, i32), usize>,
     last_bed_owners: BTreeMap<(i32, i32), u32>,
     last_obj_json: BTreeMap<(i32, i32), serde_json::Value>,
@@ -20418,6 +20548,10 @@ pub struct SyncSession {
     last_pawn_cold: BTreeMap<u32, serde_json::Value>,
     last_keyed: BTreeMap<String, Vec<serde_json::Value>>,
     last_top: serde_json::Map<String, serde_json::Value>,
+    last_decisions_len: usize,
+    last_social_log_len: usize,
+    last_dialogue_len: usize,
+    last_events_len: usize,
 }
 
 impl Default for SyncSession {
@@ -20429,12 +20563,15 @@ impl SyncSession {
         Self {
             initialized: false,
             last_w: 0, last_h: 0, last_seed: 0, last_tick: 0,
+            last_state_epoch: 0,
+            last_terrain_rev: 0, last_object_rev: 0,
+            last_room_rev: 0, last_resources_rev: 0,
+            last_full_tick: 0,
+            resync_interval_ticks: 300,
+            compat_legacy_pawns: false,
             last_unlocked_tech_len: 0,
             last_power_outage: false,
-            last_terrain: vec![],
-            last_objects: vec![],
-            last_object_state: BTreeMap::new(),
-            last_room_map: vec![],
+            computed_obj_cells: std::collections::BTreeSet::new(),
             last_cell_network: BTreeMap::new(),
             last_bed_owners: BTreeMap::new(),
             last_obj_json: BTreeMap::new(),
@@ -20442,11 +20579,30 @@ impl SyncSession {
             last_pawn_cold: BTreeMap::new(),
             last_keyed: BTreeMap::new(),
             last_top: serde_json::Map::new(),
+            last_decisions_len: 0,
+            last_social_log_len: 0,
+            last_dialogue_len: 0,
+            last_events_len: 0,
         }
     }
 
+    pub fn new_legacy_pawns() -> Self {
+        let mut s = Self::new();
+        s.compat_legacy_pawns = true;
+        s
+    }
+
+    pub fn with_resync_interval(mut self, ticks: u64) -> Self {
+        self.resync_interval_ticks = ticks;
+        self
+    }
+
     pub fn reset(&mut self) {
+        let interval = self.resync_interval_ticks;
+        let legacy = self.compat_legacy_pawns;
         *self = Self::new();
+        self.resync_interval_ticks = interval;
+        self.compat_legacy_pawns = legacy;
     }
 
     fn keyed_diff(field: &str, prev: &[serde_json::Value],
@@ -20487,6 +20643,17 @@ impl SyncSession {
         if patch.is_empty() { None } else { Some(patch) }
     }
 
+    fn merge_json_objs(a: &serde_json::Value, b: &serde_json::Value) -> serde_json::Value {
+        let mut out = match a.as_object() {
+            Some(m) => m.clone(),
+            None => serde_json::Map::new(),
+        };
+        if let Some(m) = b.as_object() {
+            for (k, v) in m { out.insert(k.clone(), v.clone()); }
+        }
+        serde_json::Value::Object(out)
+    }
+
     fn is_computed_obj(k: ObjKind, st: Option<&ObjectState>) -> bool {
         if Sim::is_power_device(k) { return true; }
         if matches!(k, ObjKind::WaterTank | ObjKind::Bed
@@ -20497,47 +20664,55 @@ impl SyncSession {
         false
     }
 
-    /// Returns `(payload, is_diff)`. When `is_diff` is false, `payload`
-    /// is a full `snapshot_v2()` with `"speed"` set.
-    pub fn next_payload(&mut self, sim: &Sim, speed: u32)
-                        -> (serde_json::Value, bool) {
+    /// Preferred Option D entry point: returns `(frame, is_diff)`.
+    /// Serialize directly via `SyncFrame::to_json_string(...)`.
+    pub fn next_frame(&mut self, sim: &Sim, speed: u32) -> (SyncFrame, bool) {
+        let terrain_overflow = sim.terrain_rev.wrapping_sub(self.last_terrain_rev)
+            > sim.terrain_log.len() as u64;
         let need_full = !self.initialized
             || sim.w != self.last_w
             || sim.h != self.last_h
             || sim.world_seed != self.last_seed
-            || sim.tick < self.last_tick;
+            || sim.state_epoch != self.last_state_epoch
+            || sim.tick < self.last_tick
+            || terrain_overflow
+            || (self.resync_interval_ticks > 0
+                && sim.tick.saturating_sub(self.last_full_tick) >= self.resync_interval_ticks);
         if need_full {
             let mut full = sim.snapshot_v2();
             full["speed"] = serde_json::json!(speed);
             self.seed_from_sim(sim, &full, speed);
-            return (full, false);
+            return (SyncFrame::Full(full), false);
         }
 
         let mut set = serde_json::Map::new();
         let mut arr = serde_json::Map::new();
         let mut keyed = serde_json::Map::new();
 
-        // Terrain diff (code vec compared directly without building JSON array).
-        let cur_terrain: Vec<u8> = sim.terrain.iter().map(|t| t.code()).collect();
-        if cur_terrain != self.last_terrain {
-            let changes: Vec<serde_json::Value> = self.last_terrain.iter()
-                .zip(cur_terrain.iter()).enumerate()
-                .filter(|(_, (a, b))| a != b)
-                .map(|(i, (_, b))| serde_json::json!([i, *b]))
-                .collect();
-            if !changes.is_empty() {
+        // Terrain diff: O(1) skip when terrain_rev is unchanged.
+        if sim.terrain_rev != self.last_terrain_rev {
+            let mut dirty_idx: std::collections::BTreeSet<usize> =
+                std::collections::BTreeSet::new();
+            for &(rev, idx) in sim.terrain_log.iter().rev() {
+                if rev <= self.last_terrain_rev { break; }
+                if idx < sim.terrain.len() {
+                    dirty_idx.insert(idx);
+                }
+            }
+            if !dirty_idx.is_empty() {
+                let changes: Vec<serde_json::Value> = dirty_idx.into_iter()
+                    .map(|idx| serde_json::json!([idx, sim.terrain[idx].code()]))
+                    .collect();
                 arr.insert("terrain".into(), serde_json::Value::Array(changes));
             }
-            self.last_terrain = cur_terrain;
+            self.last_terrain_rev = sim.terrain_rev;
         }
 
         // Static defs: resend only when unlocked_tech count changes.
         let tech_len = sim.unlocked_tech.len();
         if tech_len != self.last_unlocked_tech_len {
-            let bdefs = sim.blueprint_defs_snapshot();
-            let rdefs = sim.recipe_defs_snapshot();
-            set.insert("blueprint_defs".into(), bdefs);
-            set.insert("recipes".into(), rdefs);
+            set.insert("blueprint_defs".into(), sim.blueprint_defs_snapshot());
+            set.insert("recipes".into(), sim.recipe_defs_snapshot());
             self.last_unlocked_tech_len = tech_len;
         }
 
@@ -20551,47 +20726,76 @@ impl SyncSession {
             .filter(|q| q.alive).filter_map(|q| q.bed.map(|b| (b, q.id)))
             .collect();
 
-        // Objects incremental diff: skip unchanged static objects completely.
+        // Objects incremental diff via dirty log + computed set + topology delta.
         let w = sim.w;
         let outage_flipped = sim.power_outage != self.last_power_outage;
-        let mut obj_upsert: Vec<serde_json::Value> = vec![];
-        let mut obj_remove: Vec<serde_json::Value> = vec![];
+        let room_changed = sim.room_rev != self.last_room_rev;
+        let obj_overflow = sim.object_rev.wrapping_sub(self.last_object_rev)
+            > sim.object_log.len() as u64;
         let mut changed_cells: std::collections::BTreeSet<(i32, i32)> =
             std::collections::BTreeSet::new();
 
-        for (i, cur_o) in sim.objects.iter().enumerate() {
-            let prev_o = self.last_objects.get(i).copied().flatten();
-            let (x, y) = ((i as i32) % w, (i as i32) / w);
-            match (prev_o, *cur_o) {
-                (Some(_), None) => {
-                    obj_remove.push(serde_json::json!(format!("{x},{y}")));
-                    self.last_obj_json.remove(&(x, y));
+        if room_changed || outage_flipped || obj_overflow {
+            for (i, o) in sim.objects.iter().enumerate() {
+                if o.is_some() {
+                    changed_cells.insert(((i as i32) % w, (i as i32) / w));
                 }
-                (None, Some(_)) => {
-                    changed_cells.insert((x, y));
+            }
+            for &cell in self.last_obj_json.keys() {
+                changed_cells.insert(cell);
+            }
+        } else {
+            for &(rev, cell) in sim.object_log.iter().rev() {
+                if rev <= self.last_object_rev { break; }
+                changed_cells.insert(cell);
+            }
+            for &cell in &self.computed_obj_cells {
+                changed_cells.insert(cell);
+            }
+            for (&cell, &nid) in &cell_network {
+                if self.last_cell_network.get(&cell) != Some(&nid) {
+                    changed_cells.insert(cell);
                 }
-                (Some(pk), Some(ck)) => {
-                    if pk != ck
-                        || outage_flipped
-                        || self.last_room_map.get(i) != sim.room_map.get(i)
-                        || self.last_cell_network.get(&(x, y)) != cell_network.get(&(x, y))
-                        || self.last_bed_owners.get(&(x, y)) != bed_owners.get(&(x, y))
-                        || self.last_object_state.get(&(x, y)) != sim.object_state.get(&(x, y))
-                        || Self::is_computed_obj(ck, sim.object_state.get(&(x, y)))
-                    {
-                        changed_cells.insert((x, y));
-                    }
+            }
+            for &cell in self.last_cell_network.keys() {
+                if !cell_network.contains_key(&cell) {
+                    changed_cells.insert(cell);
                 }
-                (None, None) => {}
+            }
+            for (&cell, &oid) in &bed_owners {
+                if self.last_bed_owners.get(&cell) != Some(&oid) {
+                    changed_cells.insert(cell);
+                }
+            }
+            for &cell in self.last_bed_owners.keys() {
+                if !bed_owners.contains_key(&cell) {
+                    changed_cells.insert(cell);
+                }
             }
         }
+
+        let mut obj_upsert: Vec<serde_json::Value> = vec![];
+        let mut obj_remove: Vec<serde_json::Value> = vec![];
         for (x, y) in changed_cells {
-            let i = (y * w + x) as usize;
-            let Some(k) = sim.objects.get(i).copied().flatten() else { continue };
-            let j = sim.build_object_json(x, y, k, &networks, &cell_network, &bed_owners);
-            if self.last_obj_json.get(&(x, y)) != Some(&j) {
-                obj_upsert.push(j.clone());
-                self.last_obj_json.insert((x, y), j);
+            match sim.object_at(x, y) {
+                None => {
+                    self.computed_obj_cells.remove(&(x, y));
+                    if self.last_obj_json.remove(&(x, y)).is_some() {
+                        obj_remove.push(serde_json::json!(format!("{x},{y}")));
+                    }
+                }
+                Some(k) => {
+                    if Self::is_computed_obj(k, sim.object_state_at(x, y)) {
+                        self.computed_obj_cells.insert((x, y));
+                    } else {
+                        self.computed_obj_cells.remove(&(x, y));
+                    }
+                    let j = sim.build_object_json(x, y, k, &networks, &cell_network, &bed_owners);
+                    if self.last_obj_json.get(&(x, y)) != Some(&j) {
+                        obj_upsert.push(j.clone());
+                        self.last_obj_json.insert((x, y), j);
+                    }
+                }
             }
         }
         if !obj_upsert.is_empty() || !obj_remove.is_empty() {
@@ -20599,61 +20803,85 @@ impl SyncSession {
                 "upsert": obj_upsert, "remove": obj_remove}));
         }
         self.last_power_outage = sim.power_outage;
-        self.last_objects.clone_from(&sim.objects);
-        self.last_object_state.clone_from(&sim.object_state);
-        self.last_room_map.clone_from(&sim.room_map);
+        self.last_object_rev = sim.object_rev;
+        self.last_room_rev = sim.room_rev;
         self.last_cell_network = cell_network.clone();
         self.last_bed_owners = bed_owners;
 
-        // Pawns hot/cold per-key diff + removal.
+        // Pawns hot/cold per-key diff (or legacy keyed["pawns"] for web compat).
         let mut cur_ids: std::collections::BTreeSet<u32> =
             std::collections::BTreeSet::new();
         let mut pawns_hot = serde_json::Map::new();
         let mut pawns_cold = serde_json::Map::new();
+        let mut legacy_upsert: Vec<serde_json::Value> = vec![];
         for p in &sim.pawns {
             cur_ids.insert(p.id);
             let hot = sim.pawn_hot_json(p);
             let cold = sim.pawn_cold_json(p);
             let id_key = p.id.to_string();
+            let mut pawn_changed = false;
             match self.last_pawn_hot.get(&p.id) {
                 Some(prev) => {
                     if let Some(patch) = Self::obj_map_diff(prev, &hot) {
-                        pawns_hot.insert(id_key.clone(), serde_json::Value::Object(patch));
+                        pawn_changed = true;
+                        if !self.compat_legacy_pawns {
+                            pawns_hot.insert(id_key.clone(), serde_json::Value::Object(patch));
+                        }
                     }
                 }
                 None => {
-                    pawns_hot.insert(id_key.clone(), hot.clone());
+                    pawn_changed = true;
+                    if !self.compat_legacy_pawns {
+                        pawns_hot.insert(id_key.clone(), hot.clone());
+                    }
                 }
             }
             match self.last_pawn_cold.get(&p.id) {
                 Some(prev) => {
                     if let Some(patch) = Self::obj_map_diff(prev, &cold) {
-                        pawns_cold.insert(id_key, serde_json::Value::Object(patch));
+                        pawn_changed = true;
+                        if !self.compat_legacy_pawns {
+                            pawns_cold.insert(id_key, serde_json::Value::Object(patch));
+                        }
                     }
                 }
                 None => {
-                    pawns_cold.insert(id_key, cold.clone());
+                    pawn_changed = true;
+                    if !self.compat_legacy_pawns {
+                        pawns_cold.insert(id_key, cold.clone());
+                    }
                 }
+            }
+            if self.compat_legacy_pawns && pawn_changed {
+                legacy_upsert.push(Self::merge_json_objs(&hot, &cold));
             }
             self.last_pawn_hot.insert(p.id, hot);
             self.last_pawn_cold.insert(p.id, cold);
         }
-        let pawns_remove: Vec<serde_json::Value> = self.last_pawn_hot.keys()
+        let mut pawns_remove: Vec<u32> = vec![];
+        let mut legacy_remove: Vec<serde_json::Value> = vec![];
+        let removed_ids: Vec<u32> = self.last_pawn_hot.keys()
             .filter(|id| !cur_ids.contains(*id))
-            .copied().collect::<Vec<_>>().into_iter()
-            .map(|id| {
-                self.last_pawn_hot.remove(&id);
-                self.last_pawn_cold.remove(&id);
-                serde_json::json!(id)
-            }).collect();
+            .copied().collect();
+        for id in removed_ids {
+            self.last_pawn_hot.remove(&id);
+            self.last_pawn_cold.remove(&id);
+            if self.compat_legacy_pawns {
+                legacy_remove.push(serde_json::json!(id.to_string()));
+            } else {
+                pawns_remove.push(id);
+            }
+        }
+        if self.compat_legacy_pawns && (!legacy_upsert.is_empty() || !legacy_remove.is_empty()) {
+            keyed.insert("pawns".into(), serde_json::json!({
+                "upsert": legacy_upsert, "remove": legacy_remove}));
+        }
 
-        // Keyed entity arrays.
-        let keyed_entries: [(&str, Vec<serde_json::Value>); 11] = [
+        // Keyed entity arrays (skip resources when resources_rev unchanged).
+        let mut keyed_entries: Vec<(&str, Vec<serde_json::Value>)> = vec![
             ("zones", serde_json::to_value(sim.zones_snapshot())
                 .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
             ("crops", serde_json::to_value(&sim.crops)
-                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
-            ("resources", serde_json::to_value(&sim.resources)
                 .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
             ("items", serde_json::to_value(&sim.items)
                 .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
@@ -20670,6 +20898,11 @@ impl SyncSession {
             ("missions", serde_json::to_value(sim.missions_snapshot())
                 .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()),
         ];
+        if sim.resources_rev != self.last_resources_rev {
+            keyed_entries.push(("resources", serde_json::to_value(&sim.resources)
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()));
+            self.last_resources_rev = sim.resources_rev;
+        }
         for (name, cur_vec) in keyed_entries {
             let prev_vec = self.last_keyed.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
             if let Some(d) = Self::keyed_diff(name, prev_vec, &cur_vec) {
@@ -20678,7 +20911,7 @@ impl SyncSession {
             self.last_keyed.insert(name.into(), cur_vec);
         }
 
-        // Dynamic top-level fields compared against cached last_top.
+        // Dynamic top-level fields (skip immutable share_code and unchanged logs/rooms).
         let wires_snapshot: Vec<serde_json::Value> = sim.wires
             .iter().map(|&(x, y)| {
                 let nid = cell_network.get(&(x, y)).copied();
@@ -20689,9 +20922,8 @@ impl SyncSession {
                 serde_json::json!({"x": x, "y": y,
                     "network_id": nid, "powered": powered})
             }).collect();
-        let top_entries: Vec<(&str, serde_json::Value)> = vec![
+        let mut top_entries: Vec<(&str, serde_json::Value)> = vec![
             ("speed", serde_json::json!(speed)),
-            ("share_code", serde_json::json!(sim.share_code())),
             ("tutorial", sim.tutorial_snapshot()),
             ("time", serde_json::json!({
                 "day": sim.tick / sim.params.daynight.ticks_per_day + 1,
@@ -20708,31 +20940,53 @@ impl SyncSession {
             ("power", sim.power_snapshot_with(&networks)),
             ("wires", serde_json::Value::Array(wires_snapshot)),
             ("commitments", serde_json::to_value(&sim.commitments).unwrap_or_default()),
-            ("decisions", serde_json::to_value(
-                sim.decisions.iter().rev().take(12).collect::<Vec<_>>()).unwrap_or_default()),
             ("trade", sim.trade_snapshot()),
             ("factions", sim.factions_snapshot()),
             ("blueprint_groups", serde_json::to_value(sim.blueprint_groups()).unwrap_or_default()),
-            ("rooms", sim.rooms()),
             ("material_alerts", serde_json::to_value(sim.material_alerts()).unwrap_or_default()),
             ("zone_alerts", serde_json::to_value(sim.zone_alerts()).unwrap_or_default()),
             ("demolish_orders", serde_json::Value::Array(sim.demolish_orders_snapshot())),
             ("designations", serde_json::Value::Array(sim.designations_snapshot())),
-            ("social_log", serde_json::to_value(
-                sim.social_log.iter().rev().take(30).collect::<Vec<_>>()).unwrap_or_default()),
-            ("player_dialogue", serde_json::to_value(
-                sim.player_dialogue.iter().rev().take(60).collect::<Vec<_>>()).unwrap_or_default()),
             ("player_commitments", serde_json::to_value(&sim.player_commitments).unwrap_or_default()),
             ("ai", sim.ai_snapshot()),
             ("maps", serde_json::to_value(&sim.maps).unwrap_or_default()),
             ("outdoor_temp", serde_json::json!(sim.outdoor_temp())),
-            ("event_details", serde_json::Value::Array(sim.event_details_snapshot())),
             ("leader_id", serde_json::json!(sim.leader_id)),
             ("leader", sim.leader_snapshot()),
             ("save", sim.save_snapshot_block()),
-            ("events", serde_json::json!(
-                sim.events.iter().rev().take(12).map(|e| sim.render_event(e)).collect::<Vec<_>>())),
         ];
+        if room_changed {
+            top_entries.push(("rooms", sim.rooms()));
+        }
+        if sim.decisions.len() != self.last_decisions_len {
+            top_entries.push(("decisions", serde_json::to_value(
+                sim.decisions.iter().rev().take(12).collect::<Vec<_>>()).unwrap_or_default()));
+            self.last_decisions_len = sim.decisions.len();
+        }
+        if sim.social_log.len() != self.last_social_log_len {
+            top_entries.push(("social_log", serde_json::to_value(
+                sim.social_log.iter().rev().take(30).collect::<Vec<_>>()).unwrap_or_default()));
+            self.last_social_log_len = sim.social_log.len();
+        }
+        if sim.player_dialogue.len() != self.last_dialogue_len {
+            top_entries.push(("player_dialogue", serde_json::to_value(
+                sim.player_dialogue.iter().rev().take(60).collect::<Vec<_>>()).unwrap_or_default()));
+            self.last_dialogue_len = sim.player_dialogue.len();
+        }
+        let events_changed = sim.events.len() != self.last_events_len;
+        let need_event_details = events_changed || sim.events.iter().rev().take(12).any(|e| {
+            e.pawn_id.is_some()
+                && (e.params.get("x").and_then(|v| v.parse::<i32>().ok()).is_none()
+                    || e.params.get("y").and_then(|v| v.parse::<i32>().ok()).is_none())
+        });
+        if need_event_details {
+            top_entries.push(("event_details", serde_json::Value::Array(sim.event_details_snapshot())));
+        }
+        if events_changed {
+            top_entries.push(("events", serde_json::json!(
+                sim.events.iter().rev().take(12).map(|e| sim.render_event(e)).collect::<Vec<_>>())));
+            self.last_events_len = sim.events.len();
+        }
         for (k, v) in top_entries {
             if self.last_top.get(k) != Some(&v) {
                 set.insert(k.into(), v.clone());
@@ -20742,18 +20996,28 @@ impl SyncSession {
 
         let base_tick = self.last_tick;
         self.last_tick = sim.tick;
-        (serde_json::json!({
-            "diff": true,
-            "base_tick": base_tick,
-            "tick": sim.tick,
-            "set": set,
-            "unset": serde_json::json!([]),
-            "arr": arr,
-            "keyed": keyed,
-            "pawns_hot": pawns_hot,
-            "pawns_cold": pawns_cold,
-            "pawns_remove": pawns_remove,
+        (SyncFrame::Diff(OptionDDiff {
+            diff: true,
+            msg_type: None,
+            base_tick,
+            tick: sim.tick,
+            set,
+            unset: vec![],
+            arr,
+            keyed,
+            pawns_hot,
+            pawns_cold,
+            pawns_remove,
         }), true)
+    }
+
+    /// Back-compatible Value wrapper around `next_frame`.
+    pub fn next_payload(&mut self, sim: &Sim, speed: u32)
+                        -> (serde_json::Value, bool) {
+        match self.next_frame(sim, speed) {
+            (SyncFrame::Full(v), is_diff) => (v, is_diff),
+            (SyncFrame::Diff(d), is_diff) => (serde_json::to_value(d).unwrap_or_default(), is_diff),
+        }
     }
 
     fn seed_from_sim(&mut self, sim: &Sim, full: &serde_json::Value, speed: u32) {
@@ -20762,12 +21026,23 @@ impl SyncSession {
         self.last_h = sim.h;
         self.last_seed = sim.world_seed;
         self.last_tick = sim.tick;
+        self.last_state_epoch = sim.state_epoch;
+        self.last_terrain_rev = sim.terrain_rev;
+        self.last_object_rev = sim.object_rev;
+        self.last_room_rev = sim.room_rev;
+        self.last_resources_rev = sim.resources_rev;
+        self.last_full_tick = sim.tick;
         self.last_unlocked_tech_len = sim.unlocked_tech.len();
         self.last_power_outage = sim.power_outage;
-        self.last_terrain = sim.terrain.iter().map(|t| t.code()).collect();
-        self.last_objects.clone_from(&sim.objects);
-        self.last_object_state.clone_from(&sim.object_state);
-        self.last_room_map.clone_from(&sim.room_map);
+        self.computed_obj_cells.clear();
+        for (i, o) in sim.objects.iter().enumerate() {
+            if let Some(k) = *o {
+                let (x, y) = ((i as i32) % sim.w, (i as i32) / sim.w);
+                if Self::is_computed_obj(k, sim.object_state_at(x, y)) {
+                    self.computed_obj_cells.insert((x, y));
+                }
+            }
+        }
         let networks = sim.power_networks();
         let mut cell_network: BTreeMap<(i32, i32), usize> = BTreeMap::new();
         for n in &networks {
@@ -20801,7 +21076,7 @@ impl SyncSession {
         }
         self.last_top.clear();
         if let Some(obj) = full.as_object() {
-            for k in ["speed", "share_code", "tutorial", "time", "season",
+            for k in ["speed", "tutorial", "time", "season",
                       "weather", "water", "stock", "research", "power",
                       "wires", "commitments", "decisions", "trade", "factions",
                       "blueprint_groups", "rooms", "material_alerts",
@@ -20815,6 +21090,10 @@ impl SyncSession {
             }
         }
         self.last_top.insert("speed".into(), serde_json::json!(speed));
+        self.last_decisions_len = sim.decisions.len();
+        self.last_social_log_len = sim.social_log.len();
+        self.last_dialogue_len = sim.player_dialogue.len();
+        self.last_events_len = sim.events.len();
     }
 }
 
@@ -21823,7 +22102,7 @@ mod option_d_tests {
             "type": "designate", "kind": "chop", "x": 52, "y": 52
         }));
 
-        let mut sync = SyncSession::new();
+        let mut sync = SyncSession::new().with_resync_interval(0);
         let (full0, is_diff0) = sync.next_payload(&sim, 1);
         assert!(!is_diff0);
         let mut expected0 = sim.snapshot_v2();
@@ -21831,14 +22110,36 @@ mod option_d_tests {
         assert_eq!(normalize_keyed(full0.clone()), normalize_keyed(expected0));
 
         let mut state = full0;
-        for step_i in 0..150 {
+        for step_i in 0..250 {
             let sp = if step_i % 3 == 0 { 6 } else { 1 };
             sim.step();
+            if step_i == 25 {
+                sim.set_wall(46, 46, "stone");
+                sim.set_wall(47, 46, "wood");
+                sim.set_wall(48, 46, "wood");
+            }
             if step_i == 40 {
                 let _ = sim.place_blueprint("wire", 50, 50);
             }
+            if step_i == 60 {
+                sim.set_terrain(45, 45, Terrain::Road);
+            }
             if step_i == 80 {
                 let _ = sim.choose_tech("comms_terminal");
+            }
+            if step_i == 110 {
+                let _ = sim.ignite(47, 46);
+            }
+            if step_i == 140 {
+                let saved = sim.save_json();
+                sim.load_json(&saved).unwrap();
+                let (resync_full, is_diff) = sync.next_payload(&sim, sp);
+                assert!(!is_diff, "load_json should bump state_epoch and trigger full resync");
+                state = resync_full;
+                let mut full = sim.snapshot_v2();
+                full["speed"] = serde_json::json!(sp);
+                assert_eq!(normalize_keyed(state.clone()), normalize_keyed(full));
+                continue;
             }
             let (diff, is_diff) = sync.next_payload(&sim, sp);
             assert!(is_diff, "step {step_i} should emit diff");
@@ -21863,6 +22164,43 @@ mod option_d_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_option_d_periodic_resync() {
+        let mut sim = Sim::new(42);
+        let mut sync = SyncSession::new().with_resync_interval(50);
+        let (_, is_diff0) = sync.next_frame(&sim, 1);
+        assert!(!is_diff0);
+        for i in 1..50 {
+            sim.step();
+            let (_, is_diff) = sync.next_frame(&sim, 1);
+            assert!(is_diff, "tick delta {i} should emit diff");
+        }
+        sim.step();
+        let (_, is_diff50) = sync.next_frame(&sim, 1);
+        assert!(!is_diff50, "tick delta 50 should trigger periodic full resync");
+    }
+
+    #[test]
+    fn test_option_d_legacy_pawns_compat() {
+        let mut sim = Sim::new(42);
+        let mut sync = SyncSession::new_legacy_pawns().with_resync_interval(0);
+        let (full0, is_diff0) = sync.next_payload(&sim, 1);
+        assert!(!is_diff0);
+        let mut state = full0;
+        for step_i in 0..60 {
+            sim.step();
+            let (diff, is_diff) = sync.next_payload(&sim, 1);
+            assert!(is_diff);
+            assert!(diff.get("pawns_hot").is_none(), "legacy mode must not emit pawns_hot");
+            assert!(diff.get("pawns_cold").is_none(), "legacy mode must not emit pawns_cold");
+            state = apply_snapshot_diff(&state, &diff);
+            let mut full = sim.snapshot_v2();
+            full["speed"] = serde_json::json!(1);
+            assert_eq!(normalize_keyed(state.clone()), normalize_keyed(full),
+                "legacy pawns diff mismatch at step {step_i}");
         }
     }
 }
