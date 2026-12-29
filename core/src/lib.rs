@@ -234,6 +234,91 @@ pub struct Pawn {
     /// outdoors) and species move_speed scale how often a cell
     /// step actually happens. 1.0 = one cell this tick.
     #[serde(default)] pub move_acc: f32,
+    /// Real injury/illness conditions (medical system): severity,
+    /// bleeding, immunity/recovery and last treatment quality.
+    /// Empty = healthy; starvation/exhaustion remain derived
+    /// need states in pawn_health(), not stored conditions.
+    #[serde(default)] pub conditions: Vec<HealthCondition>,
+}
+
+/// One stored medical condition. kind: injury | burn | illness.
+/// severity/progress/immunity are 0..1; bleeding is severity lost
+/// per day if untreated. treated_quality is the last tend quality
+/// (None = never tended); it speeds recovery and stops bleeding.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HealthCondition {
+    pub kind: String,
+    pub severity: f32,
+    #[serde(default)] pub bleeding: f32,
+    #[serde(default)] pub immunity: f32,
+    #[serde(default)] pub treated_quality: Option<f32>,
+    #[serde(default)] pub since_tick: u64,
+    #[serde(default)] pub source: String,
+}
+
+/// Core animal (wildlife / livestock / pet). Deterministic
+/// movement from tick+id hashing; taming is a pawn job, products
+/// (egg/milk/wool) spawn as real item stacks.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Animal {
+    pub id: u32,
+    pub species: String, // rabbit|chicken|fox|deer|goat
+    pub x: i32, pub y: i32,
+    #[serde(default = "default_animal_health")] pub health: f32,
+    #[serde(default = "default_animal_hunger")] pub hunger: f32,
+    #[serde(default)] pub tamed: bool,
+    #[serde(default)] pub owner_id: Option<u32>,
+    #[serde(default)] pub bond: f32,
+    #[serde(default)] pub tame_progress: f32,
+    #[serde(default)] pub tame_designated: bool,
+    #[serde(default)] pub next_product_tick: u64,
+    #[serde(default)] pub last_move_tick: u64,
+}
+fn default_animal_health() -> f32 { 100.0 }
+fn default_animal_hunger() -> f32 { 80.0 }
+pub fn animal_product(species: &str) -> Option<&'static str> {
+    match species { "chicken" => Some("egg"), "goat" => Some("milk"),
+        "rabbit" => Some("wool"), _ => None }
+}
+pub fn animal_tame_difficulty(species: &str) -> f32 {
+    match species { "chicken" => 0.7, "rabbit" => 0.85,
+        "goat" => 1.0, "fox" => 1.5, "deer" => 1.8, _ => 1.0 }
+}
+
+/// Visiting trade caravan. All settlement is in standard_battery
+/// items (ADR: standard batteries are the trade equivalent);
+/// prices fluctuate deterministically per visit.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Caravan {
+    pub id: u32,
+    pub name: String,
+    pub x: i32, pub y: i32,
+    pub arrived_tick: u64,
+    pub leaves_tick: u64,
+    #[serde(default)] pub stock: BTreeMap<String, i64>,
+    /// Buy price per unit, in standard batteries.
+    #[serde(default)] pub prices: BTreeMap<String, f32>,
+}
+
+/// Emergent-faction demand (訴求): a faction asks the commander
+/// for something concrete; accepting creates a real obligation
+/// judged from world state, refusing/ignoring costs trust and
+/// raises defiance. Rewards are social only, never goods.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FactionDemand {
+    pub id: u32,
+    pub faction: String,
+    /// rest | food_security | medical_care | recognition |
+    /// water_security
+    pub kind: String,
+    /// pending | accepted | fulfilled | refused | expired
+    pub status: String,
+    pub created_tick: u64,
+    pub deadline_tick: u64,
+    #[serde(default)] pub members: Vec<u32>,
+    #[serde(default)] pub support: f32,
+    #[serde(default)] pub target_count: i64,
+    #[serde(default)] pub baseline_count: i64,
 }
 pub fn default_medical_policy() -> String { "herbal".into() }
 pub const MEDICAL_POLICIES: &[&str] = &["none", "herbal", "advanced"];
@@ -306,10 +391,11 @@ pub struct QueuedOrder {
 
 /// Work groups shown in the Work panel, in display order.
 pub const WORK_GROUPS: &[&str] = &["construction", "hauling", "gathering",
-    "production", "research", "social"];
+    "production", "research", "medical", "animals", "social"];
 pub fn default_work_priorities() -> BTreeMap<String, u8> {
     [("construction", 2), ("hauling", 2), ("gathering", 3),
-     ("production", 3), ("research", 4), ("social", 4)]
+     ("production", 3), ("research", 4), ("medical", 2),
+     ("animals", 3), ("social", 4)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
 /// Which work group an action belongs to (None = survival / direct order,
@@ -324,6 +410,8 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         | "core:sow" | "core:harvest" => "gathering",
         "core:bill" => "production",
         "core:research" => "research",
+        "core:treat" => "medical",
+        "core:tame" => "animals",
         "core:socialize" | "core:relax" => "social",
         _ if action_id.contains("purify_water")
             || action_id.contains("preserve_food")
@@ -372,6 +460,8 @@ pub struct Job {
     /// construction skill (0.5 + level*0.075 per tick), so progress is
     /// not limited to whole ticks.
     #[serde(default)] pub work_acc: f32,
+    /// Patient pawn id (core:treat) / animal id (core:tame).
+    #[serde(default)] pub target_id: Option<u32>,
 }
 
 /// Durability / remaining quantity of a world object (tree, structure).
@@ -559,6 +649,8 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:extinguish", "Beat out a fire on a burning object.", 30, "any", &[], &[]),
         mk("core:repair_object", "Maintain or repair an object; resets fault risk, fixes tank leaks.", 50, "any", &[], &[]),
         mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[("clean_water", 1)], &[]),
+        mk("core:treat", "Tend a sick or injured settler; medicine use follows their medical policy.", 60, "any", &[], &[]),
+        mk("core:tame", "Tame a wild animal with food and patience.", 60, "any", &[], &[]),
     ]
 }
 
@@ -799,6 +891,14 @@ pub struct Sim {
     pub leader_id: Option<u32>,
     pub last_election_tick: u64,
     pub weather: Weather,
+    pub animals: Vec<Animal>,
+    pub next_animal_id: u32,
+    pub caravan: Option<Caravan>,
+    pub next_caravan_tick: u64,
+    pub caravan_seq: u32,
+    pub faction_demands: Vec<FactionDemand>,
+    pub next_faction_demand_id: u32,
+    pub last_faction_demand_tick: u64,
 }
 
 impl Sim {
@@ -897,7 +997,7 @@ impl Sim {
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0,
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -989,12 +1089,13 @@ impl Sim {
                 }
             }
         }
+        sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![],
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1247,7 +1348,7 @@ impl Sim {
             | "core:fetch_water"
             | "core:sleep" | "core:demolish"
             | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
-            | "core:move_object")
+            | "core:move_object" | "core:treat" | "core:tame")
         || self.registry.get(&j.action_id)
             .map_or(false, |d| matches!(d.station.as_str(),
                 "tree" | "berry_bush" | "bed" | "workbench" | "research_bench"
@@ -1609,7 +1710,7 @@ impl Sim {
         else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
         let work_ticks = if def.id == "core:fetch_water" {
             self.params.water.fetch_work } else { def.work_ticks };
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             "l2_direction" => "l2_direction",
@@ -2117,6 +2218,7 @@ impl Sim {
             || self.stock_of("clean_water") <= 0
             || self.stock_of("food") + self.stock_of("preserved_food")
                 <= 0
+            || Self::pawn_max_severity(p) >= 0.3
     }
     fn utility_choice_ex(&self, p: &Pawn)
         -> Option<(String, bool, Option<(i32, i32)>)> {
@@ -2128,6 +2230,9 @@ impl Sim {
         if p.hunger < self.params.thresholds.hunger_eat
             && self.edible_stock(p) > 0 {
             return Some(("core:eat".into(), false, None)); }
+        // medical bed rest outranks direction/discretionary work
+        if self.needs_bed_rest(p) {
+            return Some(("core:sleep".into(), false, None)); }
         // Direction focus outranks every other autonomous choice
         // (non-critical needs, recreation block, discretionary work);
         // only survival (above), player designations/orders (dispatch
@@ -2363,7 +2468,7 @@ impl Sim {
                 action_id: action.into(), tx: x, ty: y,
                 work_left: work, stack_id: None, blueprint_id: None,
                 bill_id: None, carrying: None, carrying_object: None,
-                carrying_state: None, phase: 0, work_acc: 0.0 });
+                carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
             self.record_decision(pid, action, "designation");
         }
     }
@@ -2393,7 +2498,7 @@ impl Sim {
                     tx: fx, ty: fy, work_left: 0,
                     stack_id: None, blueprint_id: Some(bp.id), bill_id: None,
                     carrying: None, carrying_object: None, carrying_state: None,
-                    phase: 0, work_acc: 0.0 });
+                    phase: 0, work_acc: 0.0, target_id: None });
                 continue;
             }
             let Some(pi) = self.idle_worker_for_target(Some("construction"), Some((bp.x, bp.y)), None)
@@ -2416,7 +2521,7 @@ impl Sim {
             if ready {
                 self.pawns[pi].job = Some(Job { action_id: "core:build_blueprint".into(),
                     tx: bp.x, ty: bp.y, work_left: bp.work_left,
-                    stack_id: None, blueprint_id: Some(bp.id), bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+                    stack_id: None, blueprint_id: Some(bp.id), bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
             } else if let Some(item) = bp.needs.iter()
                 .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
                 .map(|(k, _)| k.clone()) {
@@ -2428,7 +2533,7 @@ impl Sim {
                     self.pawns[pi].job = Some(Job { action_id: "core:deliver".into(),
                         tx: stack.x, ty: stack.y, work_left: 0,
                         stack_id: Some(stack.id), blueprint_id: Some(bp.id), bill_id: None,
-                        carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+                        carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
                 }
             }
         }
@@ -2449,7 +2554,7 @@ impl Sim {
                 tx: x, ty: y, work_left: work,
                 stack_id: None, blueprint_id: None, bill_id: None,
                 carrying: None, carrying_object: None, carrying_state: None,
-                phase: 0, work_acc: 0.0 });
+                phase: 0, work_acc: 0.0, target_id: None });
         }
         // haul loose items: water to tanks first, rest to stockpile;
         // every idle pawn, not one per tick. No stockpile and no
@@ -2461,7 +2566,7 @@ impl Sim {
                 if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) { st.reserved_by = Some(pid); }
                 self.pawns[pi].job = Some(Job { action_id: "core:haul".into(),
                     tx: stack.x, ty: stack.y, work_left: 0,
-                    stack_id: Some(stack.id), blueprint_id: None, bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+                    stack_id: Some(stack.id), blueprint_id: None, bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
             } else { break; }
         }
     }
@@ -2877,7 +2982,7 @@ impl Sim {
                 work_left: work, stack_id: None, blueprint_id: None,
                 bill_id: None, carrying: None,
                 carrying_object: None, carrying_state: None,
-                phase: 0, work_acc: 0.0 });
+                phase: 0, work_acc: 0.0, target_id: None });
             self.record_decision(pid, action, "incident");
         }
     }
@@ -2980,6 +3085,12 @@ impl Sim {
             add(&mut sources, "mood.resource_crisis",
                 m.resource_crisis);
         }
+        let severity = Self::pawn_max_severity(p);
+        if severity > 0.0 {
+            add(&mut sources, "mood.pain",
+                -severity * self.params.medical
+                    .pain_mood_per_severity);
+        }
         if let Some((key, v, until)) = &p.mission_thought {
             if self.tick < *until { add(&mut sources, key, *v); }
         }
@@ -3004,6 +3115,10 @@ impl Sim {
         self.tick_weather();
         self.ensure_rooms();
         self.tick_incidents();
+        self.tick_medical();
+        self.tick_animals();
+        self.tick_trade();
+        self.tick_faction_demands();
         self.update_missions();
         // crops grow by fertility x season (out of season = dormant)
         {
@@ -3035,12 +3150,14 @@ impl Sim {
             }
         }
         self.dispatch_queued_orders(); // Shift-queued player orders first
+        self.assign_medical(); // doctors to untreated patients
         self.assign_designations(); // colony-wide designations by Work priority
         self.assign_farming(); // sow / harvest growing zones
         self.assign_logistics(); // deterministic logistics: runs in replay too
         self.ensure_blueprint_material_bills();
         self.ensure_water_chain(); // 缺淨水 -> 自動取水 + 淨化訂單
         self.assign_bills(); // production queue (bills) at workbenches
+        self.assign_animals(); // designated taming
         // L2 assigns jobs to idle pawns
         let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && !p.drafted && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
@@ -3131,6 +3248,36 @@ impl Sim {
                 let pid = self.pawns[i].id; self.emit("pawn_starved", Some(pid), &[]);
                 continue;
             }
+            // treat/tame targets move: follow patient/animal cell
+            if let Some(j) = self.pawns[i].job.clone() {
+                let follow = match j.action_id.as_str() {
+                    "core:treat" => j.target_id.and_then(|id|
+                        self.pawns.iter().find(|q| q.id == id
+                            && q.alive && !q.conditions.is_empty())
+                            .map(|q| (q.x, q.y))),
+                    "core:tame" => j.target_id.and_then(|id|
+                        self.animals.iter().find(|a| a.id == id
+                            && !a.tamed).map(|a| (a.x, a.y))),
+                    _ => None,
+                };
+                if matches!(j.action_id.as_str(),
+                            "core:treat" | "core:tame") {
+                    match follow {
+                        Some((fx, fy)) => {
+                            let job = self.pawns[i].job.as_mut()
+                                .unwrap();
+                            job.tx = fx; job.ty = fy;
+                        }
+                        None => {
+                            // patient recovered / animal gone:
+                            // refund carried medicine/food
+                            self.release_job_holds(i);
+                            self.pawns[i].job = None;
+                            continue;
+                        }
+                    }
+                }
+            }
             let Some(job) = self.pawns[i].job.clone() else { continue };
             // harvest target gone (felled) or depleted: drop job, re-decide
             if job.action_id == "core:mine"
@@ -3186,7 +3333,9 @@ impl Sim {
             if needs_move {
                 let speed = self.weather_move_factor_at(px, py)
                     * self.pawns[i].attr.as_ref()
-                        .map(|a| a.move_speed).unwrap_or(1.0);
+                        .map(|a| a.move_speed).unwrap_or(1.0)
+                    * (1.0 - Self::pawn_max_severity(
+                        &self.pawns[i]) * 0.5);
                 self.pawns[i].move_acc += speed.max(0.05);
                 if self.pawns[i].move_acc < 1.0 {
                     continue; // weather-slowed: no step this tick
@@ -3236,6 +3385,8 @@ impl Sim {
                 // work per tick (level 0 slow, level 20 = 2x base)
                 let speed = self.work_efficiency_at(job.tx, job.ty,
                         &job.action_id)
+                    * (1.0 - Self::pawn_max_severity(
+                        &self.pawns[i]) * 0.4)
                     * match job.action_id.as_str() {
                     "core:build_blueprint" | "core:build_wall"
                     | "core:move_object" =>
@@ -3356,6 +3507,12 @@ impl Sim {
                     && self.last_autosave_tick != self.tick {
                     self.autosave_due = true;
                 }
+            }
+        }
+        {
+            let tpd = self.params.daynight.ticks_per_day.max(1);
+            if self.tick > 1050 && self.tick % tpd == 0 {
+                self.decay_skill_xp_daily();
             }
         }
         self.tick += 1;
@@ -3543,6 +3700,8 @@ impl Sim {
                             Some(structure_kind(st).unwrap_or(ObjKind::Wall)));
                     },
             }
+            self.gain_skill_xp(pi, "construction",
+                blueprint_work(&self.blueprints[bid].structure));
             self.emit("structure_completed", Some(self.pawns[pi].id),
                       &[("structure", self.blueprints[bid].structure.clone())]);
             self.record_mission_contribution(bid as u32,
@@ -3574,6 +3733,9 @@ impl Sim {
                         }
                         self.bills.retain(|b| !(b.mode == "count" && b.remaining <= 0));
                         self.use_object(job.tx, job.ty);
+                        self.gain_skill_xp(pi,
+                            Self::skill_for_recipe(&bill.recipe_id),
+                            recipe.work_ticks);
                         let pid = self.pawns[pi].id;
                         self.emit("bill_completed", Some(pid),
                                   &[("recipe", bill.recipe_id.clone())]);
@@ -3820,7 +3982,27 @@ impl Sim {
                       ("y", job.ty.to_string())]);
             }
             "core:build_wall" => self.set_wall(job.tx, job.ty, "wood"),
+            "core:treat" => self.complete_treat(pi, job),
+            "core:tame" => self.complete_tame(pi, job),
             _ => {}
+        }
+        if !matches!(job.action_id.as_str(),
+                     "core:treat" | "core:tame") {
+            if let Some(skill) = Self::skill_for_action(
+                &job.action_id) {
+                self.gain_skill_xp(pi, skill, def.work_ticks);
+            }
+        }
+        // rare deterministic work accident on physical jobs
+        if matches!(job.action_id.as_str(),
+                "core:chop" | "core:mine" | "core:build_wall"
+                | "core:demolish")
+            && Self::det_frac(0xACC1, self.pawns[pi].id as u64,
+                              self.tick)
+                < self.params.medical.work_accident_chance {
+            let pid = self.pawns[pi].id;
+            self.inflict_condition(pid, "injury", 0.4,
+                                   "work_accident");
         }
         let pid0 = self.pawns[pi].id; self.emit("action_completed", Some(pid0), &[("action", job.action_id.clone())]);
         let pid = self.pawns[pi].id;
@@ -4375,6 +4557,55 @@ impl Sim {
         if let Some(id) = self.leader_id {
             for b in id.to_le_bytes() { mix(b); }
         }
+        for p in &self.pawns {
+            for c in &p.conditions {
+                for b in c.kind.bytes() { mix(b); }
+                for b in ((c.severity * 10000.0) as i64)
+                    .to_le_bytes() { mix(b); }
+                for b in ((c.bleeding * 10000.0) as i64)
+                    .to_le_bytes() { mix(b); }
+                for b in ((c.immunity * 10000.0) as i64)
+                    .to_le_bytes() { mix(b); }
+            }
+            if let Some(a) = &p.attr {
+                for (k, v) in &a.skills {
+                    for b in k.bytes() { mix(b); }
+                    mix(v.level);
+                    for b in ((v.xp * 100.0) as i64)
+                        .to_le_bytes() { mix(b); }
+                }
+            }
+        }
+        for a in &self.animals {
+            for b in a.id.to_le_bytes() { mix(b); }
+            for b in a.species.bytes() { mix(b); }
+            for b in a.x.to_le_bytes() { mix(b); }
+            for b in a.y.to_le_bytes() { mix(b); }
+            mix(a.tamed as u8);
+            if let Some(o) = a.owner_id {
+                for b in o.to_le_bytes() { mix(b); }
+            }
+            for b in ((a.tame_progress * 10000.0) as i64)
+                .to_le_bytes() { mix(b); }
+            for b in a.next_product_tick.to_le_bytes() { mix(b); }
+        }
+        for b in self.next_caravan_tick.to_le_bytes() { mix(b); }
+        for b in self.caravan_seq.to_le_bytes() { mix(b); }
+        if let Some(c) = &self.caravan {
+            for b in c.id.to_le_bytes() { mix(b); }
+            for b in c.leaves_tick.to_le_bytes() { mix(b); }
+            for (k, v) in &c.stock {
+                for b in k.bytes() { mix(b); }
+                for b in v.to_le_bytes() { mix(b); }
+            }
+        }
+        for d in &self.faction_demands {
+            for b in d.id.to_le_bytes() { mix(b); }
+            for b in d.faction.bytes() { mix(b); }
+            for b in d.kind.bytes() { mix(b); }
+            for b in d.status.bytes() { mix(b); }
+            for b in d.deadline_tick.to_le_bytes() { mix(b); }
+        }
         for b in self.tick.to_le_bytes() { mix(b); }
         h
     }
@@ -4417,13 +4648,966 @@ impl Sim {
         out
     }
 
-    /// Inspector health block, honestly derived from existing
-    /// state: there is no injury/disease system yet, so a fed,
-    /// rested pawn is at 1.0 across the board with no conditions
-    /// and no bleeding. Hunger/exhaustion drag consciousness,
-    /// mobility and manipulation down (and surface as critical
-    /// conditions only when severe); an overloaded pawn loses
-    /// mobility. medical_policy is the stored player preference.
+    // ---------- skills XP / medical / animals / trade / factions ----------
+    /// Deterministic fraction from (salt, a, b): no RNG-stream
+    /// consumption, so replay and save/load reproduce it exactly.
+    pub fn det_frac(salt: u64, a: u64, b: u64) -> f32 {
+        let mut z = salt ^ a.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ b.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % 10000) as f32 / 10000.0
+    }
+    pub fn skill_xp_needed(&self, level: u8) -> f32 {
+        self.params.skills.xp_base_needed
+            + level as f32 * self.params.skills.xp_needed_per_level
+    }
+    /// Gain XP for completed work. Passion multiplies gain
+    /// (params.skills.passion_xp_multiplier); level caps at 20
+    /// (ADR-26) and robot skill packs cap at 12.
+    pub fn gain_skill_xp(&mut self, pi: usize, skill: &str,
+                         work_ticks: u32) {
+        if work_ticks == 0 || pi >= self.pawns.len() { return; }
+        let cap = match self.pawns[pi].attr.as_ref().map(|a| a.species) {
+            Some(Species::Robot) => 12, _ => 20 };
+        let mut level_ups: Vec<u8> = vec![];
+        if let Some(a) = &mut self.pawns[pi].attr {
+            if let Some(sk) = a.skills.get_mut(skill) {
+                if sk.level >= cap { sk.xp = 0.0; return; }
+                let mult = self.params.skills.passion_xp_multiplier
+                    [(sk.passion.min(2)) as usize];
+                sk.xp += work_ticks as f32
+                    * self.params.skills.xp_per_work_tick * mult;
+                loop {
+                    let need = self.params.skills.xp_base_needed
+                        + sk.level as f32
+                        * self.params.skills.xp_needed_per_level;
+                    if sk.xp < need || sk.level >= cap { break; }
+                    sk.xp -= need; sk.level += 1;
+                    level_ups.push(sk.level);
+                }
+                if sk.level >= cap { sk.xp = 0.0; }
+            }
+        }
+        let pid = self.pawns[pi].id;
+        for level in level_ups {
+            self.emit("skill_level_up", Some(pid),
+                &[("skill", skill.to_string()),
+                  ("level", level.to_string())]);
+        }
+    }
+    pub fn skill_for_action(action_id: &str) -> Option<&'static str> {
+        Some(match action_id {
+            "core:chop" | "core:gather" | "core:mine"
+            | "core:fetch_water" => "gathering",
+            "core:sow" | "core:harvest" => "farming",
+            "core:build_blueprint" | "core:build_wall"
+            | "core:demolish" | "core:move_object"
+            | "core:extinguish" => "construction",
+            "core:repair_object" => "engineering",
+            "core:research" => "research",
+            "core:socialize" => "social",
+            "core:treat" => "medical",
+            "core:tame" => "social",
+            _ if action_id.contains("purify_water")
+                || action_id.contains("preserve_food") => "cooking",
+            _ if action_id.contains("repair_machine") => "engineering",
+            _ => return None,
+        })
+    }
+    pub fn skill_for_recipe(recipe_id: &str) -> &'static str {
+        match recipe_id {
+            "purify_water" | "preserve_food" => "cooking",
+            "repair_machine" => "engineering",
+            _ => "crafting",
+        }
+    }
+    fn decay_skill_xp_daily(&mut self) {
+        let decay = self.params.skills.daily_xp_decay.clamp(0.0, 1.0);
+        if decay <= 0.0 { return; }
+        for p in &mut self.pawns {
+            if let Some(a) = &mut p.attr {
+                for sk in a.skills.values_mut() {
+                    sk.xp *= 1.0 - decay;
+                }
+            }
+        }
+    }
+
+    // ----- medical -----
+    pub fn pawn_max_severity(p: &Pawn) -> f32 {
+        p.conditions.iter().map(|c| c.severity).fold(0.0, f32::max)
+    }
+    pub fn needs_bed_rest(&self, p: &Pawn) -> bool {
+        Self::pawn_max_severity(p)
+            >= self.params.medical.bed_rest_severity
+            || p.conditions.iter().any(|c| c.bleeding > 0.2)
+    }
+    /// Inflict/merge a condition (fire burns, work accidents,
+    /// illness rolls, tests). Same kind merges by max severity.
+    pub fn inflict_condition(&mut self, pawn_id: u32, kind: &str,
+                             severity: f32, source: &str) {
+        let severity = severity.clamp(0.05, 1.0);
+        let tick = self.tick;
+        let Some(p) = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id && p.alive) else { return };
+        if let Some(c) = p.conditions.iter_mut()
+            .find(|c| c.kind == kind) {
+            c.severity = c.severity.max(severity);
+            c.bleeding = c.bleeding.max(
+                if kind == "injury" { severity * 0.5 } else { 0.0 });
+            c.treated_quality = None;
+        } else {
+            p.conditions.push(HealthCondition {
+                kind: kind.into(), severity,
+                bleeding: if kind == "injury" {
+                    severity * 0.5 } else { 0.0 },
+                immunity: 0.0, treated_quality: None,
+                since_tick: tick, source: source.into() });
+        }
+        self.emit("condition_started", Some(pawn_id),
+            &[("condition", kind.to_string()),
+              ("source", source.to_string())]);
+    }
+    fn medicine_for_patient(&self, p: &Pawn) -> Option<&'static str> {
+        match p.medical_policy.as_str() {
+            "none" => None,
+            "advanced" => ["advanced_medicine", "medicine", "herb"]
+                .into_iter().find(|i| self.stock_of(i) > 0),
+            _ => ["medicine", "herb"].into_iter()
+                .find(|i| self.stock_of(i) > 0),
+        }
+    }
+    /// Auto-dispatch doctors to the worst untreated patients.
+    /// Medicine is deducted at dispatch and rides in job.carrying,
+    /// so cancelling refunds it (release_job_holds).
+    fn assign_medical(&mut self) {
+        let mut patients: Vec<(u32, i32, i32, f32)> = self.pawns.iter()
+            .filter(|p| p.alive && !p.conditions.is_empty()
+                && p.conditions.iter().any(|c|
+                    c.treated_quality.is_none() || c.bleeding > 0.0))
+            .map(|p| (p.id, p.x, p.y, Self::pawn_max_severity(p)))
+            .collect();
+        patients.sort_by(|a, b| b.3.partial_cmp(&a.3)
+            .unwrap_or(std::cmp::Ordering::Equal));
+        for (patient_id, px, py, _) in patients {
+            if self.pawns.iter().any(|q| q.alive && q.job.as_ref()
+                .map_or(false, |j| j.action_id == "core:treat"
+                    && j.target_id == Some(patient_id))) { continue; }
+            let doctor = self.pawns.iter().enumerate()
+                .filter(|(_, p)| p.alive && !p.drafted
+                    && p.id != patient_id && p.job.is_none()
+                    && p.work_priority("medical") > 0
+                    && !self.needs_bed_rest(p)
+                    && p.hunger >= self.params.thresholds.hunger_eat
+                    && p.sleep >= self.sleep_threshold_for(p)
+                    && p.in_allowed_area(px, py))
+                .min_by_key(|(_, p)| (p.work_priority("medical"),
+                    std::cmp::Reverse(p.skill_level("medical")),
+                    (p.x - px).abs() + (p.y - py).abs(), p.id))
+                .map(|(i, _)| i);
+            let Some(pi) = doctor else { continue };
+            let medicine = self.pawns.iter()
+                .find(|p| p.id == patient_id)
+                .and_then(|p| self.medicine_for_patient(p));
+            if let Some(item) = medicine { self.deduct(item, 1); }
+            let pid = self.pawns[pi].id;
+            self.pawns[pi].job = Some(Job {
+                action_id: "core:treat".into(), tx: px, ty: py,
+                work_left: self.params.medical.treat_work,
+                stack_id: None, blueprint_id: None, bill_id: None,
+                carrying: medicine.map(|i| (i.to_string(), 1)),
+                carrying_object: None, carrying_state: None,
+                phase: 0, work_acc: 0.0,
+                target_id: Some(patient_id) });
+            self.record_decision(pid, "core:treat", "medical");
+        }
+    }
+    fn complete_treat(&mut self, pi: usize, job: &Job) {
+        let Some(patient_id) = job.target_id else { return };
+        let med_skill = self.pawns[pi].skill_level("medical") as f32;
+        let med_bonus = match job.carrying.as_ref()
+            .map(|(i, _)| i.as_str()) {
+            Some("advanced_medicine") =>
+                self.params.medical.advanced_quality_bonus,
+            Some("medicine") =>
+                self.params.medical.medicine_quality_bonus,
+            Some("herb") => self.params.medical.herb_quality_bonus,
+            _ => 0.0,
+        };
+        let quality = (0.25 + med_skill * 0.035 + med_bonus)
+            .clamp(0.05, 1.0);
+        let doctor_id = self.pawns[pi].id;
+        let mut recovered = false;
+        if let Some(p) = self.pawns.iter_mut()
+            .find(|p| p.id == patient_id && p.alive) {
+            for c in &mut p.conditions {
+                c.severity = (c.severity
+                    - (0.18 + quality * 0.42)).max(0.0);
+                c.bleeding = 0.0;
+                c.treated_quality = Some(quality);
+                c.immunity = (c.immunity + quality * 0.4).min(1.0);
+            }
+            p.conditions.retain(|c| c.severity > 0.02);
+            recovered = p.conditions.is_empty();
+        }
+        self.gain_skill_xp(pi, "medical",
+            self.params.medical.treat_work);
+        self.emit("condition_treated", Some(doctor_id),
+            &[("patient", patient_id.to_string()),
+              ("quality", format!("{quality:.2}"))]);
+        if recovered {
+            self.emit("condition_recovered", Some(patient_id), &[]);
+        }
+    }
+    /// Condition progression/recovery, illness rolls, fire burns.
+    fn tick_medical(&mut self) {
+        let tpd = self.params.daynight.ticks_per_day.max(1) as f32;
+        // daily illness roll (deterministic per pawn+day)
+        if self.tick % (tpd as u64) == 0 && self.tick > 1050 {
+            let day = self.tick / (tpd as u64);
+            let ids: Vec<u32> = self.pawns.iter()
+                .filter(|p| p.alive
+                    && p.attr.as_ref().map_or(true, |a|
+                        a.species == Species::Human))
+                .map(|p| p.id).collect();
+            for pid in ids {
+                if Self::det_frac(0x11E55, pid as u64, day)
+                    < self.params.medical.illness_daily_chance {
+                    let sev = 0.25 + 0.4
+                        * Self::det_frac(0x11E56, pid as u64, day);
+                    self.inflict_condition(pid, "illness", sev,
+                                           "illness");
+                }
+            }
+        }
+        // burns: standing next to a burning object
+        let burning: Vec<(i32, i32)> = self.incidents.iter()
+            .filter(|i| i.status == "active" && i.kind == "fire")
+            .map(|i| (i.x, i.y)).collect();
+        if !burning.is_empty() && self.tick % 150 == 0 {
+            let victims: Vec<u32> = self.pawns.iter()
+                .filter(|p| p.alive && burning.iter().any(|&(x, y)|
+                    (p.x - x).abs() + (p.y - y).abs() <= 1))
+                .map(|p| p.id).collect();
+            for pid in victims {
+                self.inflict_condition(pid, "burn", 0.35, "fire");
+            }
+        }
+        let mut deaths: Vec<u32> = vec![];
+        let mut recovered: Vec<u32> = vec![];
+        for i in 0..self.pawns.len() {
+            if !self.pawns[i].alive
+                || self.pawns[i].conditions.is_empty() { continue; }
+            let resting = self.pawns[i].job.as_ref().map_or(false, |j|
+                j.action_id == "core:sleep")
+                || matches!(self.object_at(self.pawns[i].x,
+                    self.pawns[i].y),
+                    Some(ObjKind::Bed) | Some(ObjKind::SleepingBag));
+            let indoor = self.is_indoor(self.pawns[i].x,
+                                         self.pawns[i].y);
+            let hunger_f = if self.pawns[i].hunger >= 35.0 { 1.0 }
+                else { 0.45 };
+            for c in &mut self.pawns[i].conditions {
+                let treated = c.treated_quality.unwrap_or(0.0);
+                let mut rate = self.params.medical.recovery_per_day
+                    * (0.35 + treated) * hunger_f / tpd;
+                if resting {
+                    rate *= self.params.medical
+                        .bed_rest_recovery_multiplier;
+                    if indoor { rate *= 1.25; }
+                }
+                if c.kind == "illness" {
+                    c.immunity = (c.immunity + rate * 1.4).min(1.0);
+                    if c.immunity < c.severity
+                        && c.treated_quality.is_none() {
+                        c.severity = (c.severity + self.params
+                            .medical.untreated_worsen_per_day
+                            / tpd).min(1.0);
+                    } else {
+                        c.severity = (c.severity - rate).max(0.0);
+                    }
+                } else if c.treated_quality.is_some() || resting {
+                    c.severity = (c.severity - rate).max(0.0);
+                } else {
+                    // untreated injury/burn worsens slowly
+                    c.severity = (c.severity + self.params.medical
+                        .untreated_worsen_per_day / tpd).min(1.0);
+                }
+                if c.bleeding > 0.0 {
+                    c.severity = (c.severity
+                        + c.bleeding / tpd).min(1.0);
+                }
+            }
+            let had = !self.pawns[i].conditions.is_empty();
+            self.pawns[i].conditions.retain(|c| c.severity > 0.02);
+            if had && self.pawns[i].conditions.is_empty() {
+                recovered.push(self.pawns[i].id);
+            }
+            if Self::pawn_max_severity(&self.pawns[i]) >= 1.0 {
+                deaths.push(self.pawns[i].id);
+            }
+        }
+        for pid in recovered {
+            self.emit("condition_recovered", Some(pid), &[]);
+        }
+        for pid in deaths {
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == pid) {
+                p.alive = false; p.job = None;
+            }
+            self.emit("pawn_died_medical", Some(pid), &[]);
+        }
+    }
+
+    // ----- animals -----
+    pub fn spawn_initial_animals(&mut self, seed: u64) {
+        if !self.animals.is_empty() { return; }
+        let mut ar = Rng::new(seed ^ 0xA11A_1A15);
+        let plan: [(&str, usize); 5] = [("rabbit", 8),
+            ("chicken", 6), ("fox", 4), ("deer", 4), ("goat", 4)];
+        for (species, count) in plan {
+            let mut placed = 0; let mut guard = 0;
+            while placed < count && guard < 3000 {
+                guard += 1;
+                let x = 3 + ar.below(94) as i32;
+                let y = 3 + ar.below(94) as i32;
+                if (x - 50).abs() + (y - 50).abs() <= 6 { continue; }
+                if !self.walkable_at(x, y) { continue; }
+                if matches!(self.terrain_at(x, y),
+                    Terrain::ShallowWater | Terrain::DeepWater) {
+                    continue;
+                }
+                let id = self.next_animal_id;
+                self.next_animal_id += 1;
+                self.animals.push(Animal { id,
+                    species: species.into(), x, y, health: 100.0,
+                    hunger: 80.0, tamed: false, owner_id: None,
+                    bond: 0.0, tame_progress: 0.0,
+                    tame_designated: false,
+                    next_product_tick: self.tick
+                        + self.params.animals.product_interval_ticks,
+                    last_move_tick: self.tick });
+                placed += 1;
+            }
+        }
+    }
+    fn tick_animals(&mut self) {
+        let interval = self.params.animals.move_interval_ticks.max(1);
+        let mut products: Vec<(String, i32, i32, u32)> = vec![];
+        for ai in 0..self.animals.len() {
+            let a = self.animals[ai].clone();
+            // graze: hunger recovers on grass/dirt, decays elsewhere
+            let graze = matches!(self.terrain_at(a.x, a.y),
+                Terrain::Grass | Terrain::Dirt);
+            {
+                let an = &mut self.animals[ai];
+                an.hunger = (an.hunger
+                    + if graze { 0.004 } else { -0.006 })
+                    .clamp(0.0, 100.0);
+                if an.hunger <= 0.0 {
+                    an.health = (an.health - 0.01).max(0.0);
+                } else if an.health < 100.0 {
+                    an.health = (an.health + 0.002).min(100.0);
+                }
+            }
+            if a.tamed {
+                if let Some(item) = animal_product(&a.species) {
+                    if self.tick >= a.next_product_tick
+                        && a.hunger > 25.0 {
+                        products.push((item.into(), a.x, a.y, a.id));
+                        self.animals[ai].next_product_tick = self.tick
+                            + self.params.animals
+                                .product_interval_ticks.max(1);
+                    }
+                }
+                // pet belonging: tamed animal near its owner
+                if let Some(owner) = a.owner_id {
+                    if let Some(p) = self.pawns.iter_mut()
+                        .find(|p| p.id == owner && p.alive
+                            && (p.x - a.x).abs() + (p.y - a.y).abs()
+                                <= self.params.animals.pet_radius) {
+                        p.belonging = (p.belonging + self.params
+                            .animals.pet_belonging_per_tick).min(100.0);
+                    }
+                }
+            }
+            if self.tick.saturating_sub(a.last_move_tick) < interval {
+                continue;
+            }
+            self.animals[ai].last_move_tick = self.tick;
+            // target: owner (pet) / camp (livestock) / wander (wild)
+            let (tx, ty) = if a.tamed {
+                match a.owner_id.and_then(|oid| self.pawns.iter()
+                    .find(|p| p.id == oid && p.alive)
+                    .map(|p| (p.x, p.y))) {
+                    Some((ox, oy)) if matches!(a.species.as_str(),
+                        "rabbit" | "fox") => (ox, oy),
+                    _ => self.nearest_stockpile((a.x, a.y))
+                        .unwrap_or((50, 50)),
+                }
+            } else { (a.x, a.y) };
+            let dist = (tx - a.x).abs() + (ty - a.y).abs();
+            let dir = if a.tamed && dist > 3 {
+                // step toward target, deterministic tie-break
+                if (tx - a.x).abs() >= (ty - a.y).abs() {
+                    ((tx - a.x).signum(), 0)
+                } else { (0, (ty - a.y).signum()) }
+            } else {
+                let r = Self::det_frac(0xA111A1, a.id as u64,
+                                       self.tick / interval);
+                match (r * 5.0) as i32 {
+                    0 => (1, 0), 1 => (-1, 0), 2 => (0, 1),
+                    3 => (0, -1), _ => (0, 0),
+                }
+            };
+            let (nx, ny) = (a.x + dir.0, a.y + dir.1);
+            if dir != (0, 0) && self.walkable_at(nx, ny)
+                && !matches!(self.terrain_at(nx, ny),
+                    Terrain::DeepWater) {
+                self.animals[ai].x = nx;
+                self.animals[ai].y = ny;
+            }
+        }
+        self.animals.retain(|a| a.health > 0.0);
+        for (item, x, y, aid) in products {
+            self.spawn_item(&item, 1, x, y);
+            self.emit("animal_product", None,
+                &[("animal", aid.to_string()), ("item", item)]);
+        }
+    }
+    fn assign_animals(&mut self) {
+        let designated: Vec<Animal> = self.animals.iter()
+            .filter(|a| a.tame_designated && !a.tamed)
+            .cloned().collect();
+        for a in designated {
+            if self.pawns.iter().any(|q| q.alive && q.job.as_ref()
+                .map_or(false, |j| j.action_id == "core:tame"
+                    && j.target_id == Some(a.id))) { continue; }
+            if self.stock_of("food") < self.params.animals
+                .tame_food_cost { continue; }
+            let Some(pi) = self.idle_worker_for_target(
+                Some("animals"), Some((a.x, a.y)), Some("social"))
+                else { continue };
+            if self.needs_bed_rest(&self.pawns[pi]) { continue; }
+            self.deduct("food", self.params.animals.tame_food_cost);
+            let pid = self.pawns[pi].id;
+            self.pawns[pi].job = Some(Job {
+                action_id: "core:tame".into(), tx: a.x, ty: a.y,
+                work_left: self.params.animals.tame_work,
+                stack_id: None, blueprint_id: None, bill_id: None,
+                carrying: Some(("food".into(),
+                    self.params.animals.tame_food_cost)),
+                carrying_object: None, carrying_state: None,
+                phase: 0, work_acc: 0.0, target_id: Some(a.id) });
+            self.record_decision(pid, "core:tame", "designation");
+        }
+    }
+    fn complete_tame(&mut self, pi: usize, job: &Job) {
+        let Some(aid) = job.target_id else { return };
+        let skill = self.pawns[pi].skill_level("social") as f32;
+        let handler = self.pawns[pi].id;
+        let mut tamed_now = false;
+        let mut species = String::new();
+        if let Some(a) = self.animals.iter_mut().find(|a| a.id == aid) {
+            species = a.species.clone();
+            let gain = (0.34 + skill * 0.02)
+                / animal_tame_difficulty(&a.species);
+            a.tame_progress = (a.tame_progress + gain).min(1.0);
+            a.bond = (a.bond + 0.25).min(1.0);
+            if a.tame_progress >= 1.0 && !a.tamed {
+                a.tamed = true;
+                a.owner_id = Some(handler);
+                a.tame_designated = false;
+                a.next_product_tick = self.tick
+                    + self.params.animals.product_interval_ticks;
+                tamed_now = true;
+            }
+        }
+        self.gain_skill_xp(pi, "social",
+            self.params.animals.tame_work);
+        self.emit(if tamed_now { "animal_tamed" }
+                  else { "animal_tame_progress" },
+            Some(handler),
+            &[("animal", aid.to_string()), ("species", species)]);
+    }
+    pub fn apply_animal_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let aid = v["animal_id"].as_u64()
+            .ok_or("animal_id required")? as u32;
+        match v["op"].as_str().unwrap_or("") {
+            "tame" | "designate_tame" => {
+                let a = self.animals.iter_mut().find(|a| a.id == aid)
+                    .ok_or_else(|| format!("no animal {aid}"))?;
+                if a.tamed { return Err("already tamed".into()); }
+                a.tame_designated = true;
+                Ok(serde_json::json!({"animal_id": aid,
+                    "designated": true,
+                    "food_cost": self.params.animals.tame_food_cost,
+                    "food_stock": self.stock_of("food")}))
+            }
+            "cancel_tame" => {
+                let a = self.animals.iter_mut().find(|a| a.id == aid)
+                    .ok_or_else(|| format!("no animal {aid}"))?;
+                a.tame_designated = false;
+                Ok(serde_json::json!({"animal_id": aid}))
+            }
+            "assign_owner" | "set_owner" => {
+                let owner = v["pawn_id"].as_u64()
+                    .ok_or("pawn_id required")? as u32;
+                if !self.pawns.iter().any(|p| p.id == owner && p.alive) {
+                    return Err(format!("pawn {owner} not available"));
+                }
+                let a = self.animals.iter_mut().find(|a| a.id == aid)
+                    .ok_or_else(|| format!("no animal {aid}"))?;
+                if !a.tamed { return Err("animal not tamed".into()); }
+                a.owner_id = Some(owner);
+                Ok(serde_json::json!({"animal_id": aid,
+                    "owner_id": owner}))
+            }
+            "release" => {
+                let a = self.animals.iter_mut().find(|a| a.id == aid)
+                    .ok_or_else(|| format!("no animal {aid}"))?;
+                a.tamed = false; a.owner_id = None;
+                a.tame_progress = 0.0; a.bond = 0.0;
+                Ok(serde_json::json!({"animal_id": aid,
+                    "released": true}))
+            }
+            op => Err(format!("unknown animal op {op}")),
+        }
+    }
+    pub fn animals_snapshot(&self) -> serde_json::Value {
+        serde_json::json!(self.animals.iter()
+            .map(|a| serde_json::json!({
+                "id": a.id, "species": a.species, "x": a.x, "y": a.y,
+                "health": a.health, "hunger": a.hunger,
+                "tamed": a.tamed, "owner_id": a.owner_id,
+                "bond": a.bond, "tame_progress": a.tame_progress,
+                "tame_designated": a.tame_designated,
+                "pet": matches!(a.species.as_str(),
+                                "rabbit" | "fox"),
+                "product": animal_product(&a.species),
+                "next_product_tick": a.next_product_tick,
+            })).collect::<Vec<_>>())
+    }
+
+    // ----- trade caravan -----
+    pub fn trade_base_price(item: &str) -> Option<f32> {
+        Some(match item {
+            "food" => 2.0, "preserved_food" => 4.0, "potato" => 2.0,
+            "rice" => 3.0, "herb" => 3.0, "medicine" => 12.0,
+            "advanced_medicine" => 25.0, "wood" => 1.0,
+            "plank" => 2.0, "stone" => 2.0, "stone_block" => 4.0,
+            "iron_ore" => 4.0, "gold_ore" => 15.0, "coal" => 3.0,
+            "scrap_metal" => 3.0, "parts" => 8.0, "steel" => 10.0,
+            "raw_water" => 1.0, "clean_water" => 2.0,
+            "egg" => 3.0, "milk" => 4.0, "wool" => 5.0,
+            "standard_battery" => 1.0,
+            _ => return None,
+        })
+    }
+    pub fn spawn_caravan(&mut self) -> u32 {
+        let seq = self.caravan_seq;
+        self.caravan_seq += 1;
+        let id = seq + 1;
+        let names = ["河岸商隊", "舊世界行商", "北境駝隊", "電池商會"];
+        let goods: [(&str, i64); 8] = [("food", 20), ("herb", 8),
+            ("medicine", 4), ("parts", 6), ("steel", 4),
+            ("preserved_food", 8), ("advanced_medicine", 2),
+            ("clean_water", 12)];
+        let mut stock = BTreeMap::new();
+        let mut prices = BTreeMap::new();
+        for (i, (item, n)) in goods.iter().enumerate() {
+            stock.insert(item.to_string(), *n);
+            let base = Self::trade_base_price(item).unwrap_or(1.0);
+            let f = Self::det_frac(0x7ADE, seq as u64, i as u64);
+            let fluct = self.params.trade.price_fluctuation;
+            prices.insert(item.to_string(),
+                (base * (1.0 - fluct + 2.0 * fluct * f)).max(0.5));
+        }
+        // sellable colony goods get prices too (same visit market)
+        for item in ["wood", "plank", "stone", "stone_block",
+                     "iron_ore", "gold_ore", "coal", "scrap_metal",
+                     "potato", "rice", "egg", "milk", "wool",
+                     "raw_water"] {
+            let base = Self::trade_base_price(item).unwrap_or(1.0);
+            let f = Self::det_frac(0x7ADF, seq as u64,
+                                   item.len() as u64);
+            let fluct = self.params.trade.price_fluctuation;
+            prices.insert(item.to_string(),
+                (base * (1.0 - fluct + 2.0 * fluct * f)).max(0.5));
+        }
+        self.caravan = Some(Caravan { id,
+            name: names[(seq as usize) % names.len()].into(),
+            x: 58, y: 54, arrived_tick: self.tick,
+            leaves_tick: self.tick
+                + self.params.trade.stay_ticks.max(1),
+            stock, prices });
+        self.emit("caravan_arrived", None,
+            &[("caravan", id.to_string()),
+              ("x", "58".into()), ("y", "54".into())]);
+        id
+    }
+    fn tick_trade(&mut self) {
+        if let Some(c) = &self.caravan {
+            if self.tick >= c.leaves_tick {
+                let id = c.id;
+                self.caravan = None;
+                self.next_caravan_tick = self.tick
+                    + self.params.trade.interval_ticks.max(1);
+                self.emit("caravan_departed", None,
+                    &[("caravan", id.to_string())]);
+            }
+        } else if self.tick >= self.next_caravan_tick {
+            self.spawn_caravan();
+        }
+    }
+    pub fn apply_trade_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let op = v["op"].as_str().unwrap_or("");
+        let item = v["item"].as_str().unwrap_or("").to_string();
+        let count = v["count"].as_i64()
+            .or_else(|| v["amount"].as_i64()).unwrap_or(1).max(1);
+        if item == "standard_battery" {
+            return Err("standard batteries are the currency".into());
+        }
+        let Some(caravan) = self.caravan.clone() else {
+            return Err("no caravan present".into()) };
+        let price = caravan.prices.get(&item).copied()
+            .ok_or_else(|| format!("caravan does not trade {item}"))?;
+        match op {
+            "buy" => {
+                let have = caravan.stock.get(&item).copied()
+                    .unwrap_or(0);
+                if have < count {
+                    return Err(format!(
+                        "caravan stock {have} < {count}"));
+                }
+                let cost = (price * count as f32).ceil() as i64;
+                if self.stock_of("standard_battery") < cost {
+                    return Err(format!(
+                        "need {cost} standard batteries"));
+                }
+                self.deduct("standard_battery", cost);
+                if let Some(c) = &mut self.caravan {
+                    *c.stock.entry(item.clone()).or_insert(0) -= count;
+                }
+                let (sx, sy) = self.nearest_stockpile(
+                    (caravan.x, caravan.y)).unwrap_or((50, 50));
+                self.spawn_item(&item, count, sx, sy);
+                self.emit("trade_buy", None,
+                    &[("item", item.clone()),
+                      ("count", count.to_string()),
+                      ("cost", cost.to_string())]);
+                Ok(serde_json::json!({"op": "buy", "item": item,
+                    "count": count, "cost_batteries": cost,
+                    "batteries": self.stock_of("standard_battery"),
+                    "batteries_left":
+                        self.stock_of("standard_battery")}))
+            }
+            "sell" => {
+                if self.stock_of(&item) < count {
+                    return Err(format!("colony stock of {item} low"));
+                }
+                let gain = (price
+                    * self.params.trade.sell_price_factor
+                    * count as f32).round() as i64;
+                if gain <= 0 {
+                    return Err("lot too small to settle".into());
+                }
+                self.deduct(&item, count);
+                if let Some(c) = &mut self.caravan {
+                    *c.stock.entry(item.clone()).or_insert(0) += count;
+                }
+                let (sx, sy) = self.nearest_stockpile(
+                    (caravan.x, caravan.y)).unwrap_or((50, 50));
+                self.spawn_item("standard_battery", gain, sx, sy);
+                self.emit("trade_sell", None,
+                    &[("item", item.clone()),
+                      ("count", count.to_string()),
+                      ("gain", gain.to_string())]);
+                Ok(serde_json::json!({"op": "sell", "item": item,
+                    "count": count, "gain_batteries": gain,
+                    "batteries":
+                        self.stock_of("standard_battery")}))
+            }
+            _ => Err(format!("unknown trade op {op}")),
+        }
+    }
+    pub fn trade_snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "currency": "standard_battery",
+            "batteries": self.stock_of("standard_battery"),
+            "next_caravan_tick": if self.caravan.is_some() {
+                serde_json::Value::Null
+            } else { serde_json::json!(self.next_caravan_tick) },
+            "next_arrival_tick": self.next_caravan_tick,
+            "caravan": self.caravan.as_ref().map(|c| {
+                serde_json::json!({
+                    "id": c.id, "name": c.name, "x": c.x, "y": c.y,
+                    "arrived_tick": c.arrived_tick,
+                    "leaves_tick": c.leaves_tick,
+                    "stock": c.stock,
+                    "prices": c.prices.iter().map(|(k, v)| {
+                        (k.clone(), serde_json::json!({
+                            "buy": (v * 100.0).round() / 100.0,
+                            "sell": ((v * self.params.trade
+                                .sell_price_factor) * 100.0)
+                                .round() / 100.0 }))
+                    }).collect::<BTreeMap<_, _>>(),
+                })
+            }),
+        })
+    }
+
+    // ----- faction demands -----
+    fn faction_members(&self, faction: &str) -> Vec<u32> {
+        self.pawns.iter()
+            .filter(|p| p.alive
+                && p.faction.as_deref() == Some(faction))
+            .map(|p| p.id).collect()
+    }
+    fn demand_current_count(&self, kind: &str) -> i64 {
+        match kind {
+            "food_security" => self.stock_of("food")
+                + self.stock_of("preserved_food"),
+            "water_security" => self.stock_of("clean_water"),
+            "medical_care" => self.stock_of("medicine")
+                + self.stock_of("advanced_medicine")
+                + self.stock_of("herb"),
+            _ => 0,
+        }
+    }
+    /// Generate a demand when a faction is large and aggrieved
+    /// (or forced, for tests). Kind follows the faction's actual
+    /// grievance: sickness, shortages, exhaustion, recognition.
+    pub fn maybe_generate_faction_demand(&mut self, force: bool)
+        -> Option<u32> {
+        if self.faction_demands.iter().any(|d|
+            matches!(d.status.as_str(), "pending" | "accepted")) {
+            return None;
+        }
+        if !force && self.tick.saturating_sub(
+                self.last_faction_demand_tick)
+            < self.params.factions.check_interval_ticks {
+            return None;
+        }
+        self.last_faction_demand_tick = self.tick;
+        let mut best: Option<(String, Vec<u32>, f32)> = None;
+        for faction in ["commander_circle", "autonomists",
+                        "independents"] {
+            let members = self.faction_members(faction);
+            if members.len() < self.params.factions.min_members
+                && !force { continue; }
+            if members.is_empty() { continue; }
+            let grievance: f32 = members.iter()
+                .filter_map(|id| self.pawns.iter()
+                    .find(|p| p.id == *id))
+                .map(|p| p.jealousy + p.defiance
+                    + (50.0 - p.mood).max(0.0)
+                    + Self::pawn_max_severity(p) * 60.0)
+                .sum::<f32>() / members.len() as f32;
+            if best.as_ref().map_or(true, |(_, _, g)| grievance > *g) {
+                best = Some((faction.into(), members, grievance));
+            }
+        }
+        let (faction, members, grievance) = best?;
+        if !force && grievance
+            < self.params.factions.grievance_threshold {
+            return None;
+        }
+        let sick = members.iter().any(|id| self.pawns.iter()
+            .find(|p| p.id == *id)
+            .map_or(false, |p| !p.conditions.is_empty()));
+        let tired = members.iter().any(|id| self.pawns.iter()
+            .find(|p| p.id == *id)
+            .map_or(false, |p| p.sleep < 35.0));
+        let pop = self.pawns.iter().filter(|p| p.alive).count()
+            as i64;
+        let (kind, target) = if sick {
+            ("medical_care", 3)
+        } else if self.stock_of("clean_water") < pop {
+            ("water_security", pop * 2)
+        } else if self.stock_of("food")
+            + self.stock_of("preserved_food") < pop * 2 {
+            ("food_security", pop * 3)
+        } else if tired {
+            ("rest", 0)
+        } else { ("recognition", 0) };
+        let id = self.next_faction_demand_id;
+        self.next_faction_demand_id += 1;
+        let baseline = self.demand_current_count(kind);
+        self.faction_demands.push(FactionDemand { id,
+            faction: faction.clone(), kind: kind.into(),
+            status: "pending".into(), created_tick: self.tick,
+            deadline_tick: self.tick
+                + self.params.factions.demand_deadline_ticks,
+            members: members.clone(), support: grievance,
+            target_count: target, baseline_count: baseline });
+        self.emit("faction_demand", members.first().copied(),
+            &[("faction", faction), ("demand", kind.to_string()),
+              ("id", id.to_string())]);
+        Some(id)
+    }
+    fn demand_fulfilled(&self, d: &FactionDemand) -> bool {
+        match d.kind.as_str() {
+            "medical_care" => self.demand_current_count(&d.kind)
+                >= d.target_count
+                && !d.members.iter().any(|id| self.pawns.iter()
+                    .find(|p| p.id == *id)
+                    .map_or(false, |p| !p.conditions.is_empty())),
+            "food_security" | "water_security" =>
+                self.demand_current_count(&d.kind) >= d.target_count,
+            "rest" => d.members.iter().all(|id| self.pawns.iter()
+                .find(|p| p.id == *id)
+                .map_or(true, |p| p.sleep >= 60.0)),
+            // recognition is fulfilled by accepting it (the
+            // commander publicly acknowledges the faction)
+            "recognition" => d.status == "accepted",
+            _ => false,
+        }
+    }
+    fn settle_faction_demand(&mut self, idx: usize, outcome: &str) {
+        let d = self.faction_demands[idx].clone();
+        self.faction_demands[idx].status = outcome.into();
+        let trust_delta = match outcome {
+            "fulfilled" => self.params.factions.fulfilled_trust,
+            "refused" => self.params.factions.refused_trust,
+            _ => self.params.factions.expired_trust,
+        };
+        for pid in &d.members {
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|p| p.id == *pid) {
+                p.player_trust = (p.player_trust + trust_delta)
+                    .clamp(-100.0, 100.0);
+                if outcome == "fulfilled" {
+                    p.jealousy = (p.jealousy - 12.0).max(0.0);
+                    p.defiance = (p.defiance - 10.0).max(0.0);
+                    p.mission_thought = Some((
+                        "mood.faction_demand_fulfilled".into(), 8.0,
+                        self.tick + 1800));
+                } else {
+                    p.jealousy = (p.jealousy + 10.0).min(100.0);
+                    p.defiance = (p.defiance + 12.0).min(100.0);
+                    p.mission_thought = Some((
+                        "mood.faction_demand_refused".into(), -8.0,
+                        self.tick + 1800));
+                }
+            }
+        }
+        self.emit(match outcome {
+                "fulfilled" => "faction_demand_fulfilled",
+                "refused" => "faction_demand_refused",
+                _ => "faction_demand_expired",
+            }, d.members.first().copied(),
+            &[("faction", d.faction.clone()),
+              ("demand", d.kind.clone()),
+              ("id", d.id.to_string())]);
+    }
+    fn tick_faction_demands(&mut self) {
+        for idx in 0..self.faction_demands.len() {
+            let d = self.faction_demands[idx].clone();
+            if d.status == "accepted" && self.demand_fulfilled(&d) {
+                self.settle_faction_demand(idx, "fulfilled");
+            } else if matches!(d.status.as_str(),
+                                "pending" | "accepted")
+                && self.tick > d.deadline_tick {
+                self.settle_faction_demand(idx, "expired");
+            }
+        }
+        if self.tick % self.params.factions
+            .check_interval_ticks.max(1) == 0 && self.tick > 1050 {
+            self.maybe_generate_faction_demand(false);
+        }
+    }
+    pub fn apply_faction_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let id = v["id"].as_u64()
+            .or_else(|| v["demand_id"].as_u64())
+            .ok_or("demand id required")? as u32;
+        let idx = self.faction_demands.iter()
+            .position(|d| d.id == id)
+            .ok_or_else(|| format!("no faction demand {id}"))?;
+        match v["op"].as_str().unwrap_or("") {
+            "accept" => {
+                if self.faction_demands[idx].status != "pending" {
+                    return Err("demand not pending".into());
+                }
+                self.faction_demands[idx].status = "accepted".into();
+                let d = self.faction_demands[idx].clone();
+                self.emit("faction_demand_accepted",
+                    d.members.first().copied(),
+                    &[("faction", d.faction.clone()),
+                      ("demand", d.kind.clone()),
+                      ("id", id.to_string())]);
+                if self.demand_fulfilled(&d) {
+                    self.settle_faction_demand(idx, "fulfilled");
+                }
+                Ok(serde_json::json!({"id": id,
+                    "status": self.faction_demands[idx].status}))
+            }
+            "refuse" => {
+                if !matches!(self.faction_demands[idx].status
+                    .as_str(), "pending" | "accepted") {
+                    return Err("demand already settled".into());
+                }
+                self.settle_faction_demand(idx, "refused");
+                Ok(serde_json::json!({"id": id,
+                    "status": "refused"}))
+            }
+            op => Err(format!("unknown faction op {op}")),
+        }
+    }
+    pub fn factions_snapshot(&self) -> serde_json::Value {
+        let mut factions = vec![];
+        for faction in ["commander_circle", "autonomists",
+                        "independents"] {
+            let members = self.faction_members(faction);
+            if members.is_empty() { continue; }
+            let avg = |f: &dyn Fn(&Pawn) -> f32| -> f32 {
+                members.iter().filter_map(|id| self.pawns.iter()
+                    .find(|p| p.id == *id)).map(f).sum::<f32>()
+                    / members.len() as f32 };
+            factions.push(serde_json::json!({
+                "id": faction, "faction": faction,
+                "grievance": avg(&|p| p.jealousy + p.defiance
+                    + (50.0 - p.mood).max(0.0)
+                    + Self::pawn_max_severity(p) * 60.0),
+                "members": members,
+                "member_names": members.iter().filter_map(|id|
+                    self.pawns.iter().find(|p| p.id == *id)
+                        .map(|p| p.name.clone())).collect::<Vec<_>>(),
+                "avg_mood": avg(&|p| p.mood),
+                "avg_jealousy": avg(&|p| p.jealousy),
+                "avg_defiance": avg(&|p| p.defiance),
+                "avg_trust": avg(&|p| p.player_trust),
+            }));
+        }
+        serde_json::json!({
+            "factions": factions.clone(),
+            "groups": factions,
+            "demands": self.faction_demands.iter().rev().take(12)
+                .map(|d| serde_json::json!({
+                    "id": d.id, "faction": d.faction,
+                    "kind": d.kind, "status": d.status,
+                    "created_tick": d.created_tick,
+                    "deadline_tick": d.deadline_tick,
+                    "members": d.members, "support": d.support,
+                    "target_count": d.target_count,
+                    "current_count":
+                        self.demand_current_count(&d.kind),
+                    "detail": format!("{} {}/{}",
+                        d.kind,
+                        self.demand_current_count(&d.kind),
+                        d.target_count),
+                })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Inspector health block: stored injury/burn/illness
+    /// conditions (severity/bleeding/immunity/treatment) plus
+    /// derived starvation/exhaustion need states. Hunger,
+    /// exhaustion, pain and overload drag the capacities down.
     pub fn pawn_health(&self, p: &Pawn) -> serde_json::Value {
         if !p.alive {
             return serde_json::json!({
@@ -4443,14 +5627,24 @@ impl Sim {
         let cap = gear["capacity_kg"].as_f64().unwrap_or(1.0) as f32;
         let overload_f = if load <= cap || cap <= 0.0 { 1.0 }
             else { (cap / load).clamp(0.5, 1.0) };
-        let consciousness = hunger_f.min(sleep_f).clamp(0.0, 1.0);
-        let mobility = (hunger_f.min(sleep_f) * overload_f)
+        let severity = Self::pawn_max_severity(p);
+        let pain_f = 1.0 - severity * 0.7;
+        let consciousness = (hunger_f.min(sleep_f) * pain_f)
             .clamp(0.0, 1.0);
-        let manipulation = ((hunger_f + sleep_f) / 2.0)
-            .clamp(0.0, 1.0);
+        let mobility = (hunger_f.min(sleep_f) * overload_f
+            * (1.0 - severity * 0.55)).clamp(0.0, 1.0);
+        let manipulation = (((hunger_f + sleep_f) / 2.0)
+            * (1.0 - severity * 0.45)).clamp(0.0, 1.0);
         let overall = ((mobility + consciousness + manipulation)
             / 3.0).clamp(0.0, 1.0);
-        let mut conditions = vec![];
+        let mut conditions: Vec<serde_json::Value> =
+            p.conditions.iter().map(|c| serde_json::json!({
+                "kind": c.kind, "severity": c.severity,
+                "progress": c.severity, "immunity": c.immunity,
+                "bleeding": c.bleeding,
+                "treated_quality": c.treated_quality,
+                "since_tick": c.since_tick,
+                "source": c.source })).collect();
         if p.hunger < 15.0 {
             let sev = (1.0 - p.hunger / 15.0).clamp(0.0, 1.0);
             conditions.push(serde_json::json!({
@@ -4467,7 +5661,11 @@ impl Sim {
             "overall": overall, "mobility": mobility,
             "consciousness": consciousness,
             "manipulation": manipulation,
-            "bleeding": 0.0, "conditions": conditions,
+            "bleeding": p.conditions.iter()
+                .map(|c| c.bleeding).sum::<f32>(),
+            "conditions": conditions,
+            "needs_bed_rest": self.needs_bed_rest(p),
+            "max_severity": severity,
             "medical_policy": p.medical_policy })
     }
     pub fn item_kg(&self, item: &str) -> f32 {
@@ -4577,7 +5775,13 @@ impl Sim {
                 "temp": self.temp_at(p.x, p.y),
                 "comm_coverage": self.comm_coverage(p),
                 "skills": p.attr.as_ref().map(|a| a.skills.iter()
-                    .map(|(k, v)| (k.clone(), serde_json::json!({"level": v.level, "passion": v.passion})))
+                    .map(|(k, v)| (k.clone(), serde_json::json!({
+                        "level": v.level, "passion": v.passion,
+                        "xp": v.xp,
+                        "xp_needed": self.skill_xp_needed(v.level),
+                        "xp_progress": if v.level >= 20 { 1.0 }
+                            else { (v.xp / self.skill_xp_needed(
+                                v.level)).clamp(0.0, 1.0) } })))
                     .collect::<std::collections::BTreeMap<_, _>>()),
             }))
         .collect()
@@ -4668,6 +5872,9 @@ impl Sim {
             "commitments": self.commitments,
             "decisions": self.decisions.iter().rev().take(12).collect::<Vec<_>>(),
             "items": self.items, "blueprints": self.blueprints,
+            "animals": self.animals_snapshot(),
+            "trade": self.trade_snapshot(),
+            "factions": self.factions_snapshot(),
             "blueprint_groups": self.blueprint_groups(),
             "prefabs": prefab_defs(), "blueprint_defs": self.blueprint_defs_snapshot(),
             "rooms": self.rooms(),
@@ -4727,6 +5934,9 @@ impl Sim {
                                 .map(|q| q.y))),
                 })).collect::<Vec<_>>(),
             "missions": self.missions_snapshot(),
+            "animals": self.animals_snapshot(),
+            "trade": self.trade_snapshot(),
+            "factions": self.factions_snapshot(),
             "leader_id": self.leader_id,
             "save": save_block,
             "events": self.events.iter().rev().take(12).map(|e| self.render_event(e)).collect::<Vec<_>>(),
@@ -6199,7 +7409,7 @@ mod tests {
             tx: 50, ty: 50, work_left: 0, stack_id: None,
             blueprint_id: None, bill_id: None,
             carrying: Some(("wood".into(), 2)), carrying_object: None,
-            carrying_state: None, phase: 1, work_acc: 0.0 });
+            carrying_state: None, phase: 1, work_acc: 0.0, target_id: None });
         let n = sim.delete_zone(50, 50).unwrap();
         assert_eq!(n, 2, "connected zone deleted as one area");
         assert_eq!(sim.zone_at(50, 50), None);
@@ -7942,7 +9152,7 @@ mod tests {
             work_left: 0, stack_id: None, blueprint_id: None,
             bill_id: None, carrying: Some(("wood".into(), 3)),
             carrying_object: None, carrying_state: None,
-            phase: 0, work_acc: 0.0 });
+            phase: 0, work_acc: 0.0, target_id: None });
         let g = sim.pawn_gear(&sim.pawns[0].clone());
         assert_eq!(g["carrying"], "wood");
         assert_eq!(g["carrying_count"], 3);
@@ -8040,6 +9250,200 @@ mod tests {
         assert!(replayed.pawns[0].drafted,
             "replay reproduces draft from the command log");
         assert_eq!(s.state_hash(), replayed.state_hash());
+    }
+
+    #[test]
+    fn medical_treatment_consumes_medicine_and_bed_rest() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("medicine", 2, 50, 50);
+        sim.pawns[0].hunger = 95.0; sim.pawns[0].sleep = 95.0;
+        sim.inflict_condition(0, "injury", 0.6, "test");
+        assert!(sim.needs_bed_rest(&sim.pawns[0].clone()));
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone())
+            .as_deref(), Some("core:sleep"),
+            "severe patient rests instead of working");
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["health"]["conditions"][0]
+            ["kind"], "injury");
+        assert!(snap["pawns"][0]["health"]["bleeding"]
+            .as_f64().unwrap() > 0.0);
+        sim.run(500);
+        let treated = sim.pawns[0].conditions.iter()
+            .any(|c| c.treated_quality.is_some())
+            || sim.pawns[0].conditions.is_empty();
+        assert!(treated, "doctor treated the patient: {:?}",
+            sim.pawns[0].conditions);
+        assert!(sim.stock_of("medicine") < 2
+            || sim.pawns.iter().any(|p| p.job.as_ref()
+                .map_or(false, |j| j.carrying.as_ref()
+                    .map_or(false, |c| c.0 == "medicine"))),
+            "medicine consumed by treatment");
+        assert!(sim.has_event("condition_treated", None)
+            || sim.pawns[0].conditions.is_empty());
+    }
+
+    #[test]
+    fn skill_xp_passion_levelup_and_decay() {
+        let mut sim = Sim::new(42);
+        for i in 0..2 {
+            let a = sim.pawns[i].attr.as_mut().unwrap();
+            a.skills.get_mut("construction").unwrap().level = 1;
+            a.skills.get_mut("construction").unwrap().xp = 0.0;
+        }
+        sim.pawns[0].attr.as_mut().unwrap()
+            .skills.get_mut("construction").unwrap().passion = 0;
+        sim.pawns[1].attr.as_mut().unwrap()
+            .skills.get_mut("construction").unwrap().passion = 2;
+        sim.gain_skill_xp(0, "construction", 100);
+        sim.gain_skill_xp(1, "construction", 100);
+        let xp0 = sim.pawns[0].attr.as_ref().unwrap()
+            .skills["construction"].xp;
+        let xp1 = sim.pawns[1].attr.as_ref().unwrap()
+            .skills["construction"].xp;
+        assert!(xp1 > xp0 * 2.0, "passion multiplies XP {xp0} {xp1}");
+        // enough XP levels up and carries the remainder
+        sim.gain_skill_xp(0, "construction", 100_000);
+        let sk = &sim.pawns[0].attr.as_ref().unwrap()
+            .skills["construction"];
+        assert!(sk.level > 1 && sk.level <= 20);
+        assert!(sim.has_event("skill_level_up", None));
+        let before = sk.xp;
+        sim.decay_skill_xp_daily();
+        let after = sim.pawns[0].attr.as_ref().unwrap()
+            .skills["construction"].xp;
+        assert!(after < before || before == 0.0,
+            "daily decay {before} -> {after}");
+        let snap = sim.snapshot();
+        assert!(snap["pawns"][0]["skills"]["construction"]
+            ["xp_progress"].as_f64().is_some());
+    }
+
+    #[test]
+    fn animals_tame_product_and_pet() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        assert_eq!(sim.animals.len(), 26);
+        for sp in ["rabbit", "chicken", "fox", "deer", "goat"] {
+            assert!(sim.animals.iter().any(|a| a.species == sp),
+                "species {sp} spawned");
+        }
+        // teleport a chicken beside camp, designate taming
+        let ci = sim.animals.iter()
+            .position(|a| a.species == "chicken").unwrap();
+        sim.animals[ci].x = 49; sim.animals[ci].y = 51;
+        let cid = sim.animals[ci].id;
+        sim.pawns[1].attr.as_mut().unwrap()
+            .skills.get_mut("social").unwrap().level = 20;
+        sim.apply_animal_cmd(&serde_json::json!(
+            {"op": "designate_tame", "animal_id": cid})).unwrap();
+        sim.run(900);
+        let chicken = sim.animals.iter()
+            .find(|a| a.id == cid).unwrap().clone();
+        assert!(chicken.tamed || chicken.tame_progress > 0.0,
+            "taming progressed: {chicken:?}");
+        // livestock product: force a tamed chicken due now
+        let ci = sim.animals.iter()
+            .position(|a| a.id == cid).unwrap();
+        sim.animals[ci].tamed = true;
+        sim.animals[ci].tame_designated = false;
+        sim.animals[ci].owner_id = Some(1);
+        sim.animals[ci].next_product_tick = sim.tick;
+        let eggs_before = sim.stock_of("egg");
+        sim.run(3);
+        assert!(sim.stock_of("egg") > eggs_before,
+            "chicken produced eggs");
+        // pet snapshot flag for rabbit
+        let ri = sim.animals.iter()
+            .position(|a| a.species == "rabbit").unwrap();
+        sim.animals[ri].tamed = true;
+        sim.animals[ri].owner_id = Some(0);
+        let snap = sim.snapshot();
+        assert!(snap["animals"].as_array().unwrap().iter()
+            .any(|a| a["species"] == "rabbit" && a["pet"] == true));
+    }
+
+    #[test]
+    fn trade_caravan_battery_settlement() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("standard_battery", 30, 50, 50);
+        sim.spawn_item("wood", 10, 50, 50);
+        sim.next_caravan_tick = sim.tick;
+        sim.run(2);
+        assert!(sim.caravan.is_some(), "caravan arrived");
+        let snap = sim.snapshot();
+        assert!(snap["trade"]["caravan"]["prices"]["medicine"]
+            ["buy"].as_f64().unwrap() > 0.0);
+        let batteries_before = sim.stock_of("standard_battery");
+        let r = sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "buy", "item": "medicine", "amount": 1}))
+            .unwrap();
+        assert!(r["batteries"].as_i64().unwrap() > 0);
+        assert_eq!(sim.stock_of("medicine"), 1);
+        assert!(sim.stock_of("standard_battery")
+            < batteries_before);
+        let wood_before = sim.stock_of("wood");
+        sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "sell", "item": "wood", "amount": 5})).unwrap();
+        assert_eq!(sim.stock_of("wood"), wood_before - 5);
+        assert!(sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "buy", "item": "standard_battery",
+             "amount": 1})).is_err(),
+            "currency itself is not tradable");
+        assert!(sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "buy", "item": "medicine", "amount": 999}))
+            .is_err(), "caravan stock is finite");
+    }
+
+    #[test]
+    fn faction_demand_accept_refuse_and_save_roundtrip() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        for p in sim.pawns.iter_mut() {
+            p.faction = Some("autonomists".into());
+            p.jealousy = 60.0; p.defiance = 40.0;
+        }
+        sim.last_faction_demand_tick = 0;
+        sim.tick = 7200;
+        sim.tick_faction_demands();
+        assert_eq!(sim.faction_demands.len(), 1,
+            "grievance produced a demand");
+        let id = sim.faction_demands[0].id;
+        sim.apply_faction_cmd(&serde_json::json!(
+            {"op": "accept", "demand_id": id})).unwrap();
+        assert!(matches!(sim.faction_demands[0].status.as_str(),
+            "accepted" | "fulfilled"),
+            "accept recorded (recognition fulfils immediately)");
+        // recognition demand is met by acceptance itself
+        sim.tick_faction_demands();
+        if sim.faction_demands[0].kind == "recognition" {
+            assert_eq!(sim.faction_demands[0].status, "fulfilled");
+        }
+        // refuse path on a fresh demand
+        sim.faction_demands.clear();
+        sim.last_faction_demand_tick = 0;
+        sim.tick += 7200;
+        for p in sim.pawns.iter_mut() { p.jealousy = 80.0; }
+        sim.tick_faction_demands();
+        assert_eq!(sim.faction_demands.len(), 1);
+        let id = sim.faction_demands[0].id;
+        let defiance_before = sim.pawns[0].defiance;
+        sim.apply_faction_cmd(&serde_json::json!(
+            {"op": "refuse", "demand_id": id})).unwrap();
+        assert_eq!(sim.faction_demands[0].status, "refused");
+        assert!(sim.pawns[0].defiance > defiance_before,
+            "refusal raises defiance");
+        // save/load keeps new systems + hash
+        sim.inflict_condition(0, "illness", 0.5, "test");
+        sim.next_caravan_tick = sim.tick;
+        sim.tick_trade();
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.animals.len(), sim.animals.len());
+        assert_eq!(loaded.faction_demands.len(), 1);
+        assert!(loaded.caravan.is_some());
+        assert_eq!(loaded.pawns[0].conditions.len(), 1);
+        assert_eq!(loaded.state_hash(), hash,
+            "hash survives save/load with new systems");
     }
 
     #[test]
@@ -8308,7 +9712,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![],
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -9029,7 +10433,7 @@ impl Sim {
         self.pawns[pi].job = Some(Job { action_id: "core:goto".into(),
             tx: x, ty: y, work_left: 0, stack_id: None, blueprint_id: None,
             bill_id: None, carrying: None, carrying_object: None,
-            carrying_state: None, phase: 0, work_acc: 0.0 });
+            carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
         let p = &self.pawns[pi];
         self.decisions.push(DecisionRecord {
             tick: self.tick, pawn_id, action_id: "core:goto".into(),
@@ -9360,7 +10764,7 @@ impl Sim {
             Job { action_id: "core:move_object".into(), tx: fx, ty: fy,
                 work_left: 0, stack_id: None, blueprint_id: Some(bp.id),
                 bill_id: None, carrying: None, carrying_object: None,
-                carrying_state: None, phase: 0, work_acc: 0.0 }
+                carrying_state: None, phase: 0, work_acc: 0.0, target_id: None }
         } else if bp.needs.iter()
             .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v) {
             if self.blueprint_cell_blocked(bp.x, bp.y) {
@@ -9396,14 +10800,14 @@ impl Sim {
                     work_left: work, stack_id,
                     blueprint_id: None, bill_id: None,
                     carrying: None, carrying_object: None,
-                    carrying_state: None, phase: 0, work_acc: 0.0 });
+                    carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
                 return Ok(());
             }
             Job { action_id: "core:build_blueprint".into(), tx: bp.x, ty: bp.y,
                 work_left: bp.work_left, stack_id: None,
                 blueprint_id: Some(bp.id), bill_id: None, carrying: None,
                 carrying_object: None, carrying_state: None, phase: 0,
-                work_acc: 0.0 }
+                work_acc: 0.0, target_id: None }
         } else {
             let item = bp.needs.iter()
                 .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
@@ -9419,7 +10823,7 @@ impl Sim {
                 work_left: 0, stack_id: Some(stack.id),
                 blueprint_id: Some(bp.id), bill_id: None, carrying: None,
                 carrying_object: None, carrying_state: None, phase: 0,
-                work_acc: 0.0 }
+                work_acc: 0.0, target_id: None }
         };
         self.release_job_holds(pi);
         self.pawns[pi].job = Some(job);
@@ -9669,7 +11073,7 @@ impl Sim {
             action_id: action.into(), tx, ty, work_left,
             stack_id: None, blueprint_id: None, bill_id: None,
             carrying: None, carrying_object: None, carrying_state: None,
-            phase: 0, work_acc: 0.0 };
+            phase: 0, work_acc: 0.0, target_id: None };
         match d.kind.as_str() {
             "chop" => Some(base("core:chop", d.x, d.y, work("core:chop"))),
             "gather" => Some(base("core:gather", d.x, d.y,
@@ -10344,13 +11748,17 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         "smelt_steel" => r("smelt_steel", "stove", 80, None, vec![("iron_ore", 2)], vec![("steel", 1)]),
         "make_medicine" => r("make_medicine", "crafting_bench", 70, None, vec![("herb", 2)], vec![("medicine", 1)]),
         "make_advanced_medicine" => r("make_advanced_medicine", "crafting_bench", 100, None, vec![("herb", 1), ("clean_water", 1), ("parts", 1)], vec![("advanced_medicine", 1)]),
+        // standard battery = trade currency (ADR), distinct from
+        // the storage Battery building
+        "make_standard_battery" => r("make_standard_battery", "crafting_bench", 70, Some("wrench"), vec![("parts", 1), ("steel", 1)], vec![("standard_battery", 2)]),
         _ => return None,
     })
 }
 pub fn recipe_defs() -> serde_json::Value {
     ["make_plank", "purify_water", "preserve_food", "repair_machine",
      "make_saw", "make_pot", "cut_stone_block", "smelt_steel",
-     "make_medicine", "make_advanced_medicine"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+     "make_medicine", "make_advanced_medicine",
+         "make_standard_battery"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -10535,7 +11943,7 @@ impl Sim {
                 work_left: self.params.water.fetch_work,
                 stack_id: None, blueprint_id: None, bill_id: None,
                 carrying: None, carrying_object: None,
-                carrying_state: None, phase: 0, work_acc: 0.0 });
+                carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
             // attribution: if this pawn's direction chain step is
             // fetching, the dispatch IS the direction at work
             let via_direction = self.direction_chain(&self.pawns[pi])
@@ -10564,7 +11972,7 @@ impl Sim {
             self.pawns[pi].job = Some(Job { action_id: "core:bill".into(),
                 tx, ty, work_left: recipe.work_ticks, stack_id: None,
                 blueprint_id: None, bill_id: Some(bill.id),
-                carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0 });
+                carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
             let _ = bi;
         }
     }
@@ -12201,6 +13609,16 @@ impl Sim {
             "leader_id": self.leader_id,
             "last_election_tick": self.last_election_tick,
             "weather": self.weather,
+            "animals": self.animals,
+            "next_animal_id": self.next_animal_id,
+            "caravan": self.caravan,
+            "next_caravan_tick": self.next_caravan_tick,
+            "caravan_seq": self.caravan_seq,
+            "faction_demands": self.faction_demands,
+            "next_faction_demand_id":
+                self.next_faction_demand_id,
+            "last_faction_demand_tick":
+                self.last_faction_demand_tick,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -12426,6 +13844,30 @@ impl Sim {
                 p.medical_policy = default_medical_policy();
             }
         }
+        self.animals = serde_json::from_value(
+            v["animals"].clone()).unwrap_or_default();
+        self.next_animal_id = v["next_animal_id"].as_u64()
+            .unwrap_or(self.animals.len() as u64) as u32;
+        if v.get("animals").is_none() {
+            // saves from before core animals (any version):
+            // seed wildlife once; a present-but-empty list
+            // (all animals dead/released) stays empty
+            self.spawn_initial_animals(42);
+        }
+        self.caravan = serde_json::from_value(
+            v["caravan"].clone()).unwrap_or_default();
+        self.next_caravan_tick = v["next_caravan_tick"].as_u64()
+            .unwrap_or(self.tick
+                + self.params.trade.first_arrival_ticks);
+        self.caravan_seq = v["caravan_seq"].as_u64()
+            .unwrap_or(0) as u32;
+        self.faction_demands = serde_json::from_value(
+            v["faction_demands"].clone()).unwrap_or_default();
+        self.next_faction_demand_id =
+            v["next_faction_demand_id"].as_u64()
+                .unwrap_or(self.faction_demands.len() as u64) as u32;
+        self.last_faction_demand_tick =
+            v["last_faction_demand_tick"].as_u64().unwrap_or(0);
         self.rooms_dirty = true;
         self.autosave_due = false;
         self.ai_requests.clear();
@@ -12617,6 +14059,19 @@ mod wasm {
                 };
             }
             Some("dialogue") => { let _ = sim.apply_dialogue_cmd(&v); }
+            Some("trade") | Some("animal") | Some("faction") => {
+                let r = match v["type"].as_str().unwrap_or("") {
+                    "trade" => sim.apply_trade_cmd(&v),
+                    "animal" => sim.apply_animal_cmd(&v),
+                    _ => sim.apply_faction_cmd(&v),
+                };
+                *OUT.lock().unwrap() = match r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+            }
             Some("draft") | Some("medical_policy") => {
                 let _ = sim.apply_pawn_cmd(&v); }
             Some("cancel_blueprint") => {
@@ -12683,7 +14138,94 @@ pub struct Params {
     #[serde(default)] pub power: PowerParams,
     #[serde(default)] pub weather: WeatherParams,
     #[serde(default)] pub gear: GearParams,
+    #[serde(default)] pub skills: SkillParams,
+    #[serde(default)] pub medical: MedicalParams,
+    #[serde(default)] pub trade: TradeParams,
+    #[serde(default)] pub animals: AnimalParams,
+    #[serde(default)] pub factions: FactionParams,
 }
+/// Skill XP (params.json "skills"): XP per work tick by passion,
+/// level threshold curve, daily XP decay (no de-levelling).
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct SkillParams {
+    pub xp_per_work_tick: f32,
+    pub passion_xp_multiplier: [f32; 3],
+    pub xp_base_needed: f32,
+    pub xp_needed_per_level: f32,
+    pub daily_xp_decay: f32,
+}
+impl Default for SkillParams { fn default() -> Self { SkillParams {
+    xp_per_work_tick: 0.35,
+    passion_xp_multiplier: [1.0, 1.5, 2.5],
+    xp_base_needed: 100.0, xp_needed_per_level: 50.0,
+    daily_xp_decay: 0.01 } } }
+/// Medical (params.json "medical"): condition progression,
+/// bed-rest threshold, tend quality and medicine bonuses.
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct MedicalParams {
+    pub bed_rest_severity: f32,
+    pub treat_work: u32,
+    pub recovery_per_day: f32,
+    pub bed_rest_recovery_multiplier: f32,
+    pub untreated_worsen_per_day: f32,
+    pub illness_daily_chance: f32,
+    pub work_accident_chance: f32,
+    pub herb_quality_bonus: f32,
+    pub medicine_quality_bonus: f32,
+    pub advanced_quality_bonus: f32,
+    pub pain_mood_per_severity: f32,
+}
+impl Default for MedicalParams { fn default() -> Self { MedicalParams {
+    bed_rest_severity: 0.45, treat_work: 60,
+    recovery_per_day: 0.22, bed_rest_recovery_multiplier: 1.8,
+    untreated_worsen_per_day: 0.08, illness_daily_chance: 0.012,
+    work_accident_chance: 0.002, herb_quality_bonus: 0.08,
+    medicine_quality_bonus: 0.22, advanced_quality_bonus: 0.38,
+    pain_mood_per_severity: 18.0 } } }
+/// Trade caravan (params.json "trade"): visit cadence and the
+/// sell-price fraction of the buy price (standard batteries).
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct TradeParams {
+    pub first_arrival_ticks: u64,
+    pub interval_ticks: u64,
+    pub stay_ticks: u64,
+    pub sell_price_factor: f32,
+    pub price_fluctuation: f32,
+}
+impl Default for TradeParams { fn default() -> Self { TradeParams {
+    first_arrival_ticks: 1800, interval_ticks: 10800,
+    stay_ticks: 3600, sell_price_factor: 0.6,
+    price_fluctuation: 0.3 } } }
+/// Animals (params.json "animals").
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct AnimalParams {
+    pub move_interval_ticks: u64,
+    pub product_interval_ticks: u64,
+    pub tame_work: u32,
+    pub tame_food_cost: i64,
+    pub pet_belonging_per_tick: f32,
+    pub pet_radius: i32,
+}
+impl Default for AnimalParams { fn default() -> Self { AnimalParams {
+    move_interval_ticks: 45, product_interval_ticks: 3600,
+    tame_work: 60, tame_food_cost: 1,
+    pet_belonging_per_tick: 0.01, pet_radius: 4 } } }
+/// Faction demands (params.json "factions").
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct FactionParams {
+    pub check_interval_ticks: u64,
+    pub demand_deadline_ticks: u64,
+    pub min_members: usize,
+    pub grievance_threshold: f32,
+    pub fulfilled_trust: f32,
+    pub refused_trust: f32,
+    pub expired_trust: f32,
+}
+impl Default for FactionParams { fn default() -> Self { FactionParams {
+    check_interval_ticks: 3600, demand_deadline_ticks: 7200,
+    min_members: 2, grievance_threshold: 18.0,
+    fulfilled_trust: 8.0, refused_trust: -8.0,
+    expired_trust: -6.0 } } }
 /// Weather (params.json "weather"): seasonal kind chances,
 /// temperature deltas, and effect factors. Old params files
 /// without the group parse via serde default.
@@ -12748,7 +14290,8 @@ fn default_item_kg() -> BTreeMap<String, f32> {
      ("gold_ore", 3.0), ("coal", 1.5), ("scrap_metal", 2.5),
      ("parts", 1.0), ("steel", 3.0), ("raw_water", 1.0),
      ("clean_water", 1.0), ("saw", 1.5), ("pot", 1.0),
-     ("wrench", 0.8)]
+     ("wrench", 0.8), ("standard_battery", 0.5), ("egg", 0.1),
+     ("milk", 0.5), ("wool", 0.3)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
 impl Default for GearParams { fn default() -> Self { GearParams {
@@ -13208,7 +14751,8 @@ impl Sim {
         ["make_plank", "purify_water", "preserve_food",
          "repair_machine", "make_saw", "make_pot",
          "cut_stone_block", "smelt_steel", "make_medicine",
-         "make_advanced_medicine"].iter()
+         "make_advanced_medicine",
+         "make_standard_battery"].iter()
             .filter_map(|id| recipe_def(id)).map(|r| {
                 let required =
                     self.required_tech_for_recipe(r.id);

@@ -226,7 +226,59 @@
       "clean_water": 1.0,
       "saw": 1.5,
       "pot": 1.0,
-      "wrench": 0.8
+      "wrench": 0.8,
+      "standard_battery": 0.5,
+      "egg": 0.1,
+      "milk": 0.5,
+      "wool": 0.3
     }
+  },
+  "skills": {
+    "xp_per_work_tick": 0.35,
+    "passion_xp_multiplier": [
+      1.0,
+      1.5,
+      2.5
+    ],
+    "xp_base_needed": 100,
+    "xp_needed_per_level": 50,
+    "daily_xp_decay": 0.01
+  },
+  "medical": {
+    "bed_rest_severity": 0.45,
+    "treat_work": 60,
+    "recovery_per_day": 0.22,
+    "bed_rest_recovery_multiplier": 1.8,
+    "untreated_worsen_per_day": 0.08,
+    "illness_daily_chance": 0.012,
+    "work_accident_chance": 0.002,
+    "herb_quality_bonus": 0.08,
+    "medicine_quality_bonus": 0.22,
+    "advanced_quality_bonus": 0.38,
+    "pain_mood_per_severity": 18
+  },
+  "trade": {
+    "first_arrival_ticks": 1800,
+    "interval_ticks": 10800,
+    "stay_ticks": 3600,
+    "sell_price_factor": 0.6,
+    "price_fluctuation": 0.3
+  },
+  "animals": {
+    "move_interval_ticks": 45,
+    "product_interval_ticks": 3600,
+    "tame_work": 60,
+    "tame_food_cost": 1,
+    "pet_belonging_per_tick": 0.01,
+    "pet_radius": 4
+  },
+  "factions": {
+    "check_interval_ticks": 3600,
+    "demand_deadline_ticks": 7200,
+    "min_members": 2,
+    "grievance_threshold": 18,
+    "fulfilled_trust": 8,
+    "refused_trust": -8,
+    "expired_trust": -6
   }
 }

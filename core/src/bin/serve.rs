@@ -366,6 +366,26 @@ fn main() {
                             );
                             reply_cmd(&writer_r, "goto", r);
                         }
+                        "trade" | "animal" | "faction" => {
+                            let mut g = sim_r.lock().unwrap();
+                            let r = match msg_type {
+                                "trade" => g.apply_trade_cmd(&v),
+                                "animal" => g.apply_animal_cmd(&v),
+                                _ => g.apply_faction_cmd(&v),
+                            };
+                            let reply = match r {
+                                Ok(res) => serde_json::json!({
+                                    "type": "cmd_reply",
+                                    "cmd": msg_type, "ok": true,
+                                    "result": res }),
+                                Err(e) => serde_json::json!({
+                                    "type": "cmd_reply",
+                                    "cmd": msg_type, "ok": false,
+                                    "error": e }),
+                            };
+                            let _ = send_line(&writer_r,
+                                              &reply.to_string());
+                        }
                         "draft" | "medical_policy" => {
                             let r = sim_r.lock().unwrap()
                                 .apply_pawn_cmd(&v).map(|_| ());

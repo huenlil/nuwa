@@ -310,6 +310,36 @@ const weatherUi = vm.runInContext(`
   ({wt, rainMode, rainParts, snowMode, afterClear: wxFx.mode});
 `, sandbox);
 
+// Medical/trade/animals/skill XP/faction demands (2026-12-29):
+// real snapshot must carry the new blocks; systems window renders
+// all four tabs; animal/caravan drawing runs.
+const systemsUi = vm.runInContext(`
+  openSystems('wildlife');
+  const wildHtml=document.getElementById('sysbody').innerHTML;
+  openSystems('animals');
+  const animalsHtml=document.getElementById('sysbody').innerHTML;
+  snap.trade={batteries:7,next_arrival_tick:9999,caravan:{
+    id:0,x:46,y:54,arrived_tick:1,leaves_tick:9999,
+    stock:{medicine:4,wood:20},
+    prices:{medicine:{buy:6,sell:3},wood:{buy:2,sell:1}}}};
+  openSystems('trade');
+  const tradeHtml=document.getElementById('sysbody').innerHTML;
+  snap.factions={groups:[{faction:'autonomists',
+      members:[snap.pawns[0].id],grievance:42}],
+    demands:[{id:0,faction:'autonomists',kind:'medical_care',
+      status:'pending',deadline_tick:9999,detail:'成員傷病未治療'}]};
+  openSystems('factions');
+  const factionHtml=document.getElementById('sysbody').innerHTML;
+  drawAnimal({species:'goat',x:48,y:52,tamed:true,pet:false});
+  drawAnimal({species:'rabbit',x:49,y:52,tamed:true,pet:true});
+  ({wildHtml,animalsHtml,tradeHtml,factionHtml,
+    animals:snap.animals,trade:snap.trade,factions:snap.factions,
+    workGroups:snap.work_groups,
+    skills:snap.pawns[0].skills,
+    health:snap.pawns[0].health,
+    recipes:snap.recipes||[]})
+`, sandbox);
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -458,6 +488,36 @@ const checks = [
     && weatherUi.wt[4].includes('晴') && weatherUi.wt[4].includes('21.0°C')
     && weatherUi.wt[5].includes('mystery_kind')
     && tick.includes('天氣：')],
+  ['core animals in snapshot + wildlife tab tame buttons',
+    Array.isArray(systemsUi.animals)
+    && systemsUi.animals.length >= 20
+    && ['rabbit','chicken','fox','deer','goat'].every(sp =>
+      systemsUi.animals.some(a => a.species === sp))
+    && systemsUi.wildHtml.includes('指定馴養')
+    && systemsUi.animalsHtml.includes('雞產蛋')
+    && html.includes('drawAnimal') && html.includes('openSystems')],
+  ['trade caravan tab battery settlement UI',
+    systemsUi.tradeHtml.includes('標準電池')
+    && systemsUi.tradeHtml.includes('買價')
+    && systemsUi.tradeHtml.includes('賣價')
+    && systemsUi.tradeHtml.includes('藥品')
+    && systemsUi.recipes.some(r =>
+      r.id === 'make_standard_battery')
+    && html.includes("sysCmd('/trade'")],
+  ['faction demands tab accept/refuse UI',
+    systemsUi.factionHtml.includes('自治派')
+    && systemsUi.factionHtml.includes('醫療照護')
+    && systemsUi.factionHtml.includes('接受')
+    && systemsUi.factionHtml.includes('拒絕')
+    && html.includes("sysCmd('/faction'")],
+  ['medical/animals work groups + skill XP + health block',
+    systemsUi.workGroups.includes('medical')
+    && systemsUi.workGroups.includes('animals')
+    && typeof systemsUi.skills.construction.xp_progress
+      === 'number'
+    && Array.isArray(systemsUi.health.conditions)
+    && 'needs_bed_rest' in systemsUi.health
+    && html.includes('需臥床休養') && html.includes('xp_progress')],
   ['rain/snow fx starts, draws, stops on clear',
     weatherUi.rainMode === 'rain' && weatherUi.rainParts > 0
     && weatherUi.snowMode === 'snow' && weatherUi.afterClear === null

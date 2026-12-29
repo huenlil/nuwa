@@ -32,6 +32,8 @@ const CONDITION_NAMES := {
 	"bleeding": "失血", "fracture": "骨折", "burn": "燒傷",
 	"hypothermia": "失溫", "heatstroke": "中暑", "poisoning": "中毒",
 	"malnutrition": "營養不良", "pain": "疼痛", "scar": "疤痕",
+	"injury": "受傷", "illness": "疾病",
+	"starvation": "飢餓", "exhaustion": "衰竭",
 }
 const MEDICAL_POLICIES := ["none", "herbal", "advanced"]
 const MEDICAL_POLICY_NAMES := ["無（不治療）", "草藥", "精良醫藥"]
@@ -357,6 +359,23 @@ var open_warehouse_on_start := false
 var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
 var warehouse_win: PanelContainer
 var warehouse_box: VBoxContainer
+var sys_win: PanelContainer
+var sys_box: VBoxContainer
+var sys_title: Label
+var sys_mode := "animals"
+var sys_built_sig := ""
+const ANIMAL_NAMES := {"rabbit": "兔子", "chicken": "雞",
+	"fox": "狐狸", "deer": "鹿", "goat": "山羊"}
+const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
+	"chicken": Color(0.96, 0.94, 0.88),
+	"fox": Color(0.85, 0.48, 0.22),
+	"deer": Color(0.62, 0.45, 0.30),
+	"goat": Color(0.88, 0.84, 0.76)}
+const DEMAND_NAMES := {"medical_care": "醫療照護",
+	"water_security": "飲水保障", "food_security": "糧食保障",
+	"rest": "休息保障", "recognition": "認可與地位"}
+const FACTION_NAMES := {"commander_circle": "指揮官圈",
+	"autonomists": "自治派", "independents": "獨立派"}
 var warehouse_sig := ""
 # Inspector health/gear/draft widgets
 var btn_draft: Button
@@ -1336,6 +1355,7 @@ func _show_modal(target: PanelContainer) -> void:
 	elif target == debug_win: _refresh_debug_log()
 	elif target == save_win: _request_save_list()
 	elif target == warehouse_win: _rebuild_warehouse_window()
+	elif target == sys_win: _rebuild_systems_window(true)
 	elif target == menu_win: _fill_settings_form()
 	target.animate_show()
 	hud_dirty = true
@@ -2030,6 +2050,7 @@ func _setup_hud() -> void:
 	_setup_debug_window(root)
 	_setup_menu_window(root)
 	_setup_warehouse_window(root)
+	_setup_systems_window(root)
 	_setup_save_window(root)
 	_setup_pause_overlay(root)
 	_setup_main_menu_overlay(root)
@@ -2041,6 +2062,10 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 			build_category = "prefab"
 			_set_build_bar_visible(true)
 		"work": _toggle_modal(work_win)
+		"animals": _open_systems("animals")
+		"wildlife": _open_systems("wildlife")
+		"world": _open_systems("trade")
+		"factions": _open_systems("factions")
 		"research": _toggle_modal(research_win)
 		"ai": _open_settings("gameplay")
 		"debug": _toggle_modal(debug_win)
@@ -2192,6 +2217,264 @@ func _setup_warehouse_window(root: Control) -> void:
 	foot.text = "趨勢：與約 1 遊戲小時前庫存比較（▲ 淨產出 / ▼ 淨消耗）"
 	foot.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(foot)
+
+func _open_systems(mode: String) -> void:
+	sys_mode = mode
+	sys_built_sig = ""
+	_show_modal(sys_win)
+
+func _setup_systems_window(root: Control) -> void:
+	sys_win = _make_modal("systems", 620.0)
+	root.add_child(sys_win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	sys_win.add_child(v)
+	var hdr := HBoxContainer.new()
+	v.add_child(hdr)
+	sys_title = Label.new()
+	sys_title.text = "系統"
+	sys_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sys_title.add_theme_color_override("font_color",
+		Color(0.62, 0.28, 0.20))
+	hdr.add_child(sys_title)
+	var b_close := Button.new()
+	b_close.text = "✕"
+	b_close.focus_mode = Control.FOCUS_NONE
+	b_close.pressed.connect(func() -> void: _hide_modal(sys_win))
+	hdr.add_child(b_close)
+	var tabs := HBoxContainer.new()
+	v.add_child(tabs)
+	for tab in [["animals", "動物"], ["wildlife", "野生"],
+			["trade", "貿易商隊"], ["factions", "派系訴求"]]:
+		var tb := Button.new()
+		tb.text = tab[1]
+		tb.focus_mode = Control.FOCUS_NONE
+		var mode: String = tab[0]
+		tb.pressed.connect(func() -> void: _open_systems(mode))
+		tabs.add_child(tb)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 440)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	sys_box = VBoxContainer.new()
+	sys_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sys_box.add_theme_constant_override("separation", 4)
+	scroll.add_child(sys_box)
+
+func _sys_cmd(d: Dictionary) -> void:
+	if not _send_json_line(d):
+		_show_toast("未連線：指令未送出", true)
+	sys_built_sig = ""
+
+func _sys_row(text: String, buttons: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(lbl)
+	for bdef in buttons:
+		var b := Button.new()
+		b.text = str(bdef[0])
+		b.focus_mode = Control.FOCUS_NONE
+		var cmd: Dictionary = bdef[1]
+		b.pressed.connect(func() -> void: _sys_cmd(cmd))
+		row.add_child(b)
+	sys_box.add_child(row)
+
+func _rebuild_systems_window(force: bool = false) -> void:
+	if not sys_box:
+		return
+	var sig := sys_mode + "|" + str(int(snap.get("tick", 0)) / 30)
+	if not force and sig == sys_built_sig:
+		return
+	sys_built_sig = sig
+	for ch in sys_box.get_children():
+		ch.queue_free()
+	sys_title.text = {"animals": "動物（已馴養）",
+		"wildlife": "野生動物", "trade": "貿易商隊（標準電池結算）",
+		"factions": "派系訴求"}.get(sys_mode, "系統")
+	var pawn_name := func(pid: int) -> String:
+		var q := _find_pawn(pid)
+		return str(q.get("name", "#" + str(pid))) \
+			if not q.is_empty() else "#" + str(pid)
+	if sys_mode == "animals" or sys_mode == "wildlife":
+		var any := false
+		for a in snap.get("animals", []):
+			if not (a is Dictionary):
+				continue
+			var tamed := bool(a.get("tamed", false))
+			if (sys_mode == "animals") != tamed:
+				continue
+			any = true
+			var aid := int(a.get("id", -1))
+			var sp := str(a.get("species", ""))
+			var head := "%s #%d（%d,%d）" % [
+				str(ANIMAL_NAMES.get(sp, sp)), aid,
+				int(a.get("x", 0)), int(a.get("y", 0))]
+			if tamed:
+				var owner = a.get("owner_id", null)
+				var extra := "寵物" if bool(a.get("pet", false)) \
+					else "畜牧"
+				if str(a.get("product", "")) != "":
+					extra += " 產出 " + I18n.item_name(
+						str(a.get("product", "")))
+				_sys_row(head + " " + extra + " 主人：" + (
+					pawn_name.call(int(owner))
+					if owner != null else "無"),
+					[["放生", {"type": "animal", "op": "release",
+						"animal_id": aid}]])
+			elif bool(a.get("tame_designated", false)):
+				_sys_row(head + " 馴養進度 %d%%（已指定）" % int(
+					round(float(a.get("tame_progress", 0.0))
+						* 100.0)),
+					[["取消馴養", {"type": "animal",
+						"op": "cancel_tame",
+						"animal_id": aid}]])
+			else:
+				_sys_row(head + " 馴養進度 %d%%" % int(round(
+					float(a.get("tame_progress", 0.0)) * 100.0)),
+					[["指定馴養（耗食物）", {"type": "animal",
+						"op": "designate_tame",
+						"animal_id": aid}]])
+		if not any:
+			_sys_row("（無）", [])
+		_sys_row("雞產蛋、山羊產奶、兔子產羊毛；兔/狐為寵物跟隨主人。", [])
+		return
+	if sys_mode == "trade":
+		var trade: Dictionary = snap.get("trade", {}) \
+			if snap.get("trade") is Dictionary else {}
+		var caravan = trade.get("caravan", null)
+		if not (caravan is Dictionary):
+			_sys_row("商隊未到。下次抵達約 tick %d（目前 %d）。持有標準電池：%d" % [
+				int(trade.get("next_arrival_tick", 0)),
+				int(snap.get("tick", 0)),
+				int(trade.get("batteries", 0))], [])
+			return
+		_sys_row("商隊停留至 tick %d（目前 %d）　持有標準電池：%d" % [
+			int(caravan.get("leaves_tick", 0)),
+			int(snap.get("tick", 0)),
+			int(trade.get("batteries", 0))], [])
+		var prices: Dictionary = caravan.get("prices", {}) \
+			if caravan.get("prices") is Dictionary else {}
+		var cstock: Dictionary = caravan.get("stock", {}) \
+			if caravan.get("stock") is Dictionary else {}
+		var stock: Dictionary = snap.get("stock", {}) \
+			if snap.get("stock") is Dictionary else {}
+		var items := prices.keys()
+		items.sort()
+		for item in items:
+			var pr: Dictionary = prices[item]
+			_sys_row("%s　商隊 %d　買價 %d　賣價 %d　我方 %d" % [
+				I18n.item_name(str(item)),
+				int(cstock.get(item, 0)), int(pr.get("buy", 0)),
+				int(pr.get("sell", 0)), int(stock.get(item, 0))],
+				[["買1", {"type": "trade", "op": "buy",
+					"item": str(item), "amount": 1}],
+				 ["買5", {"type": "trade", "op": "buy",
+					"item": str(item), "amount": 5}],
+				 ["賣1", {"type": "trade", "op": "sell",
+					"item": str(item), "amount": 1}],
+				 ["賣5", {"type": "trade", "op": "sell",
+					"item": str(item), "amount": 5}]])
+		return
+	var factions: Dictionary = snap.get("factions", {}) \
+		if snap.get("factions") is Dictionary else {}
+	for g in factions.get("groups", []):
+		if not (g is Dictionary):
+			continue
+		var names: Array[String] = []
+		for mid in g.get("members", []):
+			names.append(pawn_name.call(int(mid)))
+		_sys_row("%s 成員 %s　不滿 %d" % [
+			str(FACTION_NAMES.get(str(g.get("faction", "")),
+				str(g.get("faction", "")))),
+			"、".join(names),
+			int(round(float(g.get("grievance", 0.0))))], [])
+	var demands: Array = factions.get("demands", []) \
+		if factions.get("demands") is Array else []
+	if demands.is_empty():
+		_sys_row("目前沒有派系訴求。傷病未治/缺水缺糧/疲勞/被忽視累積不滿時派系會提出訴求。", [])
+	for d in demands:
+		if not (d is Dictionary):
+			continue
+		var did := int(d.get("id", -1))
+		var status := str(d.get("status", ""))
+		var buttons: Array = []
+		if status == "pending":
+			buttons = [["接受", {"type": "faction", "op": "accept",
+					"demand_id": did}],
+				["拒絕", {"type": "faction", "op": "refuse",
+					"demand_id": did}]]
+		_sys_row("%s：%s（%s，期限 tick %d）%s" % [
+			str(FACTION_NAMES.get(str(d.get("faction", "")),
+				str(d.get("faction", "")))),
+			str(DEMAND_NAMES.get(str(d.get("kind", "")),
+				str(d.get("kind", "")))),
+			{"pending": "待回應", "accepted": "已接受",
+				"met": "已滿足", "fulfilled": "已滿足",
+				"refused": "已拒絕",
+				"expired": "已逾期"}.get(status, status),
+			int(d.get("deadline_tick", 0)),
+			str(d.get("detail", ""))], buttons)
+
+func _draw_animal(a: Dictionary) -> void:
+	var sp := str(a.get("species", ""))
+	var c := Vector2(float(a.get("x", 0)) + 0.5,
+		float(a.get("y", 0)) + 0.62) * TILE
+	var col: Color = ANIMAL_COLORS.get(sp, Color(0.8, 0.8, 0.8))
+	var r := TILE * (0.34 if sp == "deer" else 0.26)
+	_draw_ellipse_shadow(c + Vector2(0, r * 0.55), r, 0.30)
+	draw_circle(c, r, col)
+	draw_arc(c, r, 0.0, TAU, 16, col.darkened(0.4), 1.5)
+	draw_circle(c + Vector2(r * 0.75, -r * 0.45), r * 0.48, col)
+	draw_arc(c + Vector2(r * 0.75, -r * 0.45), r * 0.48, 0.0,
+		TAU, 12, col.darkened(0.4), 1.2)
+	if sp == "goat" or sp == "deer":
+		draw_line(c + Vector2(r * 0.6, -r * 0.85),
+			c + Vector2(r * 0.45, -r * 1.35),
+			Color(0.45, 0.38, 0.30), 2.0)
+		draw_line(c + Vector2(r * 0.9, -r * 0.85),
+			c + Vector2(r * 1.05, -r * 1.35),
+			Color(0.45, 0.38, 0.30), 2.0)
+	if sp == "chicken":
+		draw_circle(c + Vector2(r * 1.05, -r * 0.55), r * 0.22,
+			Color(0.85, 0.30, 0.22))
+	if bool(a.get("tamed", false)):
+		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1),
+			"❤️" if bool(a.get("pet", false)) else "🏠",
+			HORIZONTAL_ALIGNMENT_LEFT, -1,
+			clampi(content_font_size - 2, 10, 22), Color.WHITE)
+	elif bool(a.get("tame_designated", false)):
+		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1), "🧺",
+			HORIZONTAL_ALIGNMENT_LEFT, -1,
+			clampi(content_font_size - 2, 10, 22), Color.WHITE)
+	if cam.zoom.x >= 0.85:
+		var fs := clampi(content_font_size - 3, 9, 22)
+		draw_string_outline(ui_font, c + Vector2(-14, r + 13),
+			str(ANIMAL_NAMES.get(sp, sp)),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
+			Color(0.16, 0.13, 0.10, 0.85))
+		draw_string(ui_font, c + Vector2(-14, r + 13),
+			str(ANIMAL_NAMES.get(sp, sp)),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
+
+func _draw_caravan(cdata: Dictionary) -> void:
+	var c := Vector2(float(cdata.get("x", 0)) + 0.5,
+		float(cdata.get("y", 0)) + 0.6) * TILE
+	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.28),
+		TILE * 0.45, 0.32)
+	draw_string(ui_font, c + Vector2(-TILE * 0.32, TILE * 0.22),
+		"🐪", HORIZONTAL_ALIGNMENT_LEFT, -1,
+		clampi(int(TILE * 0.85), 16, 40), Color.WHITE)
+	var fs := clampi(content_font_size - 2, 10, 22)
+	draw_string_outline(ui_font, c + Vector2(-16, -TILE * 0.35),
+		"商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
+		Color(0.16, 0.13, 0.10, 0.85))
+	draw_string(ui_font, c + Vector2(-16, -TILE * 0.35), "商隊",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 func _warehouse_rows() -> Array:
 	# [{cat, key, label, value}] — dirty_water row merges raw+dirty;
@@ -4350,6 +4633,7 @@ func _refresh_hud() -> void:
 
 	# Refresh open modals that depend on live tick
 	if warehouse_win and warehouse_win.visible: _rebuild_warehouse_window()
+	if sys_win and sys_win.visible: _rebuild_systems_window()
 	if research_win and research_win.visible: _rebuild_research_window()
 	if debug_win and debug_win.visible: _refresh_debug_log()
 	if work_win and work_win.visible:
@@ -4522,7 +4806,11 @@ func _refresh_pawn_inspector() -> void:
 				var lv := int(info.get("level", 0)) if info is Dictionary else 0
 				var pas := int(info.get("passion", 0)) if info is Dictionary else 0
 				var p_sym := "★" if pas >= 2 else ("☆" if pas == 1 else "")
-				s_lines.append("%s %d %s" % [I18n.skill_name(sk_id), lv, p_sym])
+				var xpp := int(round(float(info.get(
+					"xp_progress", 0.0)) * 100.0)) \
+					if info is Dictionary else 0
+				s_lines.append("%s %d %s (%d%%)" % [
+					I18n.skill_name(sk_id), lv, p_sym, xpp])
 		lbl_skills_body.text = "  ".join(s_lines)
 
 	# Collapsible Traits
@@ -4655,8 +4943,13 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			var kind := str(c.get("kind", ""))
 			var sev := _pct(c.get("severity", null))
 			var head := Label.new()
-			head.text = "%s%s" % [str(CONDITION_NAMES.get(kind, kind)),
-				"（嚴重度 %d%%）" % int(round(sev)) if sev >= 0.0 else ""]
+			var treated := c.get("treated_quality", null) != null
+			head.text = "%s%s%s%s" % [
+				str(CONDITION_NAMES.get(kind, kind)),
+				"（嚴重度 %d%%）" % int(round(sev)) if sev >= 0.0 else "",
+				" 已治療" if treated else " 未治療",
+				" 需臥床" if bool(health.get(
+					"needs_bed_rest", false)) else ""]
 			head.add_theme_color_override("font_color", COL_VERMILION)
 			conditions_box.add_child(head)
 			for race in [["病程", _pct(c.get("progress", null)), COL_VERMILION],
@@ -5311,6 +5604,20 @@ func _draw() -> void:
 				var code := int(terrain[y * w + x])
 				if code > 0:
 					drawables.append({"sort_y": float(y + 1) * TILE, "type": "obj", "x": x, "y": y, "data": {"kind": code}})
+	for a in snap.get("animals", []):
+		if not (a is Dictionary): continue
+		var ax := int(a.get("x", 0)); var ay := int(a.get("y", 0))
+		if ax < x0 - 1 or ax > x1 + 1 or ay < y0 - 1 or ay > y1 + 1:
+			continue
+		drawables.append({"sort_y": float(ay + 1) * TILE,
+			"type": "animal", "data": a})
+	var trade_v = snap.get("trade", {})
+	if trade_v is Dictionary:
+		var caravan_v = trade_v.get("caravan", null)
+		if caravan_v is Dictionary:
+			drawables.append({"sort_y": float(
+				int(caravan_v.get("y", 0)) + 1) * TILE,
+				"type": "caravan", "data": caravan_v})
 	for p in snap.get("pawns", []):
 		if not (p is Dictionary): continue
 		var pc := _pawn_world_pos(p)
@@ -5322,6 +5629,8 @@ func _draw() -> void:
 			"res": _draw_resource(d["data"])
 			"obj": _draw_object(int(d["x"]), int(d["y"]), d["data"])
 			"pawn": _draw_pawn(d["data"])
+			"animal": _draw_animal(d["data"])
+			"caravan": _draw_caravan(d["data"])
 
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)

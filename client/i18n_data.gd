@@ -63,6 +63,16 @@ const ITEMS_ZH := {
 	"rice": "稻米",
 	"herb": "藥草",
 	"beer": "啤酒",
+	"medicine": "藥品",
+	"advanced_medicine": "進階藥品",
+	"standard_battery": "標準電池",
+	"egg": "蛋",
+	"milk": "牛奶",
+	"wool": "羊毛",
+	"stone_block": "石磚",
+	"iron_ore": "鐵礦石",
+	"gold_ore": "金礦石",
+	"scrap_metal": "廢金屬",
 }
 
 const ACTIONS_ZH := {
@@ -98,6 +108,10 @@ const ACTIONS_ZH := {
 	"example.survival_workshop:make_pot": "製作鍋具",
 	"example.survival_workshop:cut_stone": "切石磚",
 	"example.survival_workshop:smelt_steel": "冶煉鋼材",
+	"core:treat": "治療",
+	"core:tame": "馴養",
+	"core:extinguish": "滅火",
+	"core:repair_object": "維修保養",
 }
 
 const ACTION_ICONS := {
@@ -179,6 +193,8 @@ const WORK_GROUPS_ZH := {
 	"production": "生產",
 	"research": "研究",
 	"social": "社交",
+	"medical": "醫療",
+	"animals": "動物",
 }
 
 const SEASONS_ZH := {
@@ -285,12 +301,12 @@ const MENU_DEFS := [
 	{"id": "work", "label": "工作", "impl": true},
 	{"id": "schedule", "label": "作息", "impl": false},
 	{"id": "assign", "label": "指派", "impl": false},
-	{"id": "animals", "label": "動物", "impl": false},
-	{"id": "wildlife", "label": "野生", "impl": false},
+	{"id": "animals", "label": "動物", "impl": true},
+	{"id": "wildlife", "label": "野生", "impl": true},
 	{"id": "research", "label": "研究", "impl": true},
-	{"id": "world", "label": "世界", "impl": false},
+	{"id": "world", "label": "貿易", "impl": true},
 	{"id": "history", "label": "歷史", "impl": false},
-	{"id": "factions", "label": "派系", "impl": false},
+	{"id": "factions", "label": "派系", "impl": true},
 	{"id": "ai", "label": "AI", "impl": true},
 	{"id": "debug", "label": "除錯", "impl": true},
 	{"id": "menu", "label": "選單", "impl": true},

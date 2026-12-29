@@ -468,6 +468,23 @@ fn main() {
                             "error": e}).to_string(),
                     })
                 }
+                ("POST", "/trade") | ("POST", "/animal")
+                | ("POST", "/faction") => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let mut g = sim.lock().unwrap();
+                    let r = match path.as_str() {
+                        "/trade" => g.apply_trade_cmd(&v),
+                        "/animal" => g.apply_animal_cmd(&v),
+                        _ => g.apply_faction_cmd(&v),
+                    };
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
                 ("POST", "/dialogue") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().apply_dialogue_cmd(&v);
