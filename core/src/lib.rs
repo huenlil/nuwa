@@ -252,6 +252,16 @@ pub struct Pawn {
     #[serde(default)] pub expedition_id: Option<u32>,
     /// Current foreman assignment (組長主動分工), if accepted.
     #[serde(default)] pub leader_assignment: Option<LeaderAssignment>,
+    /// Equipped weapon item id: None | "club" | "bow" (combat).
+    /// Crafted at a crafting bench, equipped by player command;
+    /// unequipping / swapping returns the old weapon as an item.
+    #[serde(default)] pub weapon: Option<String>,
+    /// Explicit player attack order target (hostile id). Drafted
+    /// pawns without one auto-attack the nearest hostile in range;
+    /// with one they chase it until it is in weapon range.
+    #[serde(default)] pub attack_target: Option<u32>,
+    /// Tick at which this pawn may attack again (weapon cooldown).
+    #[serde(default)] pub next_attack_tick: u64,
 }
 
 /// One stored medical condition. kind: injury | burn | illness.
@@ -261,6 +271,9 @@ pub struct Pawn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HealthCondition {
     pub kind: String,
+    /// Body part hit: "head" | "torso" | "arm" | "leg"
+    /// (old saves default to torso).
+    #[serde(default = "default_body_part")] pub body_part: String,
     pub severity: f32,
     #[serde(default)] pub bleeding: f32,
     #[serde(default)] pub immunity: f32,
@@ -290,6 +303,8 @@ pub struct Animal {
     #[serde(default)] pub next_product_tick: u64,
     #[serde(default)] pub last_move_tick: u64,
 }
+fn default_body_part() -> String { "torso".into() }
+pub const BODY_PARTS: &[&str] = &["head", "torso", "arm", "leg"];
 fn default_animal_health() -> f32 { 100.0 }
 fn default_animal_hunger() -> f32 { 80.0 }
 pub fn animal_product(species: &str) -> Option<&'static str> {
@@ -306,6 +321,48 @@ pub fn animal_tame_difficulty(species: &str) -> f32 {
     match species { "chicken" => 0.7, "rabbit" => 0.85,
         "goat" => 1.0, "fox" => 1.5, "deer" => 1.8, _ => 1.0 }
 }
+
+/// Hostile entity (combat): a wolf or a raider spawned by a raid
+/// incident. Moves toward the nearest standing settler and attacks
+/// in range; stats come from params.combat by kind. Death drops
+/// loot items (wolf: meat/leather, raider: club/batteries).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hostile {
+    pub id: u32,
+    /// "wolf" | "raider"
+    pub kind: String,
+    pub x: i32, pub y: i32,
+    pub health: f32,
+    pub max_health: f32,
+    /// Raid incident this hostile belongs to (None = standalone).
+    #[serde(default)] pub raid_id: Option<u32>,
+    #[serde(default)] pub target_pawn_id: Option<u32>,
+    #[serde(default)] pub next_attack_tick: u64,
+    #[serde(default)] pub last_move_tick: u64,
+}
+pub const HOSTILE_KINDS: &[&str] = &["wolf", "raider"];
+pub const WEAPONS: &[&str] = &["club", "bow"];
+
+/// Deterministic refugee preview generated when the incident
+/// spawns and stored on it, so the player sees exactly who they
+/// are accepting: accept builds the pawn from this same data
+/// (skills / traits / personality never re-roll).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RefugeePreview {
+    pub name: String,
+    pub background: String,
+    #[serde(default = "default_refugee_species")]
+    pub species: String,
+    #[serde(default)] pub age: u16,
+    /// All 12 skills: id -> {level, xp, passion}.
+    pub skills: BTreeMap<String, Skill>,
+    pub traits: Vec<String>,
+    /// Human-readable personality summary (client display).
+    pub personality: String,
+    /// Numeric personality the accepted pawn actually gets.
+    #[serde(default)] pub personality_scores: Personality,
+}
+fn default_refugee_species() -> String { "Human".into() }
 
 /// Visiting trade caravan. All settlement is in standard_battery
 /// items (ADR: standard batteries are the trade equivalent);
@@ -400,6 +457,11 @@ pub struct Expedition {
     /// travelling | exploring | returning | completed | recalled
     pub status: String,
     #[serde(default)] pub findings: Vec<String>,
+    /// Recall anchor for the live map_preview party position:
+    /// progress (0..1) when recalled, so the party walks back
+    /// from where it actually was instead of jumping.
+    #[serde(default)] pub recall_tick: Option<u64>,
+    #[serde(default)] pub recall_progress: f32,
 }
 pub fn default_medical_policy() -> String { "herbal".into() }
 pub const MEDICAL_POLICIES: &[&str] = &["none", "herbal", "advanced"];
@@ -795,6 +857,9 @@ pub struct Incident {
     #[serde(default)] pub name: String,
     #[serde(default)] pub expires_tick: Option<u64>,
     #[serde(default)] pub detail: String,
+    /// Refugee preview (kind == "refugee"); None otherwise and
+    /// for refugee incidents from old saves.
+    #[serde(default)] pub preview: Option<RefugeePreview>,
 }
 
 /// One detected room: enclosed region (walls/doors), purpose from
@@ -1011,6 +1076,16 @@ pub struct Sim {
     pub event_seq: u32,
     pub last_leader_assignment_tick: u64,
     pub leader_assignment_history: Vec<LeaderAssignment>,
+    /// World seed this sim was generated from (seed sharing:
+    /// snapshot share_code encodes it with a checksum).
+    pub world_seed: u64,
+    /// Live hostiles (wolves / raiders from raid incidents).
+    pub hostiles: Vec<Hostile>,
+    pub next_hostile_id: u32,
+    pub next_raid_tick: u64,
+    pub raid_seq: u32,
+    /// Event-driven tutorial progress (mods/tutorial steps).
+    pub tutorial: TutorialState,
 }
 
 impl Sim {
@@ -1121,6 +1196,12 @@ impl Sim {
                 .story_interval_ticks,
             event_seq: 0, last_leader_assignment_tick: 0,
             leader_assignment_history: vec![],
+            world_seed: seed,
+            hostiles: vec![], next_hostile_id: 0,
+            next_raid_tick: 1050 + Params::default().combat
+                .raid_interval_ticks.max(1),
+            raid_seq: 0,
+            tutorial: TutorialState::default(),
         };
         for a in core_actions() { sim.registry.register(a).unwrap(); }
         // starting camp: stockpile zone, beds, split work stations
@@ -1218,7 +1299,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: 49 + i as i32, y: 49, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -2762,7 +2843,7 @@ impl Sim {
             x, y, started_tick: self.tick,
             status: "active".into(), resolved_tick: None,
             name: String::new(), expires_tick: None,
-            detail: String::new() });
+            detail: String::new(), preview: None });
         self.emit(&format!("incident_{kind}"), None,
             &[("x", x.to_string()), ("y", y.to_string())]);
     }
@@ -3399,6 +3480,7 @@ impl Sim {
         self.tick_sprinklers();
         self.tick_story_events();
         self.tick_expeditions();
+        self.tick_combat();
         self.tick_leader_assignments();
         self.tick_medical();
         self.tick_animals();
@@ -3863,6 +3945,7 @@ impl Sim {
                 self.decay_skill_xp_daily();
             }
         }
+        self.tick_tutorial();
         self.tick += 1;
     }
 
@@ -4823,6 +4906,13 @@ impl Sim {
             for b in ((p.move_acc * 1000.0) as i64).to_le_bytes() {
                 mix(b);
             }
+            if let Some(w) = &p.weapon {
+                for b in w.bytes() { mix(b); }
+            }
+            if let Some(t) = p.attack_target {
+                for b in t.to_le_bytes() { mix(b); }
+            }
+            for b in p.next_attack_tick.to_le_bytes() { mix(b); }
         }
         for b in self.weather.kind.bytes() { mix(b); }
         for b in ((self.weather.precipitation * 1000.0) as i64)
@@ -4873,6 +4963,17 @@ impl Sim {
             for b in inc.x.to_le_bytes() { mix(b); }
             for b in inc.y.to_le_bytes() { mix(b); }
             for b in inc.status.bytes() { mix(b); }
+            if let Some(pv) = &inc.preview {
+                for b in pv.name.bytes() { mix(b); }
+                for b in pv.background.bytes() { mix(b); }
+                for (k, v) in &pv.skills {
+                    for b in k.bytes() { mix(b); }
+                    mix(v.level); mix(v.passion);
+                }
+                for t in &pv.traits {
+                    for b in t.bytes() { mix(b); }
+                }
+            }
         }
         for r in &self.resources {
             for b in r.durability.to_le_bytes() { mix(b); }
@@ -4942,6 +5043,7 @@ impl Sim {
         for p in &self.pawns {
             for c in &p.conditions {
                 for b in c.kind.bytes() { mix(b); }
+                for b in c.body_part.bytes() { mix(b); }
                 for b in ((c.severity * 10000.0) as i64)
                     .to_le_bytes() { mix(b); }
                 for b in ((c.bleeding * 10000.0) as i64)
@@ -5002,6 +5104,14 @@ impl Sim {
             for b in e.id.to_le_bytes() { mix(b); }
             for b in e.status.bytes() { mix(b); }
             for b in e.eta_tick.to_le_bytes() { mix(b); }
+            for b in e.seed.to_le_bytes() { mix(b); }
+            for b in e.depart_tick.to_le_bytes() { mix(b); }
+            for b in e.biome.bytes() { mix(b); }
+            if let Some(t) = e.recall_tick {
+                for b in t.to_le_bytes() { mix(b); }
+            }
+            for b in ((e.recall_progress * 10000.0) as i64)
+                .to_le_bytes() { mix(b); }
             for id in &e.member_ids {
                 for b in id.to_le_bytes() { mix(b); }
             }
@@ -5030,6 +5140,27 @@ impl Sim {
             for b in d.status.bytes() { mix(b); }
             for b in d.deadline_tick.to_le_bytes() { mix(b); }
         }
+        for b in self.world_seed.to_le_bytes() { mix(b); }
+        for hst in &self.hostiles {
+            for b in hst.id.to_le_bytes() { mix(b); }
+            for b in hst.kind.bytes() { mix(b); }
+            for b in hst.x.to_le_bytes() { mix(b); }
+            for b in hst.y.to_le_bytes() { mix(b); }
+            for b in ((hst.health * 100.0) as i64)
+                .to_le_bytes() { mix(b); }
+            if let Some(r) = hst.raid_id {
+                for b in r.to_le_bytes() { mix(b); }
+            }
+            for b in hst.next_attack_tick.to_le_bytes() {
+                mix(b);
+            }
+            for b in hst.last_move_tick.to_le_bytes() { mix(b); }
+        }
+        for b in self.next_hostile_id.to_le_bytes() { mix(b); }
+        for b in self.next_raid_tick.to_le_bytes() { mix(b); }
+        for b in self.raid_seq.to_le_bytes() { mix(b); }
+        for d in &self.tutorial.done { mix(*d as u8); }
+        mix(self.tutorial.skipped as u8);
         for b in self.tick.to_le_bytes() { mix(b); }
         h
     }
@@ -5179,27 +5310,59 @@ impl Sim {
     /// illness rolls, tests). Same kind merges by max severity.
     pub fn inflict_condition(&mut self, pawn_id: u32, kind: &str,
                              severity: f32, source: &str) {
-        let severity = severity.clamp(0.05, 1.0);
+        self.inflict_condition_part(pawn_id, kind, severity,
+            source, "torso", false);
+    }
+    /// Body-part variant: conditions merge per (kind, body_part).
+    /// accumulate=true (combat hits) adds severity + bleeding on
+    /// every hit; false keeps the old max-severity merge (fire
+    /// burns, illness, work accidents).
+    pub fn inflict_condition_part(&mut self, pawn_id: u32,
+                                  kind: &str, severity: f32,
+                                  source: &str, body_part: &str,
+                                  accumulate: bool) {
+        let severity = if accumulate {
+            severity.clamp(0.0, 1.0)
+        } else { severity.clamp(0.05, 1.0) };
         let tick = self.tick;
+        let bleeding_add = if kind == "injury" {
+            severity * self.params.combat.bleeding_per_severity
+        } else { 0.0 };
         let Some(p) = self.pawns.iter_mut()
             .find(|p| p.id == pawn_id && p.alive) else { return };
+        let mut created = false;
         if let Some(c) = p.conditions.iter_mut()
-            .find(|c| c.kind == kind) {
-            c.severity = c.severity.max(severity);
-            c.bleeding = c.bleeding.max(
-                if kind == "injury" { severity * 0.5 } else { 0.0 });
+            .find(|c| c.kind == kind
+                && c.body_part == body_part) {
+            if accumulate {
+                c.severity = (c.severity + severity).min(1.0);
+                c.bleeding = (c.bleeding + bleeding_add).min(1.0);
+            } else {
+                c.severity = c.severity.max(severity);
+                c.bleeding = c.bleeding.max(
+                    if kind == "injury" {
+                        severity * 0.5 } else { 0.0 });
+            }
             c.treated_quality = None;
+            c.source = source.into();
         } else {
+            created = true;
             p.conditions.push(HealthCondition {
-                kind: kind.into(), severity,
+                kind: kind.into(),
+                body_part: body_part.into(),
+                severity,
                 bleeding: if kind == "injury" {
-                    severity * 0.5 } else { 0.0 },
+                    if accumulate { bleeding_add }
+                    else { severity * 0.5 } } else { 0.0 },
                 immunity: 0.0, treated_quality: None,
                 since_tick: tick, source: source.into() });
         }
-        self.emit("condition_started", Some(pawn_id),
-            &[("condition", kind.to_string()),
-              ("source", source.to_string())]);
+        if created || !accumulate {
+            self.emit("condition_started", Some(pawn_id),
+                &[("condition", kind.to_string()),
+                  ("body_part", body_part.to_string()),
+                  ("source", source.to_string())]);
+        }
     }
     fn medicine_for_patient(&self, p: &Pawn) -> Option<&'static str> {
         match p.medical_policy.as_str() {
@@ -6547,6 +6710,7 @@ impl Sim {
                 "overall": 0.0, "mobility": 0.0,
                 "consciousness": 0.0, "manipulation": 0.0,
                 "bleeding": 0.0, "conditions": [],
+                "downed": false,
                 "medical_policy": p.medical_policy });
         }
         // need factors: 1.0 while comfortable, easing down as the
@@ -6578,7 +6742,8 @@ impl Sim {
             / 3.0).clamp(0.0, 1.0);
         let mut conditions: Vec<serde_json::Value> =
             p.conditions.iter().map(|c| serde_json::json!({
-                "kind": c.kind, "severity": c.severity,
+                "kind": c.kind, "body_part": c.body_part,
+                "severity": c.severity,
                 "progress": c.severity, "immunity": c.immunity,
                 "bleeding": c.bleeding,
                 "treated_quality": c.treated_quality,
@@ -6604,6 +6769,7 @@ impl Sim {
                 .map(|c| c.bleeding).sum::<f32>(),
             "conditions": conditions,
             "needs_bed_rest": self.needs_bed_rest(p),
+            "downed": self.pawn_downed(p),
             "max_severity": severity,
             "medical_policy": p.medical_policy })
     }
@@ -6611,9 +6777,9 @@ impl Sim {
         self.params.gear.item_kg.get(item).copied().unwrap_or(1.0)
     }
     /// Inspector gear block: carrying comes from the live job
-    /// (item stack or relocated furniture); clothing/weapon have
-    /// no system yet and stay null rather than being faked.
-    /// capacity is Attributes.carry_kg (params.gear fallback).
+    /// (item stack or relocated furniture); weapon is the
+    /// equipped club/bow (combat). capacity is
+    /// Attributes.carry_kg (params.gear fallback).
     pub fn pawn_gear(&self, p: &Pawn) -> serde_json::Value {
         let (carrying, count, load) = match p.job.as_ref() {
             Some(j) if j.carrying.is_some() => {
@@ -6631,7 +6797,7 @@ impl Sim {
             .unwrap_or(self.params.gear.default_carry_kg);
         serde_json::json!({
             "clothing": p.clothing,
-            "weapon": serde_json::Value::Null,
+            "weapon": p.weapon,
             "carrying": carrying,
             "carrying_count": count,
             "load_kg": load,
@@ -6688,6 +6854,16 @@ impl Sim {
                         "x2": x2, "y2": y2})),
                 "job_queue": p.job_queue,
                 "drafted": p.drafted,
+                "weapon": p.weapon,
+                "weapon_detail": p.weapon.as_ref().map(|w| {
+                    let (range, damage, cooldown, skill) =
+                        self.weapon_stats(Some(w));
+                    serde_json::json!({"id": w, "range": range,
+                        "damage": damage,
+                        "cooldown_ticks": cooldown,
+                        "skill": skill}) }),
+                "attack_target": p.attack_target,
+                "downed": self.pawn_downed(p),
                 "clothing": p.clothing,
                 "prosthetics": p.prosthetics,
                 "away": p.away,
@@ -6743,6 +6919,10 @@ impl Sim {
             "meta": self.save_meta()});
         serde_json::json!({
             "tick": self.tick, "w": self.w, "h": self.h,
+            "world_seed": self.world_seed,
+            "share_code": self.share_code(),
+            "hostiles": self.hostiles_snapshot(),
+            "tutorial": self.tutorial_snapshot(),
             "time": {"day": self.tick / self.params.daynight.ticks_per_day + 1,
                 "hour": self.hour_of_day(), "phase": self.day_phase(),
                 "daylight": self.daylight(), "is_night": self.is_night()},
@@ -10657,7 +10837,8 @@ mod tests {
         let mut sim = Sim::new(42); seed_stock(&mut sim);
         sim.spawn_item("prosthetic_leg", 1, 50, 50);
         sim.pawns[1].conditions.push(HealthCondition {
-            kind: "injury".into(), severity: 0.6,
+            kind: "injury".into(), body_part: "leg".into(),
+            severity: 0.6,
             bleeding: 0.0, immunity: 0.0, treated_quality: None,
             source: "test".into(), since_tick: 0 });
         let r = sim.apply_pawn_cmd(&serde_json::json!(
@@ -10743,6 +10924,449 @@ mod tests {
         assert!(sim.has_event("expedition_returned", None));
         assert!(sim.maps.iter().any(
             |m| m.status == "explored"));
+    }
+
+    #[test]
+    fn combat_equip_drafted_attack_chase_and_loot() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        // weapon recipes at the crafting bench: wood / planks
+        let club = recipe_def("make_club").unwrap();
+        assert_eq!(club.station, "crafting_bench");
+        assert!(club.consumes.contains(&("wood", 2)));
+        assert!(club.produces.contains(&("club", 1)));
+        let bow = recipe_def("make_bow").unwrap();
+        assert!(bow.consumes.contains(&("plank", 2)));
+        assert!(bow.produces.contains(&("bow", 1)));
+        assert!(recipe_defs().as_array().unwrap().iter()
+            .any(|r| r["id"] == "make_club"));
+        // craft one through a real bill
+        sim.apply_bill_cmd(&serde_json::json!(
+            {"op": "add", "recipe_id": "make_club",
+             "mode": "count", "amount": 1})).unwrap();
+        for _ in 0..2000 {
+            if sim.stock_of("club") >= 1 { break; }
+            sim.step();
+        }
+        assert!(sim.stock_of("club") >= 1,
+            "club crafted into stock: {:?}", sim.stock_map());
+        // equip by combat command; snapshot pawn.weapon + gear
+        let before = sim.stock_of("club");
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "equip", "pawn_id": 0, "weapon": "club"}))
+            .unwrap();
+        assert_eq!(sim.stock_of("club"), before - 1);
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["weapon"], "club");
+        assert_eq!(snap["pawns"][0]["gear"]["weapon"], "club");
+        assert_eq!(snap["pawns"][0]["weapon_detail"]["range"],
+                   sim.params.combat.club_range);
+        // drafted pawn auto-attacks a hostile in range and
+        // kills it; loot drops as real items
+        sim.set_drafted(0, true).unwrap();
+        let wolf = sim.spawn_hostile("wolf", 51, 50, None);
+        let snap = sim.snapshot();
+        assert_eq!(snap["hostiles"].as_array().unwrap().len(), 1);
+        assert_eq!(snap["hostiles"][0]["kind"], "wolf");
+        assert_eq!(snap["hostiles"][0]["hp"],
+                   snap["hostiles"][0]["max_hp"]);
+        for _ in 0..600 {
+            if !sim.hostiles.iter().any(|h| h.id == wolf) {
+                break;
+            }
+            sim.step();
+        }
+        assert!(!sim.hostiles.iter().any(|h| h.id == wolf),
+            "drafted club pawn killed the wolf");
+        assert!(sim.has_event("hostile_killed", None));
+        assert!(sim.stock_of("meat") >= 2
+            && sim.stock_of("leather") >= 1,
+            "wolf loot dropped: {:?}", sim.stock_map());
+        // explicit attack order: drafts + chases out-of-range
+        sim.pawns[1].x = 50; sim.pawns[1].y = 54;
+        let wolf2 = sim.spawn_hostile("wolf", 56, 54, None);
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "attack", "pawn_id": 1,
+             "hostile_id": wolf2})).unwrap();
+        assert!(sim.pawns[1].drafted);
+        assert_eq!(sim.pawns[1].attack_target, Some(wolf2));
+        for _ in 0..200 {
+            let hit = sim.hostiles.iter()
+                .find(|h| h.id == wolf2)
+                .map_or(true, |h| h.health < h.max_health);
+            if hit { break; }
+            sim.step();
+        }
+        let h2 = sim.hostiles.iter().find(|h| h.id == wolf2);
+        assert!(h2.map_or(true, |h| h.health < h.max_health),
+            "chasing pawn reached and hit the wolf");
+        // unequip returns the weapon as an item
+        sim.apply_combat_cmd(&serde_json::json!(
+            {"op": "unequip", "pawn_id": 0})).unwrap();
+        assert!(sim.pawns[0].weapon.is_none());
+        assert!(sim.stock_of("club") >= 1);
+        // unknown weapon / missing stock are errors, not fakes
+        assert!(sim.equip_weapon(0, "laser").is_err());
+        assert!(sim.equip_weapon(0, "bow").is_err());
+    }
+
+    #[test]
+    fn raid_incident_spawns_hostiles_and_resolves_with_loot() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let raid = sim.spawn_raid();
+        let want = sim.params.combat.raid_wolf_count
+            + sim.params.combat.raid_raider_count;
+        assert_eq!(sim.hostiles.len(), want);
+        assert!(sim.hostiles.iter()
+            .all(|h| h.raid_id == Some(raid)));
+        assert!(sim.incidents.iter().any(|i| i.id == raid
+            && i.kind == "raid" && i.status == "active"));
+        assert!(sim.has_event("incident_raid", None));
+        let snap = sim.snapshot();
+        assert_eq!(snap["hostiles"].as_array().unwrap().len(),
+                   want);
+        assert!(snap["incidents"].as_array().unwrap().iter()
+            .any(|i| i["kind"] == "raid"));
+        // hostiles move toward the colony
+        let dist0: i32 = sim.hostiles.iter()
+            .map(|h| (h.x - 50).abs() + (h.y - 50).abs()).sum();
+        sim.run(240);
+        let dist1: i32 = sim.hostiles.iter()
+            .map(|h| (h.x - 50).abs() + (h.y - 50).abs()).sum();
+        assert!(dist1 < dist0,
+            "raid closed on camp: {dist0} -> {dist1}");
+        // killing the last hostile resolves the incident and
+        // the raider drops a club + standard batteries
+        let ids: Vec<u32> = sim.hostiles.iter()
+            .map(|h| h.id).collect();
+        for id in ids { sim.damage_hostile(id, 9999.0, None); }
+        assert!(sim.hostiles.is_empty());
+        assert!(sim.incidents.iter().any(|i| i.id == raid
+            && i.status == "resolved"));
+        assert!(sim.has_event("raid_repelled", None));
+        assert!(sim.stock_of("club") >= 1);
+        assert!(sim.stock_of("standard_battery") >= 2);
+        // save/load keeps combat state + hash
+        sim.spawn_hostile("raider", 60, 60, None);
+        sim.equip_weapon(0, "club").unwrap();
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.hostiles.len(), 1);
+        assert_eq!(loaded.pawns[0].weapon.as_deref(),
+                   Some("club"));
+        assert_eq!(loaded.world_seed, 42);
+    }
+
+    #[test]
+    fn combat_damage_body_part_bleeding_and_downed() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.damage_pawn_combat(0, 30.0, "wolf", 99);
+        let cond = &sim.pawns[0].conditions[0];
+        assert_eq!(cond.kind, "injury");
+        assert!(BODY_PARTS.contains(&cond.body_part.as_str()),
+            "body_part: {}", cond.body_part);
+        assert!(cond.bleeding > 0.0, "bleeding: {}", cond.bleeding);
+        assert!((cond.severity - 0.30).abs() < 0.01);
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["health"]["conditions"][0]
+            ["body_part"], cond.body_part.as_str());
+        assert!(snap["pawns"][0]["health"]["bleeding"]
+            .as_f64().unwrap() > 0.0);
+        assert_eq!(snap["pawns"][0]["downed"], false);
+        // a heavy hit downs the pawn: job dropped, undrafted
+        sim.set_drafted(0, true).unwrap();
+        sim.params.combat.severity_per_damage = 0.02;
+        sim.damage_pawn_combat(0, 40.0, "raider", 100);
+        assert!(sim.pawn_downed(&sim.pawns[0]));
+        assert!(!sim.pawns[0].drafted);
+        assert!(sim.pawns[0].job.is_none());
+        assert!(sim.has_event("pawn_downed", None));
+        assert_eq!(sim.snapshot()["pawns"][0]["downed"], true);
+        // a live wolf bites a standing settler (hostile attack)
+        sim.pawns[1].x = 20; sim.pawns[1].y = 20;
+        sim.pawns[2].x = 50; sim.pawns[2].y = 50;
+        sim.spawn_hostile("wolf", 51, 50, None);
+        // short window: before a doctor can tend it away
+        sim.run(30);
+        assert!(sim.has_event("pawn_hit", None));
+        assert!(sim.pawns[2].conditions.iter()
+            .any(|c| c.kind == "injury" && c.bleeding > 0.0),
+            "wolf bite left a bleeding injury: {:?}",
+            sim.pawns[2].conditions);
+    }
+
+    #[test]
+    fn refugee_preview_matches_accepted_pawn() {
+        let mut sim = Sim::new(123); seed_stock(&mut sim);
+        let id = sim.spawn_refugee();
+        let snap = sim.snapshot();
+        let inc = snap["incidents"].as_array().unwrap().iter()
+            .find(|i| i["id"] == id).unwrap().clone();
+        let pv = &inc["preview"];
+        assert!(pv["name"].as_str().unwrap().len() > 0);
+        assert!(pv["background"].as_str().unwrap().len() > 0);
+        assert_eq!(pv["species"], "Human");
+        assert_eq!(pv["skills"].as_object().unwrap().len(), 12);
+        for skill in SKILLS {
+            assert!(pv["skills"][skill]["level"].is_number(),
+                "preview skill {skill}");
+        }
+        assert!(pv["traits"].is_array());
+        assert!(pv["personality"].as_str().unwrap().len() > 0);
+        // deterministic: same seed -> same preview
+        let mut sim2 = Sim::new(123);
+        let id2 = sim2.spawn_refugee();
+        let pv2 = sim2.incidents.iter()
+            .find(|i| i.id == id2).unwrap().preview.clone()
+            .unwrap();
+        let pv1 = sim.incidents.iter()
+            .find(|i| i.id == id).unwrap().preview.clone()
+            .unwrap();
+        assert_eq!(pv1.name, pv2.name);
+        assert_eq!(pv1.background, pv2.background);
+        assert_eq!(pv1.traits, pv2.traits);
+        for skill in SKILLS {
+            assert_eq!(pv1.skills[skill].level,
+                       pv2.skills[skill].level);
+            assert_eq!(pv1.skills[skill].passion,
+                       pv2.skills[skill].passion);
+        }
+        // accept builds the pawn from the same preview
+        let before = sim.pawns.len();
+        sim.apply_incident_cmd(&serde_json::json!(
+            {"op": "accept_refugee", "id": id})).unwrap();
+        assert_eq!(sim.pawns.len(), before + 1);
+        let p = sim.pawns.last().unwrap();
+        assert_eq!(p.name, pv1.name);
+        let attr = p.attr.as_ref().unwrap();
+        assert_eq!(attr.background, pv1.background);
+        assert_eq!(attr.traits, pv1.traits);
+        assert_eq!(attr.age, pv1.age);
+        assert_eq!(attr.personality.extraversion,
+                   pv1.personality_scores.extraversion);
+        assert_eq!(attr.personality.bravery,
+                   pv1.personality_scores.bravery);
+        for skill in SKILLS {
+            assert_eq!(attr.skills[skill].level,
+                       pv1.skills[skill].level, "skill {skill}");
+            assert_eq!(attr.skills[skill].passion,
+                       pv1.skills[skill].passion);
+        }
+    }
+
+    #[test]
+    fn expedition_map_preview_deterministic_party_moves() {
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("food", 10, 50, 50);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [1],
+             "destination": "舊車站", "seed": 7,
+             "food": 2, "clean_water": 2})).unwrap();
+        let id = r["id"].as_u64().unwrap() as u32;
+        let snap = sim.snapshot();
+        let mp = &snap["expeditions"][0]["map_preview"];
+        assert_eq!(mp["w"], 40);
+        assert_eq!(mp["h"], 40);
+        assert_eq!(mp["terrain"].as_array().unwrap().len(),
+                   1600);
+        let resources = mp["resources"].as_array().unwrap();
+        assert!(!resources.is_empty());
+        for res in resources {
+            assert!(res["x"].as_i64().unwrap() >= 0
+                && res["x"].as_i64().unwrap() < 40);
+            assert!(res["y"].as_i64().unwrap() >= 0
+                && res["y"].as_i64().unwrap() < 40);
+            assert!(res["kind"].as_str().unwrap().len() > 0);
+        }
+        let party0 = mp["party"]["x"].as_i64().unwrap();
+        let terrain0 = mp["terrain"].clone();
+        let resources0 = mp["resources"].clone();
+        // same expedition seed -> identical preview terrain
+        let mut sim2 = Sim::new(42); seed_stock(&mut sim2);
+        sim2.spawn_item("food", 10, 50, 50);
+        sim2.spawn_item("clean_water", 10, 50, 50);
+        sim2.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [1],
+             "destination": "舊車站", "seed": 7,
+             "food": 2, "clean_water": 2})).unwrap();
+        let mp2 = sim2.snapshot()["expeditions"][0]
+            ["map_preview"].clone();
+        assert_eq!(mp2["terrain"], terrain0);
+        assert_eq!(mp2["resources"], resources0);
+        // progress advances the party across the preview
+        sim.run(450);
+        let mp = sim.snapshot()["expeditions"][0]
+            ["map_preview"].clone();
+        assert!(mp["party"]["x"].as_i64().unwrap() > party0,
+            "party advanced: {party0} -> {}",
+            mp["party"]["x"]);
+        assert_eq!(mp["terrain"], terrain0);
+        // save/load reproduces preview + hash
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.snapshot()["expeditions"][0]
+            ["map_preview"]["terrain"], terrain0);
+        // recall walks the party back from its anchor
+        let anchor_x = mp["party"]["x"].as_i64().unwrap();
+        sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "recall", "id": id})).unwrap();
+        sim.run(225);
+        let back_x = sim.snapshot()["expeditions"][0]
+            ["map_preview"]["party"]["x"].as_i64().unwrap();
+        assert!(back_x < anchor_x,
+            "party returning: {anchor_x} -> {back_x}");
+    }
+
+    #[test]
+    fn seed_share_code_roundtrip_import_and_old_save() {
+        let code = seed_share_code(42);
+        assert!(code.starts_with("NUWA1-42-"), "{code}");
+        assert_eq!(parse_seed_share_code(&code).unwrap(), 42);
+        assert!(validate_seed_share_code(&code));
+        // tampered checksum / plain seed / junk are rejected
+        let mut bad = code.clone();
+        bad.replace_range(bad.len() - 1..,
+            if code.ends_with('0') { "1" } else { "0" });
+        assert!(parse_seed_share_code(&bad).is_err());
+        assert!(!validate_seed_share_code("42"));
+        assert!(!validate_seed_share_code("NUWA1-42-zzzz"));
+        assert!(!validate_seed_share_code("NUWA2-42-0000"));
+        // snapshot + export/import contract
+        let mut sim = Sim::new(777);
+        let snap = sim.snapshot();
+        assert_eq!(snap["world_seed"], 777);
+        assert_eq!(parse_seed_share_code(
+            snap["share_code"].as_str().unwrap()).unwrap(), 777);
+        let out = sim.apply_seed_cmd(&serde_json::json!(
+            {"op": "export"})).unwrap();
+        assert_eq!(out["world_seed"], 777);
+        let out = sim.apply_seed_cmd(&serde_json::json!(
+            {"op": "import", "code": code})).unwrap();
+        assert_eq!(out["world_seed"], 42);
+        assert_eq!(out["new_game_required"], true);
+        assert_eq!(sim.world_seed, 777,
+            "core import does not mutate; host new-games");
+        let out = sim.apply_seed_cmd(&serde_json::json!(
+            {"op": "validate", "code": "nope"})).unwrap();
+        assert_eq!(out["valid"], false);
+        assert!(sim.apply_seed_cmd(&serde_json::json!(
+            {"op": "import", "code": "nope"})).is_err());
+        // save/load preserves seed + hash
+        sim.damage_pawn_combat(0, 10.0, "wolf", 1);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(999);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.world_seed, 777);
+        assert_eq!(loaded.state_hash(), hash);
+        // old save: strip every new field, still loads with
+        // seed recovered from the home map
+        let mut v: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        for k in ["world_seed", "hostiles", "next_hostile_id",
+                  "next_raid_tick", "raid_seq", "tutorial"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        for p in v["pawns"].as_array_mut().unwrap() {
+            for k in ["weapon", "attack_target",
+                      "next_attack_tick"] {
+                p.as_object_mut().unwrap().remove(k);
+            }
+            for c in p["conditions"].as_array_mut().unwrap() {
+                c.as_object_mut().unwrap().remove("body_part");
+            }
+        }
+        for i in v["incidents"].as_array_mut().unwrap() {
+            i.as_object_mut().unwrap().remove("preview");
+        }
+        let mut old = Sim::new(1);
+        old.load_json(&v.to_string()).unwrap();
+        assert_eq!(old.world_seed, 777);
+        assert!(old.hostiles.is_empty());
+        assert!(old.pawns[0].weapon.is_none());
+        assert_eq!(old.pawns[0].conditions[0].body_part,
+                   "torso");
+        let snap = old.snapshot();
+        assert_eq!(snap["tutorial"]["current"], 0);
+        assert!(validate_seed_share_code(
+            snap["share_code"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn tutorial_events_skip_reset_and_save() {
+        let mut sim = Sim::new(7); seed_stock(&mut sim);
+        let snap = sim.snapshot();
+        let tut = &snap["tutorial"];
+        assert_eq!(tut["steps"].as_array().unwrap().len(), 4);
+        assert_eq!(tut["steps"][0]["id"], "chop");
+        assert_eq!(tut["steps"][0]["text_key"], "tutorial.chop");
+        assert_eq!(tut["steps"][0]["done"], false);
+        assert_eq!(tut["current"], 0);
+        assert_eq!(tut["done_all"], false);
+        // blueprint placement completes its step on the next tick
+        sim.place_blueprint("wall", 20, 20).unwrap();
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][1]["done"], true,
+            "blueprint step done: {tut}");
+        assert_eq!(tut["current"], 0);
+        // remaining step events complete the tutorial
+        sim.emit("action_completed", Some(0),
+            &[("action", "core:chop".into())]);
+        sim.emit("structure_completed", Some(0),
+            &[("structure", "wall".into())]);
+        sim.emit("action_completed", Some(0),
+            &[("action", "core:socialize".into())]);
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["done_all"], true);
+        assert_eq!(tut["current"], 4);
+        assert!(sim.has_event("tutorial_completed", None));
+        // reset re-arms and does not count past events
+        let out = sim.apply_tutorial_cmd(&serde_json::json!(
+            {"op": "reset"})).unwrap();
+        assert_eq!(out["current"], 0);
+        assert_eq!(out["done_all"], false);
+        sim.run(5);
+        assert_eq!(sim.snapshot()["tutorial"]["current"], 0);
+        // skip ends it; state survives save/load with hash
+        let out = sim.apply_tutorial_cmd(&serde_json::json!(
+            {"op": "skip"})).unwrap();
+        assert_eq!(out["done_all"], true);
+        assert_eq!(out["skipped"], true);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.snapshot()["tutorial"]["skipped"],
+                   true);
+        // after reset in the loaded sim, events advance again
+        loaded.apply_tutorial_cmd(&serde_json::json!(
+            {"op": "reset"})).unwrap();
+        loaded.place_blueprint("wall", 22, 22).unwrap();
+        loaded.run(1);
+        assert_eq!(loaded.snapshot()["tutorial"]["steps"][1]
+            ["done"], true);
+        // saving between an event and the next tick keeps the
+        // pending tutorial progress through load
+        let mut sim3 = Sim::new(7); seed_stock(&mut sim3);
+        sim3.place_blueprint("wall", 20, 20).unwrap();
+        let saved3 = sim3.save_json();
+        let mut loaded3 = Sim::new(99);
+        loaded3.load_json(&saved3).unwrap();
+        loaded3.run(1);
+        assert_eq!(loaded3.snapshot()["tutorial"]["steps"][1]
+            ["done"], true);
+        assert!(sim.apply_tutorial_cmd(&serde_json::json!(
+            {"op": "bogus"})).is_err());
     }
 
     #[test]
@@ -11011,7 +11635,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -11157,6 +11781,9 @@ impl Sim {
                 "policy" =>
                     Some(format!("medical_policy.{v}")),
                 "source" => Some(format!("decision.{v}")),
+                "kind" => Some(format!("hostile.{v}")),
+                "body_part" => Some(format!("body_part.{v}")),
+                "condition" => Some(format!("condition.{v}")),
                 _ => None,
             };
             let text = key.map(|key| {
@@ -11952,6 +12579,7 @@ impl Sim {
         let pi = self.pawns.iter()
             .position(|p| p.id == pawn_id).unwrap();
         self.pawns[pi].drafted = drafted;
+        if !drafted { self.pawns[pi].attack_target = None; }
         self.pawns[pi].move_acc = 0.0;
         self.record_decision(pawn_id,
             if drafted { "core:draft" } else { "core:undraft" },
@@ -13167,6 +13795,10 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         "make_prosthetic_arm" => r("make_prosthetic_arm", "crafting_bench", 120, Some("wrench"), vec![("steel", 1), ("parts", 2)], vec![("prosthetic_arm", 1)]),
         "make_prosthetic_leg" => r("make_prosthetic_leg", "crafting_bench", 120, Some("wrench"), vec![("steel", 1), ("parts", 2)], vec![("prosthetic_leg", 1)]),
         "make_neural_implant" => r("make_neural_implant", "crafting_bench", 150, Some("wrench"), vec![("parts", 2), ("standard_battery", 1)], vec![("neural_implant", 1)]),
+        // weapons (combat): club from wood, bow from planks+wood,
+        // both at the crafting bench; equip via combat command
+        "make_club" => r("make_club", "crafting_bench", 60, None, vec![("wood", 2)], vec![("club", 1)]),
+        "make_bow" => r("make_bow", "crafting_bench", 90, Some("saw"), vec![("plank", 2), ("wood", 1)], vec![("bow", 1)]),
         _ => return None,
     })
 }
@@ -13178,7 +13810,8 @@ pub fn recipe_defs() -> serde_json::Value {
          "weave_cloth", "tailor_clothing",
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
-         "make_prosthetic_leg", "make_neural_implant"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+         "make_prosthetic_leg", "make_neural_implant",
+         "make_club", "make_bow"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -14979,13 +15612,35 @@ impl Sim {
             % names.len()].to_string();
         let id = self.next_incident_id;
         self.next_incident_id += 1;
+        // Deterministic preview from world_seed + incident id:
+        // the player sees name/background/all 12 skills/traits/
+        // personality before deciding, and accept builds the
+        // pawn from exactly this data (never re-rolled).
+        let preview = {
+            let mut rng = Rng::new(self.world_seed
+                ^ 0x9EF0_0000
+                ^ (id as u64).wrapping_mul(0x9E37_79B9));
+            let attr = generate_attributes(&mut rng,
+                Species::Human);
+            RefugeePreview {
+                name: name.clone(),
+                background: attr.background.clone(),
+                species: "Human".into(),
+                age: attr.age,
+                skills: attr.skills.clone(),
+                traits: attr.traits.clone(),
+                personality: attr.personality.summary(),
+                personality_scores: attr.personality,
+            }
+        };
         self.incidents.push(Incident { id,
             kind: "refugee".into(), x: 56, y: 56,
             started_tick: self.tick, status: "pending".into(),
             resolved_tick: None, name: name.clone(),
             expires_tick: Some(self.tick + self.params.events
                 .refugee_deadline_ticks),
-            detail: "seeking_shelter".into() });
+            detail: "seeking_shelter".into(),
+            preview: Some(preview) });
         self.emit("incident_refugee", None,
             &[("x", "56".into()), ("y", "56".into()),
               ("name", name), ("incident", id.to_string())]);
@@ -15020,7 +15675,8 @@ impl Sim {
             kind: "equipment_failure".into(), x, y,
             started_tick: self.tick, status: "active".into(),
             resolved_tick: None, name: structure.clone(),
-            expires_tick: None, detail: "old_equipment".into() });
+            expires_tick: None, detail: "old_equipment".into(),
+            preview: None });
         self.emit("incident_equipment_failure", None,
             &[("x", x.to_string()), ("y", y.to_string()),
               ("structure", structure)]);
@@ -15051,7 +15707,7 @@ impl Sim {
             started_tick: self.tick, status: "active".into(),
             resolved_tick: None, name: c.name.clone(),
             expires_tick: Some(self.tick + 600),
-            detail: format!("lost:{lost}") });
+            detail: format!("lost:{lost}"), preview: None });
         self.emit("incident_caravan_ambush", None,
             &[("x", c.x.to_string()), ("y", c.y.to_string()),
               ("caravan", c.name), ("lost", lost.to_string())]);
@@ -15078,10 +15734,28 @@ impl Sim {
                 // keep id == index invariant used by dispatch:
                 // ids are append-only, never reused
                 let pid = pid.max(self.pawns.len() as u32);
-                let mut rng = Rng::new(0x9EF0 ^ pid as u64
-                    ^ self.tick);
-                let attr = generate_attributes(&mut rng,
-                    Species::Human);
+                // Same skills/traits/personality the preview
+                // showed; old-save incidents without a preview
+                // fall back to the previous generation.
+                let attr = match &self.incidents[idx].preview {
+                    Some(pv) => Attributes {
+                        species: Species::Human,
+                        age: pv.age,
+                        background: pv.background.clone(),
+                        skills: pv.skills.clone(),
+                        personality: pv.personality_scores,
+                        traits: pv.traits.clone(),
+                        belonging: 70.0, entertainment: 60.0,
+                        hygiene: 80.0, safety: 70.0,
+                        move_speed: 1.0, carry_kg: 35.0,
+                    },
+                    None => {
+                        let mut rng = Rng::new(0x9EF0
+                            ^ pid as u64 ^ self.tick);
+                        generate_attributes(&mut rng,
+                            Species::Human)
+                    }
+                };
                 self.pawns.push(Pawn {
                     id: pid, name: name.clone(), x: 56, y: 56,
                     hunger: 55.0, sleep: 70.0, belonging: 45.0,
@@ -15108,7 +15782,7 @@ impl Sim {
                     move_acc: 0.0, conditions: vec![],
                     clothing: None, prosthetics: vec![],
                     away: false, expedition_id: None,
-                    leader_assignment: None });
+                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0 });
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
@@ -15233,7 +15907,8 @@ impl Sim {
                     seed, biome, member_ids: members.clone(),
                     supplies, depart_tick: self.tick,
                     eta_tick: eta, status: "travelling".into(),
-                    findings: vec![] });
+                    findings: vec![], recall_tick: None,
+                    recall_progress: 0.0 });
                 for pid in &members {
                     if self.pawns.iter().any(|q| q.id == *pid) {
                         self.release_job_holds(
@@ -15256,13 +15931,18 @@ impl Sim {
                 let id = v["id"].as_u64()
                     .or_else(|| v["expedition_id"].as_u64())
                     .ok_or("expedition id required")? as u32;
-                let e = self.expeditions.iter_mut()
+                let anchor = self.expeditions.iter()
                     .find(|e| e.id == id
                         && matches!(e.status.as_str(),
                             "travelling" | "exploring"))
+                    .map(|e| self.expedition_party_progress(e))
                     .ok_or_else(|| format!(
                         "expedition {id} not active"))?;
+                let e = self.expeditions.iter_mut()
+                    .find(|e| e.id == id).unwrap();
                 e.status = "returning".into();
+                e.recall_tick = Some(self.tick);
+                e.recall_progress = anchor;
                 e.eta_tick = self.tick + self.params.expedition
                     .travel_ticks / 2;
                 let eta = e.eta_tick;
@@ -15344,6 +16024,7 @@ impl Sim {
                 "eta_tick": e.eta_tick, "status": e.status,
                 "progress": if e.status == "completed" { 1.0 }
                     else { progress },
+                "map_preview": self.expedition_map_preview(e),
                 "findings": e.findings })
         }).collect::<Vec<_>>())
     }
@@ -15737,6 +16418,17 @@ impl Sim {
         }
     }
     pub fn save_json(&self) -> String {
+        // tutorial pending events: unscanned events ride along
+        // (events themselves are not saved)
+        let tutorial_save = {
+            let mut t = self.tutorial.clone();
+            let from = t.seen_events.min(self.events.len());
+            t.pending_events = self.events[from..].iter()
+                .map(|e| TutorialPendingEvent {
+                    kind: e.kind.clone(),
+                    params: e.params.clone() }).collect();
+            t
+        };
         serde_json::to_string(&serde_json::json!({
             // v2: three layers. v1 (single tiles array) still loads via
             // migration in load_json; floor-under-wall cannot be
@@ -15803,6 +16495,12 @@ impl Sim {
                 self.last_leader_assignment_tick,
             "leader_assignment_history":
                 self.leader_assignment_history,
+            "world_seed": self.world_seed,
+            "hostiles": self.hostiles,
+            "next_hostile_id": self.next_hostile_id,
+            "next_raid_tick": self.next_raid_tick,
+            "raid_seq": self.raid_seq,
+            "tutorial": tutorial_save,
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -16089,6 +16787,47 @@ impl Sim {
         self.leader_assignment_history = serde_json::from_value(
             v["leader_assignment_history"].clone())
             .unwrap_or_default();
+        // combat / seed / tutorial: old saves have none of
+        // these; world_seed falls back to the home map seed so
+        // share_code still describes the loaded world, hostiles
+        // start empty, raids reschedule one interval out, and
+        // the tutorial starts fresh.
+        self.world_seed = v["world_seed"].as_u64()
+            .or_else(|| self.maps.iter()
+                .find(|m| m.status == "home")
+                .map(|m| m.seed))
+            .unwrap_or(42);
+        self.hostiles = serde_json::from_value(
+            v["hostiles"].clone()).unwrap_or_default();
+        self.next_hostile_id = v["next_hostile_id"].as_u64()
+            .unwrap_or(self.hostiles.len() as u64) as u32;
+        self.next_raid_tick = v["next_raid_tick"].as_u64()
+            .unwrap_or(self.tick + self.params.combat
+                .raid_interval_ticks.max(1));
+        self.raid_seq = v["raid_seq"].as_u64().unwrap_or(0)
+            as u32;
+        self.tutorial = serde_json::from_value(
+            v["tutorial"].clone()).unwrap_or_default();
+        self.tutorial.seen_events = 0;
+        // sanitise pawn weapon / attack target from hand-edited
+        // or stale saves
+        let hostile_ids: std::collections::BTreeSet<u32> =
+            self.hostiles.iter().map(|h| h.id).collect();
+        for p in &mut self.pawns {
+            if p.weapon.as_deref().map_or(false,
+                |w| !WEAPONS.contains(&w)) {
+                p.weapon = None;
+            }
+            if p.attack_target.map_or(false,
+                |t| !hostile_ids.contains(&t)) {
+                p.attack_target = None;
+            }
+            for c in &mut p.conditions {
+                if !BODY_PARTS.contains(&c.body_part.as_str()) {
+                    c.body_part = "torso".into();
+                }
+            }
+        }
         self.rooms_dirty = true;
         self.autosave_due = false;
         self.ai_requests.clear();
@@ -16099,6 +16838,30 @@ impl Sim {
         self.diff_decision_cursor = 0;
         Ok(())
     }
+}
+
+/// Live tutorial state owned by Sim (mods/tutorial steps, event
+/// driven). `done` is per-step; `current` is derived as the first
+/// unfinished step. Saved + hashed; old saves start fresh.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TutorialState {
+    #[serde(default)] pub done: Vec<bool>,
+    #[serde(default)] pub skipped: bool,
+    /// Events already scanned for step completion (index into
+    /// Sim.events; reset on load because events are not saved).
+    #[serde(skip)] pub seen_events: usize,
+    /// Unscanned events carried through a save (events
+    /// themselves are not saved): populated by save_json from
+    /// events[seen_events..], consumed by the next tick after
+    /// load so save/load continuation stays exact even when
+    /// saving between an event and the next tick.
+    #[serde(default)]
+    pub pending_events: Vec<TutorialPendingEvent>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TutorialPendingEvent {
+    pub kind: String,
+    #[serde(default)] pub params: BTreeMap<String, String>,
 }
 
 // ---------- tutorial Def engine ----------
@@ -16139,6 +16902,732 @@ impl TutorialEngine {
     pub fn finished(&self) -> bool { self.current >= self.steps.len() }
 }
 
+// ---------- combat / seed sharing / tutorial / expedition map ----------
+// Combat basics: crafted weapons (club/bow) equipped by command,
+// raid incidents spawning hostiles (wolves/raiders) that move to
+// and attack settlers, drafted settlers auto-attacking in range,
+// explicit player attack orders (chase + attack), body-part
+// injury conditions with bleeding and downed state, and loot
+// drops. Ranges are Manhattan distance; all numbers are
+// params.combat. Deterministic: no RNG stream consumption
+// (det_frac / seed-derived streams only), so replay and
+// save/load reproduce combat exactly.
+impl Sim {
+    /// (range, damage, cooldown_ticks, skill) for a weapon id;
+    /// None / unknown = unarmed.
+    pub fn weapon_stats(&self, weapon: Option<&str>)
+        -> (i32, f32, u64, &'static str) {
+        let c = &self.params.combat;
+        match weapon {
+            Some("club") => (c.club_range.max(1), c.club_damage,
+                c.club_cooldown_ticks.max(1), "melee"),
+            Some("bow") => (c.bow_range.max(1), c.bow_damage,
+                c.bow_cooldown_ticks.max(1), "shooting"),
+            _ => (c.unarmed_range.max(1), c.unarmed_damage,
+                c.unarmed_cooldown_ticks.max(1), "melee"),
+        }
+    }
+    /// (health, damage, range, cooldown_ticks, move_interval)
+    pub fn hostile_stats(&self, kind: &str)
+        -> (f32, f32, i32, u64, u64) {
+        let c = &self.params.combat;
+        match kind {
+            "raider" => (c.raider_health, c.raider_damage,
+                c.raider_range.max(1),
+                c.raider_cooldown_ticks.max(1),
+                c.raider_move_interval_ticks.max(1)),
+            _ => (c.wolf_health, c.wolf_damage,
+                c.wolf_range.max(1), c.wolf_cooldown_ticks.max(1),
+                c.wolf_move_interval_ticks.max(1)),
+        }
+    }
+    /// Downed (倒地): worst condition at/above the combat
+    /// threshold. Downed pawns cannot work, move or fight;
+    /// hostiles prefer standing targets so rescue is possible.
+    pub fn pawn_downed(&self, p: &Pawn) -> bool {
+        p.alive && Self::pawn_max_severity(p)
+            >= self.params.combat.downed_severity
+    }
+    fn pawn_index(&self, pawn_id: u32) -> Result<usize, String> {
+        self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
+            .ok_or_else(|| format!("pawn {pawn_id} not available"))
+    }
+    /// Equip a weapon from stock (combat command). The old
+    /// weapon, if any, drops as an item at the pawn's feet --
+    /// weapons are real items, never conjured or destroyed.
+    pub fn equip_weapon(&mut self, pawn_id: u32, weapon: &str)
+        -> Result<serde_json::Value, String> {
+        if !WEAPONS.contains(&weapon) {
+            return Err(format!("unknown weapon {weapon}"));
+        }
+        let pi = self.pawn_index(pawn_id)?;
+        if self.pawns[pi].away {
+            return Err(format!("pawn {pawn_id} not available"));
+        }
+        if self.pawns[pi].weapon.as_deref() == Some(weapon) {
+            return Ok(serde_json::json!({"pawn_id": pawn_id,
+                "weapon": weapon, "already_equipped": true}));
+        }
+        if self.stock_of(weapon) <= 0 {
+            return Err(format!("insufficient {weapon}"));
+        }
+        self.deduct(weapon, 1);
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        if let Some(old) = self.pawns[pi].weapon.take() {
+            self.spawn_item(&old, 1, px, py);
+        }
+        self.pawns[pi].weapon = Some(weapon.to_string());
+        self.emit("weapon_equipped", Some(pawn_id),
+            &[("item", weapon.to_string())]);
+        Ok(serde_json::json!({"pawn_id": pawn_id,
+            "weapon": weapon}))
+    }
+    pub fn unequip_weapon(&mut self, pawn_id: u32)
+        -> Result<serde_json::Value, String> {
+        let pi = self.pawn_index(pawn_id)?;
+        let Some(old) = self.pawns[pi].weapon.take() else {
+            return Err("no weapon equipped".into()) };
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        self.spawn_item(&old, 1, px, py);
+        self.emit("weapon_unequipped", Some(pawn_id),
+            &[("item", old.clone())]);
+        Ok(serde_json::json!({"pawn_id": pawn_id,
+            "weapon": serde_json::Value::Null,
+            "unequipped": old}))
+    }
+    /// Explicit player attack order: drafts the pawn (combat is
+    /// player-controlled), clears its job, and chases the target
+    /// until in weapon range, then attacks on cooldown.
+    pub fn order_attack(&mut self, pawn_id: u32, hostile_id: u32)
+        -> Result<serde_json::Value, String> {
+        let pi = self.pawn_index(pawn_id)?;
+        if self.pawns[pi].away || self.pawn_downed(&self.pawns[pi]) {
+            return Err(format!("pawn {pawn_id} not available"));
+        }
+        if !self.hostiles.iter().any(|h| h.id == hostile_id) {
+            return Err(format!("no hostile {hostile_id}"));
+        }
+        if !self.pawns[pi].drafted {
+            self.set_drafted(pawn_id, true)?;
+        }
+        let pi = self.pawn_index(pawn_id)?;
+        self.release_job_holds(pi);
+        self.pawns[pi].job = None;
+        self.pawns[pi].attack_target = Some(hostile_id);
+        self.record_decision(pawn_id, "core:attack", "player");
+        Ok(serde_json::json!({"pawn_id": pawn_id,
+            "hostile_id": hostile_id, "drafted": true}))
+    }
+    /// Combat command shared by web POST /combat, serve type
+    /// "combat" and WASM cmd. Ops: equip {pawn_id, weapon},
+    /// unequip {pawn_id}, attack {pawn_id, hostile_id|target_id},
+    /// stop_attack {pawn_id}.
+    pub fn apply_combat_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let op = v["op"].as_str()
+            .or_else(|| v["type"].as_str()).unwrap_or("");
+        let pawn_id = v["pawn_id"].as_u64()
+            .ok_or("pawn_id required")? as u32;
+        match op {
+            "equip" => {
+                let weapon = v["weapon"].as_str()
+                    .or_else(|| v["item"].as_str())
+                    .ok_or("weapon required")?;
+                self.equip_weapon(pawn_id, weapon)
+            }
+            "unequip" => self.unequip_weapon(pawn_id),
+            "attack" => {
+                let hid = v["hostile_id"].as_u64()
+                    .or_else(|| v["target_id"].as_u64())
+                    .or_else(|| v["id"].as_u64())
+                    .ok_or("hostile_id required")? as u32;
+                self.order_attack(pawn_id, hid)
+            }
+            "stop_attack" => {
+                let pi = self.pawn_index(pawn_id)?;
+                self.pawns[pi].attack_target = None;
+                Ok(serde_json::json!({"pawn_id": pawn_id,
+                    "attack_target": serde_json::Value::Null}))
+            }
+            op => Err(format!("unknown combat op {op}")),
+        }
+    }
+    pub fn spawn_hostile(&mut self, kind: &str, x: i32, y: i32,
+                         raid_id: Option<u32>) -> u32 {
+        let (health, ..) = self.hostile_stats(kind);
+        let id = self.next_hostile_id;
+        self.next_hostile_id += 1;
+        self.hostiles.push(Hostile { id, kind: kind.into(),
+            x: x.clamp(0, self.w - 1), y: y.clamp(0, self.h - 1),
+            health, max_health: health, raid_id,
+            target_pawn_id: None, next_attack_tick: 0,
+            last_move_tick: self.tick });
+        id
+    }
+    /// Raid incident: wolves + raiders enter from one map edge
+    /// (deterministic from world_seed + raid sequence) and head
+    /// for the colony. Returns the incident id; the incident
+    /// resolves when its last hostile dies.
+    pub fn spawn_raid(&mut self) -> u32 {
+        let seq = self.raid_seq;
+        self.raid_seq += 1;
+        let mut rng = Rng::new(self.world_seed
+            ^ 0x9A1D_0000 ^ (seq as u64).wrapping_mul(0x9E37_79B9));
+        let side = rng.below(4);
+        let along = 20 + rng.below(60) as i32;
+        let (mw, mh) = (self.w, self.h);
+        let edge = |i: i32| -> (i32, i32) {
+            let a = (along + i * 2).clamp(1, 98);
+            match side {
+                0 => (a, 1),       // north
+                1 => (a, mh - 2),  // south
+                2 => (1, a),       // west
+                _ => (mw - 2, a),  // east
+            }
+        };
+        let wolves = self.params.combat.raid_wolf_count;
+        let raiders = self.params.combat.raid_raider_count;
+        let (ix, iy) = edge(0);
+        let id = self.next_incident_id;
+        self.next_incident_id += 1;
+        self.incidents.push(Incident { id, kind: "raid".into(),
+            x: ix, y: iy, started_tick: self.tick,
+            status: "active".into(), resolved_tick: None,
+            name: String::new(), expires_tick: None,
+            detail: format!("wolves:{wolves},raiders:{raiders}"),
+            preview: None });
+        let mut i = 0;
+        for _ in 0..wolves {
+            let (x, y) = edge(i); i += 1;
+            let (x, y) = if self.walkable_at(x, y) { (x, y) }
+                else { self.nearest_walkable(x, y)
+                    .unwrap_or((x, y)) };
+            self.spawn_hostile("wolf", x, y, Some(id));
+        }
+        for _ in 0..raiders {
+            let (x, y) = edge(i); i += 1;
+            let (x, y) = if self.walkable_at(x, y) { (x, y) }
+                else { self.nearest_walkable(x, y)
+                    .unwrap_or((x, y)) };
+            self.spawn_hostile("raider", x, y, Some(id));
+        }
+        self.emit("incident_raid", None,
+            &[("x", ix.to_string()), ("y", iy.to_string()),
+              ("incident", id.to_string()),
+              ("wolves", wolves.to_string()),
+              ("raiders", raiders.to_string())]);
+        id
+    }
+    /// Damage a hostile; death drops loot, clears attack orders
+    /// on it, and resolves its raid incident when it was the
+    /// last one. Returns true if it died.
+    pub fn damage_hostile(&mut self, hostile_id: u32,
+                          damage: f32,
+                          attacker: Option<u32>) -> bool {
+        let Some(hi) = self.hostiles.iter()
+            .position(|h| h.id == hostile_id) else {
+            return false };
+        self.hostiles[hi].health -= damage.max(0.0);
+        let h = self.hostiles[hi].clone();
+        self.emit("hostile_hit", attacker,
+            &[("hostile", h.id.to_string()),
+              ("kind", h.kind.clone()),
+              ("damage", format!("{damage:.1}")),
+              ("x", h.x.to_string()), ("y", h.y.to_string())]);
+        if h.health > 0.0 { return false; }
+        self.hostiles.remove(hi);
+        let c = self.params.combat.clone();
+        let loot: Vec<(&str, i64)> = if h.kind == "raider" {
+            vec![("club", c.raider_club_drop),
+                 ("standard_battery", c.raider_battery_drop)]
+        } else {
+            vec![("meat", c.wolf_meat_drop),
+                 ("leather", c.wolf_leather_drop)]
+        };
+        let mut loot_text = vec![];
+        for (item, n) in loot {
+            if n > 0 {
+                self.spawn_item(item, n, h.x, h.y);
+                loot_text.push(format!("{item}x{n}"));
+            }
+        }
+        for p in &mut self.pawns {
+            if p.attack_target == Some(h.id) {
+                p.attack_target = None;
+            }
+        }
+        self.emit("hostile_killed", attacker,
+            &[("hostile", h.id.to_string()),
+              ("kind", h.kind.clone()),
+              ("x", h.x.to_string()), ("y", h.y.to_string()),
+              ("loot", loot_text.join(","))]);
+        if let Some(raid_id) = h.raid_id {
+            if !self.hostiles.iter()
+                .any(|q| q.raid_id == Some(raid_id)) {
+                if let Some(inc) = self.incidents.iter_mut()
+                    .find(|i| i.id == raid_id
+                        && i.status == "active") {
+                    inc.status = "resolved".into();
+                    inc.resolved_tick = Some(self.tick);
+                    inc.detail = "repelled".into();
+                }
+                self.emit("raid_repelled", None,
+                    &[("incident", raid_id.to_string())]);
+            }
+        }
+        true
+    }
+    /// Combat damage to a settler: a body-part injury condition
+    /// that accumulates severity + bleeding with every hit, and
+    /// downs the pawn (job dropped, undrafted) at the threshold.
+    /// Death itself is judged by tick_medical at severity 1.
+    pub fn damage_pawn_combat(&mut self, pawn_id: u32,
+                              damage: f32, source: &str,
+                              attacker_id: u32) {
+        let Some(pi) = self.pawns.iter()
+            .position(|p| p.id == pawn_id && p.alive) else {
+            return };
+        let was_downed = self.pawn_downed(&self.pawns[pi]);
+        let roll = Self::det_frac(0xB0D1, pawn_id as u64,
+            self.tick ^ (attacker_id as u64) << 32);
+        let body_part = if roll < 0.10 { "head" }
+            else if roll < 0.55 { "torso" }
+            else if roll < 0.80 { "arm" } else { "leg" };
+        let delta = (damage.max(0.0)
+            * self.params.combat.severity_per_damage)
+            .clamp(0.0, 1.0);
+        self.inflict_condition_part(pawn_id, "injury", delta,
+            source, body_part, true);
+        if let Some(p) = self.pawns.iter_mut()
+            .find(|p| p.id == pawn_id) {
+            p.safety = (p.safety - 10.0).max(0.0);
+        }
+        self.emit("pawn_hit", Some(pawn_id),
+            &[("kind", source.to_string()),
+              ("hostile", attacker_id.to_string()),
+              ("damage", format!("{damage:.1}")),
+              ("body_part", body_part.to_string())]);
+        let pi = self.pawns.iter()
+            .position(|p| p.id == pawn_id).unwrap();
+        if !was_downed && self.pawn_downed(&self.pawns[pi]) {
+            self.release_job_holds(pi);
+            let p = &mut self.pawns[pi];
+            p.job = None;
+            p.drafted = false;
+            p.attack_target = None;
+            let (x, y) = (p.x, p.y);
+            self.emit("pawn_downed", Some(pawn_id),
+                &[("x", x.to_string()), ("y", y.to_string())]);
+        }
+    }
+    fn pawn_attack(&mut self, pi: usize, hostile_id: u32) {
+        let (_range, base_damage, cooldown, skill) =
+            self.weapon_stats(self.pawns[pi].weapon.as_deref());
+        let level = self.pawns[pi].skill_level(skill) as f32;
+        let damage = base_damage * (1.0 + level
+            * self.params.combat.skill_damage_per_level);
+        let pid = self.pawns[pi].id;
+        self.pawns[pi].next_attack_tick = self.tick + cooldown;
+        self.gain_skill_xp(pi, skill, 10);
+        self.damage_hostile(hostile_id, damage, Some(pid));
+    }
+    fn tick_combat(&mut self) {
+        let interval = self.params.combat.raid_interval_ticks;
+        if interval > 0 && self.tick >= self.next_raid_tick {
+            self.next_raid_tick = self.tick + interval;
+            self.spawn_raid();
+        }
+        if self.hostiles.is_empty() {
+            for p in &mut self.pawns { p.attack_target = None; }
+            return;
+        }
+        // settlers: explicit target chases; drafted auto-fire
+        for pi in 0..self.pawns.len() {
+            if !self.pawns[pi].alive || self.pawns[pi].away
+                || self.pawn_downed(&self.pawns[pi]) {
+                continue;
+            }
+            if let Some(tid) = self.pawns[pi].attack_target {
+                if !self.hostiles.iter().any(|h| h.id == tid) {
+                    self.pawns[pi].attack_target = None;
+                }
+            }
+            let (range, ..) = self.weapon_stats(
+                self.pawns[pi].weapon.as_deref());
+            let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+            let dist = |h: &Hostile|
+                (h.x - px).abs() + (h.y - py).abs();
+            let target = match self.pawns[pi].attack_target {
+                Some(tid) => self.hostiles.iter()
+                    .find(|h| h.id == tid).map(|h| h.id),
+                None if self.pawns[pi].drafted => self.hostiles
+                    .iter().filter(|h| dist(h) <= range)
+                    .min_by_key(|h| (dist(h), h.id))
+                    .map(|h| h.id),
+                None => None,
+            };
+            let Some(tid) = target else { continue };
+            let h = self.hostiles.iter()
+                .find(|h| h.id == tid).unwrap().clone();
+            if dist(&h) > range {
+                // chase only on an explicit attack order;
+                // drafted auto-fire holds position
+                if self.pawns[pi].attack_target == Some(tid) {
+                    if let Some((nx, ny)) =
+                        self.next_step(px, py, h.x, h.y)
+                            .filter(|&(nx, ny)|
+                                self.walkable_at(nx, ny)) {
+                        self.pawns[pi].x = nx;
+                        self.pawns[pi].y = ny;
+                    }
+                }
+                continue;
+            }
+            if self.tick >= self.pawns[pi].next_attack_tick {
+                self.pawn_attack(pi, tid);
+            }
+        }
+        // hostiles: nearest standing settler, move + attack
+        for hi in 0..self.hostiles.len() {
+            let h = self.hostiles[hi].clone();
+            let target = self.pawns.iter()
+                .filter(|p| p.alive && !p.away
+                    && !self.pawn_downed(p))
+                .min_by_key(|p| ((p.x - h.x).abs()
+                    + (p.y - h.y).abs(), p.id))
+                .map(|p| (p.id, p.x, p.y));
+            self.hostiles[hi].target_pawn_id =
+                target.map(|(id, ..)| id);
+            let Some((pid, tx, ty)) = target else { continue };
+            let (_, damage, range, cooldown, move_interval) =
+                self.hostile_stats(&h.kind);
+            let dist = (tx - h.x).abs() + (ty - h.y).abs();
+            if dist <= range {
+                if self.tick >= h.next_attack_tick {
+                    self.hostiles[hi].next_attack_tick =
+                        self.tick + cooldown;
+                    self.damage_pawn_combat(pid, damage,
+                        &h.kind.clone(), h.id);
+                }
+            } else if self.tick.saturating_sub(h.last_move_tick)
+                    >= move_interval {
+                self.hostiles[hi].last_move_tick = self.tick;
+                let step = self.next_step(h.x, h.y, tx, ty)
+                    .filter(|&(nx, ny)| self.walkable_at(nx, ny))
+                    .or_else(|| [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .iter().map(|(dx, dy)| (h.x + dx, h.y + dy))
+                        .filter(|&(nx, ny)| self.walkable_at(nx, ny))
+                        .min_by_key(|&(nx, ny)|
+                            (tx - nx).abs() + (ty - ny).abs()));
+                if let Some((nx, ny)) = step {
+                    self.hostiles[hi].x = nx;
+                    self.hostiles[hi].y = ny;
+                }
+            }
+        }
+    }
+    pub fn hostiles_snapshot(&self) -> serde_json::Value {
+        serde_json::json!(self.hostiles.iter().map(|h| {
+            let (_, damage, range, ..) =
+                self.hostile_stats(&h.kind);
+            serde_json::json!({
+                "id": h.id, "kind": h.kind,
+                "x": h.x, "y": h.y,
+                "health": h.health, "max_health": h.max_health,
+                "hp": h.health, "max_hp": h.max_health,
+                "weapon": if h.kind == "raider" {
+                    serde_json::json!("club")
+                } else { serde_json::Value::Null },
+                "damage": damage, "range": range,
+                "raid_id": h.raid_id,
+                "target_pawn_id": h.target_pawn_id })
+        }).collect::<Vec<_>>())
+    }
+
+    // ----- seed sharing -----
+    pub fn share_code(&self) -> String {
+        seed_share_code(self.world_seed)
+    }
+    /// Seed command: export -> {world_seed, share_code};
+    /// import {code|share_code} -> validated {world_seed,
+    /// share_code, new_game_required:true} WITHOUT mutating
+    /// this sim -- the host starts a new game with that seed
+    /// (serve/web/WASM do it in their seed route);
+    /// validate {code} -> {valid, world_seed?}.
+    pub fn apply_seed_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let op = v["op"].as_str()
+            .or_else(|| v["type"].as_str()).unwrap_or("export");
+        match op {
+            "export" | "seed" => Ok(serde_json::json!({
+                "world_seed": self.world_seed,
+                "share_code": self.share_code() })),
+            "import" => {
+                let code = v["code"].as_str()
+                    .or_else(|| v["share_code"].as_str())
+                    .ok_or("code required")?;
+                let seed = parse_seed_share_code(code)?;
+                Ok(serde_json::json!({
+                    "world_seed": seed,
+                    "share_code": seed_share_code(seed),
+                    "new_game_required": true }))
+            }
+            "validate" => {
+                let code = v["code"].as_str()
+                    .or_else(|| v["share_code"].as_str())
+                    .ok_or("code required")?;
+                match parse_seed_share_code(code) {
+                    Ok(seed) => Ok(serde_json::json!({
+                        "valid": true, "world_seed": seed,
+                        "share_code": seed_share_code(seed) })),
+                    Err(_) => Ok(serde_json::json!({
+                        "valid": false })),
+                }
+            }
+            op => Err(format!("unknown seed op {op}")),
+        }
+    }
+
+    // ----- tutorial (mods/tutorial steps, event driven) -----
+    pub fn tutorial_snapshot(&self) -> serde_json::Value {
+        let defs = tutorial_defs();
+        let done: Vec<bool> = (0..defs.len()).map(|i|
+            self.tutorial.done.get(i).copied().unwrap_or(false))
+            .collect();
+        let current = done.iter().position(|d| !d)
+            .unwrap_or(defs.len());
+        let done_all = self.tutorial.skipped
+            || done.iter().all(|d| *d);
+        let steps: Vec<serde_json::Value> = defs.iter()
+            .enumerate().map(|(i, st)| serde_json::json!({
+                "id": st.id, "text_key": st.text_key,
+                "text": self.locale.tr(&st.text_key),
+                "done": done[i] })).collect();
+        let body = if done_all { String::new() } else {
+            self.locale.tr(&defs[current].text_key) };
+        serde_json::json!({
+            "steps": steps,
+            "current": current,
+            "step_index": current,
+            "total": defs.len(),
+            "done_all": done_all,
+            "done": done_all,
+            "skipped": self.tutorial.skipped,
+            "active": !done_all,
+            "body": body, "text": body })
+    }
+    /// Tutorial command: skip | reset | status. Reset re-arms
+    /// every step and only counts events from now on.
+    pub fn apply_tutorial_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let op = v["op"].as_str()
+            .or_else(|| v["type"].as_str()).unwrap_or("status");
+        match op {
+            "skip" => {
+                self.tutorial.skipped = true;
+                self.tutorial.pending_events.clear();
+                self.tutorial.seen_events = self.events.len();
+                self.emit("tutorial_skipped", None, &[]);
+                Ok(self.tutorial_snapshot())
+            }
+            "reset" => {
+                self.tutorial.done =
+                    vec![false; tutorial_defs().len()];
+                self.tutorial.skipped = false;
+                self.tutorial.pending_events.clear();
+                self.tutorial.seen_events = self.events.len();
+                self.emit("tutorial_reset", None, &[]);
+                Ok(self.tutorial_snapshot())
+            }
+            "status" | "tutorial" => Ok(self.tutorial_snapshot()),
+            op => Err(format!("unknown tutorial op {op}")),
+        }
+    }
+    fn tick_tutorial(&mut self) {
+        let defs = tutorial_defs();
+        if self.tutorial.done.len() != defs.len() {
+            self.tutorial.done.resize(defs.len(), false);
+        }
+        if self.tutorial.skipped
+            || self.tutorial.done.iter().all(|d| *d) {
+            self.tutorial.pending_events.clear();
+            self.tutorial.seen_events = self.events.len();
+            return;
+        }
+        let from = self.tutorial.seen_events
+            .min(self.events.len());
+        let mut new_events: Vec<(String,
+            BTreeMap<String, String>)> =
+            std::mem::take(&mut self.tutorial.pending_events)
+                .into_iter()
+                .map(|e| (e.kind, e.params)).collect();
+        new_events.extend(self.events[from..].iter()
+            .map(|e| (e.kind.clone(), e.params.clone())));
+        self.tutorial.seen_events = self.events.len();
+        let mut completed = vec![];
+        for (kind, params) in &new_events {
+            for (i, st) in defs.iter().enumerate() {
+                if !self.tutorial.done[i]
+                    && *kind == st.event_kind
+                    && st.event_params.iter().all(|(k, v)|
+                        params.get(k) == Some(v)) {
+                    self.tutorial.done[i] = true;
+                    completed.push(st.id.clone());
+                }
+            }
+        }
+        for id in completed {
+            self.emit("tutorial_step_completed", None,
+                &[("step", id)]);
+        }
+        if self.tutorial.done.iter().all(|d| *d) {
+            self.emit("tutorial_completed", None, &[]);
+        }
+    }
+
+    // ----- expedition live map preview (skeleton) -----
+    /// Party progress 0..1 across the whole expedition; while
+    /// returning it walks back from the recall anchor.
+    pub fn expedition_party_progress(&self, e: &Expedition)
+        -> f32 {
+        if e.status == "completed" {
+            return if e.recall_tick.is_some() { 0.0 } else { 1.0 };
+        }
+        if e.status == "returning" {
+            let total = (self.params.expedition.travel_ticks / 2)
+                .max(1) as f32;
+            let remaining = e.eta_tick.saturating_sub(self.tick)
+                as f32;
+            return (e.recall_progress
+                * (remaining / total).clamp(0.0, 1.0))
+                .clamp(0.0, 1.0);
+        }
+        let total = e.eta_tick.saturating_sub(e.depart_tick)
+            .max(1) as f32;
+        ((self.tick.saturating_sub(e.depart_tick)) as f32 / total)
+            .clamp(0.0, 1.0)
+    }
+    /// Deterministic 40x40 destination preview from the
+    /// expedition seed: terrain codes (same scheme as the home
+    /// map), resource markers, and the party position advanced
+    /// by expedition progress along a seed-derived path.
+    /// Derived, not stored: seed + depart/eta/status in the
+    /// save reproduce it exactly after load.
+    pub fn expedition_map_preview(&self, e: &Expedition)
+        -> serde_json::Value {
+        let (w, h) = (40i32, 40i32);
+        let mut rng = Rng::new(e.seed ^ 0xE9E0_5EED);
+        let mut terrain = vec![Terrain::Grass; (w * h) as usize];
+        let blob = |terrain: &mut Vec<Terrain>, rng: &mut Rng,
+                    kind: Terrain, n: usize| {
+            for _ in 0..n {
+                let (mut x, mut y) = (rng.below(w as u64) as i32,
+                    rng.below(h as u64) as i32);
+                for _ in 0..(6 + rng.below(14)) {
+                    terrain[(y * w + x) as usize] = kind;
+                    x = (x + rng.below(3) as i32 - 1)
+                        .clamp(0, w - 1);
+                    y = (y + rng.below(3) as i32 - 1)
+                        .clamp(0, h - 1);
+                }
+            }
+        };
+        blob(&mut terrain, &mut rng, Terrain::Dirt, 10);
+        blob(&mut terrain, &mut rng, Terrain::Sand, 3);
+        blob(&mut terrain, &mut rng, Terrain::ShallowWater, 3);
+        blob(&mut terrain, &mut rng, Terrain::DeepWater, 1);
+        // party path: west edge -> east edge, seed phase sine
+        let phase = (e.seed % 628) as f32 / 100.0;
+        let path_y = |x: i32| -> i32 {
+            (20.0 + 4.0 * ((x as f32) * 0.22 + phase).sin())
+                .round() as i32
+        };
+        for x in 0..w {
+            let y = path_y(x).clamp(0, h - 1);
+            terrain[(y * w + x) as usize] = Terrain::Dirt;
+        }
+        let kinds: Vec<String> = {
+            let map_kinds = self.maps.iter()
+                .find(|m| m.id == e.map_id)
+                .map(|m| m.known_resources.clone())
+                .unwrap_or_default();
+            if map_kinds.is_empty() {
+                vec!["wood".into(), "food".into(),
+                     "stone".into(), "herb".into()]
+            } else { map_kinds }
+        };
+        let mut resources = vec![];
+        let mut guard = 0;
+        while resources.len() < 20 && guard < 400 {
+            guard += 1;
+            let x = rng.below(w as u64) as i32;
+            let y = rng.below(h as u64) as i32;
+            if terrain[(y * w + x) as usize]
+                == Terrain::DeepWater { continue; }
+            let kind = kinds[(rng.below(kinds.len() as u64))
+                as usize].clone();
+            resources.push(serde_json::json!({
+                "x": x, "y": y, "kind": kind }));
+        }
+        let progress = self.expedition_party_progress(e);
+        let party_x = (progress * (w - 1) as f32).round() as i32;
+        serde_json::json!({
+            "w": w, "h": h,
+            "terrain": terrain.iter().map(|t| t.code())
+                .collect::<Vec<_>>(),
+            "resources": resources,
+            "party": {"x": party_x,
+                      "y": path_y(party_x).clamp(0, h - 1)},
+            "destination": {"x": w - 1,
+                            "y": path_y(w - 1).clamp(0, h - 1)},
+            "biome": e.biome, "seed": e.seed,
+            "progress": progress })
+    }
+}
+
+/// Tutorial step definitions from mods/tutorial (embedded;
+/// parsed once).
+pub fn tutorial_defs() -> &'static [TutorialStep] {
+    static DEFS: std::sync::OnceLock<Vec<TutorialStep>> =
+        std::sync::OnceLock::new();
+    DEFS.get_or_init(|| serde_json::from_str(
+        include_str!("../../mods/tutorial/tutorial.json"))
+        .unwrap_or_default())
+}
+
+/// Seed share code: "NUWA1-<seed>-<4 hex checksum>".
+fn seed_checksum(seed: u64) -> u16 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in b"NUWA1".iter().chain(seed.to_le_bytes().iter()) {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    ((h >> 32) ^ h) as u16
+}
+pub fn seed_share_code(seed: u64) -> String {
+    format!("NUWA1-{seed}-{:04x}", seed_checksum(seed))
+}
+/// Parse + validate a share code (checksum must match).
+/// Plain numeric seeds are NOT share codes and are rejected,
+/// so a typo can never silently start the wrong world.
+pub fn parse_seed_share_code(code: &str) -> Result<u64, String> {
+    let parts: Vec<&str> = code.trim().split('-').collect();
+    if parts.len() != 3 || parts[0] != "NUWA1" {
+        return Err("invalid share code".into());
+    }
+    let seed: u64 = parts[1].parse()
+        .map_err(|_| "invalid share code seed".to_string())?;
+    let checksum = u16::from_str_radix(parts[2], 16)
+        .map_err(|_| "invalid share code checksum".to_string())?;
+    if checksum != seed_checksum(seed) {
+        return Err("share code checksum mismatch".into());
+    }
+    Ok(seed)
+}
+pub fn validate_seed_share_code(code: &str) -> bool {
+    parse_seed_share_code(code).is_ok()
+}
+
 // ---------- WASM exports (GitHub Pages static hosting) ----------
 #[cfg(target_arch = "wasm32")]
 mod wasm {
@@ -16147,16 +17636,24 @@ mod wasm {
     static SIM: Mutex<Option<Sim>> = Mutex::new(None);
     static OUT: Mutex<String> = Mutex::new(String::new());
 
-    #[no_mangle] pub extern "C" fn nuwa_init() {
-        let mut sim = Sim::new(42);
+    fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+        let mut sim = Sim::new(seed);
         sim.locale = Locale::new("zh-Hant");
         let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
         let _ = sim.locale.load(include_str!("../../mods/characters/locales/zh-Hant.json"));
+        let _ = sim.locale.load(include_str!("../../mods/tutorial/locales/zh-Hant.json"));
         let _ = sim.locale.load_fallback(include_str!("../locales/en.json"));
         let _ = sim.load_mod_actions(include_str!("../../mods/survival-workshop/actions.json"));
         let _ = sim.load_characters(include_str!("../../mods/characters/characters.json"));
         for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
-        *SIM.lock().unwrap() = Some(sim);
+        if let Some(old) = keep {
+            sim.ai_config = old.ai_config.clone();
+            sim.save_settings = old.save_settings.clone();
+        }
+        sim
+    }
+    #[no_mangle] pub extern "C" fn nuwa_init() {
+        *SIM.lock().unwrap() = Some(fresh_sim(42, None));
     }
     #[no_mangle] pub extern "C" fn nuwa_step(n: u32) {
         if let Some(sim) = SIM.lock().unwrap().as_mut() { for _ in 0..n { sim.step(); } }
@@ -16304,6 +17801,45 @@ mod wasm {
                         {"ok": false, "error": e}).to_string(),
                 };
             }
+            Some("combat") | Some("tutorial") => {
+                let r = if v["type"].as_str() == Some("combat") {
+                    sim.apply_combat_cmd(&v)
+                } else { sim.apply_tutorial_cmd(&v) };
+                *OUT.lock().unwrap() = match r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+            }
+            Some("seed") => {
+                // import returns the seed; the host (here) starts
+                // a new game with it, preserving AI/save settings
+                let r = sim.apply_seed_cmd(&v);
+                let imported = if v["op"].as_str() == Some("import") {
+                    r.as_ref().ok()
+                        .and_then(|x| x["world_seed"].as_u64())
+                } else { None };
+                *OUT.lock().unwrap() = match &r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+                if let Some(seed) = imported {
+                    let new = fresh_sim(seed, Some(sim));
+                    *sim = new;
+                }
+            }
+            Some("new_game") => {
+                let seed = v["seed"].as_u64().unwrap_or(42);
+                let new = fresh_sim(seed, Some(sim));
+                *sim = new;
+                *OUT.lock().unwrap() = serde_json::json!(
+                    {"ok": true, "result": {"world_seed": seed,
+                     "share_code": seed_share_code(seed)}})
+                    .to_string();
+            }
             Some("draft") | Some("medical_policy") => {
                 let _ = sim.apply_pawn_cmd(&v); }
             Some("cancel_blueprint") => {
@@ -16344,6 +17880,10 @@ impl Sim {
             "weather": self.weather_snapshot(),
             "stock": self.stock_map(),
             "pawns": self.snapshot()["pawns"].clone(),
+            "hostiles": self.hostiles_snapshot(),
+            "tutorial": self.tutorial_snapshot(),
+            "world_seed": self.world_seed,
+            "share_code": self.share_code(),
             "items": self.items, "blueprints": self.blueprints,
             "new_events": ev, "new_decisions": dec,
         })
@@ -16376,7 +17916,58 @@ pub struct Params {
     #[serde(default)] pub animals: AnimalParams,
     #[serde(default)] pub factions: FactionParams,
     #[serde(default)] pub expedition: ExpeditionParams,
+    #[serde(default)] pub combat: CombatParams,
 }
+/// Combat (params.json "combat"): weapon range (Manhattan) /
+/// damage / cooldown, hostile stats, raid cadence and loot, and
+/// how damage becomes a bleeding body-part condition + downed.
+/// All tunable; old params files parse via serde default.
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct CombatParams {
+    pub club_range: i32, pub club_damage: f32,
+    pub club_cooldown_ticks: u64,
+    pub bow_range: i32, pub bow_damage: f32,
+    pub bow_cooldown_ticks: u64,
+    pub unarmed_range: i32, pub unarmed_damage: f32,
+    pub unarmed_cooldown_ticks: u64,
+    /// Damage bonus per weapon skill level (melee / shooting):
+    /// damage *= 1 + level * this.
+    pub skill_damage_per_level: f32,
+    pub wolf_health: f32, pub wolf_damage: f32,
+    pub wolf_range: i32, pub wolf_cooldown_ticks: u64,
+    pub wolf_move_interval_ticks: u64,
+    pub raider_health: f32, pub raider_damage: f32,
+    pub raider_range: i32, pub raider_cooldown_ticks: u64,
+    pub raider_move_interval_ticks: u64,
+    /// Raid scheduler: first raid one interval after start,
+    /// then every interval. 0 disables scheduled raids.
+    pub raid_interval_ticks: u64,
+    pub raid_wolf_count: usize, pub raid_raider_count: usize,
+    /// Condition severity gained per point of damage taken.
+    pub severity_per_damage: f32,
+    /// Bleeding rate (severity/day) per severity gained.
+    pub bleeding_per_severity: f32,
+    /// Max condition severity at/above which a pawn is downed.
+    pub downed_severity: f32,
+    pub wolf_meat_drop: i64, pub wolf_leather_drop: i64,
+    pub raider_battery_drop: i64, pub raider_club_drop: i64,
+}
+impl Default for CombatParams { fn default() -> Self { CombatParams {
+    club_range: 1, club_damage: 14.0, club_cooldown_ticks: 45,
+    bow_range: 12, bow_damage: 11.0, bow_cooldown_ticks: 90,
+    unarmed_range: 1, unarmed_damage: 5.0,
+    unarmed_cooldown_ticks: 40,
+    skill_damage_per_level: 0.04,
+    wolf_health: 45.0, wolf_damage: 8.0, wolf_range: 1,
+    wolf_cooldown_ticks: 60, wolf_move_interval_ticks: 6,
+    raider_health: 90.0, raider_damage: 12.0, raider_range: 1,
+    raider_cooldown_ticks: 55, raider_move_interval_ticks: 8,
+    raid_interval_ticks: 7200,
+    raid_wolf_count: 2, raid_raider_count: 1,
+    severity_per_damage: 0.01, bleeding_per_severity: 0.6,
+    downed_severity: 0.65,
+    wolf_meat_drop: 2, wolf_leather_drop: 1,
+    raider_battery_drop: 2, raider_club_drop: 1 } } }
 /// Expeditions (params.json "expedition"): multi-map skeleton
 /// travel time / supplies / findings. Destination maps are
 /// generated sites, not live simulations yet.
@@ -16583,7 +18174,7 @@ fn default_item_kg() -> BTreeMap<String, f32> {
      ("milk", 0.5), ("wool", 0.3), ("meal", 0.5),
      ("cheese", 0.4), ("meat", 0.6), ("leather", 0.8),
      ("cloth", 0.4), ("clothing", 1.0),
-     ("leather_clothing", 1.2),
+     ("leather_clothing", 1.2), ("club", 1.2), ("bow", 1.0),
      ("prosthetic_arm", 2.0), ("prosthetic_leg", 2.5),
      ("neural_implant", 0.3)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect()
@@ -17115,7 +18706,8 @@ impl Sim {
          "weave_cloth", "tailor_clothing",
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
-         "make_prosthetic_leg", "make_neural_implant"].iter()
+         "make_prosthetic_leg", "make_neural_implant",
+         "make_club", "make_bow"].iter()
             .filter_map(|id| recipe_def(id)).map(|r| {
                 let required =
                     self.required_tech_for_recipe(r.id);

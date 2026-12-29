@@ -541,6 +541,123 @@ const batch2Ui = await vm.runInContext(`(async()=>{
     p0id:p0.id,p1id:p1.id};
 })()`, sandbox);
 
+
+// Combat/hostiles + refugee preview + expedition minimap + seed +
+// tutorial (2026-12-29): core emits these fields in parallel, so
+// inject the contract shapes, capture exact postJson payloads, and
+// re-render with the fields deleted to prove graceful degradation.
+const batch3Ui = await vm.runInContext(`(async()=>{
+  const p0=snap.pawns[0],p1=snap.pawns[1];
+  p0.away=false;p0.job=null;p0.weapon='rifle';p0.drafted=true;
+  delete p1.weapon;delete p1.drafted;
+  snap.stock={...(snap.stock||{}),knife:1,rifle:1,
+    food:20,clean_water:20};
+  snap.hostiles=[{id:11,kind:'raider',x:52,y:48,hp:30,max_hp:50},
+    {id:12,kind:'wolf',x:48,y:52,hp:12,max_hp:20}];
+  const labels=[drawHostile(snap.hostiles[0]),
+    drawHostile(snap.hostiles[1])];
+  const picked=pickHostile(52.5,48.5);
+  const alerts=hostileAlertsHtml();
+  renderSurvival();
+  const survHostile=document.getElementById('survival').innerHTML;
+  sel=p0.id;selSet=new Set([p0.id]);selObj=null;selHostile=null;
+  renderActs();
+  const combatActs=document.getElementById('acts').innerHTML;
+  selHostile=11;renderHostileInfo(snap.hostiles[0]);
+  const hostileInfo=document.getElementById('info').innerHTML;
+  const hostileActs=document.getElementById('acts').innerHTML;
+  selHostile=null;
+  const refugee={id:3,kind:'refugee',status:'pending',preview:{
+    name:'阿禾',background:'流浪醫師',
+    skills:{medical:9,cooking:4,construction:12},
+    traits:['optimist','night_owl']}};
+  const preview=previewHtml(refugee);
+  const previewList=previewHtml({preview:{name:'小滿',
+    background:{name:'農夫'},
+    skills:[{skill:'farming',level:7},{id:'gathering',level:3}],
+    traits:[{id:'kind'}]}});
+  const previewEmpty=previewHtml({kind:'refugee',status:'pending'});
+  snap.expeditions=[{id:7,name:'北境廢墟遠征',seed:12345,
+    biome:'ruins',destination:'北境廢墟',member_ids:[p1.id],
+    supplies:{food:6,clean_water:4},depart_tick:snap.tick-100,
+    eta_tick:snap.tick+500,status:'exploring',progress:0.4,
+    findings:['發現零件堆'],
+    map_preview:{w:4,h:3,
+      terrain:[0,0,1,6,0,4,5,6,2,3,0,0],
+      resources:[{x:1,y:1,kind:'iron_ore'},
+        {x:3,y:0,kind:'gold_ore',count:2}],
+      party:{x:2,y:2}}}];
+  openExpeditions();
+  const expList3=document.getElementById('explist').innerHTML;
+  const counts={fillRect:0,arc:0};
+  const fakeCtx=new Proxy({},{get:(t,k)=>k in t?t[k]
+    :(...a)=>{if(k in counts)counts[k]++;},
+    set:(t,k,v)=>{t[k]=v;return true;}});
+  const drawn=drawExpPreview(
+    {width:180,height:140,getContext:()=>fakeCtx},
+    snap.expeditions[0].map_preview);
+  const drawnNull=drawExpPreview(null,null);
+  snap.world_seed=987654321;
+  snap.share_code='NUWA-987654321-ABCD';
+  openSeed();
+  const seedHtml=[document.getElementById('worldseed').textContent,
+    document.getElementById('sharecode').textContent,
+    document.getElementById('sharecodeinput').value];
+  window._copied=null;
+  navigator.clipboard={writeText:async t=>{window._copied=t;}};
+  const copied=await copySeed('share_code');
+  snap.tutorial={steps:[
+    {id:'gather',title:'採集食物',done:true},
+    {id:'water',title:'補淨水',desc:'取水後在爐灶淨化'},
+    {id:'build',title:'蓋房子'}],current:1,done_all:false};
+  openTutorial();
+  const tutHtml=document.getElementById('tutbody').innerHTML;
+  const tutDisplay=
+    document.getElementById('tutorialwin').style.display;
+  window._sent=[];
+  postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
+  await equipWeapon(p0.id,'knife');
+  await attackHostile(11);
+  document.getElementById('seedimport').value='NUWA-111-XYZ';
+  await importSeed();
+  await tutorialCmd('skip');
+  await tutorialCmd('reset');
+  const sent=window._sent;
+  const saved={hostiles:snap.hostiles,world_seed:snap.world_seed,
+    share_code:snap.share_code,tutorial:snap.tutorial};
+  delete snap.hostiles;delete snap.world_seed;
+  delete snap.share_code;delete snap.tutorial;
+  renderSeed();renderTutorial();
+  const graceful={alerts:hostileAlertsHtml().length,
+    seed:document.getElementById('worldseed').textContent,
+    tut:document.getElementById('tutbody').innerHTML,
+    weapon:weaponLabel(undefined),preview:previewHtml(null),
+    map:mapPreviewHtml({id:9})};
+  snap.hostiles=saved.hostiles;snap.world_seed=saved.world_seed;
+  snap.share_code=saved.share_code;snap.tutorial=saved.tutorial;
+  snap.incidents=[{...refugee,x:51,y:50,
+    expires_tick:snap.tick+600}];
+  sel=p0.id;selSet=new Set([p0.id]);selObj=null;selHostile=null;
+  return {labels,pickedId:picked&&picked.id,alerts,survHostile,
+    combatActs,hostileInfo,hostileActs,preview,previewList,
+    previewEmpty,expList3,drawn,drawnNull,counts,seedHtml,copied,
+    copiedText:window._copied,tutHtml,tutDisplay,sent,graceful,
+    gearWeapon:weaponLabel(pawnWeapon({gear:{weapon:'bow'}})),
+    p0id:p0.id};
+})()`, sandbox);
+// Index loop with the injected fields: inspector weapon/drafted,
+// hostile alert + refugee preview card in events, top-bar chips.
+// Pages reads its WASM snapshot (injection would be overwritten),
+// so there the wiring strings are asserted instead.
+let combatLoopHtml = '', combatEvHtml = '', combatSurvHtml = '';
+if (!htmlPath.includes('pages')) {
+  await vm.runInContext(
+    'fetch=async()=>({json:async()=>snap}); loop()', sandbox);
+  combatLoopHtml = els.get('info')?.innerHTML || '';
+  combatEvHtml = els.get('ev')?.innerHTML || '';
+  combatSurvHtml = els.get('survival')?.innerHTML || '';
+}
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -893,6 +1010,109 @@ const checks = [
       && html.includes("'/trade':'trade'")
       && html.includes("'/leader':'leader'")
       && html.includes("'/rescue':'rescue'"))],
+  ['hostiles draw raider/wolf + pick + alert links + top chip',
+    batch3Ui.labels.join(' ').includes('襲擊者')
+    && batch3Ui.labels.join(' ').includes('狼')
+    && batch3Ui.pickedId === 11
+    && batch3Ui.alerts.length === 2
+    && batch3Ui.alerts[0].includes('警報：襲擊者')
+    && batch3Ui.alerts[0].includes('HP 30/50')
+    && batch3Ui.alerts[0].includes('focusCamera(52,48)')
+    && batch3Ui.survHostile.includes('⚔️ 敵對')
+    && batch3Ui.survHostile.includes('crit')
+    && html.includes('drawHostile') && html.includes('hostilesNow')
+    && html.includes('pickHostile(fx,fy)')],
+  ['weapon acts equip buttons (stock only) + drafted hint',
+    batch3Ui.combatActs.includes('武器：')
+    && batch3Ui.combatActs.includes('步槍 (rifle)')
+    && batch3Ui.combatActs.includes('裝備短刀 (knife)（庫存 1）')
+    && !batch3Ui.combatActs.includes('裝備步槍')
+    && batch3Ui.combatActs.includes('徵召中')
+    && batch3Ui.combatActs.includes('右鍵點敵對')
+    && batch3Ui.gearWeapon === '弓 (bow)'
+    && html.includes('weaponActsHtml') && html.includes('isDrafted')
+    && html.includes('pawnWeapon')],
+  ['hostile info card + attack button',
+    batch3Ui.hostileInfo.includes('襲擊者')
+    && batch3Ui.hostileInfo.includes('HP 30／50')
+    && batch3Ui.hostileActs.includes('attackHostile(11)')
+    && batch3Ui.hostileActs.includes('攻擊襲擊者')],
+  ['combat equip/attack payloads',
+    JSON.stringify(batch3Ui.sent[0]) === JSON.stringify(
+      ['/combat',{op:'equip',pawn_id:batch3Ui.p0id,weapon:'knife'}])
+    && JSON.stringify(batch3Ui.sent[1]) === JSON.stringify(
+      ['/combat',{op:'attack',pawn_id:batch3Ui.p0id,hostile_id:11}])],
+  ['refugee preview background/top skills/traits',
+    batch3Ui.preview.includes('阿禾')
+    && batch3Ui.preview.includes('背景：流浪醫師')
+    && batch3Ui.preview.includes('最高技能：建造 12、醫療 9、烹飪 4')
+    && batch3Ui.preview.includes('特質：樂觀、夜貓子')
+    && batch3Ui.previewList.includes('背景：農夫')
+    && batch3Ui.previewList.includes('農耕 7')
+    && batch3Ui.previewEmpty === ''
+    && html.includes('previewHtml(i)')],
+  ['expedition minimap canvas + terrain/resources/party draw',
+    batch3Ui.expList3.includes('expminimap')
+    && batch3Ui.expList3.includes('data-exp="7"')
+    && batch3Ui.expList3.includes('目的地小地圖（4×3）')
+    && batch3Ui.expList3.includes('隊伍位置 (2,2)')
+    && batch3Ui.expList3.includes('鐵礦石')
+    && batch3Ui.expList3.includes('金礦石×2')
+    && batch3Ui.drawn.cells === 12
+    && batch3Ui.drawn.resources === 2
+    && batch3Ui.drawn.party === true
+    && batch3Ui.counts.fillRect >= 13 && batch3Ui.counts.arc >= 4
+    && batch3Ui.drawnNull === null
+    && html.includes('drawExpPreview')
+    && html.includes('position:static;width:180px')],
+  ['world seed/share code display + copy + import payload',
+    batch3Ui.seedHtml[0] === '987654321'
+    && batch3Ui.seedHtml[1] === 'NUWA-987654321-ABCD'
+    && batch3Ui.seedHtml[2] === 'NUWA-987654321-ABCD'
+    && batch3Ui.copied === true
+    && batch3Ui.copiedText === 'NUWA-987654321-ABCD'
+    && JSON.stringify(batch3Ui.sent[2]) === JSON.stringify(
+      ['/seed',{op:'import',code:'NUWA-111-XYZ'}])
+    && html.includes('seedwin') && html.includes('copySeed')
+    && html.includes('data-menu="seed"')],
+  ['tutorial panel highlight/done + skip/reset payloads',
+    batch3Ui.tutHtml.includes('✅ 採集食物')
+    && batch3Ui.tutHtml.includes('▶️ 補淨水')
+    && batch3Ui.tutHtml.includes('○ 蓋房子')
+    && batch3Ui.tutHtml.includes('border:2px solid var(--vermillion)')
+    && batch3Ui.tutDisplay === 'block'
+    && JSON.stringify(batch3Ui.sent[3]) === JSON.stringify(
+      ['/tutorial',{op:'skip'}])
+    && JSON.stringify(batch3Ui.sent[4]) === JSON.stringify(
+      ['/tutorial',{op:'reset'}])
+    && html.includes('tutorialwin') && html.includes('跳過教學')
+    && html.includes('重置教學')
+    && html.includes('data-menu="tutorial"')],
+  ['combat/seed/tutorial graceful when fields absent',
+    batch3Ui.graceful.alerts === 0
+    && batch3Ui.graceful.seed.includes('尚未提供 world_seed')
+    && batch3Ui.graceful.tut.includes('尚未提供教學步驟')
+    && batch3Ui.graceful.weapon === '無（徒手）'
+    && batch3Ui.graceful.preview === ''
+    && batch3Ui.graceful.map.includes('尚未提供 map_preview')],
+  ['index loop weapon/drafted + hostile alert + preview card',
+    htmlPath.includes('pages')
+      ? html.includes('weaponLabel(pawnWeapon(p))')
+        && html.includes('hostileAlertsHtml()')
+        && html.includes('maybeAutoTutorial')
+      : combatLoopHtml.includes('武器：步槍 (rifle)')
+        && combatLoopHtml.includes('徵召中（右鍵敵對攻擊）')
+        && combatEvHtml.includes('警報：襲擊者')
+        && combatEvHtml.includes('背景：流浪醫師')
+        && combatEvHtml.indexOf('背景：流浪醫師')
+           < combatEvHtml.indexOf('接受難民')
+        && combatSurvHtml.includes('⚔️ 敵對')
+        && combatSurvHtml.includes('🌱 種子')],
+  ['pages routes combat/seed/tutorial',
+    !htmlPath.includes('pages')
+    || (html.includes("'/combat':'combat'")
+      && html.includes("'/seed':'seed'")
+      && html.includes("'/tutorial':'tutorial'"))],
 ];
 let fail = 0;
 for (const [name, ok] of checks) {

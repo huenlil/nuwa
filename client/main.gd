@@ -364,6 +364,22 @@ var exp_selected_map_id: Variant = null  # map id as core sent it (int or String
 var lbl_prosthetics: Label
 var prosthetics_box: VBoxContainer
 var prosthetics_sig := ""
+var weapon_box: VBoxContainer
+var weapon_sig := ""
+var targeted_hostile_id: Variant = null  # last clicked hostile (ring)
+# Seed share/import (snapshot.share_code / world_seed; settings tab)
+var lbl_seed_code: Label
+var btn_seed_copy: Button
+var edt_seed_import: LineEdit
+var btn_seed_import: Button
+# Tutorial panel (snapshot.tutorial; graceful when absent)
+var tutorial_panel: PanelContainer
+var lbl_tutorial_title: Label
+var lbl_tutorial_body: Label
+var lbl_tutorial_progress: Label
+var btn_tutorial_skip: Button
+var btn_tutorial_reset: Button
+var tutorial_local_state := ""  # "" | "skipped" (optimistic, until core agrees)
 var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
 var warehouse_win: PanelContainer
 var warehouse_box: VBoxContainer
@@ -686,7 +702,7 @@ func _apply_font_size(sz: int) -> void:
 		(ce["job"] as Label).add_theme_font_size_override("font_size", maxi(12, sz - 2))
 	if alerts_panel and not _win_has_custom(alerts_panel):
 		var aw := alert_w
-		var ah := clampf(roundf(155.0 * sc), 140.0, 230.0)
+		var ah := clampf(roundf(245.0 * sc), 220.0, 350.0)
 		if saved_win_rects.has("alerts_legacy_sz") and saved_win_rects["alerts_legacy_sz"] is Dictionary:
 			var leg: Dictionary = saved_win_rects["alerts_legacy_sz"]
 			aw = float(leg.get("w", aw))
@@ -1826,6 +1842,10 @@ func _setup_hud() -> void:
 	prosthetics_box = VBoxContainer.new()
 	prosthetics_box.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(prosthetics_box)
+	# Weapon equip buttons (combat contract): stock weapons + core lists.
+	weapon_box = VBoxContainer.new()
+	weapon_box.add_theme_constant_override("separation", 4)
+	insp_pawn_box.add_child(weapon_box)
 
 	insp_pawn_box.add_child(HSeparator.new())
 
@@ -2084,6 +2104,62 @@ func _setup_hud() -> void:
 	root.add_child(toast_panel)
 	toast_label = Label.new()
 	toast_panel.add_child(toast_label)
+
+	# 10b. Tutorial panel (snapshot.tutorial): mid-right, hidden when the
+	# core sends no tutorial block. Skip/reset send tutorial commands.
+	tutorial_panel = PanelContainer.new()
+	tutorial_panel.visible = false
+	tutorial_panel.anchor_left = 1.0; tutorial_panel.anchor_right = 1.0
+	tutorial_panel.anchor_top = 0.5; tutorial_panel.anchor_bottom = 0.5
+	tutorial_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	tutorial_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	tutorial_panel.offset_right = -6.0
+	tutorial_panel.custom_minimum_size = Vector2(300, 0)
+	tutorial_panel.add_theme_stylebox_override("panel",
+		_make_panel_style(Color(0.98, 0.93, 0.80, 0.96),
+			Color(0.85, 0.62, 0.20), 8))
+	root.add_child(tutorial_panel)
+	var tut_v := VBoxContainer.new()
+	tut_v.add_theme_constant_override("separation", 5)
+	tutorial_panel.add_child(tut_v)
+	lbl_tutorial_title = Label.new()
+	lbl_tutorial_title.text = "📖 教學"
+	lbl_tutorial_title.add_theme_color_override("font_color",
+		Color(0.62, 0.38, 0.18))
+	tut_v.add_child(lbl_tutorial_title)
+	lbl_tutorial_body = Label.new()
+	lbl_tutorial_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tut_v.add_child(lbl_tutorial_body)
+	lbl_tutorial_progress = Label.new()
+	lbl_tutorial_progress.add_theme_color_override("font_color", COL_MUTED)
+	tut_v.add_child(lbl_tutorial_progress)
+	var tut_btns := HBoxContainer.new()
+	tut_btns.add_theme_constant_override("separation", 6)
+	tut_v.add_child(tut_btns)
+	btn_tutorial_skip = Button.new()
+	btn_tutorial_skip.text = "跳過教學"
+	btn_tutorial_skip.focus_mode = Control.FOCUS_NONE
+	btn_tutorial_skip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_tutorial_skip.pressed.connect(func() -> void:
+		if not _send_json_line({"type": "tutorial", "op": "skip"}):
+			_show_toast("未連線：跳過教學指令未送出", true)
+		else:
+			tutorial_local_state = "skipped"
+			_show_toast("已跳過教學（可在教學面板重置）")
+		hud_dirty = true)
+	tut_btns.add_child(btn_tutorial_skip)
+	btn_tutorial_reset = Button.new()
+	btn_tutorial_reset.text = "重置教學"
+	btn_tutorial_reset.focus_mode = Control.FOCUS_NONE
+	btn_tutorial_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_tutorial_reset.pressed.connect(func() -> void:
+		if not _send_json_line({"type": "tutorial", "op": "reset"}):
+			_show_toast("未連線：重置教學指令未送出", true)
+		else:
+			tutorial_local_state = ""
+			_show_toast("教學已重置")
+		hud_dirty = true)
+	tut_btns.add_child(btn_tutorial_reset)
 
 	# Build Modals
 	_setup_architect_window(root)
@@ -2406,6 +2482,386 @@ func _assignment_text(v: Variant) -> String:
 	var txt := str(v)
 	return "" if txt in ["", "<null>"] else I18n.work_group_name(txt)
 
+
+# ---- Combat / refugee / expedition-preview / seed / tutorial ----
+# Core contract (parallel core work; every field optional):
+#   snap.hostiles[] {id,kind/type,name,x,y,hp,max_hp|health,weapon}
+#   pawn.weapon (string id or {id/item,name,damage,range,ammo,...}),
+#     fallback pawn.gear.weapon; equip cmd {type:combat,op:equip,...}
+#   incidents[].preview {name,background,species,skills,traits} or
+#     {pawns:[...]} or [person, ...]
+#   expeditions[].map_preview {w,h,terrain[]|rows[],biome,seed,
+#     resources[]/pois[]/markers[]}
+#   snap.share_code / snap.world_seed; import {type:seed,op:import,code}
+#   snap.tutorial {active,step/title,body/text,step_index,total,
+#     steps[],done/skipped}; cmds {type:tutorial,op:skip|reset}
+func _str_field(d: Dictionary, keys: Array) -> String:
+	for k in keys:
+		var v = d.get(k, null)
+		if v != null and str(v) not in ["", "<null>"]:
+			return str(v)
+	return ""
+
+func _weapon_id_of(v: Variant) -> String:
+	if v is Dictionary:
+		return _str_field(v, ["id", "item", "kind", "weapon", "name"])
+	if v == null:
+		return ""
+	var txt := str(v)
+	return "" if txt in ["", "<null>", "none"] else txt
+
+# Equipped weapon display: pawn.weapon first, gear.weapon fallback.
+func _weapon_detail_text(pawn: Dictionary) -> String:
+	var gear: Dictionary = pawn.get("gear", {}) \
+		if pawn.get("gear") is Dictionary else {}
+	var v = pawn.get("weapon", null)
+	if _weapon_id_of(v) == "":
+		v = gear.get("weapon", null)
+	var wid := _weapon_id_of(v)
+	if wid == "":
+		return "無（徒手）"
+	var out := I18n.weapon_name(wid)
+	if v is Dictionary:
+		var parts: Array[String] = []
+		if v.get("damage", null) != null:
+			parts.append("傷害 %s" % _fmt_num(v.get("damage")))
+		if v.get("range", null) != null:
+			parts.append("射程 %s" % _fmt_num(v.get("range")))
+		if v.get("ammo", null) != null:
+			parts.append("彈藥 %s" % _fmt_num(v.get("ammo")))
+		if v.get("quality", null) != null:
+			var q = v.get("quality")
+			parts.append("品質 %s" % (str(q) if q is String
+				else "%d%%" % int(round(_pct(q)))))
+		if not parts.is_empty():
+			out += "（" + "、".join(parts) + "）"
+	return out
+
+func _hostile_name_text(h: Dictionary) -> String:
+	var nm := _str_field(h, ["name"])
+	if nm != "":
+		return nm
+	var kind := _str_field(h, ["kind", "type", "species"])
+	return I18n.hostile_name(kind) if kind != "" else "敵對者"
+
+# HP fraction 0..1, or -1 when core sends no usable health field.
+func _hostile_hp_frac(h: Dictionary) -> float:
+	var hp = h.get("hp", h.get("health_points", null))
+	var max_hp = h.get("max_hp", h.get("hp_max", null))
+	if hp != null and max_hp != null and float(max_hp) > 0.0:
+		return clampf(float(hp) / float(max_hp), 0.0, 1.0)
+	var health = h.get("health", null)
+	if health is Dictionary:
+		var pct := _pct(health.get("overall", null))
+		return pct / 100.0 if pct >= 0.0 else -1.0
+	if health != null:
+		var pct2 := _pct(health)
+		return pct2 / 100.0 if pct2 >= 0.0 else -1.0
+	if hp != null:
+		var pct3 := _pct(hp)
+		return pct3 / 100.0 if pct3 >= 0.0 else -1.0
+	return -1.0
+
+func _skills_preview_text(skills: Variant) -> String:
+	if not (skills is Dictionary) or (skills as Dictionary).is_empty():
+		return ""
+	var rows: Array = []  # [level, text]
+	for sid in (skills as Dictionary).keys():
+		var info = skills[sid]
+		var lv := 0
+		var pas := 0
+		if info is Dictionary:
+			lv = int(info.get("level", 0))
+			pas = int(info.get("passion", 0))
+		elif info != null:
+			lv = int(info)
+		var sym := "★" if pas >= 2 else ("☆" if pas == 1 else "")
+		rows.append([lv, "%s %d%s" % [I18n.skill_name(str(sid)), lv, sym]])
+	rows.sort_custom(func(a: Array, b: Array) -> bool:
+		return int(a[0]) > int(b[0]))
+	var parts: Array[String] = []
+	for i in range(mini(rows.size(), 5)):
+		parts.append(str(rows[i][1]))
+	return "、".join(parts)
+
+func _preview_person_text(person: Dictionary) -> String:
+	var lines: Array[String] = []
+	var head: Array[String] = []
+	var nm := _str_field(person, ["name"])
+	if nm != "":
+		head.append("「%s」" % nm)
+	var bg := _str_field(person, ["background"])
+	if bg != "":
+		head.append("背景：%s" % I18n.background_name(bg))
+	var sp := _str_field(person, ["species"])
+	if sp != "" and sp != "Human":
+		head.append(I18n.species_name(sp))
+	if person.get("age", null) != null:
+		head.append("%s 歲" % _fmt_num(person.get("age")))
+	var pers := _str_field(person, ["personality"])
+	if pers != "":
+		head.append(pers)
+	if not head.is_empty():
+		lines.append(" · ".join(head))
+	var sk := _skills_preview_text(person.get("skills", null))
+	if sk != "":
+		lines.append("技能：" + sk)
+	var traits = person.get("traits", null)
+	if traits is Array and not (traits as Array).is_empty():
+		var tnames: Array[String] = []
+		for t in traits:
+			if t is Dictionary:
+				var tid := _str_field(t, ["id", "kind", "name"])
+				if tid != "":
+					tnames.append(I18n.trait_name(tid))
+			elif str(t) not in ["", "<null>"]:
+				tnames.append(I18n.trait_name(str(t)))
+		if not tnames.is_empty():
+			lines.append("特質：" + "、".join(tnames))
+	return "\n".join(lines)
+
+# incidents[].preview -> multi-line card detail ("" when absent).
+func _incident_preview_text(preview: Variant) -> String:
+	if preview is Array:
+		var blocks: Array[String] = []
+		for person in preview:
+			if person is Dictionary:
+				var txt := _preview_person_text(person)
+				if txt != "":
+					blocks.append(txt)
+		return "\n".join(blocks)
+	if preview is Dictionary:
+		for key in ["pawns", "people", "members", "refugees"]:
+			if preview.get(key) is Array:
+				return _incident_preview_text(preview.get(key))
+		return _preview_person_text(preview)
+	return ""
+
+# [share_code, world_seed] as display strings ("" when core omits).
+func _seed_values() -> Array:
+	var code := ""
+	var seed := ""
+	if snap.get("share_code", null) != null:
+		code = str(snap.get("share_code"))
+	if snap.get("world_seed", null) != null:
+		seed = str(snap.get("world_seed"))
+	var world = snap.get("world", null)
+	if world is Dictionary:
+		if code == "" and world.get("share_code", null) != null:
+			code = str(world.get("share_code"))
+		if seed == "" and world.get("seed", null) != null:
+			seed = str(world.get("seed"))
+	if code in ["<null>"]:
+		code = ""
+	if seed in ["<null>"]:
+		seed = ""
+	return [code, seed]
+
+func _refresh_seed_section() -> void:
+	if not lbl_seed_code:
+		return
+	var vals := _seed_values()
+	var code := str(vals[0])
+	var seed := str(vals[1])
+	if code == "" and seed == "":
+		lbl_seed_code.text = "世界種子：（core 未提供 share_code / world_seed）"
+	else:
+		var lines: Array[String] = []
+		if seed != "":
+			lines.append("世界種子 world_seed：%s" % seed)
+		if code != "":
+			lines.append("分享碼 share_code：%s" % code)
+		lbl_seed_code.text = "\n".join(lines)
+	if btn_seed_copy:
+		btn_seed_copy.disabled = code == "" and seed == ""
+	if btn_seed_import:
+		btn_seed_import.disabled = not live_connected
+
+func _refresh_tutorial() -> void:
+	if not tutorial_panel:
+		return
+	var tut = snap.get("tutorial", null)
+	if not (tut is Dictionary) or (tut as Dictionary).is_empty() \
+			or (main_menu_overlay and main_menu_overlay.visible):
+		tutorial_panel.visible = false
+		return
+	var t: Dictionary = tut
+	var done := bool(t.get("done", false)) \
+		or bool(t.get("completed", false)) \
+		or bool(t.get("skipped", false)) \
+		or tutorial_local_state == "skipped" \
+		or (t.has("active") and not bool(t.get("active", true)))
+	# Current step may be inline or steps[step_index].
+	var step: Dictionary = {}
+	var steps = t.get("steps", null)
+	var idx := int(t.get("step_index", t.get("index",
+		t.get("current_step", 0))))
+	if steps is Array and idx >= 0 and idx < (steps as Array).size() \
+			and steps[idx] is Dictionary:
+		step = steps[idx]
+	var title := _str_field(t, ["title", "step_title", "name"])
+	if title == "":
+		title = _str_field(step, ["title", "name", "id"])
+	var body := _str_field(t, ["body", "text", "hint", "description"])
+	if body == "":
+		body = _str_field(step, ["body", "text", "hint", "description"])
+	tutorial_panel.visible = true
+	if done:
+		lbl_tutorial_title.text = "📖 教學（已完成／已跳過）"
+		lbl_tutorial_body.text = "教學已結束。想重看一次可按「重置教學」。"
+		lbl_tutorial_progress.text = ""
+	else:
+		lbl_tutorial_title.text = "📖 教學" + (("：" + title)
+			if title != "" else "")
+		lbl_tutorial_body.text = body if body != "" \
+			else "（core 未提供教學步驟文字）"
+		var total := int(t.get("total", t.get("step_count",
+			(steps as Array).size() if steps is Array else 0)))
+		if total > 0:
+			lbl_tutorial_progress.text = "步驟 %d / %d" % [
+				clampi(idx + 1, 1, total), total]
+		elif t.get("progress", null) != null:
+			lbl_tutorial_progress.text = "進度 %d%%" % int(round(
+				_pct(t.get("progress"))))
+		else:
+			lbl_tutorial_progress.text = ""
+	if btn_tutorial_skip:
+		btn_tutorial_skip.disabled = done or not live_connected
+	if btn_tutorial_reset:
+		btn_tutorial_reset.disabled = not live_connected
+
+# map_preview -> [Texture2D|null, caption]. Terrain codes share
+# TERRAIN_COLORS; char rows and marker points are also accepted.
+func _map_preview_texture(preview: Variant) -> Array:
+	var caption_parts: Array[String] = []
+	var grid: Array = []  # rows of Color
+	var markers: Array = []
+	var mw := 0
+	var mh := 0
+	if preview is Dictionary:
+		var pv: Dictionary = preview
+		var pname := _str_field(pv, ["name"])
+		if pname != "":
+			caption_parts.append(pname)
+		var biome := _str_field(pv, ["biome"])
+		if biome != "":
+			caption_parts.append("生態域 %s" % I18n.biome_name(biome))
+		if pv.get("seed", null) != null:
+			caption_parts.append("種子 %s" % str(pv.get("seed")))
+		for key in ["resources", "pois", "markers", "objects"]:
+			if pv.get(key) is Array:
+				markers.append_array(pv.get(key))
+		var rows = pv.get("rows", null)
+		var flat = pv.get("terrain", pv.get("tiles",
+			pv.get("codes", null)))
+		mw = int(pv.get("w", pv.get("width", 0)))
+		mh = int(pv.get("h", pv.get("height", 0)))
+		if rows is Array and not (rows as Array).is_empty():
+			preview = rows
+		elif flat is Array and mw > 0 and mh > 0:
+			for y in range(mini(mh, 512)):
+				var row: Array = []
+				for x in range(mini(mw, 512)):
+					var ci := y * mw + x
+					var code := int(flat[ci]) \
+						if ci < (flat as Array).size() else 0
+					row.append(TERRAIN_COLORS.get(code,
+						Color(0.45, 0.50, 0.40)))
+				grid.append(row)
+	elif preview is Array:
+		pass
+	else:
+		return [null, ""]
+	if grid.is_empty() and preview is Array:
+		var char_colors := {
+			".": TERRAIN_COLORS[0], ",": TERRAIN_COLORS[1],
+			"#": Color(0.45, 0.42, 0.40), "~": TERRAIN_COLORS[5],
+			"W": TERRAIN_COLORS[6], "T": Color(0.20, 0.38, 0.20),
+			"^": Color(0.55, 0.50, 0.48), "*": Color(0.88, 0.72, 0.24),
+			"s": TERRAIN_COLORS[4], " ": TERRAIN_COLORS[0],
+		}
+		for r in preview:
+			var row2: Array = []
+			if r is String:
+				for i in range(mini((r as String).length(), 512)):
+					row2.append(char_colors.get(r[i],
+						Color(0.45, 0.50, 0.40)))
+			elif r is Array:
+				for code_v in r:
+					if row2.size() >= 512:
+						break
+					row2.append(TERRAIN_COLORS.get(int(code_v),
+						Color(0.45, 0.50, 0.40)))
+			if not row2.is_empty():
+				grid.append(row2)
+			if grid.size() >= 512:
+				break
+	if grid.is_empty():
+		return [null, "　".join(caption_parts)]
+	mh = grid.size()
+	mw = 0
+	for row3 in grid:
+		mw = maxi(mw, (row3 as Array).size())
+	if mw <= 0:
+		return [null, "　".join(caption_parts)]
+	var img := Image.create(mw, mh, false, Image.FORMAT_RGB8)
+	for y in range(mh):
+		for x in range(mw):
+			var row4: Array = grid[y]
+			img.set_pixel(x, y, row4[x] if x < row4.size()
+				else Color(0.45, 0.50, 0.40))
+	var res_names: Array[String] = []
+	for mk in markers:
+		if not (mk is Dictionary):
+			continue
+		var mx := int(mk.get("x", -1))
+		var my := int(mk.get("y", -1))
+		var mkind := _str_field(mk, ["kind", "type", "item", "label"])
+		var mkind_zh := str({"camp": "營地", "home": "營地",
+			"landing": "登陸點", "poi": "興趣點",
+			"ruin": "廢墟", "ruins": "廢墟"}.get(mkind,
+			I18n.item_name(mkind)))
+		if mkind != "" and not res_names.has(mkind_zh):
+			res_names.append(mkind_zh)
+		if mx < 0 or my < 0 or mx >= mw or my >= mh:
+			continue
+		var mcol := Color(0.88, 0.72, 0.24)
+		if mkind in ["camp", "home", "landing"]:
+			mcol = COL_MOSS
+		elif mkind.contains("hostile") or mkind.contains("raid"):
+			mcol = COL_VERMILION
+		elif mkind.contains("poi") or mkind.contains("ruin"):
+			mcol = Color(0.98, 0.55, 0.30)
+		img.set_pixel(mx, my, mcol)
+	caption_parts.append("%d×%d" % [mw, mh])
+	if not res_names.is_empty():
+		caption_parts.append("標記：" + "、".join(res_names))
+	return [ImageTexture.create_from_image(img),
+		"　".join(caption_parts)]
+
+# Append a map_preview mini-map (texture + caption) to sys_box.
+func _add_map_preview_row(preview: Variant, label: String) -> void:
+	var built := _map_preview_texture(preview)
+	var tex: Texture2D = built[0]
+	var caption := str(built[1])
+	if tex == null and caption == "":
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var rect := TextureRect.new()
+	rect.custom_minimum_size = Vector2(168, 126)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	rect.texture = tex
+	row.add_child(rect)
+	var lbl := Label.new()
+	lbl.text = label + (("\n" + caption) if caption != "" else "")
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(lbl)
+	sys_box.add_child(row)
+
 func _rebuild_systems_window(force: bool = false) -> void:
 	if not sys_box:
 		return
@@ -2612,6 +3068,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				sys_built_sig = "")
 			mrow.add_child(mb)
 			sys_box.add_child(mrow)
+			if m.get("map_preview", null) != null:
+				_add_map_preview_row(m.get("map_preview"),
+					"🗺 %s 預覽" % mname)
 		_sys_row("— 選成員 —（遠征中／死亡者不可選）", [])
 		var any_member := false
 		for p in snap.get("pawns", []):
@@ -2695,6 +3154,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				ebuttons.append(["召回", {"type": "expedition",
 					"op": "recall", "expedition_id": eid, "id": eid}])
 			_sys_row(etxt, ebuttons)
+			if e.get("map_preview", null) != null:
+				_add_map_preview_row(e.get("map_preview"),
+					"🗺 遠征 #%s 目的地預覽" % str(eid))
 		return
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
@@ -2987,6 +3449,74 @@ func _draw_caravan(cdata: Dictionary) -> void:
 		Color(0.16, 0.13, 0.10, 0.85))
 	draw_string(ui_font, c + Vector2(-16, -TILE * 0.35), "商隊",
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
+
+
+# Hostile (snapshot.hostiles): dark-red body, ⚔ marker, name and HP
+# bar above the head. Dead hostiles render faded with an ✕.
+func _draw_hostile(hdata: Dictionary) -> void:
+	var alive := bool(hdata.get("alive", true))
+	var c := Vector2(float(hdata.get("x", 0)) + 0.5,
+		float(hdata.get("y", 0)) + 0.55) * TILE
+	var body := Color(0.62, 0.20, 0.16) if alive \
+		else Color(0.45, 0.42, 0.40, 0.55)
+	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.34), TILE * 0.36, 0.34)
+	if alive and targeted_hostile_id != null \
+			and str(hdata.get("id", "")) == str(targeted_hostile_id):
+		draw_arc(c, TILE * 0.58, 0.0, TAU, 24, COL_VERMILION, 2.5)
+	# Body + head (pawn-scale, hostile palette) with weapon slash.
+	draw_circle(c + Vector2(0, 2), TILE * 0.34, body)
+	draw_arc(c + Vector2(0, 2), TILE * 0.34, 0.0, TAU, 18,
+		body.darkened(0.45), 1.8)
+	draw_circle(c + Vector2(0, -TILE * 0.42), TILE * 0.22,
+		Color(0.92, 0.74, 0.60) if alive else body)
+	draw_arc(c + Vector2(0, -TILE * 0.42), TILE * 0.22, 0.0, TAU, 16,
+		body.darkened(0.45), 1.5)
+	if alive:
+		draw_line(c + Vector2(TILE * 0.22, -TILE * 0.05),
+			c + Vector2(TILE * 0.52, -TILE * 0.48),
+			Color(0.85, 0.87, 0.90), 2.4)
+		var wid := _weapon_id_of(hdata.get("weapon", null))
+		draw_string(ui_font, c + Vector2(TILE * 0.34, -TILE * 0.52),
+			"⚔", HORIZONTAL_ALIGNMENT_LEFT, -1,
+			clampi(content_font_size - 2, 10, 22), Color.WHITE)
+		if wid != "" and cam.zoom.x >= 0.85:
+			draw_string(ui_font, c + Vector2(TILE * 0.42, TILE * 0.42),
+				I18n.weapon_name(wid), HORIZONTAL_ALIGNMENT_LEFT, -1,
+				clampi(content_font_size - 4, 9, 20), COL_PAPER_TEXT)
+	else:
+		draw_string(ui_font, c + Vector2(-6, 5), "✕",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.25, 0.22, 0.20))
+	# Name + HP bar above head (bar hidden when core sends no HP).
+	var nm := _hostile_name_text(hdata)
+	var fs := clampi(content_font_size - 2, 10, 22)
+	var nm_w := ui_font.get_string_size(nm,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var nm_pos := Vector2(c.x - nm_w * 0.5, c.y - TILE * 1.04)
+	draw_string_outline(ui_font, nm_pos, nm,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
+		Color(0.16, 0.10, 0.08, 0.9))
+	draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		fs, Color(1.0, 0.82, 0.74) if alive else COL_PAPER_TEXT)
+	var frac := _hostile_hp_frac(hdata)
+	if alive and frac >= 0.0:
+		var bw := TILE * 0.92
+		var bx := c.x - bw * 0.5
+		var by := c.y - TILE * 0.72
+		draw_rect(Rect2(bx - 1, by - 1, bw + 2, 6),
+			Color(0.14, 0.10, 0.09, 0.85))
+		var hcol := COL_VERMILION if frac < 0.35 else \
+			(Color(0.88, 0.55, 0.22) if frac < 0.7
+			else Color(0.78, 0.30, 0.24))
+		draw_rect(Rect2(bx, by, bw * frac, 4), hcol)
+		var hp = hdata.get("hp", null)
+		var max_hp = hdata.get("max_hp", null)
+		if hp != null and max_hp != null and cam.zoom.x >= 0.85:
+			var hp_txt := "%s/%s" % [_fmt_num(hp), _fmt_num(max_hp)]
+			var hp_w := ui_font.get_string_size(hp_txt,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			draw_string(ui_font,
+				Vector2(c.x - hp_w * 0.5, by - 3), hp_txt,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, COL_PAPER_TEXT)
 
 func _warehouse_rows() -> Array:
 	# [{cat, key, label, value}] — dirty_water row merges raw+dirty;
@@ -3941,6 +4471,63 @@ func _setup_menu_window(root: Control) -> void:
 	_add_set_option(gameplay, "language", "語言 Language",
 		["系統 System", "繁體中文", "English"], ["system", "zh-Hant", "en"])
 	gameplay.add_child(HSeparator.new())
+	# World seed share/import (snapshot.share_code / world_seed).
+	var seed_hdr := Label.new()
+	seed_hdr.text = "🌱 世界種子分享"
+	seed_hdr.add_theme_color_override("font_color",
+		Color(0.62, 0.28, 0.20))
+	gameplay.add_child(seed_hdr)
+	lbl_seed_code = Label.new()
+	lbl_seed_code.text = "世界種子：（core 未提供）"
+	lbl_seed_code.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gameplay.add_child(lbl_seed_code)
+	var seed_copy_row := HBoxContainer.new()
+	seed_copy_row.add_theme_constant_override("separation", 6)
+	gameplay.add_child(seed_copy_row)
+	btn_seed_copy = Button.new()
+	btn_seed_copy.text = "📋 複製分享碼"
+	btn_seed_copy.focus_mode = Control.FOCUS_NONE
+	btn_seed_copy.pressed.connect(func() -> void:
+		var vals := _seed_values()
+		var code := str(vals[0]) if str(vals[0]) != "" else str(vals[1])
+		if code == "":
+			_show_toast("尚無可複製的分享碼／種子", true)
+		else:
+			DisplayServer.clipboard_set(code)
+			_show_toast("已複製分享碼：%s" % code))
+	seed_copy_row.add_child(btn_seed_copy)
+	var seed_hint := Label.new()
+	seed_hint.text = "貼給別人即可重現同一張地圖（mod 集合不同時地圖可能不同）。"
+	seed_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	seed_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_hint.add_theme_color_override("font_color", COL_MUTED)
+	seed_copy_row.add_child(seed_hint)
+	var seed_import_row := HBoxContainer.new()
+	seed_import_row.add_theme_constant_override("separation", 6)
+	gameplay.add_child(seed_import_row)
+	edt_seed_import = LineEdit.new()
+	edt_seed_import.placeholder_text = "貼上分享碼／種子以匯入…"
+	edt_seed_import.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_import_row.add_child(edt_seed_import)
+	btn_seed_import = Button.new()
+	btn_seed_import.text = "匯入種子"
+	btn_seed_import.focus_mode = Control.FOCUS_NONE
+	var do_seed_import := func() -> void:
+		var code := edt_seed_import.text.strip_edges()
+		if code == "":
+			_show_toast("先貼上分享碼／種子", true)
+			return
+		if not _send_json_line({"type": "seed", "op": "import",
+				"code": code}):
+			_show_toast("未連線：匯入種子指令未送出", true)
+		else:
+			_show_toast("已送出匯入種子（core 將重新生成世界）")
+		hud_dirty = true
+	btn_seed_import.pressed.connect(do_seed_import)
+	edt_seed_import.text_submitted.connect(
+		func(_t: String) -> void: do_seed_import.call())
+	seed_import_row.add_child(btn_seed_import)
+	gameplay.add_child(HSeparator.new())
 	_build_ai_section(gameplay)
 
 	# --- Footer: Apply / Reset / Close (spec 7.3) ---
@@ -4172,12 +4759,14 @@ func _set_main_menu_visible(show: bool) -> void:
 	for panel in [top_panel, other_stock_panel, pawn_bar_scroll,
 			alerts_panel, minimap_panel, tile_info_panel, inspector_panel,
 			clock_panel, bottom_bar_panel, build_bar_panel, tool_banner,
-			toast_panel]:
+			toast_panel, tutorial_panel]:
 		if panel:
 			panel.visible = not show and panel != build_bar_panel \
 				and panel != tool_banner and panel != toast_panel
 	if speech_overlay:
 		speech_overlay.visible = not show
+	if not show:
+		hud_dirty = true  # tutorial panel visibility re-derived in refresh
 
 func _setup_pause_overlay(root: Control) -> void:
 	pause_overlay = Control.new()
@@ -5014,14 +5603,33 @@ func _refresh_hud() -> void:
 				"caravan_ambush":
 					ilevel = "critical"
 					itext = "⚔ 商隊遇襲！" + suffix + " 點擊前往"
+				"raid", "hostile_raid", "hostiles":
+					ilevel = "critical"
+					itext = "⚔ 敵對襲擊！" + suffix + " 點擊前往迎戰"
 				"equipment_failure":
 					itext = "🔧 設備故障" + suffix + " 點擊前往維修"
 				_:
 					itext = "⚠ " + I18n.incident_name(ik) + suffix
 			cards.append({"level": ilevel, "text": itext,
+				"detail": _incident_preview_text(inc.get("preview", null)),
 				"actions": iactions,
 				"x": float(inc.get("x", -1)) if inc.get("x") != null else -1.0,
 				"y": float(inc.get("y", -1)) if inc.get("y") != null else -1.0})
+	var hostiles_v = snap.get("hostiles", [])
+	if hostiles_v is Array and not (hostiles_v as Array).is_empty():
+		var alive_hostiles := 0
+		var first_hx := -1.0
+		var first_hy := -1.0
+		for hv in hostiles_v:
+			if hv is Dictionary and bool(hv.get("alive", true)):
+				alive_hostiles += 1
+				if first_hx < 0.0:
+					first_hx = float(hv.get("x", -1))
+					first_hy = float(hv.get("y", -1))
+		if alive_hostiles > 0:
+			cards.append({"level": "critical",
+				"text": "⚔ 敵對者 %d 名在地圖上！點擊前往，點敵對者下令攻擊" % alive_hostiles,
+				"x": first_hx, "y": first_hy})
 	var ma = snap.get("material_alerts", [])
 	if ma is Array:
 		for a in ma:
@@ -5073,6 +5681,7 @@ func _refresh_hud() -> void:
 	var cards_sig := ""
 	for card in cards:
 		cards_sig += str(card["level"]) + ":" + str(card["text"]) + ":" \
+			+ str(card.get("detail", "")) + ":" \
 			+ str((card.get("actions", []) as Array).size()) + "\n"
 	if cards_sig != alerts_sig and alerts_box:
 		alerts_sig = cards_sig
@@ -5106,7 +5715,7 @@ func _refresh_hud() -> void:
 			btn.add_theme_color_override("font_color", COL_INK)
 			var cx := float(card["x"])
 			var cy := float(card["y"])
-			btn.tooltip_text = str(card["text"])
+			btn.tooltip_text = str(card["text"]) + (("\n" + str(card.get("detail", ""))) if str(card.get("detail", "")) != "" else "")
 			if cx >= 0.0 and cy >= 0.0:
 				btn.tooltip_text += "\n點擊跳轉 (%d, %d)" % [int(cx), int(cy)]
 				btn.pressed.connect(func() -> void:
@@ -5116,8 +5725,23 @@ func _refresh_hud() -> void:
 				btn.add_theme_color_override("font_disabled_color", COL_INK)
 			var cactions: Array = card.get("actions", []) \
 				if card.get("actions") is Array else []
-			if cactions.is_empty():
+			var cdetail := str(card.get("detail", ""))
+			if cactions.is_empty() and cdetail == "":
 				alerts_box.add_child(btn)
+			elif cactions.is_empty():
+				var cwrap := VBoxContainer.new()
+				cwrap.add_theme_constant_override("separation", 2)
+				cwrap.add_child(btn)
+				var dlbl := Label.new()
+				dlbl.text = cdetail
+				dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				dlbl.add_theme_stylebox_override("normal",
+					_make_panel_style(bg, accent, 5))
+				dlbl.add_theme_font_size_override("font_size",
+					maxi(11, content_font_size - 3))
+				dlbl.add_theme_color_override("font_color", COL_INK)
+				cwrap.add_child(dlbl)
+				alerts_box.add_child(cwrap)
 			else:
 				var crow := HBoxContainer.new()
 				crow.add_theme_constant_override("separation", 4)
@@ -5138,7 +5762,22 @@ func _refresh_hud() -> void:
 						alerts_sig = ""
 						hud_dirty = true)
 					crow.add_child(ab)
-				alerts_box.add_child(crow)
+				if cdetail == "":
+					alerts_box.add_child(crow)
+				else:
+					var cwrap2 := VBoxContainer.new()
+					cwrap2.add_theme_constant_override("separation", 2)
+					cwrap2.add_child(crow)
+					var dlbl2 := Label.new()
+					dlbl2.text = cdetail
+					dlbl2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					dlbl2.add_theme_stylebox_override("normal",
+						_make_panel_style(bg, accent, 5))
+					dlbl2.add_theme_font_size_override("font_size",
+						maxi(11, content_font_size - 3))
+					dlbl2.add_theme_color_override("font_color", COL_INK)
+					cwrap2.add_child(dlbl2)
+					alerts_box.add_child(cwrap2)
 	lbl_alerts.visible = false
 	lbl_events.visible = false
 
@@ -5199,6 +5838,9 @@ func _refresh_hud() -> void:
 			var a0: Dictionary = av[0]
 			last_txt = "%s %s %s" % [str(a0.get("status", "")), str(a0.get("reason", "")), str(a0.get("goal", ""))]
 		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": pending, "last": last_txt})
+
+	_refresh_tutorial()
+	_refresh_seed_section()
 
 	# Inspector (Pawn vs Cell)
 	if inspect_cell.x >= 0 and inspect_cell.y >= 0:
@@ -5326,6 +5968,15 @@ func _refresh_tile_info() -> void:
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			parts.append(str(p.get("name", "?")))
+			break
+	for hv in snap.get("hostiles", []):
+		if hv is Dictionary and int(hv.get("x", -99)) == hover_cell.x \
+				and int(hv.get("y", -99)) == hover_cell.y:
+			var hfrac := _hostile_hp_frac(hv)
+			parts.append("⚔ %s%s（點擊下令攻擊）" % [
+				_hostile_name_text(hv),
+				" HP %d%%" % int(round(hfrac * 100.0))
+				if hfrac >= 0.0 else ""])
 			break
 	lbl_tile_info.text = "\n".join(parts)
 
@@ -5655,7 +6306,6 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	# Gear.
 	var gear: Dictionary = sel_p.get("gear", {}) \
 		if sel_p.get("gear") is Dictionary else {}
-	var weapon := str(gear.get("weapon", ""))
 	var carrying := str(gear.get("carrying", ""))
 	var carry_n := int(gear.get("carrying_count", 0))
 	var needs_rescue := has_pawn and bool(sel_p.get("needs_rescue", false))
@@ -5665,7 +6315,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		lbl_rescue.text = "🆘 需救援（倒地/無法行動）"
 	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s\n救援：%s" % [
 		_clothing_text(sel_p, gear) if has_pawn else "—",
-		I18n.item_name(weapon) if weapon not in ["", "<null>"] else "—",
+		_weapon_detail_text(sel_p) if has_pawn else "—",
 		("%s ×%d" % [I18n.item_name(carrying), carry_n])
 			if carrying != "" else "—",
 		"🆘 需救援" if needs_rescue else "無需"]
@@ -5683,6 +6333,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		lbl_load.text = "負重 —"
 		lbl_load.remove_theme_color_override("font_color")
 	_refresh_prosthetics(sel_p)
+	_refresh_weapon_box(sel_p)
 
 # Installed prosthetics + install buttons (stock-gated). Command:
 # {"type":"pawn","op":"install_prosthetic","pawn_id":id,"item":item}
@@ -5732,6 +6383,106 @@ func _refresh_prosthetics(sel_p: Dictionary) -> void:
 			prosthetics_sig = ""
 			hud_dirty = true)
 		prosthetics_box.add_child(b)
+
+
+# Weapon equip buttons (combat contract). Candidates: known weapon
+# ids in stock, plus snap.weapons / snap.available_weapons /
+# pawn.available_weapons entries (string or {id/item,count,...}).
+# Command: {"type":"combat","op":"equip","pawn_id":id,"weapon":wid}
+func _refresh_weapon_box(sel_p: Dictionary) -> void:
+	if not weapon_box:
+		return
+	var stock: Dictionary = snap.get("stock", {}) \
+		if snap.get("stock") is Dictionary else {}
+	var gear: Dictionary = sel_p.get("gear", {}) \
+		if sel_p.get("gear") is Dictionary else {}
+	var current := _weapon_id_of(sel_p.get("weapon", null))
+	if current == "":
+		current = _weapon_id_of(gear.get("weapon", null))
+	var candidates: Dictionary = {}  # wid -> count (-1 unknown)
+	for wid in I18n.WEAPONS_ZH.keys():
+		var have := int(stock.get(wid, 0))
+		if have > 0:
+			candidates[wid] = have
+	for src in [snap.get("weapons", null),
+			snap.get("available_weapons", null),
+			sel_p.get("available_weapons", null)]:
+		if src is Array:
+			for entry in src:
+				var wid2 := _weapon_id_of(entry)
+				if wid2 == "":
+					continue
+				var cnt := -1
+				if entry is Dictionary \
+						and entry.get("count", null) != null:
+					cnt = int(entry.get("count", 0))
+				elif stock.has(wid2):
+					cnt = int(stock.get(wid2, 0))
+				if not candidates.has(wid2):
+					candidates[wid2] = cnt
+	var away := bool(sel_p.get("away", false))
+	var sig := "%d|%s|%s|%s|%s" % [selected, current, str(away),
+		str(live_connected), str(candidates)]
+	if sig == weapon_sig:
+		return
+	weapon_sig = sig
+	for ch in weapon_box.get_children():
+		ch.queue_free()
+	if sel_p.is_empty():
+		return
+	var hdr := Label.new()
+	hdr.text = "⚔ 武器裝備"
+	hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	weapon_box.add_child(hdr)
+	var wids: Array = candidates.keys()
+	wids.sort()
+	if wids.is_empty() and current == "":
+		var none_lbl := Label.new()
+		none_lbl.text = "（庫存無可裝備武器；點擊敵對者仍可徒手攻擊）"
+		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		none_lbl.add_theme_color_override("font_color", COL_MUTED)
+		weapon_box.add_child(none_lbl)
+	for wid_v in wids:
+		var wid := str(wid_v)
+		var have := int(candidates[wid_v])
+		var b := Button.new()
+		b.text = ("已裝備 %s" if wid == current else "裝備%s") \
+			% I18n.weapon_name(wid) \
+			+ (("（庫存 %d）" % have) if have >= 0 else "")
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = wid == current or away or not live_connected \
+			or have == 0
+		b.tooltip_text = "遠征中不可換裝" if away else \
+			("已裝備" if wid == current else "命令此小人裝備")
+		var cap_wid := wid
+		var cap_pid := int(sel_p.get("id", selected))
+		b.pressed.connect(func() -> void:
+			if not _send_json_line({"type": "combat", "op": "equip",
+					"pawn_id": cap_pid, "weapon": cap_wid,
+					"item": cap_wid}):
+				_show_toast("未連線：裝備指令未送出", true)
+			else:
+				_show_toast("已下令裝備%s" % I18n.weapon_name(cap_wid))
+			weapon_sig = ""
+			hud_dirty = true)
+		weapon_box.add_child(b)
+	if current != "":
+		var ub := Button.new()
+		ub.text = "卸下%s" % I18n.weapon_name(current)
+		ub.focus_mode = Control.FOCUS_NONE
+		ub.disabled = away or not live_connected
+		var cap_cur := current
+		var cap_pid2 := int(sel_p.get("id", selected))
+		ub.pressed.connect(func() -> void:
+			if not _send_json_line({"type": "combat", "op": "unequip",
+					"pawn_id": cap_pid2, "weapon": cap_cur,
+					"item": cap_cur}):
+				_show_toast("未連線：卸下指令未送出", true)
+			else:
+				_show_toast("已下令卸下%s" % I18n.weapon_name(cap_cur))
+			weapon_sig = ""
+			hud_dirty = true)
+		weapon_box.add_child(ub)
 
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
@@ -6375,6 +7126,13 @@ func _draw() -> void:
 			drawables.append({"sort_y": float(
 				int(caravan_v.get("y", 0)) + 1) * TILE,
 				"type": "caravan", "data": caravan_v})
+	for hv in snap.get("hostiles", []):
+		if not (hv is Dictionary): continue
+		var hx := float(hv.get("x", 0)); var hy := float(hv.get("y", 0))
+		if hx < x0 - 1 or hx > x1 + 1 or hy < y0 - 1 or hy > y1 + 1:
+			continue
+		drawables.append({"sort_y": (hy + 1.0) * TILE,
+			"type": "hostile", "data": hv})
 	for p in snap.get("pawns", []):
 		if not (p is Dictionary): continue
 		var pc := _pawn_world_pos(p)
@@ -6388,6 +7146,7 @@ func _draw() -> void:
 			"pawn": _draw_pawn(d["data"])
 			"animal": _draw_animal(d["data"])
 			"caravan": _draw_caravan(d["data"])
+			"hostile": _draw_hostile(d["data"])
 
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
@@ -6763,7 +7522,42 @@ func _unhandled_input(event: InputEvent) -> void:
 					"designate":
 						_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": gx, "y": gy})
 				return
-			# Priority: pawn > cell/object
+			# Priority: hostile (attack) > pawn > cell/object
+			var best_hostile: Dictionary = {}
+			var best_hdist := TILE * 0.9
+			for hv in snap.get("hostiles", []):
+				if not (hv is Dictionary) \
+						or not bool(hv.get("alive", true)):
+					continue
+				var hc := Vector2(float(hv.get("x", 0)) + 0.5,
+					float(hv.get("y", 0)) + 0.55) * TILE
+				var hd := wpos.distance_to(hc)
+				if hd < best_hdist:
+					best_hdist = hd
+					best_hostile = hv
+			if not best_hostile.is_empty():
+				var atk_pawn := _find_pawn(selected)
+				if atk_pawn.is_empty() \
+						or not bool(atk_pawn.get("alive", true)) \
+						or bool(atk_pawn.get("away", false)):
+					_show_toast("先選一名在本圖的小人再攻擊", true)
+				else:
+					var hid = best_hostile.get("id", null)
+					targeted_hostile_id = hid
+					inspect_cell = Vector2i(-1, -1)
+					if not _send_json_line({"type": "combat",
+							"op": "attack", "pawn_id": selected,
+							"hostile_id": hid, "target_id": hid,
+							"x": int(best_hostile.get("x", gx)),
+							"y": int(best_hostile.get("y", gy))}):
+						_show_toast("未連線：攻擊指令未送出", true)
+					else:
+						_show_toast("⚔ %s 攻擊 %s" % [
+							str(atk_pawn.get("name", "?")),
+							_hostile_name_text(best_hostile)])
+				hud_dirty = true
+				queue_redraw()
+				return
 			var best_id := -1
 			var best_dist := TILE * 0.85
 			for p in snap.get("pawns", []):

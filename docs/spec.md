@@ -3713,3 +3713,51 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   （揭露新目的地已知資源）。離圖期間不逐 tick 模擬行為/
   戰鬥/社交；完整多地圖即時模擬為後續，生產鏈缺口表
   §5 第 8 項記錄在案。參數 `params.expedition.*`。
+
+## 戰鬥／難民預覽／遠征預覽／種子分享／教學（2026-12-29 Godot UI 契約）
+
+> 本節記錄 client 契約與 Godot 實作狀態；core 並行開發中，欄位缺席時
+> client 必須 graceful（不顯示／顯示佔位），不得假設欄位必存在。
+> web 待同步同一契約。
+
+- **敵對者與戰鬥指令**：snapshot `hostiles[]`
+  （`id/kind|type/name/x/y/hp/max_hp|health/weapon/alive`）為地圖上
+  敵對實體；client 繪製敵對者、名稱與血條（hp/max_hp 優先，
+  `health` 0..1 或 0..100 亦可），死亡者淡化標示。玩家點敵對者 =
+  以目前選中小人下令攻擊，指令
+  `{"type":"combat","op":"attack","pawn_id":…,"hostile_id":…,
+  "target_id":…,"x":…,"y":…}`；命中／傷害／反擊全由 core L1
+  確定性判定（10C），client 不預判結果。
+- **武器裝備**：`pawn.weapon`（字串 id 或
+  `{id|item,name,damage,range,ammo,quality}`，缺席時 fallback
+  `pawn.gear.weapon`）顯示於 inspector 裝備區；可裝備清單來自
+  庫存中的武器物品與 core 提供的
+  `snap.weapons`／`available_weapons`／`pawn.available_weapons`。
+  裝備指令 `{"type":"combat","op":"equip","pawn_id":…,
+  "weapon":…,"item":…}`，卸下為 `op:"unequip"`。武器取得來源
+  （製作／貿易／戰利品）由 core 定義，client 不臆測生產鏈。
+- **難民預覽**：`incidents[].preview`（單人
+  `{name,background,species,age,personality,skills,traits}`、
+  `{pawns:[…]}` 或人物陣列）在接受／拒絕抉擇前顯示於警報卡：
+  背景、技能（等級＋熱情，取前五高）、特質，皆走 i18n 對照表；
+  無 preview 時警報卡維持原樣。接受／拒絕仍走既有
+  `{"type":"incident","op":"accept|refuse",…}`。
+- **遠征地圖預覽**：`expeditions[].map_preview`
+  （`{w,h,terrain[]|rows[],biome,seed,name,resources[]/pois[]/
+  markers[]}`；rows 可為地形碼陣列或字元列）在遠征面板繪製
+  小地圖（地形色＋資源／營地／興趣點標記）與生態域／種子／
+  尺寸說明。預覽僅供選點參考，不代表目的地已完整即時模擬
+  （多地圖完整模擬仍為後續，見遠征骨架節）。
+- **種子分享**：snapshot `share_code`／`world_seed`
+  （或 `world.share_code`／`world.seed`）顯示於設定「遊戲性」頁，
+  可一鍵複製分享碼；匯入輸入送
+  `{"type":"seed","op":"import","code":…}`，由 core 驗證分享碼
+  （含生成參數與 mod 集合雜湊，07A.1）並重新生成世界，非法碼
+  拒絕套用。client 不自行解析分享碼生成地圖。
+- **教學**：snapshot `tutorial`
+  （`{active,title,body|text|hint,step_index,total,steps[],
+  done|completed|skipped}`）顯示教學面板（標題、步驟文字、
+  步驟進度）；跳過／重置送
+  `{"type":"tutorial","op":"skip"}`／`{"type":"tutorial",
+  "op":"reset"}`。教學進度判定與完成條件在 core；client 只呈現
+  與送指令。無 tutorial 欄位時面板不顯示。

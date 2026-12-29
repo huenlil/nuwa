@@ -20,6 +20,9 @@
 //!   {"type":"bill",...}
 //!   {"type":"save","op":"list|save|load|delete|settings|export|import","slot":"slot1"}
 //!   {"type":"new_game","seed":42}
+//!   {"type":"combat","op":"equip|unequip|attack|stop_attack",...}
+//!   {"type":"seed","op":"export|import|validate","code":"NUWA1-42-...."}
+//!   {"type":"tutorial","op":"skip|reset|status"}
 //! Core -> client:
 //!   {"type":"snapshot", ...} every ~200ms
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
@@ -129,6 +132,7 @@ fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
     sim.locale = Locale::new("zh-Hant");
     let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
     let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
+    let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
     let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
     sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
@@ -142,18 +146,7 @@ fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
 
 fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(17777);
-    let workshop = include_str!("../../../mods/survival-workshop/actions.json");
-    let chars = include_str!("../../../mods/characters/characters.json");
-    let mut sim = Sim::new(42);
-    sim.locale = Locale::new("zh-Hant");
-    let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
-    let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
-    let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
-    sim.load_mod_actions(workshop).unwrap();
-    sim.load_characters(chars).unwrap();
-    for i in 0..8 {
-        let _ = sim.apply_l3_direction(i, &MockL3);
-    }
+    let mut sim = fresh_sim(42, None);
     if let Ok(model) = std::env::var("NUWA_AI_MODEL") {
         let cfg = AiConfig {
             enabled: true,
@@ -366,9 +359,38 @@ fn main() {
                             );
                             reply_cmd(&writer_r, "goto", r);
                         }
-                        "trade" | "animal" | "faction" | "leader" | "rescue" | "expedition" | "incident" | "pawn" => {
+                        "seed" => {
+                            // import validates in core and
+                            // returns the seed; host new-games it
+                            let mut g = sim_r.lock().unwrap();
+                            let r = g.apply_seed_cmd(&v);
+                            if v["op"].as_str() == Some("import") {
+                                if let Some(seed) = r.as_ref().ok()
+                                    .and_then(|x| x["world_seed"]
+                                        .as_u64()) {
+                                    let new = fresh_sim(seed,
+                                        Some(&g));
+                                    *g = new;
+                                }
+                            }
+                            let reply = match r {
+                                Ok(res) => serde_json::json!({
+                                    "type": "cmd_reply",
+                                    "cmd": "seed", "ok": true,
+                                    "result": res }),
+                                Err(e) => serde_json::json!({
+                                    "type": "cmd_reply",
+                                    "cmd": "seed", "ok": false,
+                                    "error": e }),
+                            };
+                            let _ = send_line(&writer_r,
+                                              &reply.to_string());
+                        }
+                        "trade" | "animal" | "faction" | "leader" | "rescue" | "expedition" | "incident" | "pawn" | "combat" | "tutorial" => {
                             let mut g = sim_r.lock().unwrap();
                             let r = match msg_type {
+                                "combat" => g.apply_combat_cmd(&v),
+                                "tutorial" => g.apply_tutorial_cmd(&v),
                                 "trade" => g.apply_trade_cmd(&v),
                                 "animal" => g.apply_animal_cmd(&v),
                                 "leader" => g.apply_leader_cmd(&v),

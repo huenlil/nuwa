@@ -259,7 +259,9 @@
       "leather_clothing": 1.2,
       "prosthetic_arm": 2.0,
       "prosthetic_leg": 2.5,
-      "neural_implant": 0.3
+      "neural_implant": 0.3,
+      "club": 1.2,
+      "bow": 1.0
     }
   },
   "skills": {
@@ -330,5 +332,37 @@
     "max_members": 3,
     "food_per_member": 2,
     "water_per_member": 2
+  },
+  "combat": {
+    "club_range": 1,
+    "club_damage": 14,
+    "club_cooldown_ticks": 45,
+    "bow_range": 12,
+    "bow_damage": 11,
+    "bow_cooldown_ticks": 90,
+    "unarmed_range": 1,
+    "unarmed_damage": 5,
+    "unarmed_cooldown_ticks": 40,
+    "skill_damage_per_level": 0.04,
+    "wolf_health": 45,
+    "wolf_damage": 8,
+    "wolf_range": 1,
+    "wolf_cooldown_ticks": 60,
+    "wolf_move_interval_ticks": 6,
+    "raider_health": 90,
+    "raider_damage": 12,
+    "raider_range": 1,
+    "raider_cooldown_ticks": 55,
+    "raider_move_interval_ticks": 8,
+    "raid_interval_ticks": 7200,
+    "raid_wolf_count": 2,
+    "raid_raider_count": 1,
+    "severity_per_damage": 0.01,
+    "bleeding_per_severity": 0.6,
+    "downed_severity": 0.65,
+    "wolf_meat_drop": 2,
+    "wolf_leather_drop": 1,
+    "raider_battery_drop": 2,
+    "raider_club_drop": 1
   }
 }

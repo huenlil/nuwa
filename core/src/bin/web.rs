@@ -1,5 +1,8 @@
 //! Browser client server: std-only HTTP. GET / = page, GET /snapshot,
 //! POST /intent {pawn_id, action_id}, POST /speed {value}, POST /blueprint {x,y}
+//! POST /combat {op:equip|unequip|attack|stop_attack,...}
+//! POST /seed {op:export|import|validate,code} (import = new game)
+//! POST /tutorial {op:skip|reset|status}, POST /new_game {seed}
 use nuwa_core::{AiConfig, Intent, Locale, MockL3,
     OpenAiCompatibleProvider, Sim};
 use std::io::{Read, Write};
@@ -84,16 +87,26 @@ fn list_slots() -> Vec<serde_json::Value> {
     out
 }
 
-fn main() {
-    let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8080);
-    let mut sim = Sim::new(42);
+fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+    let mut sim = Sim::new(seed);
     sim.locale = Locale::new("zh-Hant");
     let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
     let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
+    let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
     let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
     sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
     for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+    if let Some(old) = keep {
+        sim.ai_config = old.ai_config.clone();
+        sim.save_settings = old.save_settings.clone();
+    }
+    sim
+}
+
+fn main() {
+    let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8080);
+    let mut sim = fresh_sim(42, None);
     // Optional env config for local-model testing, e.g.
     // NUWA_AI_ENDPOINT=http://localhost:11434/v1 NUWA_AI_MODEL=qwen3:8b
     if let Ok(model) = std::env::var("NUWA_AI_MODEL") {
@@ -583,6 +596,54 @@ fn main() {
                         Err(e) => serde_json::json!({"ok": false,
                             "error": e}).to_string(),
                     })
+                }
+                ("POST", "/combat") | ("POST", "/tutorial") => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let mut g = sim.lock().unwrap();
+                    let r = if path == "/combat" {
+                        g.apply_combat_cmd(&v)
+                    } else { g.apply_tutorial_cmd(&v) };
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/seed") => {
+                    // import validates in core and returns the
+                    // seed; the host starts the new game with it
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let mut g = sim.lock().unwrap();
+                    let r = g.apply_seed_cmd(&v);
+                    if v["op"].as_str() == Some("import") {
+                        if let Some(seed) = r.as_ref().ok()
+                            .and_then(|x| x["world_seed"].as_u64()) {
+                            let new = fresh_sim(seed, Some(&g));
+                            *g = new;
+                        }
+                    }
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/new_game") => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    let seed = v["seed"].as_u64().unwrap_or(42);
+                    let mut g = sim.lock().unwrap();
+                    let new = fresh_sim(seed, Some(&g));
+                    *g = new;
+                    ("application/json", serde_json::json!(
+                        {"ok": true, "result": {
+                            "world_seed": g.world_seed,
+                            "share_code": g.share_code()}})
+                        .to_string())
                 }
                 ("POST", "/mission") => {
                     let v: serde_json::Value =

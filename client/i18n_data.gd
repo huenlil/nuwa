@@ -90,6 +90,23 @@ const ITEMS_ZH := {
 	"prosthetic_arm": "義肢（手臂）",
 	"prosthetic_leg": "義肢（腿）",
 	"neural_implant": "神經植入體",
+	"scrap_rifle": "廢料步槍",
+	"rifle": "步槍",
+	"pistol": "手槍",
+	"revolver": "左輪手槍",
+	"shotgun": "霰彈槍",
+	"smg": "衝鋒槍",
+	"machine_gun": "機槍",
+	"bow": "弓",
+	"crossbow": "弩",
+	"spear": "長矛",
+	"club": "棍棒",
+	"knife": "匕首",
+	"sword": "劍",
+	"axe": "斧",
+	"machete": "砍刀",
+	"laser_rifle": "雷射步槍",
+	"charge_rifle": "電荷步槍",
 }
 
 const ACTIONS_ZH := {
@@ -137,6 +154,10 @@ const ACTIONS_ZH := {
 	"rescue": "救援",
 	"core:irrigate": "灌溉",
 	"irrigate": "灌溉",
+	"core:attack": "攻擊",
+	"attack": "攻擊",
+	"core:equip": "裝備武器",
+	"equip": "裝備武器",
 }
 
 const ACTION_ICONS := {
@@ -175,6 +196,10 @@ const ACTION_ICONS := {
 	"rescue": "🆘",
 	"core:irrigate": "💧",
 	"irrigate": "💧",
+	"core:attack": "⚔",
+	"attack": "⚔",
+	"core:equip": "🔫",
+	"equip": "🔫",
 }
 
 const SKILL_ORDER := [
@@ -390,8 +415,86 @@ const INCIDENTS_ZH := {
 	"fire": "火災",
 	"tank_leak": "儲水倉破損漏水",
 	"refugee": "難民求援",
+	"refugees": "難民求援",
 	"caravan_ambush": "商隊遇襲",
 	"equipment_failure": "設備故障",
+	"raid": "敵對襲擊",
+	"hostile_raid": "敵對襲擊",
+	"hostiles": "敵對者來襲",
+}
+
+# Weapons (combat/equip contract): pawn.weapon / gear.weapon ids.
+const WEAPONS_ZH := {
+	"scrap_rifle": "廢料步槍",
+	"rifle": "步槍",
+	"pistol": "手槍",
+	"revolver": "左輪手槍",
+	"shotgun": "霰彈槍",
+	"smg": "衝鋒槍",
+	"machine_gun": "機槍",
+	"bow": "弓",
+	"crossbow": "弩",
+	"spear": "長矛",
+	"club": "棍棒",
+	"knife": "匕首",
+	"sword": "劍",
+	"axe": "斧",
+	"machete": "砍刀",
+	"laser_rifle": "雷射步槍",
+	"charge_rifle": "電荷步槍",
+}
+
+# Hostiles (snapshot.hostiles kind/type ids).
+const HOSTILES_ZH := {
+	"raider": "襲擊者",
+	"bandit": "盜匪",
+	"hostile_raider": "襲擊者",
+	"hostile": "敵對者",
+	"wild_dog": "野犬",
+	"wolf": "狼",
+	"mech": "機械體",
+	"mechanoid": "機械體",
+	"feral": "野性化者",
+}
+
+# Character backgrounds (refugee preview / pawn.background ids; free
+# text from core falls back to itself).
+const BACKGROUNDS_ZH := {
+	"farmer": "農夫",
+	"engineer": "工程師",
+	"doctor": "醫生",
+	"medic": "醫護人員",
+	"soldier": "士兵",
+	"teacher": "教師",
+	"scavenger": "拾荒者",
+	"hunter": "獵人",
+	"cook": "廚師",
+	"researcher": "研究員",
+	"builder": "建築工",
+	"mechanic": "技工",
+	"artist": "藝術家",
+	"child": "孩子",
+	"elder": "長者",
+	"trader": "商人",
+	"nomad": "遊牧者",
+	"refugee": "難民",
+}
+
+# Biomes (expedition destination / map_preview.biome ids).
+const BIOMES_ZH := {
+	"forest": "森林",
+	"plains": "平原",
+	"plain": "平原",
+	"grassland": "草原",
+	"mountain": "山地",
+	"mountains": "山地",
+	"wetland": "濕地",
+	"swamp": "沼澤",
+	"desert": "沙漠",
+	"tundra": "凍原",
+	"coast": "海岸",
+	"ruins": "廢墟",
+	"urban_ruins": "城市廢墟",
 }
 
 const SOURCE_ZH := {
@@ -463,3 +566,15 @@ static func incident_name(id: String) -> String:
 
 static func source_name(id: String) -> String:
 	return str(SOURCE_ZH.get(id, id))
+
+static func weapon_name(id: String) -> String:
+	return str(WEAPONS_ZH.get(id, ITEMS_ZH.get(id, id)))
+
+static func hostile_name(id: String) -> String:
+	return str(HOSTILES_ZH.get(id, id))
+
+static func background_name(id: String) -> String:
+	return str(BACKGROUNDS_ZH.get(id, id))
+
+static func biome_name(id: String) -> String:
+	return str(BIOMES_ZH.get(id, id))
