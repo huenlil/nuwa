@@ -362,6 +362,8 @@ L3→L2：Intent（第 24 章）。L2→L1：Job（目標、步驟、保留資�
 
 - 所有跨邊界型別由單一 schema 產生（建議：Rust 定義為準，產生 Godot 端型別），禁止手寫兩份。
 
+- **目標同步協議（已定 ADR-27 方案 D）：**靜態 `defs` 僅於連線首包（或版本號變更時）傳送一次；core 端以唯一 mutator 追蹤 `objects`/`terrain` dirty set，並將 `pawns` 拆為高頻 `pawns_hot` 與變更觸發 `pawns_cold`；dirty payload 跳過 `serde_json::Value` 直接序列化；client 維護持久 index `Dictionary / Map` 做增量 merge，並保留 full snapshot 校驗與「隨機 N tick `dirty-merge == full`」自動化測試。
+
 ### 何時改用 Godot C# 單體原型
 
 若目標只是**數週內驗證玩法**（手感、UI 流程、核心迴圈是否有趣），Godot C# 單體更快，且避免過早投資跨語言介面。但單體原型必須遵守兩條紀律，否則無法遷移：模擬邏輯與渲染分離、所有狀態變更走 command。原型驗證通過後，再把模擬層抽成 Rust core；若原型直接把規則寫進 UI 節點，視為拋棄式原型，不得演進為正式版。
@@ -432,6 +434,8 @@ L3→L2：Intent（第 24 章）。L2→L1：Job（目標、步驟、保留資�
 - 預算：diff 套用與 UI 更新合計每幀 ≤4ms（1080p、中階硬體，Alpha 實測後定版，ADR-06）；超額時延後非關鍵 UI（日誌、關係圖）更新，地圖與警報優先。
 
 - 地圖渲染用 tilemap + 實體圖層分離；建築／區域變更只重繪受影響區塊（dirty region），禁止全圖重繪。
+
+- **硬體效能基準與同步目標（已定 ADR-27）：**以 Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）為目標，1080p 穩定 **60 FPS**；方案 D 目標將 `serve cycle` 壓至 **~3 ms**、穩態 diff 壓至 **<8 KB**。渲染必須採離屏地形 Chunk 快取、1/4 解析度 Light Buffer（禁 Fragment Shader 點光源迴圈）、同屏粒子上限 150–250、禁用全螢幕高斯模糊；Web 端 DPR ≤ 1.25，採分期路線（Phase 1 Canvas 2D＋Chunk 快取；Phase 2 視大圖實測遷 WebGL 2）。細節與壓測數據見文末「狀態同步方案 D 與 4 Xe3 內顯效能評估（ADR-27）」與 `docs/Godot_spec.md`。
 
 ### 04A .6 錯誤處理 UX
 
@@ -3824,3 +3828,53 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   network_id＋供電狀態與該網發/耗/儲/電線/裝置數。
 - **簡化（誠實標示）**：同網內斷電優先序（分級卸載）、
   輸電損耗、電壓等級未做；電線成本/耐久以 core defs 為準。
+
+## 狀態同步方案 D 與 4 Xe3 內顯效能評估（2026-12-29，ADR-27）
+
+> 本節整併自獨立規格書審查結果，拍板紀錄見 `docs/decisions.md`（ADR-27），
+> 完整 UI／視覺／動畫／驗收細節見 `docs/Godot_spec.md`。
+
+### 方案 D 核心規範（Core Dirty-Tracking + 靜態／動態分離）
+1. **靜態 `defs` 分離與清除純浪費**：`blueprint_defs`、`prefabs`、`recipes`、`crop_defs`、`work_groups` 僅於連線首包（或版本號變更時）傳送一次，嚴禁每包重建重送；刪除 legacy `tiles` 衍生陣列；清除重複建構的 `animals`、`trade`、`factions` 欄位。
+2. **Objects / Terrain Dirty Set（唯一 Mutator 入口）**：`set_object` / `set_terrain` / `remove_object` / `mutate_object_state` 收斂為少數 mutator，寫入即標記 dirty cell；每週期僅輸出 dirty cells（預估 snapshot 建構 `9.04 ms → <1.5 ms`）。
+3. **Pawns 靜態／高頻拆分**：拆為每 200 ms 同步的 **`pawns_hot`**（`id, x, y, facing, action/job, needs, hp/status, moving_target`）與僅在變更時隨 `dirty_pawns` 送出的 **`pawns_cold`**（`skills, personality, traits, knowledge, social/relations, inventory`）；預估 diff 傳輸量 `~44 KB → <8 KB`。
+4. **跳過 `serde_json::Value` 直接序列化**：dirty payload 直接寫入 JSON 字串（或 struct `Serialize`），避免中介 `Value` 樹配置。
+5. **客戶端增量 Merge**：Godot `_merge_snapshot_diff` 與 Web `applySnapDiff` 維護持久 index `Dictionary / Map`（upsert 覆寫、remove 刪鍵），`_rebuild_lookup_maps` 僅於結構性變更時執行。
+6. **防漏標兜底與自動化校驗**：保留 `full snapshot` 作為首包與週期性校驗（如 Debug 模式或每 30 秒全量比對，mismatch 自動 resync 並記錄 log）；必須具備「隨機執行 N tick，dirty payload 依序 merge 後與 full snapshot 逐欄完全相等」自動化測試。
+
+### 4 Xe3 內顯渲染管線與資源預算
+- **基準**：Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬），1080p 穩定 60 FPS。
+- **Web 端分期**：**Phase 1** 維持 Canvas 2D＋離屏 Chunk 快取＋`devicePixelRatio` 上限 `1.25`；**Phase 2**（大圖或 4 Xe3 實測必要時）遷移 WebGL 2 批次渲染器。
+- **光影與粒子**：地形採離屏 Chunk 快取（僅 dirty cell 重繪）；局部暖光採 **1/4 解析度離屏 Light Buffer**（Additive + Multiply），禁 Fragment Shader 動態點光源迴圈；同屏粒子上限 150–250 顆；禁用全螢幕多 Pass 高斯模糊。
+- **動畫與裁剪**：優先使用 `scale`/`rotation`/`position`/`modulate.a`（避免 Layout Reflow）；畫面外實體跳過動畫與排序計算。
+
+### 現行瓶頸摘要（release build、seed 42、暖機 3600 tick）
+- **Core step（1 tick 模擬）**：`1.78 ms`（僅佔 serve cycle **12%**，不到 200 ms 槽位 1%）。
+- **`snapshot()` 建構 Value 樹**：`9.04 ms`（佔 serve cycle **58%**）。
+- **diff 計算 + 序列化（44 KB）**：`~4.6 ms`（佔 serve cycle **30%**）。
+- **Full snapshot 大小**：`328,264 B`（`objects` 61%、`tiles`+`terrain` 12%、`pawns` 10%、靜態 defs 約 14 KB 每包重建）。
+- **結論**：卡頓根源並非模擬，而是每 200 ms 全量物化 JSON Value 樹再事後 diff（合計佔 serve cycle **88%**）。
+
+### RimWorld（Unity）vs Nuwa（現行）差異對照
+
+| 面向 | RimWorld（Unity） | Nuwa（現行） |
+|---|---|---|
+| Process 模型 | 單 process，模擬 + render 同記憶體 | core 獨立（serve/web host）或 WASM；客戶端另一 process/頁面 |
+| 狀態傳遞 | 無；render 直接讀模擬物件 | 每 200 ms 全量 snapshot 建構 → diff → JSON 序列化 → 傳輸 → 解析 → merge |
+| 每更新週期成本 | tick 模擬 + 視口繪製 | tick 模擬（12%）+ 物化/diff（88%）+ 客戶端 parse/merge 主執行緒尖峰 |
+| 更新節奏 | tick 與 frame 解耦，位置每幀連續 | 200 ms 一包，客戶端插值補間 |
+| 靜態資料 | Defs 載入一次，常駐記憶體 | `blueprint_defs`/`prefabs`/`recipes` 等每包重建重送（約 14 KB） |
+| UI 資料 | 直接讀物件欄位 | 讀 snapshot 副本，靠 diff 保持新鮮 |
+| 繪製範圍 | camera 視口裁剪 + 地形快取 | 已做視口裁剪與地形 chunk 快取 |
+| 確定性 / replay | 非設計目標 | 設計目標：command log + hash，core 無網路 I/O |
+| 多客戶端 | 無（單一 Unity client） | Godot / web / Pages 共用 core |
+| Mod 方式 | Harmony patch 改程式 | WASM 沙盒 + Defs/Patch + Action Registry 自動暴露給 AI |
+
+### 根本解選項 A–D 比較
+
+| 選項 | 消除什麼 | 不消除什麼 | 工時（估） | 風險 |
+|---|---|---|---|---|
+| **A. Godot GDExtension**（core 編成 DLL，Godot 直接呼叫） | TCP、JSON 序列化/解析 | 若仍回傳等價 Dictionary，轉換成本同級；須直讀 core 狀態才有根本收益 | 3–6 天 | **高**：godot-rust 版本綁定、Windows DLL 建置與打包、web 版不受惠 |
+| **B. WASM 直讀**（typed arrays over linear memory） | Web 的 JSON 建構/解析；地形/物件/角色零拷貝 | Godot 不受惠；UI 面板資料仍需小 JSON | 1–2 天（僅 web） | 中：binary layout 版本管理、memory grow 後 view 失效 |
+| **C. 二進位協議**（varint/field-id diff） | 傳輸量（44 KB → 估 5–8 KB）；web 解碼快 | **Core 仍要建構全量再 diff**（88% 成本不動）；GDScript 逐 byte 解碼可能更慢 | 2–4 天 | 中高：雙端 codec、schema 演進、Godot 解碼效能未證 |
+| **D. Core 端 dirty-tracking + 靜態/動態分離**（**ADR-27 採用**） | snapshot 全量建構、Value 樹 diff、靜態 defs 重送、客戶端全表 merge | 仍是 JSON over TCP/HTTP/WASM（但體積降一個數量級） | 1.5–2 天 | 低中：須稽核 mutation 點確保 dirty 不漏（以全量校驗測試兜底） |

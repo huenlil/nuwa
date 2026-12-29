@@ -52,3 +52,16 @@ Hu 指出角色屬性未定案，逐項拍板六項，全照建議：
 5. 三種角色同框架、物種 Def 修正：機器人電力/維護/技能包上限 12；上傳者保留技能、備份復活依 ADR-13。
 6. 基礎屬性薄：移動速度/搬運量/體型/年齡/背景 Def/自治等級；不做六圍。
 寫入 spec v1.7 第 08B 章並實作進 core。
+
+## 狀態同步方案 D、內顯基準與視覺規格整併（2026-12-29，ADR-27）
+審閱 `nuwa_ui_visual_animation_sync_specification_option_d.md` 後，整併進 `spec.md`、`ui-spec.md`、`Godot_spec.md`（取代獨立 `option_d` 檔案），拍板重點如下：
+
+- **狀態同步採方案 D**：靜態 `defs`（`blueprint_defs`/`prefabs`/`recipes`/`crop_defs`/`work_groups`）僅於連線首包或版本號變更時傳送；刪除 legacy `tiles` 與重複建構欄位；core 端以唯一 mutator 追蹤 `objects`/`terrain` dirty set；`pawns` 拆為高頻 `pawns_hot` 與變更觸發 `pawns_cold`；dirty payload 跳過 `serde_json::Value` 直接序列化；客戶端以持久 index `Dictionary / Map` 增量 merge；保留首包 full + 週期性 resync 兜底與「隨機 N tick `dirty-merge == full`」自動化測試（目標 `serve cycle ~3 ms`、diff `<8 KB`）。
+- **硬體效能基準**：以 **Intel Panther Lake 355 等級內顯（4 Xe3 核心、共享記憶體頻寬）** 為目標，1080p 穩定 **60 FPS**。強制措施：離屏地形 Chunk 快取（僅 dirty cell 重繪）、1/4 解析度 Light Buffer 局部暖光（禁 Fragment Shader 點光源迴圈）、同屏粒子上限 150–250、禁用全螢幕高斯模糊、GPU 友善動畫屬性（`scale`/`modulate.a`）；Web DPR 上限 `1.25`。
+- **與既有 ADR 衝突裁決（6 項）**：
+  1. **角色需求**：維持 **ADR-26** 的 6 項（飢餓／睡眠／歸屬／娛樂／衛生／安全感）；舒適／美觀不做獨立需求條，併入房間與心情修飾詞。
+  2. **科技樹階層**：維持 **ADR-15** 的 5 階結構（生存／基礎設施／舊世界復原／自動化與強化／新文明）；UI 視覺採橫向卷軸＋貝茲曲線。
+  3. **時間倍速**：維持 **ADR-11** 的 `|| / 1x / 3x / 6x`（`Space / 1 / 2 / 3`）。
+  4. **視覺與題材分離**：和紙暮色為美術與 UI 風格（《ほの暮しの庭》）；世界觀與資源／生產鏈維持 **ADR-01** 末世重建與 `production-chains.md`（HUD 採 Anno 三層資源條呈現）。
+  5. **地圖規模與動物**：維持 **ADR-12**（07A 級距 `150/250/400`＋多地圖 1.0，`500×500` 標記為壓測上限）；動物為 Def/Mod 可擴充多物種生態（現行核心 6 種：兔／雞／狐／鹿／山羊／狼）。
+  6. **Web 渲染分期**：Phase 1 維持 Canvas 2D＋離屏 Chunk 快取＋DPR ≤ 1.25；Phase 2（大圖或 4 Xe3 達標必要時）遷 WebGL 2 批次渲染。
