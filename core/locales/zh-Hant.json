@@ -512,5 +512,19 @@
   "event.refugee_accepted": "{name} 加入了聚落",
   "event.refugee_refused": "已拒絕難民",
   "event.refugee_left": "難民久候未果，已離開",
-  "event.expedition_launched": "遠征隊出發前往 {destination}"
+  "event.expedition_launched": "遠征隊出發前往 {destination}",
+  "item.arrow": "箭矢",
+  "recipe.make_arrows": "製作箭矢（木材×1→箭矢×10）",
+  "event.shot_missed": "{pawn} 未命中{kind}（掩體 {cover}，命中率 {hit_chance}）",
+  "event.ammo_empty": "{pawn} 沒有箭矢了！",
+  "event.reloaded": "{pawn} 裝填了 {count} 支箭（剩餘箭矢 {ammo}）",
+  "event.wire_demolished": "拆除電線（{x},{y}）",
+  "structure.wire": "電線",
+  "structure.wire.desc": "電力電線：把發電設備、電池與耗電設備連成電網，可鋪在物件與牆下。",
+  "ui.ammo": "箭矢",
+  "ui.cover": "掩體",
+  "ui.power_network": "電網",
+  "ui.expedition_party": "遠征隊員",
+  "ui.expedition_loot": "遠征戰利品",
+  "ui.expedition_log": "遠征日誌"
 }

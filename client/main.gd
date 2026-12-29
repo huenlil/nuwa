@@ -58,6 +58,24 @@ const COL_WARM_LIGHT := Color(1.0, 0.816, 0.541, 1.0)     # #FFD08A
 const COL_MUTED := Color(0.45, 0.40, 0.35, 1.0)
 const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}  # kind -> radius in tiles
 
+class TerrainChunk:
+	extends Node2D
+	var host: Node2D
+	var cx0 := 0
+	var cy0 := 0
+	var cx1 := 0
+	var cy1 := 0
+	var terrain: Array = []
+	var has_terrain := false
+	var map_w := 0
+	var map_h := 0
+	var snow_cover := 0.0
+	func _draw() -> void:
+		if host and map_w > 0:
+			host._draw_terrain_into(get_canvas_item(), terrain,
+				has_terrain, map_w, map_h, cx0, cy0, cx1, cy1,
+				snow_cover)
+
 const TERRAIN_COLORS := {
 	0: Color(0.32, 0.42, 0.24),  # Grass (moss-warm)
 	1: Color(0.38, 0.30, 0.21),  # Dirt
@@ -455,6 +473,32 @@ const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sa
 var pawn_facing: Dictionary = {}    # pawn id -> 1.0 / -1.0
 var cam_tween: Tween
 var redraw_timer := 0.0
+# Perf counters (--perf): frame/draw/HUD ms EMA, printed every 5s.
+var perf_enabled := false
+var perf_frame_ms := 0.0
+var perf_draw_ms := 0.0
+var perf_draw_max := 0.0
+var perf_hud_ms := 0.0
+var perf_print_timer := 0.0
+var perf_draws := 0
+# Terrain chunk cache: static terrain is recorded once per 25x25
+# chunk (own CanvasItem) and only re-recorded when its terrain or
+# snow bucket changes. _draw() then only does dynamic layers.
+const TERRAIN_CHUNK := 25
+var terrain_chunks: Array = []
+var terrain_cache: Array = []
+var terrain_cache_has := false
+var terrain_cache_snow := -1.0
+var terrain_cache_w := 0
+var terrain_cache_h := 0
+var minimap_rebuild_timer := 99.0
+var minimap_last_counts := ""
+var hud_heavy_timer := 99.0
+var sync_pool_timer := 99.0
+var particle_timer := 99.0
+var pawn_vis_from: Dictionary = {}
+var pawn_vis_to: Dictionary = {}
+var pawn_vis_t: Dictionary = {}
 
 var hud_dirty := true
 var last_hud_tick := -1
@@ -875,6 +919,8 @@ func _parse_user_args() -> void:
 				force_weather = fw
 		elif arg.begins_with("--force-precip="):
 			force_precip = clampf(float(arg.substr(15)), 0.0, 1.0)
+		elif arg == "--perf":
+			perf_enabled = true
 		elif arg == "--force-drafted":
 			force_drafted = true
 			skip_main_menu = true
@@ -5703,6 +5749,7 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 
 func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 	snap = v
+	_sync_terrain_chunks()
 	_rebuild_lookup_maps()
 	if is_live:
 		live_snapshot_received = true
@@ -5727,6 +5774,13 @@ func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 			var tile_c := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
 			if (not pawn_vis_pos.has(pid)) or screenshot_requested or (pawn_vis_pos[pid] as Vector2).distance_to(tile_c) > TILE * 4.0:
 				pawn_vis_pos[pid] = tile_c
+				pawn_vis_from[pid] = tile_c
+				pawn_vis_to[pid] = tile_c
+				pawn_vis_t[pid] = 1.0
+			elif pawn_vis_to.get(pid, tile_c) != tile_c:
+				pawn_vis_from[pid] = pawn_vis_pos[pid]
+				pawn_vis_to[pid] = tile_c
+				pawn_vis_t[pid] = 0.0
 	for old_id in pawn_vis_pos.keys():
 		if not alive_ids.has(old_id):
 			pawn_vis_pos.erase(old_id)
@@ -5741,8 +5795,10 @@ func _apply_snapshot(v: Dictionary, is_live: bool) -> void:
 	_ingest_debug_records()
 	if is_live:
 		_record_trend_sample()
-	_sync_lights()
-	_sync_smoke()
+	if sync_pool_timer >= 1.0:
+		sync_pool_timer = 0.0
+		_sync_lights()
+		_sync_smoke()
 	if build_bar_panel and build_bar_panel.visible:
 		_rebuild_build_bar()
 	hud_dirty = true
@@ -5833,9 +5889,31 @@ func send_speed(v: int) -> void:
 	hud_dirty = true
 	_send_json_line({"type": "speed", "value": v})
 
+func _any_speech_active() -> bool:
+	for p in snap.get("pawns", []):
+		if p is Dictionary and p.get("speech", null) is Dictionary:
+			return true
+	return false
+
 # ---- Main Loop ----
 func _process(delta: float) -> void:
 	elapsed_total += delta
+	minimap_rebuild_timer += delta
+	hud_heavy_timer += delta
+	sync_pool_timer += delta
+	particle_timer += delta
+	_update_chunk_visibility()
+	if perf_enabled:
+		perf_frame_ms = lerpf(perf_frame_ms, delta * 1000.0, 0.05)
+		perf_print_timer += delta
+		if perf_print_timer >= 5.0:
+			perf_print_timer = 0.0
+			print("[perf] frame %.1fms (%.0f fps) draw ema %.1fms max %.1fms hud %.1fms draws %d tick %d" % [
+				perf_frame_ms, 1000.0 / maxf(perf_frame_ms, 0.01),
+				perf_draw_ms, perf_draw_max, perf_hud_ms, perf_draws,
+				int(snap.get("tick", 0))])
+			perf_draw_max = 0.0
+			perf_draws = 0
 
 	if toast_timer > 0.0:
 		toast_timer -= delta
@@ -5912,27 +5990,23 @@ func _process(delta: float) -> void:
 				reconnect_timer = 0.0
 				_try_connect()
 
-	# Smoothly interpolate pawn visual positions
+	# Linear interpolation across the full snapshot interval
+	# (200ms): exponential lerp converged in ~80ms then froze
+	# until the next snapshot = move-stop-move stutter.
 	var any_pawn_moved := false
-	var lerp_alpha := minf(1.0, delta * 14.0)
-	for p in snap.get("pawns", []):
-		if not (p is Dictionary): continue
-		var pid := int(p.get("id", -1))
-		var target_p := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
-		if not pawn_vis_pos.has(pid):
-			pawn_vis_pos[pid] = target_p
-			any_pawn_moved = true
-		else:
-			var cur_p: Vector2 = pawn_vis_pos[pid]
-			if cur_p.distance_to(target_p) <= 0.25:
-				if cur_p != target_p:
-					pawn_vis_pos[pid] = target_p
-					any_pawn_moved = true
-			else:
-				if absf(target_p.x - cur_p.x) > 1.5:
-					pawn_facing[pid] = 1.0 if target_p.x > cur_p.x else -1.0
-				pawn_vis_pos[pid] = cur_p.lerp(target_p, lerp_alpha)
-				any_pawn_moved = true
+	for pid_v in pawn_vis_to.keys():
+		var pid := int(pid_v)
+		var t := float(pawn_vis_t.get(pid, 1.0))
+		if t >= 1.0:
+			continue
+		t = minf(1.0, t + delta / 0.2)
+		pawn_vis_t[pid] = t
+		var from_p: Vector2 = pawn_vis_from.get(pid, pawn_vis_to[pid])
+		var to_p: Vector2 = pawn_vis_to[pid]
+		pawn_vis_pos[pid] = from_p.lerp(to_p, t)
+		if absf(to_p.x - from_p.x) > 1.5:
+			pawn_facing[pid] = 1.0 if to_p.x > from_p.x else -1.0
+		any_pawn_moved = true
 	if any_pawn_moved:
 		queue_redraw()
 
@@ -5975,10 +6049,12 @@ func _process(delta: float) -> void:
 
 	# CanvasModulate day/night + warm PointLights + particles
 	_update_daynight_and_lights()
-	_update_particles()
+	if particle_timer >= 0.25:
+		particle_timer = 0.0
+		_update_particles()
 	# Breathing / wind / firefly-adjacent redraw at ~15fps (no deformation).
 	redraw_timer += delta
-	if redraw_timer >= 0.066:
+	if redraw_timer >= 0.1:
 		redraw_timer = 0.0
 		queue_redraw()
 	# Main-menu dynamic background: extremely slow drift around camp.
@@ -6008,11 +6084,15 @@ func _process(delta: float) -> void:
 			queue_redraw()
 
 	if hud_dirty or int(snap.get("tick", -1)) != last_hud_tick:
-		_refresh_hud()
+		var _ht0 := Time.get_ticks_usec() if perf_enabled else 0
+		_refresh_hud(hud_dirty)
+		if perf_enabled:
+			perf_hud_ms = lerpf(perf_hud_ms,
+				float(Time.get_ticks_usec() - _ht0) / 1000.0, 0.2)
 		hud_dirty = false
 		last_hud_tick = int(snap.get("tick", -1))
 
-	if speech_overlay:
+	if speech_overlay and (any_pawn_moved or _any_speech_active()):
 		speech_overlay.queue_redraw()
 
 	if screenshot_requested:
@@ -6084,7 +6164,7 @@ func _trend_suffix(key: String, now_val: int) -> String:
 	return " ─"
 
 # ---- HUD Refresh ----
-func _refresh_hud() -> void:
+func _refresh_hud(force_heavy: bool = false) -> void:
 	# Connection status
 	if live_connected:
 		lbl_status.text = tr_key("ui.status.connected")
@@ -6414,13 +6494,23 @@ func _refresh_hud() -> void:
 	lbl_alerts.visible = false
 	lbl_events.visible = false
 
-	# Minimap
+	# Minimap: texture rebuild throttled (10k set_pixel + upload
+	# was a large slice of HUD time); dots/viewport every refresh.
 	if minimap_ctrl:
 		var vp_size := get_viewport_rect().size
 		var half_t := (vp_size * 0.5 / cam.zoom.x) / TILE
 		var c_t := cam.position / TILE
 		var vr := Rect2(c_t - half_t, half_t * 2.0)
-		minimap_ctrl.update_from_snapshot(snap, vr)
+		var counts := "%d/%d/%d" % [
+			(snap.get("objects", []) as Array).size() if snap.get("objects") is Array else 0,
+			(snap.get("zones", []) as Array).size() if snap.get("zones") is Array else 0,
+			(snap.get("resources", []) as Array).size() if snap.get("resources") is Array else 0]
+		if minimap_rebuild_timer >= 2.0 or counts != minimap_last_counts:
+			minimap_rebuild_timer = 0.0
+			minimap_last_counts = counts
+			minimap_ctrl.update_from_snapshot(snap, vr)
+		else:
+			minimap_ctrl.update_dynamic(snap, vr)
 
 	# Hovered terrain info
 	_refresh_tile_info()
@@ -6476,8 +6566,14 @@ func _refresh_hud() -> void:
 	_refresh_tutorial()
 	_refresh_seed_section()
 
-	# Inspector (Pawn vs Cell)
-	if inspect_cell.x >= 0 and inspect_cell.y >= 0:
+	# Inspector (Pawn vs Cell): heavy label/layout work throttled
+	# to ~3Hz on tick-only refreshes; interactions force it.
+	var heavy := force_heavy or hud_heavy_timer >= 0.34
+	if heavy:
+		hud_heavy_timer = 0.0
+	if not heavy:
+		pass
+	elif inspect_cell.x >= 0 and inspect_cell.y >= 0:
 		insp_pawn_box.visible = false
 		insp_cell_box.visible = true
 		_refresh_cell_inspector()
@@ -6486,11 +6582,11 @@ func _refresh_hud() -> void:
 		insp_cell_box.visible = false
 		_refresh_pawn_inspector()
 
-	# Refresh open modals that depend on live tick
-	if warehouse_win and warehouse_win.visible: _rebuild_warehouse_window()
-	if sys_win and sys_win.visible: _rebuild_systems_window()
-	if research_win and research_win.visible: _rebuild_research_window()
-	if debug_win and debug_win.visible: _refresh_debug_log()
+	# Refresh open modals that depend on live tick (heavy-throttled)
+	if heavy and warehouse_win and warehouse_win.visible: _rebuild_warehouse_window()
+	if heavy and sys_win and sys_win.visible: _rebuild_systems_window()
+	if heavy and research_win and research_win.visible: _rebuild_research_window()
+	if heavy and debug_win and debug_win.visible: _refresh_debug_log()
 	if work_win and work_win.visible:
 		var wsig := ""
 		for wp_p in pawns:
@@ -7541,11 +7637,26 @@ func _corner_fan(x: int, y: int, cx: int, cy: int,
 		pts.append(corner + Vector2(cos(ang), sin(ang)) * radius * (0.7 + hv * 0.6))
 	return pts
 
-func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
-		x0: int, y0: int, x1: int, y1: int) -> void:
-	var wth := _weather()
-	var snow_cover := float(wth["precipitation"]) \
-		if str(wth["kind"]) == "snow" else 0.0
+func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
+		w: int, h: int, x0: int, y0: int, x1: int, y1: int,
+		snow_cover: float) -> void:
+	# Recorded into a TerrainChunk canvas item (static cache).
+	# Animated water crests are drawn separately in _draw_water_anim;
+	# the crest lines here use elapsed 0 as a static base.
+	var d_rect := func(r: Rect2, c: Color) -> void:
+		RenderingServer.canvas_item_add_rect(ci, r, c)
+	var d_poly := func(pts: PackedVector2Array, c: Color) -> void:
+		RenderingServer.canvas_item_add_polygon(ci, pts,
+			PackedColorArray([c]))
+	var d_line := func(a: Vector2, b: Vector2, c: Color,
+			wd: float, aa: bool = false) -> void:
+		RenderingServer.canvas_item_add_line(ci, a, b, c, wd, aa)
+	var d_circle := func(cen: Vector2, r: float, c: Color) -> void:
+		RenderingServer.canvas_item_add_circle(ci, cen, r, c)
+	var d_polyline := func(pts: PackedVector2Array, c: Color,
+			wd: float, aa: bool = false) -> void:
+		RenderingServer.canvas_item_add_polyline(ci, pts,
+			PackedColorArray([c]), wd, aa)
 	# Pass 1: base fill (continuous noise) + blobs + decor.
 	for y in range(y0, y1 + 1):
 		for x in range(x0, x1 + 1):
@@ -7561,7 +7672,7 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 				# Road: dirt underlay, then an inset rounded stone shape;
 				# sides facing another road run full to the edge so arms
 				# join without a seam.
-				draw_rect(rect, (TERRAIN_COLORS[1] as Color).darkened(0.06))
+				d_rect.call(rect, (TERRAIN_COLORS[1] as Color).darkened(0.06))
 				var inset := [3.0, 3.0, 3.0, 3.0]  # N S W E
 				var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
 				for di in range(4):
@@ -7590,9 +7701,9 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 				rp.append(bl + Vector2(0, -cr))
 				rp.append(tl + Vector2(0, cr))
 				rp.append(tl + Vector2(cr * 0.29, cr * 0.29))
-				draw_colored_polygon(rp, base_col)
+				d_poly.call(rp, base_col)
 			else:
-				draw_rect(rect, base_col)
+				d_rect.call(rect, base_col)
 			# Soft blob spilling over borders (kills the grid rhythm);
 			# 12-gon instead of draw_circle for software-render cost.
 			if code != 2 and code != 3:
@@ -7611,9 +7722,9 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 					for bi in range(12):
 						var ba := TAU * float(bi) / 12.0
 						bpts.append(bp + Vector2(cos(ba), sin(ba)) * brad)
-					draw_colored_polygon(bpts, blob_col)
+					d_poly.call(bpts, blob_col)
 			if snow_cover > 0.02 and not _is_water(code) and code != 2:
-				draw_rect(rect, Color(0.94, 0.96, 1.0, snow_cover * 0.38))
+				d_rect.call(rect, Color(0.94, 0.96, 1.0, snow_cover * 0.38))
 			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
 			var dp := rect.position + Vector2(4.0 + dh * (TILE - 8.0),
 				5.0 + _tile_hash(x + 31, y + 17) * (TILE - 10.0))
@@ -7622,49 +7733,49 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 					if dh > 0.72:
 						var gc := Color(0.24, 0.38, 0.18, 0.8) \
 							if dh < 0.92 else Color(0.72, 0.50, 0.24, 0.75)
-						draw_line(dp, dp + Vector2(-2, -5), gc, 1.2)
-						draw_line(dp + Vector2(3, 0), dp + Vector2(4, -6), gc, 1.2)
-						draw_line(dp + Vector2(6, 0), dp + Vector2(8, -4), gc, 1.2)
+						d_line.call(dp, dp + Vector2(-2, -5), gc, 1.2)
+						d_line.call(dp + Vector2(3, 0), dp + Vector2(4, -6), gc, 1.2)
+						d_line.call(dp + Vector2(6, 0), dp + Vector2(8, -4), gc, 1.2)
 				1:  # Dirt pebbles
 					if dh > 0.68:
-						draw_circle(dp, 1.8, Color(0.48, 0.42, 0.36, 0.8))
-						draw_circle(dp + Vector2(7, 4), 1.3,
+						d_circle.call(dp, 1.8, Color(0.48, 0.42, 0.36, 0.8))
+						d_circle.call(dp + Vector2(7, 4), 1.3,
 							Color(0.52, 0.45, 0.38, 0.7))
 				2:  # Floor planks: seam row offset + staggered joints
 					var seam_y := TILE * (0.34 + 0.32 * float(y % 2))
-					draw_line(rect.position + Vector2(0, seam_y),
+					d_line.call(rect.position + Vector2(0, seam_y),
 						rect.position + Vector2(TILE, seam_y),
 						Color(0.42, 0.33, 0.22, 0.45), 1.0)
 					var jx := TILE * (0.25 + 0.5 * _tile_hash(x, y * 3))
-					draw_line(rect.position + Vector2(jx, seam_y),
+					d_line.call(rect.position + Vector2(jx, seam_y),
 						rect.position + Vector2(jx, TILE),
 						Color(0.42, 0.33, 0.22, 0.35), 1.0)
 				3:  # Road stone speckles
 					if dh > 0.55:
-						draw_circle(dp, 1.6, Color(0.66, 0.61, 0.54, 0.8))
-						draw_circle(dp + Vector2(8, 6), 1.2,
+						d_circle.call(dp, 1.6, Color(0.66, 0.61, 0.54, 0.8))
+						d_circle.call(dp + Vector2(8, 6), 1.2,
 							Color(0.47, 0.43, 0.38, 0.7))
 				4:  # Sand speckle
 					if dh > 0.66:
-						draw_circle(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
+						d_circle.call(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
 				6:  # DeepWater flow: crest segments drift downstream
 					for row_i in range(3):
 						var wy := 7.0 + float(row_i) * 8.0 \
-							+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
+							+ sin(0.0 * 2.0 + float(x) * 0.8 \
 							+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
-						var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
+						var off := fmod(0.0 * 7.0 + dh * 14.0 \
 							+ float(row_i) * 9.0, 14.0)
 						for seg in range(-1, 2):
 							var sx := off + float(seg) * 14.0
-							draw_line(rect.position + Vector2(sx, wy),
+							d_line.call(rect.position + Vector2(sx, wy),
 								rect.position + Vector2(sx + 8.0, wy - 1.5),
 								Color(0.42, 0.62, 0.84, 0.55), 1.2)
 				5:  # ShallowWater flow shimmer drifting downstream
-					var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
-					var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
+					var so := sin(0.0 * 2.0 + float(x + y * 2)) * 1.2
+					var soff := fmod(0.0 * 5.5 + dh * 16.0, 16.0)
 					for seg in range(-1, 2):
 						var sx2 := soff + float(seg) * 16.0
-						draw_line(rect.position + Vector2(sx2, 14.0 + so),
+						d_line.call(rect.position + Vector2(sx2, 14.0 + so),
 							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
 							Color(0.72, 0.86, 0.96, 0.5), 1.1)
 	# Pass 2: edge / corner blending, shoreline, road arms.
@@ -7682,25 +7793,25 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 					# Two-layer wavy gradient of the neighbour colour.
 					var wide := ncol
 					wide.a = 0.20
-					draw_colored_polygon(_edge_strip(x, y, di, 11.0), wide)
+					d_poly.call(_edge_strip(x, y, di, 11.0), wide)
 					var near := ncol
 					near.a = 0.42
-					draw_colored_polygon(_edge_strip(x, y, di, 5.5), near)
+					d_poly.call(_edge_strip(x, y, di, 5.5), near)
 					# Shoreline: foam line on water, wet sand on land.
 					if _is_water(code) and not _is_water(nc):
-						var foam_a := 0.35 + 0.20 * sin(elapsed_total * 1.6
+						var foam_a := 0.35 + 0.20 * sin(0.0 * 1.6
 							+ float(x + y) * 0.7)
 						var strip := _edge_strip(x, y, di, 3.2)
 						var line_pts := PackedVector2Array()
 						for i in range(2, strip.size()):
 							line_pts.append(strip[i])
 						if line_pts.size() >= 2:
-							draw_polyline(line_pts,
+							d_polyline.call(line_pts,
 								Color(0.92, 0.97, 1.0, foam_a), 1.6, true)
 					elif not _is_water(code) and _is_water(nc) and code != 2:
 						var wet := (TERRAIN_COLORS[4] as Color).darkened(0.18)
 						wet.a = 0.45
-						draw_colored_polygon(_edge_strip(x, y, di, 4.5), wet)
+						d_poly.call(_edge_strip(x, y, di, 4.5), wet)
 				# Diagonal-only difference: corner fan.
 				for cyi in range(2):
 					for cxi in range(2):
@@ -7716,17 +7827,17 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 						var dcol: Color = TERRAIN_COLORS.get(dc, TERRAIN_COLORS[0])
 						var fan_wide := dcol
 						fan_wide.a = 0.18
-						draw_colored_polygon(
+						d_poly.call(
 							_corner_fan(x, y, cxi, cyi, 15.0), fan_wide)
 						var fan_near := dcol
 						fan_near.a = 0.40
-						draw_colored_polygon(
+						d_poly.call(
 							_corner_fan(x, y, cxi, cyi, 9.0), fan_near)
 				# Road arms joining road/floor neighbours, rounded caps.
 				if code == 3:
 					var centre := Vector2(x + 0.5, y + 0.5) * TILE
 					var road_col := (TERRAIN_COLORS[3] as Color).lightened(0.07)
-					draw_circle(centre, TILE * 0.40, road_col)
+					d_circle.call(centre, TILE * 0.40, road_col)
 					for di in range(4):
 						var nc := _terrain_at(terrain, w, h,
 							x + dirs4[di][0], y + dirs4[di][1], code)
@@ -7734,11 +7845,135 @@ func _draw_terrain(terrain: Array, has_terrain: bool, w: int, h: int,
 							continue
 						var edge_mid := centre + Vector2(dirs4[di][0],
 							dirs4[di][1]) * TILE * 0.5
-						draw_line(centre, edge_mid, road_col,
+						d_line.call(centre, edge_mid, road_col,
 							TILE * 0.62 if nc == 3 else TILE * 0.44, true)
-						draw_circle(edge_mid, TILE * 0.31 if nc == 3
+						d_circle.call(edge_mid, TILE * 0.31 if nc == 3
 							else TILE * 0.22, road_col)
+
+func _sync_terrain_chunks() -> void:
+	var w := int(snap.get("w", 0))
+	var h := int(snap.get("h", 0))
+	if w <= 0 or h <= 0:
+		return
+	var has_terrain := snap.has("terrain") and (snap.get("terrain") is Array)
+	var terrain: Array = snap.get("terrain", []) if has_terrain else snap.get("tiles", [])
+	var wth := _weather()
+	var snow := float(wth["precipitation"]) if str(wth["kind"]) == "snow" else 0.0
+	var snow_bucket := snappedf(snow, 0.1)
+	var size_changed := w != terrain_cache_w or h != terrain_cache_h
+	if size_changed:
+		for ch in terrain_chunks:
+			(ch as Node).queue_free()
+		terrain_chunks.clear()
+		terrain_cache = []
+		terrain_cache_w = w
+		terrain_cache_h = h
+		var cy := 0
+		while cy < h:
+			var cx := 0
+			while cx < w:
+				var ch := TerrainChunk.new()
+				ch.host = self
+				ch.cx0 = cx
+				ch.cy0 = cy
+				ch.cx1 = mini(cx + TERRAIN_CHUNK - 1, w - 1)
+				ch.cy1 = mini(cy + TERRAIN_CHUNK - 1, h - 1)
+				ch.z_as_relative = false
+				ch.z_index = -10
+				add_child(ch)
+				terrain_chunks.append(ch)
+				cx += TERRAIN_CHUNK
+			cy += TERRAIN_CHUNK
+	var snow_changed := snow_bucket != terrain_cache_snow
+	var has_changed := has_terrain != terrain_cache_has
+	if not size_changed and not snow_changed and not has_changed \
+			and terrain == terrain_cache:
+		return
+	# Dirty chunks: any terrain cell changed inside (plus 1-cell
+	# border for edge blending), or snow/has flipped (all).
+	for ch_v in terrain_chunks:
+		var ch: TerrainChunk = ch_v
+		var dirty := size_changed or snow_changed or has_changed
+		if not dirty:
+			var gx0 := maxi(ch.cx0 - 1, 0)
+			var gy0 := maxi(ch.cy0 - 1, 0)
+			var gx1 := mini(ch.cx1 + 1, w - 1)
+			var gy1 := mini(ch.cy1 + 1, h - 1)
+			for yy in range(gy0, gy1 + 1):
+				var row := yy * w
+				for xx in range(gx0, gx1 + 1):
+					var idx := row + xx
+					var nv = terrain[idx] if idx < terrain.size() else 0
+					var ov = terrain_cache[idx] if idx < terrain_cache.size() else 0
+					if nv != ov:
+						dirty = true
+						break
+				if dirty:
+					break
+		if dirty:
+			ch.terrain = terrain
+			ch.has_terrain = has_terrain
+			ch.map_w = w
+			ch.map_h = h
+			ch.snow_cover = snow_bucket
+			ch.queue_redraw()
+	terrain_cache = terrain.duplicate()
+	terrain_cache_has = has_terrain
+	terrain_cache_snow = snow_bucket
+	_update_chunk_visibility()
+
+func _update_chunk_visibility() -> void:
+	if terrain_chunks.is_empty() or not cam:
+		return
+	var vp_size := get_viewport_rect().size
+	var half_world := vp_size * 0.5 / cam.zoom.x
+	var vx0 := cam.position.x - half_world.x - TILE * 2.0
+	var vy0 := cam.position.y - half_world.y - TILE * 2.0
+	var vx1 := cam.position.x + half_world.x + TILE * 2.0
+	var vy1 := cam.position.y + half_world.y + TILE * 2.0
+	for ch_v in terrain_chunks:
+		var ch: TerrainChunk = ch_v
+		ch.visible = float(ch.cx1 + 1) * TILE >= vx0 \
+			and float(ch.cx0) * TILE <= vx1 \
+			and float(ch.cy1 + 1) * TILE >= vy0 \
+			and float(ch.cy0) * TILE <= vy1
+
+# Animated water crests over the static terrain chunks (visible
+# water tiles only; river is a thin band so this stays cheap).
+func _draw_water_anim(terrain: Array, has_terrain: bool, w: int,
+		h: int, x0: int, y0: int, x1: int, y1: int) -> void:
+	if not has_terrain:
+		return
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var code := _terrain_at(terrain, w, h, x, y, 0)
+			if code != 5 and code != 6:
+				continue
+			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
+			var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
+			if code == 6:
+				for row_i in range(3):
+					var wy := 7.0 + float(row_i) * 8.0 \
+						+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
+						+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
+					var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
+						+ float(row_i) * 9.0, 14.0)
+					for seg in range(-1, 2):
+						var sx := off + float(seg) * 14.0
+						draw_line(rect.position + Vector2(sx, wy),
+							rect.position + Vector2(sx + 8.0, wy - 1.5),
+							Color(0.42, 0.62, 0.84, 0.55), 1.2)
+			else:
+				var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
+				var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
+				for seg in range(-1, 2):
+					var sx2 := soff + float(seg) * 16.0
+					draw_line(rect.position + Vector2(sx2, 14.0 + so),
+						rect.position + Vector2(sx2 + 9.0, 12.8 + so),
+						Color(0.72, 0.86, 0.96, 0.5), 1.1)
+
 func _draw() -> void:
+	var _perf_t0 := Time.get_ticks_usec() if perf_enabled else 0
 	if snap.is_empty():
 		draw_string(ui_font, cam.position + Vector2(-220, 0), tr_key("ui.missing_snapshot"), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 		return
@@ -7758,7 +7993,9 @@ func _draw() -> void:
 	# (Godot_spec.md 2.1: never a dead checkerboard / hard straight cut).
 	var has_terrain := snap.has("terrain") and (snap.get("terrain") is Array)
 	var terrain: Array = snap.get("terrain", []) if has_terrain else snap.get("tiles", [])
-	_draw_terrain(terrain, has_terrain, w, h, x0, y0, x1, y1)
+	# Static terrain lives in TerrainChunk canvas items (z -10);
+	# only animated water crests are drawn here.
+	_draw_water_anim(terrain, has_terrain, w, h, x0, y0, x1, y1)
 
 	# Layer 2: Zones
 	if snap.has("zones") and (snap.get("zones") is Array):
@@ -7969,6 +8206,11 @@ func _draw() -> void:
 			var pcol := Color(0.96, 0.36, 0.36, 0.40) if tool_mode == "erase" else Color(0.32, 0.88, 0.44, 0.40)
 			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol)
 			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol.lightened(0.3), false, 2.0)
+	if perf_enabled:
+		var _dms := float(Time.get_ticks_usec() - _perf_t0) / 1000.0
+		perf_draw_ms = lerpf(perf_draw_ms, _dms, 0.1)
+		perf_draw_max = maxf(perf_draw_max, _dms)
+		perf_draws += 1
 
 func _find_prefab(pf_id: String) -> Dictionary:
 	var pfs = snap.get("prefabs", [])

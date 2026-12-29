@@ -3570,8 +3570,11 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
 ## 電力實體化／RW 研發基本（2026-12-29 Hu 定調，已實作基本版）
 - 電力改為實體建築：太陽能板、風車、燃木發電機（真耗木材）、
   電池、通訊中繼；開局給舊太陽能板＋電池。發電/儲電依實體數量，
-  無憑空公式。停電使終端/中繼/燈/暖爐失效。基本版為全聚落
-  單一電力池；輸電線/電網拓撲與斷電優先序仍屬後續（10A.3）。
+  無憑空公式。停電使終端/中繼/燈/暖爐失效。電線（wire，
+  blueprint_defs category=power）鋪設於物件下層，連通的發電/
+  電池/耗電裝置形成同一電網（network）；每 network 獨立結算
+  發電/耗電/儲電/停電，未連線裝置未供電（見文末三系統節）。
+  斷電優先序（同網內分級卸載）仍屬後續（10A.3）。
 - 電力設備故障沿用使用累積機率＋定期維修系統，故障停機、
   事件警示可點鏡頭跳轉。
 - 研發先做 RW 基本：研究台累積研究點、科技樹前置、解鎖建築/
@@ -3676,7 +3679,7 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   animals.hunt_*/slaughter_work、agriculture.irrigation_*、
   social.leader_*，皆可調。
 
-### 實作狀態補記（2026-12-29 烹飪／灑水器／組長分工／義肢植入／事件／遠征骨架）
+### 實作狀態補記（2026-12-29 烹飪／灑水器／組長分工／義肢植入／事件／遠征逐 tick 行為）
 
 - **馬鈴薯/稻米烹飪**：爐灶（鍋具）`cook_potato_meal`
   馬鈴薯×3→熟食×2、`cook_rice_meal` 稻米×2＋淨水×1→熟食×3；
@@ -3706,13 +3709,15 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   免費物資）、舊設備故障（開局舊設備故障率較高，沿用故障
   累積/維修）。排程由世界種子確定性決定（同種子可重現），
   警報帶座標、點擊鏡頭跳轉。參數 `params.events.*`。
-- **多地圖遠征骨架（誠實標示）**：目的地＝地圖種子＋生態域＋
-  已知資源，**非完整即時模擬地圖**。隊員離圖（期間不在
-  營地工作/社交）、出發扣補給、ETA 確定性計算、可召回
-  （提前返回、收穫按比例縮減）；返回帶回物資入庫與傳聞
-  （揭露新目的地已知資源）。離圖期間不逐 tick 模擬行為/
-  戰鬥/社交；完整多地圖即時模擬為後續，生產鏈缺口表
-  §5 第 8 項記錄在案。參數 `params.expedition.*`。
+- **多地圖遠征逐 tick 行為**：目的地為 40×40 目的地圖，
+  隊員離圖後逐 tick 在目的地移動/採集/搬運/進食/睡覺，
+  資源節點（nodes）剩量遞減、戰利品（loot）累積、行為
+  紀錄（log）可反查，階段（phase）區分前往/探索/採集/
+  返回；出發扣補給、可召回，返回帶回 loot 入庫與傳聞。
+  **誠實標示**：目的地是 40×40 行為模擬，**非完整殖民地
+  模擬**——無建造/房間/社交/AI 方向在目的地運作，隊員
+  期間不在營地工作/社交。參數 `params.expedition.*`。
+  契約欄位見文末三系統節。
 
 ## 戰鬥／難民預覽／遠征預覽／種子分享／教學（2026-12-29 Godot UI 契約）
 
@@ -3743,11 +3748,12 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   無 preview 時警報卡維持原樣。接受／拒絕仍走既有
   `{"type":"incident","op":"accept|refuse",…}`。
 - **遠征地圖預覽**：`expeditions[].map_preview`
-  （`{w,h,terrain[]|rows[],biome,seed,name,resources[]/pois[]/
-  markers[]}`；rows 可為地形碼陣列或字元列）在遠征面板繪製
-  小地圖（地形色＋資源／營地／興趣點標記）與生態域／種子／
-  尺寸說明。預覽僅供選點參考，不代表目的地已完整即時模擬
-  （多地圖完整模擬仍為後續，見遠征骨架節）。
+  （`{w,h,terrain[]|rows[],biome,seed,name,resources[]（帶
+  quantity）,party（隊員實際平均位置）,members}`）在遠征
+  面板繪製小地圖：地形色、節點剩量、每位隊員點＋名字/
+  動作、隊伍平均位置；面板另列 phase、nodes 剩量、loot
+  與最近 log。目的地為 40×40 逐 tick 行為模擬，非完整
+  殖民地模擬（見文末三系統節）。
 - **種子分享**：snapshot `share_code`／`world_seed`
   （或 `world.share_code`／`world.seed`）顯示於設定「遊戲性」頁，
   可一鍵複製分享碼；匯入輸入送
@@ -3761,3 +3767,60 @@ AI 推斷「要取得淨水」只給方向焦點，單一 action 接不上實際
   `{"type":"tutorial","op":"skip"}`／`{"type":"tutorial",
   "op":"reset"}`。教學進度判定與完成條件在 core；client 只呈現
   與送指令。無 tutorial 欄位時面板不顯示。
+
+## 遠征逐 tick／箭矢・LOS・掩體／電線電網（2026-12-29）
+
+> 本節為 core 契約與雙端（web 兩版＋Godot）呈現的單一來源；
+> 欄位缺席時 client graceful（不顯示／顯示佔位），不得 crash。
+
+### 遠征逐 tick 行為
+- `expeditions[]` 新增：`phase`（travelling/exploring/
+  gathering/returning/completed 等階段）、
+  `party_members[{pawn_id,name,x,y,action,target_x,target_y,
+  carrying,hunger,sleep}]`（每位隊員在目的地圖的實際位置
+  與當前動作）、`nodes[{id,kind,x,y,quantity}]`（資源節點
+  剩量，採集遞減）、`loot{}`（已採集待帶回物資）、
+  `log[{tick,pawn_id,action,text}]`（行為紀錄，可反查）。
+- `map_preview{party,resources,members}`：`party` 為隊員
+  實際平均位置（非固定標記）、`resources` 帶 `quantity`、
+  `members` 同 party_members 摘要。小地圖畫每位隊員點＋
+  名字/動作與目標連線、節點剩量、平均位置；面板列
+  phase、隊員動作/攜帶/飢餓/睡眠、nodes、loot、最近 log。
+- **簡化（誠實標示）**：目的地 40×40 逐 tick 行為模擬
+  （移動/採集/搬運/需求），**非完整殖民地模擬**：無建造、
+  房間、社交、AI 方向、戰鬥在目的地運作；隊員離圖期間
+  不參與營地派工/社交。召回與返回結算走既有流程。
+
+### 箭矢／LOS／掩體
+- 弓（bow）消耗箭矢（arrow）：`pawn.ammo` 為已上弦/可用
+  箭矢、`pawn.weapon_detail{ammo,quiver}` 與
+  `pawn.combat{ammo,quiver,cover}` 帶箭袋（quiver）儲備與
+  掩體值；補箭指令 `{"type":"combat","op":"reload",
+  "pawn_id":…}` 將箭袋箭矢補入可用箭矢。箭矢耗盡不得
+  憑空射擊（降級行為由 core 判定）。
+- 遠程攻擊需視線（LOS）判定：阻擋格（牆/樹等）遮斷視線
+  時不得射擊，命中再乘距離/技能/掩體修正（10C.1）。
+- `hostiles[].cover` 與 `pawn.combat.cover` 為掩體比例
+  （0..1，client 顯示 %）。**簡化（誠實標示）**：掩體為
+  相鄰格判定（目標相鄰掩體格提供掩體值），非完整彈道/
+  部位遮蔽模擬；側襲/背襲細節屬後續（10C）。
+- Inspector 武器區顯示箭矢/箭袋/掩體%，持弓時顯示補箭
+  按鈕；敵對卡/地圖標籤顯示掩體%。
+
+### 電線拓撲與每 network 獨立供電
+- 電線 `wire` 為 blueprint（`blueprint_defs` category=
+  power，成本以 defs `needs` 為準），鋪設於物件下層；
+  snapshot `wires[{x,y,network_id,powered}]`，client 以
+  連通方向線段繪製（供電亮、未供電暗），相鄰同網物件
+  亦連線。
+- 連通的發電/電池/耗電裝置形成同一電網；
+  `power.networks[{id,gen,use,stored,cap,outage,wire_cells,
+  devices,consumers}]` 每 network 獨立結算發電/耗電/儲電/
+  停電，`power.wire_count` 為電線總格數，
+  `objects[].network_id` 標示裝置所屬電網。未連線或
+  所屬電網停電的裝置未供電（`powered=false`）；供電以
+  電網為單位，不再全聚落共用一池。
+- Top bar 電力顯示 network 數與停電 network；物件卡顯示
+  network_id＋供電狀態與該網發/耗/儲/電線/裝置數。
+- **簡化（誠實標示）**：同網內斷電優先序（分級卸載）、
+  輸電損耗、電壓等級未做；電線成本/耐久以 core defs 為準。

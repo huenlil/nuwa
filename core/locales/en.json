@@ -512,5 +512,19 @@
   "event.refugee_accepted": "{name} joined the colony",
   "event.refugee_refused": "Refugee turned away",
   "event.refugee_left": "The refugee left unanswered",
-  "event.expedition_launched": "Expedition departed for {destination}"
+  "event.expedition_launched": "Expedition departed for {destination}",
+  "item.arrow": "arrow",
+  "recipe.make_arrows": "Make arrows (wood×1 → arrow×10)",
+  "event.shot_missed": "{pawn} missed {kind} (cover {cover}, hit chance {hit_chance})",
+  "event.ammo_empty": "{pawn} is out of arrows!",
+  "event.reloaded": "{pawn} reloaded {count} arrows (ammo {ammo})",
+  "event.wire_demolished": "Wire demolished at ({x},{y})",
+  "structure.wire": "wire",
+  "structure.wire.desc": "Power wire: connects generators, batteries and consumers into a network. Lays under objects and walls.",
+  "ui.ammo": "Ammo",
+  "ui.cover": "Cover",
+  "ui.power_network": "Power network",
+  "ui.expedition_party": "Expedition party",
+  "ui.expedition_loot": "Expedition loot",
+  "ui.expedition_log": "Expedition log"
 }

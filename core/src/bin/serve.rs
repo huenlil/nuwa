@@ -32,7 +32,7 @@
 use nuwa_core::{AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 fn send_line(writer: &Arc<Mutex<TcpStream>>, line: &str) -> bool {
     let Ok(mut w) = writer.lock() else { return false };
@@ -80,22 +80,32 @@ fn valid_slot(slot: &str) -> bool {
 fn slot_path(slot: &str) -> std::path::PathBuf {
     save_dir().join(format!("{slot}.json"))
 }
-fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+fn prepare_slot(sim: &Sim, slot: &str)
+    -> Result<(serde_json::Value, String), String> {
     if !valid_slot(slot) { return Err("invalid slot name".into()); }
     if sim.save_settings.mode == "ironman" && slot != "ironman" {
         return Err("ironman mode: only the ironman slot".into());
     }
-    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
     let mut meta = sim.save_meta();
     meta["slot"] = serde_json::json!(slot);
     meta["saved_at"] = serde_json::json!(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs()).unwrap_or(0));
-    let wrapper = serde_json::json!({"meta": meta, "data": sim.save_json()});
+    let wrapper = serde_json::json!({"meta": meta.clone(),
+        "data": sim.save_json()});
+    Ok((meta, wrapper.to_string()))
+}
+fn write_prepared(slot: &str, text: &str) -> Result<(), String> {
+    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
     let tmp = save_dir().join(format!(".{slot}.tmp"));
-    std::fs::write(&tmp, wrapper.to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, slot_path(slot)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+    let (meta, text) = prepare_slot(sim, slot)?;
+    write_prepared(slot, &text)?;
     Ok(meta)
 }
 fn list_slots() -> Vec<serde_json::Value> {
@@ -225,36 +235,67 @@ fn main() {
     }
 
     let speed = Arc::new(Mutex::new(1u32));
+    // Snapshot generation: writers wait on this instead of polling
+    // on their own unsynchronized 200ms sleep (the two independent
+    // sleeps beat against each other: duplicate ticks, skipped
+    // ticks, 0-200ms extra latency jitter = perceived stutter).
+    let tick_gen = Arc::new((Mutex::new(0u64), Condvar::new()));
     // Single shared simulation loop (prevents double-stepping across reconnects/clients).
     {
         let sim = sim.clone();
         let speed = speed.clone();
+        let tick_gen = tick_gen.clone();
         std::thread::spawn(move || {
             let mut last_periodic = std::time::Instant::now();
             let mut last_periodic_tick = 0u64;
+            // Deadline scheduling: fixed 200ms cadence regardless
+            // of step cost (sleep-after-work drifts by step time).
+            let period = std::time::Duration::from_millis(200);
+            let mut deadline = std::time::Instant::now() + period;
             loop {
             let sp = *speed.lock().unwrap();
             if sp > 0 {
-                let mut g = sim.lock().unwrap();
-                for _ in 0..sp {
-                    g.step();
+                let prepared = {
+                    let mut g = sim.lock().unwrap();
+                    for _ in 0..sp {
+                        g.step();
+                    }
+                    let periodic = g.save_settings.autosave != "off"
+                        && g.tick != last_periodic_tick
+                        && last_periodic.elapsed()
+                            >= std::time::Duration::from_secs(60);
+                    if g.take_autosave_due() || periodic {
+                        last_periodic = std::time::Instant::now();
+                        last_periodic_tick = g.tick;
+                        let slot = if g.save_settings.mode == "ironman" {
+                            "ironman" } else { "autosave" };
+                        // serialize under lock, write file outside
+                        Some((slot.to_string(), g.tick,
+                              prepare_slot(&g, slot)))
+                    } else { None }
+                };
+                {
+                    let (lock, cvar) = &*tick_gen;
+                    *lock.lock().unwrap() += 1;
+                    cvar.notify_all();
                 }
-                let periodic = g.save_settings.autosave != "off"
-                    && g.tick != last_periodic_tick
-                    && last_periodic.elapsed()
-                        >= std::time::Duration::from_secs(60);
-                if g.take_autosave_due() || periodic {
-                    last_periodic = std::time::Instant::now();
-                    last_periodic_tick = g.tick;
-                    let slot = if g.save_settings.mode == "ironman" {
-                        "ironman" } else { "autosave" };
-                    match write_slot(&g, slot) {
-                        Ok(_) => println!("autosaved slot {slot} tick {}", g.tick),
+                if let Some((slot, tick, prep)) = prepared {
+                    match prep.and_then(|(_, text)|
+                        write_prepared(&slot, &text)) {
+                        Ok(_) => println!("autosaved slot {slot} tick {tick}"),
                         Err(e) => println!("autosave failed: {e}"),
                     }
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            let now = std::time::Instant::now();
+            if deadline <= now {
+                // fell behind (slow step / autosave): resync, do
+                // not spiral through catch-up bursts
+                deadline = now + period;
+            } else {
+                std::thread::sleep(deadline - now);
+                deadline += period;
+            }
             }
         });
     }
@@ -265,6 +306,7 @@ fn main() {
         let Ok(stream) = stream else { continue };
         let sim = sim.clone();
         let speed = speed.clone();
+        let tick_gen_w = tick_gen.clone();
         std::thread::spawn(move || {
             let reader_stream = match stream.try_clone() {
                 Ok(s) => s,
@@ -619,8 +661,26 @@ fn main() {
             // field-level diffs against what THIS client last got
             // (~580KB full -> ~5% diff in steady state).
             let mut prev: Option<serde_json::Value> = None;
+            let mut last_gen = u64::MAX;
+            let mut last_sp = u32::MAX;
             loop {
+                // Wait for the next tick (or a speed change /
+                // 1s heartbeat while paused), then push at once.
+                {
+                    let (lock, cvar) = &*tick_gen_w;
+                    let mut gen = lock.lock().unwrap();
+                    while *gen == last_gen
+                        && *speed.lock().unwrap() == last_sp {
+                        let (g2, _) = cvar.wait_timeout(gen,
+                            std::time::Duration::from_millis(250))
+                            .unwrap();
+                        gen = g2;
+                        if prev.is_none() { break; }
+                    }
+                    last_gen = *gen;
+                }
                 let sp = *speed.lock().unwrap();
+                last_sp = sp;
                 let snap = {
                     let s = sim.lock().unwrap();
                     let mut cur = s.snapshot();
@@ -635,7 +695,6 @@ fn main() {
                 if !send_line(&writer, &snap) {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(200));
             }
         });
     }

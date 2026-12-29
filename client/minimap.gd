@@ -113,6 +113,18 @@ func update_from_snapshot(snap: Dictionary, view_rect_tiles: Rect2) -> void:
 	tex.update(img)
 	queue_redraw()
 
+# Cheap per-tick update: pawn dots / viewport / clock only.
+# The 100x100 texture rebuild (set_pixel x10k + GPU upload) is
+# throttled by the caller to ~0.5Hz / count changes.
+func update_dynamic(snap: Dictionary, view_rect_tiles: Rect2) -> void:
+	cam_world_rect = view_rect_tiles
+	var t_v = snap.get("time", null)
+	if t_v is Dictionary:
+		hour_of_day = float(t_v.get("hour", 6.0))
+		phase_str = str(t_v.get("phase", "day"))
+	pawns_arr = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	queue_redraw()
+
 func _map_rect() -> Rect2:
 	return Rect2(0.0, ORBIT_H + 2.0, size.x, maxf(10.0, size.y - ORBIT_H - 2.0))
 

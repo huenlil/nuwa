@@ -48,23 +48,32 @@ fn valid_slot(slot: &str) -> bool {
 fn slot_path(slot: &str) -> std::path::PathBuf {
     save_dir().join(format!("{slot}.json"))
 }
-fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+fn prepare_slot(sim: &Sim, slot: &str)
+    -> Result<(serde_json::Value, String), String> {
     if !valid_slot(slot) { return Err("invalid slot name".into()); }
     if sim.save_settings.mode == "ironman" && slot != "ironman" {
         return Err("ironman mode: only the ironman slot".into());
     }
-    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
     let mut meta = sim.save_meta();
     meta["slot"] = serde_json::json!(slot);
     meta["saved_at"] = serde_json::json!(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs()).unwrap_or(0));
-    let wrapper = serde_json::json!({"meta": meta, "data": sim.save_json()});
-    // write-then-rename so a crash mid-write cannot corrupt the slot
+    let wrapper = serde_json::json!({"meta": meta.clone(),
+        "data": sim.save_json()});
+    Ok((meta, wrapper.to_string()))
+}
+fn write_prepared(slot: &str, text: &str) -> Result<(), String> {
+    std::fs::create_dir_all(save_dir()).map_err(|e| e.to_string())?;
     let tmp = save_dir().join(format!(".{slot}.tmp"));
-    std::fs::write(&tmp, wrapper.to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, slot_path(slot)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn write_slot(sim: &Sim, slot: &str) -> Result<serde_json::Value, String> {
+    let (meta, text) = prepare_slot(sim, slot)?;
+    write_prepared(slot, &text)?;
     Ok(meta)
 }
 fn list_slots() -> Vec<serde_json::Value> {
@@ -201,8 +210,12 @@ fn main() {
       std::thread::spawn(move || {
         let mut last_periodic = std::time::Instant::now();
         let mut last_periodic_tick = 0u64;
+        // Deadline scheduling (see serve.rs): fixed 200ms cadence
+        let period = std::time::Duration::from_millis(200);
+        let mut deadline = std::time::Instant::now() + period;
         loop {
         let s = *speed.lock().unwrap();
+        let mut prepared = None;
         if s > 0 { let mut g = sim.lock().unwrap(); for _ in 0..s { g.step(); }
           // Autosave really writes (Hu 2026-12-29): core cadence
           // (daily/half/event) PLUS a host safety write every 60s
@@ -218,12 +231,21 @@ fn main() {
             last_periodic_tick = g.tick;
             let slot = if g.save_settings.mode == "ironman" {
                 "ironman" } else { "autosave" };
-            match write_slot(&g, slot) {
-                Ok(_) => println!("autosaved slot {slot} tick {}", g.tick),
+            prepared = Some((slot.to_string(), g.tick,
+                             prepare_slot(&g, slot)));
+          } }
+        if let Some((slot, tick, prep)) = prepared {
+            match prep.and_then(|(_, text)| write_prepared(&slot, &text)) {
+                Ok(_) => println!("autosaved slot {slot} tick {tick}"),
                 Err(e) => println!("autosave failed: {e}"),
             }
-          } }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let now = std::time::Instant::now();
+        if deadline <= now { deadline = now + period; }
+        else {
+            std::thread::sleep(deadline - now);
+            deadline += period;
+        }
         }
       }); }
     // per-browser-session last-sent snapshot for diff responses
