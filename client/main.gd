@@ -429,7 +429,10 @@ var _filling_settings := false
 var smoke_root: Node2D
 var smoke_pool: Dictionary = {}
 var particle_texture: GradientTexture2D
-var pawn_textures: Dictionary = {}  # pawn id 0..7 -> Texture2D
+var pawn_textures: Dictionary = {}  # pawn id 0..7 -> idle Texture2D (legacy)
+var pawn_frames: Dictionary = {}    # pawn id -> {frame_name: Texture2D}
+const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired"]
+const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired"}
 var pawn_facing: Dictionary = {}    # pawn id -> 1.0 / -1.0
 var cam_tween: Tween
 var redraw_timer := 0.0
@@ -1285,12 +1288,58 @@ func _sync_smoke() -> void:
 # NOTE: PNGs are binary; the GitHub connector cannot push them, so they
 # must be committed from Hu's PC. Missing files fall back to circles.
 func _load_pawn_sprites() -> void:
+	# 12 frames per character (idle/blink/walk1/walk2/work/carry/sleep/
+	# happy/angry/sad/talk/tired); Old Mao has 8, missing frames fall
+	# back via FRAME_FALLBACK. Legacy charN.png = idle.
 	for i in range(8):
+		var frames := {}
+		for fname in FRAME_NAMES:
+			var fpath := "res://assets/char%d_%s.png" % [i, fname]
+			if ResourceLoader.exists(fpath):
+				var ftex = load(fpath)
+				if ftex is Texture2D:
+					frames[fname] = ftex
+		pawn_frames[i] = frames
+		if frames.has("idle"):
+			pawn_textures[i] = frames["idle"]
+			continue
 		var path := "res://assets/char%d.png" % i
 		if ResourceLoader.exists(path):
 			var tex = load(path)
 			if tex is Texture2D:
 				pawn_textures[i] = tex
+
+func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
+	var pid := int(p.get("id", -1))
+	var jt = p.get("job_target", null)
+	var arrived := true
+	if jt is Dictionary:
+		arrived = Vector2(float(p.get("x", 0)), float(p.get("y", 0))).distance_to(
+			Vector2(float(jt.get("x", 0)), float(jt.get("y", 0)))) <= 1.6
+	if job_raw == "core:sleep" and arrived and not moving:
+		return "sleep"
+	var carrying = p.get("carrying", null)
+	if (carrying != null and str(carrying) != "") or job_raw in ["core:haul", "core:deliver", "core:move_object"]:
+		return "carry"
+	if moving:
+		return "walk1" if fmod(elapsed_total / 0.26 + float(pid), 2.0) < 1.0 else "walk2"
+	if arrived and job_raw in ["core:chop", "core:mine", "core:build_blueprint", "core:build_wall", "core:bill", "core:research", "core:sow", "core:harvest", "core:tame", "core:hunt", "core:slaughter", "core:treat", "core:demolish", "core:fetch_water"] or job_raw.contains("purify_water") or job_raw.contains("preserve_food") or job_raw.contains("repair_machine"):
+		return "work"
+	var speech = p.get("speech", null)
+	if job_raw == "core:socialize" or (speech is Dictionary and str(speech.get("text", "")) != ""):
+		return "talk"
+	if float(p.get("defiance", 0.0)) > 40.0:
+		return "angry"
+	if float(p.get("sleep", 100.0)) < 22.0:
+		return "tired"
+	if float(p.get("mood", 60.0)) < 28.0:
+		return "sad"
+	if job_raw.contains("relax") or float(p.get("mood", 60.0)) > 78.0:
+		return "happy"
+	# Blink: closed-eye frame ~140ms every ~3.4s, per-pawn phase.
+	if fmod(elapsed_total + float(pid) * 0.977, 3.4) < 0.14:
+		return "blink"
+	return "idle"
 
 func _jump_camera_to(tile_x: float, tile_y: float) -> void:
 	# Alert click: smooth lerp to the event (Godot_spec.md 5.3).
@@ -6640,7 +6689,17 @@ func _draw_pawn(p: Dictionary) -> void:
 			draw_polyline(pts, ring[1], float(ring[2]), true)
 	if pid == selected and inspect_cell.x < 0:
 		draw_arc(c + Vector2(0, 2), 15.0, 0.0, TAU, 24, COL_VERMILION, 2.5)
-	var tex: Texture2D = pawn_textures.get(pid, null)
+	var jv_pre = p.get("job", null)
+	var job_pre := "" if (jv_pre == null or str(jv_pre) == "") else str(jv_pre)
+	var moving_pre := c.distance_to(Vector2(float(p.get("x", 0)) + 0.5,
+		float(p.get("y", 0)) + 0.5) * TILE) > 1.0
+	var frame_name := _pawn_frame_name(p, job_pre, moving_pre) if alive else "sleep"
+	var frames: Dictionary = pawn_frames.get(pid, {})
+	var tex: Texture2D = frames.get(frame_name, null)
+	if tex == null and FRAME_FALLBACK.has(frame_name):
+		tex = frames.get(FRAME_FALLBACK[frame_name], null)
+	if tex == null:
+		tex = frames.get("idle", pawn_textures.get(pid, null))
 	if tex:
 		# Real character sprite, original aspect, 1.5 tiles tall, feet at
 		# the tile base. Breathing is a LOCAL motion only (Hu 2026-12-29:
@@ -6657,34 +6716,56 @@ func _draw_pawn(p: Dictionary) -> void:
 		var idle := job_raw == "" or job_raw.contains("relax") \
 			or job_raw.contains("social")
 		var breath := 0.0
-		if idle and alive and not moving:
+		if idle and alive and not moving and frame_name in ["idle", "blink", "happy", "talk", "tired", "sad", "angry"]:
 			# 2.5-3.5s period, per-pawn phase.
 			var period := 2.5 + float(abs(pid) % 5) * 0.25
 			breath = (sin(elapsed_total * TAU / period
 				+ float(pid) * 1.7) * 0.5 + 0.5) * 1.1
 		var modulate_col := Color(1, 1, 1, 0.32) if away else \
 			(Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
-		var base_y := c.y + TILE * 0.42
-		var split := 0.46  # upper slice fraction (head + shoulders)
-		var src_w := float(tex.get_width())
-		var src_h := float(tex.get_height())
-		# Lower body: static.
-		var lower_src := Rect2(0, src_h * split, src_w, src_h * (1.0 - split))
-		var lower_dst := Rect2(c.x - w_px * 0.5, base_y - h_px * (1.0 - split),
-			w_px, h_px * (1.0 - split))
-		# Upper slice overlaps the seam by 3 source px and rises <=1.1px.
-		var upper_src := Rect2(0, 0, src_w, src_h * split + 3.0)
-		var upper_h := h_px * split + 1.0
-		var upper_dst := Rect2(c.x - w_px * 0.5,
-			base_y - h_px - breath, w_px, upper_h)
-		if facing < 0.0:
-			# Flip by negative-width destination rects (aspect preserved).
-			lower_dst = Rect2(lower_dst.end.x, lower_dst.position.y,
-				-lower_dst.size.x, lower_dst.size.y)
-			upper_dst = Rect2(upper_dst.end.x, upper_dst.position.y,
-				-upper_dst.size.x, upper_dst.size.y)
-		draw_texture_rect_region(tex, lower_dst, lower_src, modulate_col)
-		draw_texture_rect_region(tex, upper_dst, upper_src, modulate_col)
+		if frame_name == "sleep":
+			# Sleep sprite is a side-view lying pose (head left, feet
+			# right). The bed / sleeping bag is a top-down rectangle
+			# with its long axis north-south (pillow north), so rotate
+			# 90deg clockwise: head on the pillow, feet south, body
+			# axis aligned with the bed (Hu 2026-12-29: bed angle is
+			# not diagonal). Exact aspect, fitted in the bed rect.
+			var cell := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+			var obj_v = obj_map.get(cell, null)
+			var bag := obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
+			var ar := float(tex.get_width()) / float(maxi(tex.get_height(), 1))
+			var max_len := TILE * (1.18 if bag else 1.42)
+			var max_wid := TILE * (0.88 if bag else 0.98)
+			var len_px := minf(max_len, max_wid * ar)
+			var wid_px := len_px / ar
+			var center := Vector2((float(cell.x) + 0.5) * TILE,
+				(float(cell.y) + (0.375 if bag else 0.25)) * TILE)
+			draw_set_transform(center, PI * 0.5, Vector2.ONE)
+			draw_texture_rect(tex, Rect2(-len_px * 0.5, -wid_px * 0.5,
+				len_px, wid_px), false, modulate_col)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			var base_y := c.y + TILE * 0.42
+			var split := 0.46  # upper slice fraction (head + shoulders)
+			var src_w := float(tex.get_width())
+			var src_h := float(tex.get_height())
+			# Lower body: static.
+			var lower_src := Rect2(0, src_h * split, src_w, src_h * (1.0 - split))
+			var lower_dst := Rect2(c.x - w_px * 0.5, base_y - h_px * (1.0 - split),
+				w_px, h_px * (1.0 - split))
+			# Upper slice overlaps the seam by 3 source px and rises <=1.1px.
+			var upper_src := Rect2(0, 0, src_w, src_h * split + 3.0)
+			var upper_h := h_px * split + 1.0
+			var upper_dst := Rect2(c.x - w_px * 0.5,
+				base_y - h_px - breath, w_px, upper_h)
+			if facing < 0.0:
+				# Flip by negative-width destination rects (aspect preserved).
+				lower_dst = Rect2(lower_dst.end.x, lower_dst.position.y,
+					-lower_dst.size.x, lower_dst.size.y)
+				upper_dst = Rect2(upper_dst.end.x, upper_dst.position.y,
+					-upper_dst.size.x, upper_dst.size.y)
+			draw_texture_rect_region(tex, lower_dst, lower_src, modulate_col)
+			draw_texture_rect_region(tex, upper_dst, upper_src, modulate_col)
 	else:
 		draw_circle(c, 8.5, Color(pcol, 0.32) if away else pcol)
 		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.23, 0.20, 0.16, 0.4 if away else 1.0), 1.5)
@@ -7320,9 +7401,24 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			if not _is_wall_connect(ox, oy + 1): draw_line(r.position + Vector2(0, TILE), r.position + Vector2(TILE, TILE), bcol, 2.0)
 			if not _is_wall_connect(ox - 1, oy): draw_line(r.position, r.position + Vector2(0, TILE), bcol, 2.0)
 			if not _is_wall_connect(ox + 1, oy): draw_line(r.position + Vector2(TILE, 0), r.position + Vector2(TILE, TILE), bcol, 2.0)
-		3: # Bed
-			draw_rect(r.grow(-3.0), Color(0.32, 0.38, 0.62))
-			draw_rect(Rect2(r.position.x + 5, r.position.y + 5, r.size.x - 10, 7), Color(0.86, 0.88, 0.92))
+		3: # Bed: top-down 0.85x1.5 tile, long axis north-south,
+			# pillow at the north end (same geometry as web drawBed;
+			# sleep sprite rotates to align with this axis).
+			var bw := TILE * 0.85
+			var bh := TILE * 1.5
+			var bp := Vector2(c.x - bw * 0.5, r.position.y + TILE - bh)
+			draw_rect(Rect2(bp + Vector2(1, 1.5), Vector2(bw, bh)), Color(0, 0, 0, 0.25))
+			draw_rect(Rect2(bp, Vector2(bw, bh)), Color(0.42, 0.29, 0.18))  # frame
+			draw_rect(Rect2(bp, Vector2(bw, TILE * 0.14)), Color(0.35, 0.24, 0.15))  # headboard
+			var mp := bp + Vector2(TILE * 0.07, TILE * 0.06)
+			var ms := Vector2(bw - TILE * 0.14, bh - TILE * 0.12)
+			draw_rect(Rect2(mp, ms), Color(0.81, 0.78, 0.72))  # mattress
+			draw_rect(Rect2(mp + Vector2(TILE * 0.05, TILE * 0.04),
+				Vector2(ms.x - TILE * 0.1, TILE * 0.2)), Color(0.93, 0.90, 0.83))  # pillow
+			draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, ms.y * 0.66),
+				Color(0.36, 0.49, 0.60))  # blanket
+			draw_rect(Rect2(mp.x, mp.y + ms.y * 0.34, ms.x, TILE * 0.05),
+				Color(1, 1, 1, 0.18))  # blanket fold
 		4: # Workbench
 			draw_rect(r.grow(-2.5), Color(0.56, 0.36, 0.16))
 			draw_rect(r.grow(-2.5), Color(0.28, 0.18, 0.08), false, 1.0)
@@ -7372,9 +7468,19 @@ func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 			draw_circle(c, TILE * 0.40, Color(0.52, 0.54, 0.58))
 			draw_circle(c, TILE * 0.27, Color(0.16, 0.42, 0.68))
 			draw_arc(c, TILE * 0.40, 0.0, TAU, 16, Color(0.76, 0.80, 0.84), 1.6)
-		19: # SleepingBag
-			draw_rect(r.grow(-4.0), Color(0.42, 0.52, 0.38))
-			draw_rect(Rect2(r.position.x + 5, r.position.y + 5, r.size.x - 10, 6), Color(0.90, 0.86, 0.78))
+		19: # SleepingBag: top-down 0.7x1.25 tile, pillow north
+			# (same geometry as web drawSleepingBag).
+			var gw := TILE * 0.7
+			var gh := TILE * 1.25
+			var gp := Vector2(c.x - gw * 0.5, r.position.y + TILE - gh)
+			draw_rect(Rect2(gp + Vector2(1, 1), Vector2(gw, gh)), Color(0, 0, 0, 0.25))
+			draw_rect(Rect2(gp, Vector2(gw, gh)), Color(0.48, 0.42, 0.29))
+			draw_rect(Rect2(gp + Vector2(TILE * 0.06, TILE * 0.2),
+				Vector2(gw - TILE * 0.12, gh - TILE * 0.26)), Color(0.56, 0.49, 0.35))
+			draw_rect(Rect2(gp + Vector2(TILE * 0.1, TILE * 0.05),
+				Vector2(gw - TILE * 0.2, TILE * 0.18)), Color(0.91, 0.88, 0.80))  # pillow
+			draw_line(gp + Vector2(gw * 0.5, TILE * 0.24),
+				gp + Vector2(gw * 0.5, gh - TILE * 0.08), Color(0.24, 0.18, 0.10, 0.6), 1.0)
 		20: # SolarPanel
 			var panel := Rect2(r.position + Vector2(2, 6), Vector2(TILE - 4, TILE - 12))
 			draw_rect(panel, Color(0.16, 0.28, 0.48))

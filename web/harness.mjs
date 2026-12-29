@@ -691,6 +691,11 @@ const checks = [
     && extra.order.indexOf('ai') < extra.order.indexOf('work')
     && extra.menuHtml.includes('除錯') && !!extra.savedMenu
     && html.includes('menuwin') && html.includes('nuwa_menu_layout')],
+  ['12-frame character sprites + walk/blink/expression selection',
+    html.includes('CHARFRAMES') && html.includes('pawnFrameName')
+    && html.includes("'walk1'") && html.includes("'blink'")
+    && html.includes("'sleep'") && html.includes('FRAME_FALLBACK')
+    && html.includes('ctx.rotate(Math.PI/2)')],
   ['no squash/bob deformation left',
     !html.includes('face*1.06') && !html.includes('ph*0.82')
     && !html.includes('bob=')],

@@ -257,10 +257,17 @@
   night_sleep_decay_multiplier 1.6）。夜間睡眠門檻由 25 提高到 55、
   睡眠衰減 ×1.6，小人提早回床；施工/搬運派工同樣受門檻約束；
   **夜貓子（night_owl）特質豁免**，維持白天作息。
-- **休息動畫**（client 依 job 狀態播放，抵達目標才播、移動中正常走路）：
-  - 睡覺：躺在床上（sprite 旋轉 90°、頭朝枕頭）+ 被子覆蓋 + 呼吸起伏
-    + Zzz 飄字（大小/透明度循環）。
-  - 放鬆：坐下（下沉壓扁）+ 慢呼吸 + ♪ 飄字。
+- **角色幀動畫**（2026-12-29 八角色 sprite sheet，web/Godot 共用
+  `client/assets/charN_<frame>.png`，web 以 base64 內嵌）：
+  每人 12 幀 idle/blink/walk1/walk2/work/carry/sleep/happy/angry/
+  sad/talk/tired（老毛 8 幀，缺 blink/happy/angry/sad 以
+  idle/talk/tired fallback）。幀選擇：睡覺抵達→sleep（側躺姿、閉眼；床/睡袋為俯視長方形、
+  長軸南北向枕頭朝北，sleep sprite 順時針旋轉 90° 頭落枕頭、
+  身體軸與床長軸一致，等比塞入床格不變形，Hu 2026-12-29）、搬運→carry、移動→walk1/walk2 交替（260ms）、工作抵達→
+  work、社交/說話→talk、抗命高→angry、睡眠需求低→tired、
+  心情低→sad、放鬆/心情高→happy、閒置定時眨眼（blink 約 140ms
+  /3.4s，閉眼幀同時供睡覺與眨眼，Hu 定調）。呼吸僅局部小動作，
+  不得整體拉長拉寬/漂浮（Hu 定調）。
   - 社交：對話泡泡，文字取自該小人已知話題（knowledge 的 topic.*，
     不用全域狀態；無話題顯示 💬），間歇顯示。
   - 進食：🍖 在嘴邊跳動 + 食物碎屑掉落。
