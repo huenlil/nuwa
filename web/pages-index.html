@@ -61,7 +61,7 @@ pre{white-space:pre-wrap;font-size:12px;color:#bbb}
 <pre id="debuglog"></pre></div>
 </div>
 <script>
-const VERSION='bb0e2c2';document.getElementById('ver').textContent=VERSION;
+const VERSION='9355405';document.getElementById('ver').textContent=VERSION;
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
 function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
 const TILES={};
@@ -102,7 +102,20 @@ const critters=[];{let seed=13;const rnd=()=>{seed=(seed*1103515245+12345)%21474
 }
 function drawDecor(){
  if(snap&&snap.resources)decor=snap.resources.map(r=>({k:r.kind,x:r.x,y:r.y,durability:r.durability,max_durability:r.max_durability,quantity:r.quantity,yield_item:r.yield_item,yield_count:r.yield_count}));
- for(const d of decor){const img=ASSETS[d.k];if(!img||!img.complete)continue;
+ for(const d of decor){const img=ASSETS[d.k];
+  if(!img||!img.complete){ // stone has no sprite asset: draw rocks
+   // (previously skipped entirely -> stone nodes were invisible)
+   const cx=d.x*T,cy=d.y*T;
+   ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();
+   ctx.ellipse(cx,cy,T*0.55,T*0.2,0,0,7);ctx.fill();
+   for(const [ox,oy,r,c] of [[-0.28,0.05,0.34,'#8a8a92'],[0.05,-0.12,0.42,'#9a9aa2'],
+       [0.34,0.08,0.3,'#76767e'],[0.02,0.14,0.26,'#84848c']]){
+    ctx.fillStyle=c;ctx.beginPath();
+    ctx.ellipse(cx+ox*T,cy+oy*T,r*T,r*T*0.72,0,0,7);ctx.fill();
+    ctx.strokeStyle='rgba(40,40,46,0.55)';ctx.lineWidth=1;ctx.stroke();}
+   ctx.fillStyle='rgba(255,255,255,0.35)';ctx.beginPath();
+   ctx.ellipse(cx-T*0.08,cy-T*0.28,T*0.16,T*0.07,-0.4,0,7);ctx.fill();
+   continue;}
   const w=T*1.5,h=w*img.height/img.width;
   ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();
   ctx.ellipse(d.x*T,d.y*T,T*0.55,T*0.2,0,0,7);ctx.fill();
@@ -364,7 +377,8 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
 const STOCK_ZH={clean_water:'💧 淨水',food:'🍖 食物',wood:'🪵 木材',parts:'⚙️ 零件',preserved_food:'🥫 保存食物',dirty_water:'🪣 濁水',plank:'🪵 木板',saw:'🪚 鋸子',pot:'🍲 鍋具',wrench:'🔧 扳手',stone:'🪨 石材',stone_block:'🧱 石磚',steel:'🔩 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草'};
 const OBJ_INFO={
- 1:{name:'樹',desc:'可砍伐取得木材；樹冠遮擋視線，站在樹後會被遮住。',move:'移動成本 ×1.5（可穿越）'},
+ 1:{name:'樹',desc:'只能砍伐取得木材，不產食物；食物請採集漿果叢。樹冠遮擋視線。',move:'移動成本 ×1.5（可穿越）'},
+ 17:{name:'漿果叢',desc:'野生食物來源：指定採集取得食物，枯竭後會再生。',move:'移動成本 ×1.2（可穿越）'},
  2:{name:'牆',desc:'阻擋移動與視線的建築。',move:'不可穿越'},
  3:{name:'床',desc:'小人睡覺恢復睡眠的地方。',move:'移動成本 ×1.2'},
  4:{name:'工作台',desc:'通用工作站：可代工生產（淨水／保存食物／鋸木板／維修），但不能研究。專屬工作站優先。',move:'不可穿越'},
@@ -378,7 +392,7 @@ const OBJ_INFO={
  11:{name:'燈',desc:'照明燈：夜間發光（耗電 1）。',move:'可穿越'},
  12:{name:'暖爐',desc:'暖爐：室內供暖的生活裝置（耗電 3；溫度系統之後接）。',move:'不可穿越'},
  13:{name:'水缸',desc:'儲水水缸：生活用水儲存（淨水之後接）。',move:'不可穿越'}};
-const TREE_ZH={pine:'松樹',oak:'橡樹',birch:'樺樹',dead:'枯樹',berry:'漿果叢'};
+const TREE_ZH={pine:'松樹',oak:'橡樹',birch:'樺樹',dead:'枯樹'};
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
  0:{name:'草地',desc:'開闊草地，可通行；可鋪地板／道路或規劃種植區。',move:'移動成本 ×1.0'},
@@ -398,13 +412,14 @@ const DECOR_INFO={
  wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。可用「指定→開採」拆解。'},
  stone:{name:'石材堆',desc:'露天石材。指定開採取得石材，加工台切成石磚蓋石牆。'},
  parts:{name:'電子零件堆',desc:'散落的電子零件。可用「指定→開採」回收。'}};
-function treeVariant(x,y){return ['pine','oak','birch','dead','berry'][(x*31+y*17)%5]}
+function treeVariant(x,y){return ['pine','oak','birch','dead'][(x*31+y*17)%4]}
 function objTitle(o){
  if(o.type==='blueprint')return '藍圖：'+(BP_ZH[o.kind]||o.kind);
  if(o.type==='decor')return DECOR_INFO[o.kind].name;
  if(o.type==='terrain')return TERRAIN_INFO[o.kind].name;
  if(o.type==='zone')return ZONE_INFO[o.kind].name;
  if(o.kind===1)return TREE_ZH[treeVariant(o.x,o.y)]||'樹';
+ if(o.kind===17)return '漿果叢';
  return OBJ_INFO[o.kind].name;
 }
 function pendingMove(x,y){return (snap&&snap.blueprints||[]).find(b=>!b.done&&b.move_from
@@ -437,7 +452,10 @@ function renderObjActs(){
    h+=`<button onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${bp.prefab==='cabin2'?'小木屋':'預製'}，退還材料）</button>`;
  }
  if(selObj.type==='object'){
-  if(selObj.kind===1)h=desBtn('砍樹','chop')+desBtn('採集','gather')
+  if(selObj.kind===1)h=desBtn('砍樹','chop')
+    +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
+      ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
+  else if(selObj.kind===17)h=desBtn('採集','gather')
     +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
       ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
   else if(selObj.kind===3){h=btn('睡覺','core:sleep');
@@ -452,7 +470,7 @@ function renderObjActs(){
     +btn('保存食物','example.survival_workshop:preserve_food');
   else if(selObj.kind===16)h='<button onclick="openProd()">生產佇列</button>'+btn('維修','example.survival_workshop:repair_machine');
   else if(selObj.kind===6)h='<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
-  if(selObj.kind!==1){
+  if(selObj.kind!==1&&selObj.kind!==17){
    const mv={3:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1}[selObj.kind];
    if(pendingMove(selObj.x,selObj.y))
     h+=`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`;
@@ -523,8 +541,9 @@ function renderObjInfo(){
   const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
   if(ob&&ob.durability!=null){
    extra+=durBar(ob.durability,ob.max_durability);
-   if(o.kind===1)extra+=`<div>剩餘數量：${ob.quantity} 次採集<br>預估產量：${YIELD_ZH[ob.yield_item]||ob.yield_item} ×${ob.yield_count}／次採集；砍伐 🪵 木材 ×3`
+   if(o.kind===17)extra+=`<div>剩餘數量：${ob.quantity} 次採集<br>預估產量：🍖 食物 ×${ob.yield_count}／次採集`
     +(ob.quantity<=0?`<br>已枯竭，再生還需 ${ob.regrow_in??'—'} tick`:'')+'</div>';
+   else if(o.kind===1)extra+=`<div>砍伐產量：🪵 木材 ×3（樹不產食物）</div>`;
    else extra+=`<div>數量：${ob.quantity}</div>`
     +(o.kind===2?`<div>材質：${{wood:'木牆（耐久 100，成本木材×2）',stone:'石牆（耐久 300，成本石磚×2）',metal:'金屬牆（耐久 250，成本鋼材×2）'}[ob.material||'wood']}</div>`:'');
   }
@@ -848,7 +867,7 @@ function drawCabinPreview(){
   let good=x>=0&&y>=0&&x<snap.w&&y<snap.h
    &&!bpSet.has(x+','+y+','+bpLayer(c.structure));
   const okind=objMap.get(x+','+y);
-  if(okind!==undefined&&okind!==1)good=false; // trees are clearable
+  if(okind!==undefined&&okind!==1&&okind!==17)good=false; // trees/berry clearable
   if(!good)ok=false;
   ctx.fillStyle=good?'rgba(110,220,120,0.35)':'rgba(230,70,70,0.45)';
   ctx.fillRect(x*T,y*T,T,T);
@@ -939,15 +958,19 @@ function drawRestAnim(p,px,py,face,img,ph,ar,now){
  if(!arrived||!img||!img.complete)return false;
  const cx=px*T+T/2, baseY=py*T+T*0.8, pw=ph*ar;
  if(job==='core:sleep'){
-  // lying on the bed itself (pawn stops adjacent in core), head to pillow (north)
-  const bx=jt?jt.x*T+T/2:cx, by=jt?jt.y*T+T*0.45:baseY-T*0.4;
-  const breathe=1+Math.sin(now/900+p.id)*0.025;
-  ctx.save();ctx.translate(bx,by);ctx.rotate(Math.PI/2);ctx.scale(face*breathe,1);
-  ctx.drawImage(img,-pw/2,-ph*0.52,pw,ph*1.04);ctx.restore();
-  ctx.fillStyle='rgba(93,125,153,0.85)'; // blanket over lower body
-  rr(bx-T*0.34,by+T*0.02,T*0.68,T*0.42,T*0.08);ctx.fill();
-  floatText(bx+T*0.42,by-T*0.35,'z',now,p.id);
-  floatText(bx+T*0.42,by-T*0.35,'Z',now+530,p.id+3);
+  // Lying IN the bed: core pawn occupies the bed cell; bed sprite
+  // is 0.85x1.5 tile extending north from the cell. Fit the sleeper
+  // inside that rect, head on the pillow (north), no rotation --
+  // the old 90-degree pose hung sideways off the bed (Hu screenshot).
+  const bx=jt?jt.x*T+T/2:cx, bedTop=jt?jt.y*T-T*0.5:baseY-T*1.3;
+  const sh=T*1.38, sw=Math.min(T*0.72,sh*ar);
+  const breathe=1+Math.sin(now/900+p.id)*0.02;
+  ctx.save();ctx.translate(bx,bedTop+T*0.06);ctx.scale(face*breathe,1);
+  ctx.drawImage(img,-sw/2,0,sw,sh);ctx.restore();
+  ctx.fillStyle='rgba(93,125,153,0.88)'; // blanket over lower body
+  rr(bx-T*0.34,bedTop+T*0.72,T*0.68,T*0.68,T*0.08);ctx.fill();
+  floatText(bx+T*0.42,bedTop+T*0.25,'z',now,p.id);
+  floatText(bx+T*0.42,bedTop+T*0.25,'Z',now+530,p.id+3);
   return true;}
  if(job==='core:relax'){ // sitting: sunk, squashed, slow breathing
   const breathe=1+Math.sin(now/700+p.id*2)*0.03;
@@ -1056,7 +1079,8 @@ async function loopOnce(){
   for(const o of (snap.objects||[])){
     const x=o.x,y=o.y,t=o.kind;
     let ti=TILES[t];
-    if(t===1){const v=['pine','oak','birch','dead','berry'][(x*31+y*17)%5];ti=ASSETS[v]||ti;}
+    if(t===1){const v=['pine','oak','birch','dead'][(x*31+y*17)%4];ti=ASSETS[v]||ti;}
+    if(t===17)ti=ASSETS['berry']||ti;
     drawables.push({y:y+1,fn:()=>{
       if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
@@ -1073,7 +1097,7 @@ async function loopOnce(){
       ctx.fillStyle='rgba(0,0,0,0.25)';
       ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.85,T*0.55,T*0.22,0,0,7);ctx.fill();
       if(ti&&ti.complete){
-        const s=t===1?(ti===ASSETS['berry']?1.25:2.6):1.35;
+        const s=t===17?1.25:t===1?2.6:1.35;
         const ar=ti.naturalWidth&&ti.naturalHeight?ti.naturalWidth/ti.naturalHeight:1;
         const dw=T*s*Math.min(1.4,ar),dh=dw/ar;
         ctx.drawImage(ti,x*T+T/2-dw/2,y*T+T-dh,dw,dh);
@@ -1088,8 +1112,14 @@ async function loopOnce(){
     ctx.strokeStyle='#7fd4ff';ctx.lineWidth=1.5;
     ctx.strokeRect(b.x*T+2,b.y*T+2,T-5,T-5);
     ctx.fillStyle='rgba(230,245,255,0.95)';
-    ctx.font='bold '+Math.max(8,T*0.4)+'px sans-serif';ctx.textAlign='center';
-    ctx.fillText(BP_ZH[b.structure]||b.structure,b.x*T+T/2,b.y*T+T*0.65);
+    {const label=BP_ZH[b.structure]||b.structure;
+     let fs=Math.max(7,Math.min(T*0.34,13));
+     ctx.font='bold '+fs+'px sans-serif';
+     const tw=ctx.measureText(label).width;
+     if(tw>T-6){fs=Math.max(6,fs*(T-6)/tw);
+       ctx.font='bold '+fs+'px sans-serif';}
+     ctx.textAlign='center';
+     ctx.fillText(label,b.x*T+T/2,b.y*T+T*0.62);}
     // construction progress bar (work done / work_total)
     if(b.work_total>0){const prog=Math.max(0,Math.min(1,1-(b.work_left??b.work_total)/b.work_total));
      ctx.fillStyle='rgba(10,14,18,0.75)';ctx.fillRect(b.x*T+1,b.y*T+T-6,T-2,5);
@@ -1097,7 +1127,11 @@ async function loopOnce(){
      if(prog>0&&T>=16){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.36)+'px sans-serif';
       ctx.textAlign='center';ctx.fillText(Math.round(prog*100)+'%',b.x*T+T/2,b.y*T+T-8);}}
     const miss=Object.entries(b.needs||{}).some(([k,v])=>(b.delivered?.[k]||0)<v&&(snap.material_alerts||[]).some(a=>a.item===k));
-    if(miss){ctx.fillStyle='#ffb84d';ctx.font='bold '+Math.max(9,T*0.45)+'px sans-serif';ctx.textAlign='right';ctx.fillText('⚠',b.x*T+T-1,b.y*T+T*0.45);}}
+    if(miss){const wx=b.x*T+T-7,wy=b.y*T+7; // corner badge, off label
+     ctx.fillStyle='rgba(20,16,8,0.85)';ctx.beginPath();
+     ctx.arc(wx,wy,6,0,7);ctx.fill();
+     ctx.fillStyle='#ffb84d';ctx.font='bold 9px sans-serif';
+     ctx.textAlign='center';ctx.fillText('⚠',wx,wy+3);}}
   for(const d of (snap.demolish_orders||[])){ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}
@@ -1185,7 +1219,7 @@ async function loopOnce(){
    ctx.fillText('刪除工具：區域／取消藍圖／拆除物件',xa*T+4,ya*T-6);}
   if(hoverCell&&((bpMode&&bpMode!=='cabin'&&bpMode!=='erase')||moveMode)){
    const hx=hoverCell.x,hy=hoverCell.y;
-   const occupied=(snap.objects||[]).some(o=>o.x===hx&&o.y===hy&&o.kind!==1);
+   const occupied=(snap.objects||[]).some(o=>o.x===hx&&o.y===hy&&o.kind!==1&&o.kind!==17);
    ctx.fillStyle=moveMode&&occupied?'rgba(230,70,70,0.4)':'rgba(110,220,120,0.35)';
    ctx.fillRect(hx*T,hy*T,T,T);
    ctx.strokeStyle=moveMode&&occupied?'#e5484d':'#7fe07f';ctx.lineWidth=2;
@@ -1206,12 +1240,12 @@ async function loopOnce(){
    ctx.strokeStyle='#ffb43c';ctx.lineWidth=2;
    ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);}
   if(dbgCollision||dbgAnchor){ // Debug menu overlays (Hu 2026-12-29)
-   for(const p of snap.pawns){const cur=pawnPos[p.id]||p;
+   for(const p of snap.pawns){const cur=p; // core cell, not visual
     if(dbgCollision){ctx.strokeStyle='#ff4d6d';ctx.lineWidth=1.5;
-      ctx.strokeRect((cur.x+0.2)*T,(cur.y+0.08)*T,T*0.6,T*0.84);
-      ctx.beginPath();ctx.arc((cur.x+0.5)*T,(cur.y+0.5)*T,T*0.3,0,7);
+      ctx.strokeRect(p.x*T+1,p.y*T+1,T-2,T-2); // collision = tile
+      ctx.beginPath();ctx.arc((p.x+0.5)*T,(p.y+0.5)*T,T*0.3,0,7);
       ctx.stroke();}
-    if(dbgAnchor){const ax=(cur.x+0.5)*T,ay=(cur.y+0.8)*T;
+    if(dbgAnchor){const ax=(p.x+0.5)*T,ay=(p.y+0.8)*T;
       ctx.strokeStyle='#35e0e6';ctx.lineWidth=1.5;ctx.beginPath();
       ctx.moveTo(ax-T*0.22,ay);ctx.lineTo(ax+T*0.22,ay);
       ctx.moveTo(ax,ay-T*0.22);ctx.lineTo(ax,ay+T*0.22);ctx.stroke();
@@ -1235,11 +1269,14 @@ async function loopOnce(){
   const mmZone=new Set((snap.zones||[]).map(z=>z.x+','+z.y));
   for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
     const tc=(snap.terrain||[])[y*snap.w+x]||0, ok=mmObj.get(x+','+y);
-    ctx.fillStyle=ok===1?'#2c4a2c':ok===2?'#d8cfc0':ok?'#c8b070'
+    ctx.fillStyle=ok===17?'#c04a7a':ok===1?'#2c4a2c':ok===2?'#d8cfc0':ok?'#c8b070'
       :mmZone.has(x+','+y)?'#d6b25e'
       :tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
       :tc===1?'#6a5638':'#55663f';
     ctx.fillRect(mx+x*ms,my+y*ms,ms,ms);}
+  for(const r of (snap.resources||[])){ // stone/mineral dots
+    ctx.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
+    ctx.fillRect(mx+r.x*ms-1,my+r.y*ms-1,2.5,2.5);}
   ctx.fillStyle='#ffd75e';
   for(const p of snap.pawns)ctx.fillRect(mx+p.x*ms-1.5,my+p.y*ms-1.5,3,3);
   ctx.strokeStyle='#fff';ctx.lineWidth=1.5;
@@ -1366,7 +1403,7 @@ function buildArchMenu(){
    mkBtn(cats,label,()=>setArchCat(c),archCat===c);
  const items=row('');
  if(archCat==='orders'){ // RW Orders: designations for everyone
-   for(const [kind,label] of [['chop','🪓 指定砍樹'],['gather','🧺 指定採集'],
+   for(const [kind,label] of [['chop','🪓 指定砍樹'],['gather','🧺 指定採集（漿果叢）'],
        ['mine','⛏️ 指定開採'],['sow','🌱 指定播種'],
         ['harvest','🌾 指定收穫'],['demolish','🧨 指定拆除'],
        ['haul','📦 指定搬運'],['cancel','✕ 取消指定']])
@@ -1463,8 +1500,9 @@ cv.addEventListener('contextmenu',e=>{
   showCtx(objTitle(o)+' ('+o.x+','+o.y+')',items,e.clientX,e.clientY);return;}
  if(o&&o.type==='object'){
   const items=[{label:'查看資訊',fn:()=>{selObj=o;renderObjActs();renderObjInfo();}}];
-  if(o.kind===1){items.push(...workItems('chop','砍樹',o.x,o.y),
-    ...workItems('gather','採集',o.x,o.y));
+  if(o.kind===1||o.kind===17){items.push(
+    ...(o.kind===1?workItems('chop','砍樹',o.x,o.y)
+                  :workItems('gather','採集',o.x,o.y)));
    if((snap.designations||[]).some(d=>d.x===o.x&&d.y===o.y))
     items.push({label:'取消指定',fn:()=>post('/cancel_designation',{x:o.x,y:o.y})});}
   if(o.kind===3&&primary)items.push({label:'優先睡覺'+who,
@@ -1481,7 +1519,7 @@ cv.addEventListener('contextmenu',e=>{
   else if({3:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1}[o.kind])
    items.push({label:'搬移位置…',fn:()=>{selObj=o;moveMode={x:o.x,y:o.y};
      renderObjActs();renderObjInfo();}});
-  if(o.kind!==1){
+  if(o.kind!==1&&o.kind!==17){
    if((snap.demolish_orders||[]).some(d=>d.x===o.x&&d.y===o.y))
     items.push({label:'取消拆除指定',fn:()=>cancelDemolish(o.x,o.y)});
    else items.push(...workItems('demolish','拆除（退部分材料）',o.x,o.y));}

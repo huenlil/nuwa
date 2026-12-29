@@ -46,7 +46,7 @@ impl Terrain {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
-    ResearchBench, Stove, CraftingBench }
+    ResearchBench, Stove, CraftingBench, BerryBush }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -54,17 +54,20 @@ impl ObjKind {
         ObjKind::Bed=>3, ObjKind::Workbench=>4, ObjKind::Terminal=>6,
         ObjKind::Door=>8, ObjKind::Table=>9, ObjKind::Chair=>10,
         ObjKind::Lamp=>11, ObjKind::Heater=>12, ObjKind::WaterTank=>13,
-        ObjKind::ResearchBench=>14, ObjKind::Stove=>15, ObjKind::CraftingBench=>16 } }
+        ObjKind::ResearchBench=>14, ObjKind::Stove=>15, ObjKind::CraftingBench=>16,
+        ObjKind::BerryBush=>17 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
         10=>Some(ObjKind::Chair), 11=>Some(ObjKind::Lamp), 12=>Some(ObjKind::Heater),
         13=>Some(ObjKind::WaterTank), 14=>Some(ObjKind::ResearchBench),
-        15=>Some(ObjKind::Stove), 16=>Some(ObjKind::CraftingBench), _=>None } }
+        15=>Some(ObjKind::Stove), 16=>Some(ObjKind::CraftingBench),
+        17=>Some(ObjKind::BerryBush), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
-        ObjKind::Tree => Some(1.5), ObjKind::Bed => Some(1.2),
+        ObjKind::Tree => Some(1.5), ObjKind::BerryBush => Some(1.2),
+        ObjKind::Bed => Some(1.2),
         ObjKind::Door => Some(1.1), ObjKind::Chair | ObjKind::Lamp => Some(1.0),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
@@ -81,7 +84,8 @@ impl ObjKind {
 /// building dedicated stations parallelises production.
 pub fn station_kind(station: &str) -> Option<ObjKind> {
     match station {
-        "tree" => Some(ObjKind::Tree), "bed" => Some(ObjKind::Bed),
+        "tree" => Some(ObjKind::Tree), "berry_bush" => Some(ObjKind::BerryBush),
+        "bed" => Some(ObjKind::Bed),
         "workbench" => Some(ObjKind::Workbench),
         "research_bench" => Some(ObjKind::ResearchBench),
         "stove" => Some(ObjKind::Stove),
@@ -260,8 +264,9 @@ pub struct Job {
 }
 
 /// Durability / remaining quantity of a world object (tree, structure).
-/// Trees: durability == remaining harvest charges; gather consumes one
-/// charge, chop fells the tree. Depleted trees regrow charges over time.
+/// Berry bushes: durability == remaining gather charges; gather
+/// consumes one charge and depleted bushes regrow. Trees only yield
+/// wood when chopped -- they are NOT a food source (Hu 2026-12-29).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ObjectState {
     pub durability: i32,
@@ -274,9 +279,11 @@ pub struct ObjectState {
     #[serde(default)] pub material: Option<String>,
 }
 impl ObjectState {
-    fn for_kind(k: ObjKind, tree_charges: i32) -> Self {
+    fn for_kind(k: ObjKind, berry_charges: i32) -> Self {
         let (durability, quantity, yield_item, yield_count) = match k {
-            ObjKind::Tree => (tree_charges, tree_charges as i64, Some("food".to_string()), 2),
+            ObjKind::Tree => (100, 1, Some("wood".to_string()), 3),
+            ObjKind::BerryBush => (berry_charges, berry_charges as i64,
+                Some("food".to_string()), 2),
             ObjKind::Wall => (100, 1, None, 0),
             ObjKind::Bed => (80, 1, None, 0),
             ObjKind::Workbench => (120, 1, None, 0),
@@ -402,7 +409,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
-        mk("core:gather", "Gather berries and wild food from vegetation.", 25, "tree", &[], &[("food", 2)]),
+        mk("core:gather", "Gather berries from a berry bush (trees yield no food).", 25, "berry_bush", &[], &[("food", 2)]),
         mk("core:mine", "Mine a designated resource node (stone/ore/scrap).", 40, "any", &[], &[]),
         mk("core:sow", "Sow the assigned crop in a growing zone cell.", 30, "any", &[], &[]),
         mk("core:harvest", "Harvest a mature crop in a growing zone.", 30, "any", &[], &[]),
@@ -509,6 +516,26 @@ impl Sim {
             let y = rng.below(h as u64) as i32;
             objects[(y * w + x) as usize] = Some(ObjKind::Tree);
         }
+        // Berry bushes are the only wild-food source (trees = wood
+        // only). Separate stream so pawn generation is unchanged.
+        // ~220 attempts on empty cells plus a guaranteed ring near
+        // camp so the opening food chain cannot starve.
+        {
+            let mut br = Rng::new(seed ^ 0xBE44_1E55);
+            for _ in 0..220 {
+                let x = br.below(w as u64) as i32;
+                let y = br.below(h as u64) as i32;
+                if (x - 50).abs() + (y - 50).abs() <= 4 { continue; }
+                let i = (y * w + x) as usize;
+                if objects[i].is_none() {
+                    objects[i] = Some(ObjKind::BerryBush);
+                }
+            }
+            for (x, y) in [(46,46),(54,46),(46,54),(54,54),
+                           (44,50),(56,50),(50,44),(50,56)] {
+                objects[(y * w + x) as usize] = Some(ObjKind::BerryBush);
+            }
+        }
         let zones = vec![None; (w * h) as usize];
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
@@ -538,28 +565,58 @@ impl Sim {
         // object durability/quantity for every object (trees incl.)
         for y in 0..h { for x in 0..w {
             if let Some(k) = sim.object_at(x, y) {
-                let st = ObjectState::for_kind(k, sim.params.objects.tree_charges);
+                let st = ObjectState::for_kind(k, sim.params.objects.berry_charges);
                 sim.object_state.insert(format!("{x},{y}"), st);
             }
         }}
-        // mineral/scrap nodes (deterministic; separate stream so pawn
-        // attribute generation is unchanged)
+        // Mineral/scrap/stone nodes (deterministic; separate stream).
+        // Stone is weighted heavily and four stone nodes are
+        // guaranteed near camp: Hu could not find any stone source
+        // (the client also lacked a stone sprite -- fixed there).
+        // Nodes sit on integer cells with the object layer cleared,
+        // so they are visible and clickable, never hidden under a tree.
         {
             let mut rr = Rng::new(seed ^ 0x51AB_C0DE);
-            let kinds = [("iron", "iron_ore"), ("gold", "gold_ore"), ("coal", "coal"),
-                         ("scrap", "scrap_metal"), ("wreck", "parts"), ("parts", "parts"),
-                         ("stone", "stone")];
-            for i in 0..70 {
-                let (kind, yield_item) = kinds[i % kinds.len()];
-                let quantity = sim.params.objects.mineral_quantity;
+            // (kind, yield_item, count, yield per mine)
+            let plan: [(&str, &str, usize, i64); 7] = [
+                ("stone", "stone", 24, 2), ("iron", "iron_ore", 12, 1),
+                ("gold", "gold_ore", 6, 1), ("coal", "coal", 10, 1),
+                ("scrap", "scrap_metal", 12, 1), ("wreck", "parts", 8, 1),
+                ("parts", "parts", 8, 1)];
+            let mut used: std::collections::BTreeSet<(i32, i32)> =
+                Default::default();
+            let place = |sim: &mut Sim, kind: &str, yield_item: &str,
+                             yield_count: i64, x: i32, y: i32,
+                             used: &mut std::collections::BTreeSet<(i32, i32)>| {
+                if !used.insert((x, y)) { return; }
+                sim.set_object(x, y, None); // visible, not under a tree
+                let quantity = if kind == "stone" {
+                    sim.params.objects.stone_node_quantity
+                } else { sim.params.objects.mineral_quantity };
                 sim.resources.push(ResourceNode {
-                    kind: kind.into(),
-                    x: 4.0 + (rr.below(9200) as f32) / 100.0,
-                    y: 4.0 + (rr.below(9200) as f32) / 100.0,
+                    kind: kind.into(), x: x as f32 + 0.5, y: y as f32 + 0.5,
                     durability: (quantity as i32) * 20,
                     max_durability: (quantity as i32) * 20,
-                    quantity, yield_item: yield_item.into(), yield_count: 1,
+                    quantity, yield_item: yield_item.into(), yield_count,
                 });
+            };
+            for (x, y) in [(42,42),(58,42),(42,58),(58,58)] {
+                place(&mut sim, "stone", "stone", 2, x, y, &mut used);
+            }
+            for (kind, yield_item, count, yield_count) in plan {
+                let want = if kind == "stone" { count - 4 } else { count };
+                let mut placed = 0;
+                let mut guard = 0;
+                while placed < want && guard < 4000 {
+                    guard += 1;
+                    let x = 3 + rr.below(94) as i32;
+                    let y = 3 + rr.below(94) as i32;
+                    if (x - 50).abs() + (y - 50).abs() <= 5 { continue; }
+                    if used.contains(&(x, y)) { continue; }
+                    place(&mut sim, kind, yield_item, yield_count,
+                          x, y, &mut used);
+                    placed += 1;
+                }
             }
         }
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
@@ -669,7 +726,7 @@ impl Sim {
             self.objects[i] = k;
             match k {
                 Some(kind) => { let st = ObjectState::for_kind(kind,
-                    self.params.objects.tree_charges);
+                    self.params.objects.berry_charges);
                     self.object_state.insert(format!("{x},{y}"), st); }
                 None => { self.object_state.remove(&format!("{x},{y}")); }
             }
@@ -815,7 +872,7 @@ impl Sim {
             | "core:move_object")
         || self.registry.get(&j.action_id)
             .map_or(false, |d| matches!(d.station.as_str(),
-                "tree" | "bed" | "workbench" | "research_bench"
+                "tree" | "berry_bush" | "bed" | "workbench" | "research_bench"
                 | "stove" | "crafting_bench" | "wall"))
     }
     fn target_claimed(&self, x: i32, y: i32, pawn_id: u32) -> bool {
@@ -929,9 +986,12 @@ impl Sim {
                 // demolish: any built object except trees (chop those);
                 // untargeted demolish stays wall-only via find_station
                 "core:demolish" => matches!(self.object_at(x, y),
-                    Some(k) if k != ObjKind::Tree),
-                "core:chop" | "core:gather" =>
-                    self.object_at(x, y) == Some(ObjKind::Tree),
+                    Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush),
+                "core:chop" => self.object_at(x, y) == Some(ObjKind::Tree),
+                "core:gather" =>
+                    self.object_at(x, y) == Some(ObjKind::BerryBush)
+                    && self.object_state_at(x, y)
+                        .map_or(false, |st| st.quantity > 0),
                 "core:sleep" => self.object_at(x, y) == Some(ObjKind::Bed)
                     && !self.pawns.iter().any(|q| q.alive
                         && q.id != intent.pawn_id && q.bed == Some((x, y))),
@@ -1430,7 +1490,7 @@ impl Sim {
                 }
             }
         }
-        // depleted trees regrow harvest charges
+        // depleted berry bushes regrow gather charges
         let tick = self.tick;
         for st in self.object_state.values_mut() {
             if st.regrow_at.map_or(false, |t| tick >= t) {
@@ -1542,10 +1602,12 @@ impl Sim {
                 self.pawns[i].job = None;
                 continue;
             }
-            if (job.action_id == "core:chop" || job.action_id == "core:gather")
-                && (self.object_at(job.tx, job.ty) != Some(ObjKind::Tree)
-                    || (job.action_id == "core:gather"
-                        && self.object_state_at(job.tx, job.ty)
+            if (job.action_id == "core:chop"
+                    && self.object_at(job.tx, job.ty) != Some(ObjKind::Tree))
+                || (job.action_id == "core:gather"
+                    && (self.object_at(job.tx, job.ty)
+                            != Some(ObjKind::BerryBush)
+                        || self.object_state_at(job.tx, job.ty)
                             .map_or(false, |st| st.quantity <= 0))) {
                 self.pawns[i].job = None;
                 continue;
@@ -1562,16 +1624,44 @@ impl Sim {
             }
             let (px, py) = (self.pawns[i].x, self.pawns[i].y);
             let dist = (job.tx - px).abs() + (job.ty - py).abs();
-            // goto orders end ON the cell (RimWorld right-click move);
-            // work jobs stop adjacent to their station
-            if dist > 1 || (job.action_id == "core:goto" && dist == 1
-                && self.walkable_at(job.tx, job.ty)) {
+            // goto ends ON the cell; sleep also ends ON the bed cell
+            // (beds are walkable) so the lying sprite, the collision
+            // tile and the anchor all agree (Hu screenshot: sleeper
+            // hung off the bed, collision box in the cell below).
+            // Other work jobs stop adjacent to their station.
+            let onto_target = dist == 1 && self.walkable_at(job.tx, job.ty)
+                && (job.action_id == "core:goto"
+                    || (job.action_id == "core:sleep"
+                        && self.object_at(job.tx, job.ty)
+                            == Some(ObjKind::Bed)));
+            if onto_target {
+                self.pawns[i].x = job.tx; self.pawns[i].y = job.ty;
+            } else if dist > 1 {
                 if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty)
                     .filter(|&(nx, ny)| self.walkable_at(nx, ny)) {
                     self.pawns[i].x = nx; self.pawns[i].y = ny;
                 } else {
                     // unreachable: drop job, L2 will re-decide next tick
                     self.pawns[i].job = None;
+                }
+            } else if dist == 0
+                && matches!(job.action_id.as_str(),
+                    "core:build_blueprint" | "core:deliver")
+                && job.blueprint_id.and_then(|bid|
+                    self.blueprints.get(bid as usize))
+                    .and_then(|bp| structure_kind(&bp.structure))
+                    .map_or(false, |k| k.move_factor().is_none()) {
+                // Standing on a wall/furniture blueprint cell: step
+                // to an adjacent walkable cell and build from there
+                // instead of materialising the wall around the pawn.
+                if let Some((nx, ny)) = [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                    .map(|(dx, dy)| (px + dx, py + dy))
+                    .find(|&(nx, ny)| self.walkable_at(nx, ny)
+                        && self.object_at(nx, ny)
+                            != Some(ObjKind::Wall)) {
+                    self.pawns[i].x = nx; self.pawns[i].y = ny;
+                } else {
+                    self.pawns[i].job = None; // boxed in; re-decide
                 }
             } else if job.work_left > 0 {
                 // construction speed scales with skill: 0.5 + level*0.075
@@ -1782,7 +1872,8 @@ impl Sim {
             match self.blueprints[bid].structure.as_str() {
                 // terrain structures replace the ground only; a tree on
                 // the cell is cleared as part of laying the floor
-                "floor" => { if self.object_at(bx, by) == Some(ObjKind::Tree) {
+                "floor" => { if matches!(self.object_at(bx, by),
+                        Some(ObjKind::Tree | ObjKind::BerryBush)) {
                         self.set_object(bx, by, None); }
                     self.set_terrain(bx, by, Terrain::Floor) }
                 "road" => self.set_terrain(bx, by, Terrain::Road),
@@ -1838,19 +1929,19 @@ impl Sim {
             return;
         }
         let Some(def) = self.registry.get(&job.action_id).cloned() else { return };
-        // harvest validity: tree must still exist (and have charges to gather)
-        if job.action_id == "core:chop" || job.action_id == "core:gather" {
-            if self.object_at(job.tx, job.ty) != Some(ObjKind::Tree) { return; }
-            if job.action_id == "core:gather"
-                && self.object_state_at(job.tx, job.ty).map_or(true, |st| st.quantity <= 0) {
-                return;
-            }
-        }
+        // validity: chop needs a tree; gather needs a berry bush
+        // with charges left (trees never yield food)
+        if job.action_id == "core:chop"
+            && self.object_at(job.tx, job.ty) != Some(ObjKind::Tree) { return; }
+        if job.action_id == "core:gather"
+            && (self.object_at(job.tx, job.ty) != Some(ObjKind::BerryBush)
+                || self.object_state_at(job.tx, job.ty)
+                    .map_or(true, |st| st.quantity <= 0)) { return; }
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         for (k, v) in &def.produces { self.spawn_item(k, *v, px, py); }
         match job.action_id.as_str() {
             "core:gather" => {
-                let regrow = self.tick + self.params.objects.tree_regrow_ticks;
+                let regrow = self.tick + self.params.objects.berry_regrow_ticks;
                 if let Some(st) = self.object_state.get_mut(&format!("{},{}", job.tx, job.ty)) {
                     st.quantity = (st.quantity - 1).max(0);
                     st.durability = (st.durability - 1).max(0);
@@ -1928,7 +2019,7 @@ impl Sim {
                 self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
                 // refund roughly half the build cost
                 if let Some(kind) = self.object_at(job.tx, job.ty) {
-                    if kind != ObjKind::Tree {
+                    if kind != ObjKind::Tree && kind != ObjKind::BerryBush {
                         let wall_mat = self.object_state_at(job.tx, job.ty)
                             .and_then(|st| st.material.clone());
                         self.set_object(job.tx, job.ty, None);
@@ -2541,33 +2632,117 @@ mod tests {
     }
 
     #[test]
-    fn tree_durability_depletes_and_regrows() {
+    fn berry_bush_depletes_and_regrows_trees_yield_wood() {
         let mut sim = Sim::new(42);
         // snapshot carries durability/quantity/yield for objects + minerals
         let snap = sim.snapshot();
         let tree = snap["objects"].as_array().unwrap().iter()
             .find(|o| o["kind"] == 1).unwrap().clone();
-        assert_eq!(tree["durability"], 3);
-        assert_eq!(tree["max_durability"], 3);
-        assert_eq!(tree["quantity"], 3);
-        assert_eq!(tree["yield_item"], "food");
-        assert_eq!(tree["yield_count"], 2);
+        assert_eq!(tree["yield_item"], "wood", "trees yield no food");
+        assert_eq!(tree["yield_count"], 3);
+        let berry = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["kind"] == 17).unwrap().clone();
+        assert_eq!(berry["durability"], 3);
+        assert_eq!(berry["quantity"], 3);
+        assert_eq!(berry["yield_item"], "food");
+        assert_eq!(berry["yield_count"], 2);
         let resources = snap["resources"].as_array().unwrap();
-        assert_eq!(resources.len(), 70);
-        assert!(resources.iter().all(|r| r["quantity"] == 5
-            && r["durability"] == 100 && r["max_durability"] == 100));
-        // deplete a far-away tree: regrow restores charges
+        assert_eq!(resources.len(), 80);
+        let stone: Vec<_> = resources.iter()
+            .filter(|r| r["kind"] == "stone").collect();
+        assert_eq!(stone.len(), 24, "plenty of stone nodes");
+        assert!(stone.iter().all(|r| r["quantity"] == 8
+            && r["yield_item"] == "stone" && r["yield_count"] == 2));
+        assert!(stone.iter().filter(|r|
+            (r["x"].as_f64().unwrap() - 50.0).abs() <= 9.0
+            && (r["y"].as_f64().unwrap() - 50.0).abs() <= 9.0).count() >= 4,
+            "guaranteed stone near camp");
+        // deplete a berry bush: regrow restores charges
         let (tx, ty) = (0..100).flat_map(|y| (0..100).map(move |x| (x, y)))
-            .find(|&(x, y)| x < 10 && y < 10 && sim.object_at(x, y) == Some(ObjKind::Tree)).unwrap();
+            .find(|&(x, y)| sim.object_at(x, y) == Some(ObjKind::BerryBush)).unwrap();
         {
             let st = sim.object_state.get_mut(&format!("{tx},{ty}")).unwrap();
             st.quantity = 0; st.durability = 0; st.regrow_at = Some(sim.tick + 5);
         }
         sim.run(6);
-        let st = sim.object_state_at(tx, ty).expect("tree must regrow, not vanish");
+        let st = sim.object_state_at(tx, ty).expect("bush must regrow, not vanish");
         assert_eq!(st.quantity, 3);
         assert_eq!(st.durability, 3);
         assert!(st.regrow_at.is_none());
+    }
+
+    #[test]
+    fn gather_only_berry_bush_and_stone_chain() {
+        let mut sim = Sim::new(42);
+        let berries = (0..100i32).flat_map(|y| (0..100i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| sim.object_at(x, y) == Some(ObjKind::BerryBush))
+            .count();
+        assert!(berries >= 120, "enough berry bushes: {berries}");
+        let near = (0..100i32).flat_map(|y| (0..100i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| (x - 50).abs() <= 6 && (y - 50).abs() <= 6
+                && sim.object_at(x, y) == Some(ObjKind::BerryBush)).count();
+        assert!(near >= 8, "guaranteed berry ring near camp: {near}");
+        // gather designation/intent on a tree is rejected
+        let (tx, ty) = (0..100i32).flat_map(|y| (0..100i32).map(move |x| (x, y)))
+            .find(|&(x, y)| sim.object_at(x, y) == Some(ObjKind::Tree)).unwrap();
+        assert!(sim.designate("gather", tx, ty).is_err(),
+            "no gathering food from trees");
+        assert!(sim.designate("chop", tx, ty).is_ok());
+        // stone chain: designate nearest stone, mine it, cut blocks
+        let node = sim.resources.iter().filter(|r| r.kind == "stone")
+            .min_by_key(|r| ((r.x - 50.0).abs() + (r.y - 50.0).abs()) as i32)
+            .cloned().unwrap();
+        let (nx, ny) = (node.x.floor() as i32, node.y.floor() as i32);
+        assert!(sim.object_at(nx, ny).is_none(),
+            "stone node visible, not hidden under a tree");
+        sim.designate("mine", nx, ny).unwrap();
+        for _ in 0..4000 {
+            sim.run(1);
+            if sim.stock_of("stone") >= 2 { break; }
+        }
+        assert!(sim.stock_of("stone") >= 2,
+            "mined stone in stock: {:?}", sim.stock_map());
+        sim.add_bill("cut_stone_block", "count", 1).unwrap();
+        for _ in 0..4000 {
+            sim.run(1);
+            if sim.stock_of("stone_block") >= 1 { break; }
+        }
+        assert!(sim.stock_of("stone_block") >= 1,
+            "stone cut into blocks: {:?}", sim.stock_map());
+    }
+
+    #[test]
+    fn sleep_on_bed_cell_and_no_standing_on_wall_blueprint() {
+        let mut sim = Sim::new(7);
+        // sleeper ends ON the bed cell (sprite/collision/anchor agree)
+        sim.pawns[0].x = 48; sim.pawns[0].y = 49;
+        sim.pawns[0].sleep = 10.0;
+        sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:sleep".into(),
+            params: serde_json::json!({"x": 48, "y": 48}),
+            source: "player".into() }).unwrap();
+        sim.run(3);
+        assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (48, 48),
+            "sleeper on the bed tile");
+        // builder standing on a wall blueprint cell steps off it
+        let mut sim2 = Sim::new(7);
+        sim2.set_object(55, 50, None);
+        sim2.spawn_item("wood", 4, 50, 50);
+        let bid = sim2.place_blueprint("wall_wood", 55, 50).unwrap();
+        sim2.blueprints[bid as usize].delivered
+            .insert("wood".into(), 2);
+        sim2.pawns[0].x = 55; sim2.pawns[0].y = 50;
+        sim2.order_build(0, 55, 50).unwrap();
+        sim2.run(2);
+        assert_ne!((sim2.pawns[0].x, sim2.pawns[0].y), (55, 50),
+            "builder stepped off the wall blueprint cell");
+        for _ in 0..2000 {
+            sim2.run(1);
+            if sim2.object_at(55, 50) == Some(ObjKind::Wall) { break; }
+            assert_ne!((sim2.pawns[0].x, sim2.pawns[0].y), (55, 50),
+                "never works standing inside the wall cell");
+        }
+        assert_eq!(sim2.object_at(55, 50), Some(ObjKind::Wall));
     }
 
     #[test]
@@ -2920,7 +3095,7 @@ mod tests {
         sim.run(100);
         let saved = sim.save_json();
         let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
-        assert_eq!(v["save_version"], 2);
+        assert_eq!(v["save_version"], 3);
         assert_eq!(v["terrain"].as_array().unwrap().len(), 10000);
         assert!(v["zones"].as_array().unwrap().iter()
             .any(|z| z["x"] == 50 && z["y"] == 50 && z["kind"] == 5));
@@ -4244,7 +4419,8 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
 }
 pub fn kind_structure(kind: ObjKind) -> &'static str {
     match kind {
-        ObjKind::Tree => "tree", ObjKind::Wall => "wall",
+        ObjKind::Tree => "tree", ObjKind::BerryBush => "berry_bush",
+        ObjKind::Wall => "wall",
         ObjKind::Bed => "bed", ObjKind::Workbench => "workbench",
         ObjKind::ResearchBench => "research_bench",
         ObjKind::Stove => "stove",
@@ -4374,7 +4550,7 @@ impl Sim {
                 }
                 match self.object_at(x, y) {
                     None => Ok(true),
-                    Some(ObjKind::Tree) if allow_tree => Ok(true),
+                    Some(ObjKind::Tree | ObjKind::BerryBush) if allow_tree => Ok(true),
                     _ => Err("floor/road blueprint needs a cell without an object".into()),
                 }
             }
@@ -4386,7 +4562,7 @@ impl Sim {
             }
             _ => match self.object_at(x, y) {
                 None => Ok(true),
-                Some(ObjKind::Tree) if allow_tree => Ok(true),
+                Some(ObjKind::Tree | ObjKind::BerryBush) if allow_tree => Ok(true),
                 _ => Err("blueprint needs a cell without an object".into()),
             },
         }
@@ -4808,7 +4984,8 @@ impl Sim {
         let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
         let mut n = 0;
         for y in ya..=yb { for x in xa..=xb {
-            if matches!(self.object_at(x, y), Some(k) if k != ObjKind::Tree)
+            if matches!(self.object_at(x, y),
+                Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush)
                 && !self.demolish_orders.contains(&(x, y)) {
                 self.demolish_orders.push((x, y)); n += 1;
             }
@@ -4837,7 +5014,7 @@ impl Sim {
         if !self.in_bounds(x, y) { return false; }
         match kind {
             "chop" => self.object_at(x, y) == Some(ObjKind::Tree),
-            "gather" => self.object_at(x, y) == Some(ObjKind::Tree)
+            "gather" => self.object_at(x, y) == Some(ObjKind::BerryBush)
                 && self.object_state_at(x, y)
                     .map_or(false, |st| st.quantity > 0),
             "mine" => self.resources.iter().any(|r| r.quantity > 0
@@ -4850,7 +5027,7 @@ impl Sim {
                 && st.count > 0
                 && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
             "demolish" => matches!(self.object_at(x, y),
-                Some(k) if k != ObjKind::Tree),
+                Some(k) if k != ObjKind::Tree && k != ObjKind::BerryBush),
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
             _ => false,
@@ -5641,7 +5818,7 @@ impl Sim {
             // v2: three layers. v1 (single tiles array) still loads via
             // migration in load_json; floor-under-wall cannot be
             // recovered from v1 (it never stored it) and becomes grass.
-            "save_version": 2, "tick": self.tick, "w": self.w, "h": self.h,
+            "save_version": 3, "tick": self.tick, "w": self.w, "h": self.h,
             "terrain": self.terrain.iter().map(|t| t.code()).collect::<Vec<_>>(),
             "objects": self.objects.iter().enumerate()
                 .filter_map(|(i, o)| o.map(|k| serde_json::json!({
@@ -5669,7 +5846,7 @@ impl Sim {
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
         let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let version = v["save_version"].as_u64().unwrap_or(0);
-        if version != 1 && version != 2 {
+        if version != 1 && version != 2 && version != 3 {
             return Err(format!("unsupported save version {version}"));
         }
         self.tick = v["tick"].as_u64().unwrap_or(0);
@@ -5677,7 +5854,7 @@ impl Sim {
         self.terrain = vec![Terrain::Grass; n];
         self.objects = vec![None; n];
         self.zones = vec![None; n];
-        if version == 2 {
+        if version >= 2 {
             let terr = v["terrain"].as_array().ok_or("terrain")?;
             if terr.len() != n { return Err("terrain size mismatch".into()); }
             self.terrain = terr.iter()
@@ -5753,7 +5930,33 @@ impl Sim {
         }
         self.has_terminal = v["has_terminal"].as_bool()
             .unwrap_or(!self.terminals.is_empty());
+        // Migration (Hu 2026-12-29): trees no longer yield food.
+        // Old saves drew every 5th tree as a berry bush; convert
+        // exactly those cells to real BerryBush objects so the
+        // visual and the gather rules agree, and reset plain-tree
+        // yield from food to wood below.
+        if version < 3 { for y in 0..self.h { for x in 0..self.w {
+            if self.object_at(x, y) == Some(ObjKind::Tree)
+                && (x * 31 + y * 17) % 5 == 4 {
+                let i = self.idx(x, y);
+                self.objects[i] = Some(ObjKind::BerryBush);
+            }
+        }} }
         self.object_state = serde_json::from_value(v["object_state"].clone()).unwrap_or_default();
+        for y in 0..self.h { for x in 0..self.w {
+            if self.object_at(x, y) == Some(ObjKind::Tree) {
+                if let Some(st) = self.object_state
+                    .get_mut(&format!("{x},{y}")) {
+                    st.yield_item = Some("wood".into());
+                    st.yield_count = 3;
+                    st.regrow_at = None;
+                    if st.max_durability < 100 {
+                        st.durability = 100; st.max_durability = 100;
+                        st.quantity = 1;
+                    }
+                }
+            }
+        }}
         // drop stale entries (e.g. v1 stockpile) and fill missing defaults
         let object_cells: std::collections::BTreeSet<String> = (0..self.h)
             .flat_map(|y| (0..self.w).map(move |x| (x, y)))
@@ -5764,7 +5967,7 @@ impl Sim {
             if let Some(k) = self.object_at(x, y) {
                 self.object_state.entry(format!("{x},{y}"))
                     .or_insert_with(|| ObjectState::for_kind(
-                        k, self.params.objects.tree_charges));
+                        k, self.params.objects.berry_charges));
             }
         }}
         self.resources = serde_json::from_value(v["resources"].clone()).unwrap_or_default();
@@ -6063,15 +6266,21 @@ impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
 impl Default for ProductionParams { fn default() -> Self { ProductionParams {
     clean_water_target: 6, preserved_food_target: 6, food_target: 9, wood_target: 12 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
-pub struct ObjectParams { pub tree_charges: i32, pub tree_regrow_ticks: u64,
-    pub mineral_quantity: i64 }
+pub struct ObjectParams {
+    // legacy names kept so old mod params still parse; berry_* win
+    #[serde(default)] pub tree_charges: i32,
+    #[serde(default)] pub tree_regrow_ticks: u64,
+    pub berry_charges: i32, pub berry_regrow_ticks: u64,
+    pub mineral_quantity: i64, pub stone_node_quantity: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct KnowledgeParams { pub stock_query_requires_terminal: bool,
     pub witness_radius_multiplier: i32, pub terminal_radius: i32 }
 impl Default for KnowledgeParams { fn default() -> Self { KnowledgeParams {
     stock_query_requires_terminal: true, witness_radius_multiplier: 3, terminal_radius: 25 } } }
 impl Default for ObjectParams { fn default() -> Self { ObjectParams {
-    tree_charges: 3, tree_regrow_ticks: 1800, mineral_quantity: 5 } } }
+    tree_charges: 3, tree_regrow_ticks: 1800,
+    berry_charges: 3, berry_regrow_ticks: 1800,
+    mineral_quantity: 5, stone_node_quantity: 8 } } }
 impl Default for SocialParams { fn default() -> Self { SocialParams {
     commitment_fulfill_trust: 10, commitment_breach_trust: -25,
     commitment_breach_affection: -10 } } }

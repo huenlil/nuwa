@@ -60,9 +60,10 @@
     "terminal_radius": 25
   },
   "objects": {
-    "tree_charges": 3,
-    "tree_regrow_ticks": 1800,
-    "mineral_quantity": 5
+    "berry_charges": 3,
+    "berry_regrow_ticks": 1800,
+    "mineral_quantity": 5,
+    "stone_node_quantity": 8
   },
   "terrain": {
     "grass": 1.0,
