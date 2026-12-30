@@ -96,10 +96,13 @@
 - 未知 key fallback：顯示原 key（方便發現漏翻譯），不得空白。
 - 正式版改走 locales/*.json（spec i18n 原則）；web demo 先用內嵌對照表，key 不變。
 
-## 實作狀態（2026-12-29 更新）
+## 實作狀態（2026-12-30 更新）
 - web 與 Godot 皆已照本規格實作（Godot 含和紙主題/日夜色溫/HUD 膠囊/
-  科技樹/主選單/存讀檔，見 docs/Godot_spec.md）；各系統段落的
-  「Godot 待辦」為歷史記錄，以後段新章節為準。
+  科技樹/主選單/存讀檔）。**視覺主題 Design Tokens、防陽春五條鐵律、
+  Pawn Inspector 4 分頁重構與生產／工作卡片規格（UI Spec v3）已統一整併至
+  [Godot_spec.md](Godot_spec.md)（§4–§7、§9）作為唯一權威規格**（Godot 與 Web 共用）；
+  逐項實作現況與落差請見 [ui-spec-progress-matrix.md](ui-spec-progress-matrix.md)。
+  本檔保留互動契約與實作變更紀錄，各系統段落的「Godot 待辦」為歷史記錄。
 
 ### 物件資訊卡（點地圖物件）
 - 點選優先序：小人（附近最近者）＞ 礦物/廢棄物裝飾 ＞ 物件（樹/牆/床/工作台/
