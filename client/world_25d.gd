@@ -871,11 +871,11 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 				rkey = "res_stone" if uvs.has("res_stone") else ""
 			if rkey == "":
 				continue
-			var rx := float(res_node.get("x", 0.0)) + 0.5
 			var rxi := int(floor(float(res_node.get("x", 0.0))))
 			var ryi := int(floor(float(res_node.get("y", 0.0))))
 			var rth := _tile_hash(rxi, ryi)
-			var rz := float(res_node.get("y", 0.0)) + 0.72 + float(posmod(rxi, 32)) * 0.0045 + rth * 0.020
+			var rx := float(rxi) + 0.5
+			var rz := float(ryi) + 0.68 + float(posmod(rxi, 32)) * 0.0045 + rth * 0.020
 			var ruv: Rect2 = uvs[rkey]
 			var rsz: Vector2i = sizes[rkey]
 			var rar := float(rsz.x) / maxf(1.0, float(rsz.y))
@@ -1693,10 +1693,15 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 			if bool(sel_a.get("hunt_designated", false)) or bool(sel_a.get("slaughter_designated", false)):
 				_draw_ring(apos.x + 0.5, apos.y + 0.85, 0.68, 0.68, 0.06, COL_VERMILION, 24)
 
-	# 6. Inspected cell highlight
+	# 6. Inspected cell highlight (respect 2x2 big-tree / multi-tile footprint)
 	var ic: Vector2i = host.inspect_cell
 	if ic.x >= 0 and ic.y >= 0:
-		_draw_rect_outline(float(ic.x) + 0.03, float(ic.y) + 0.03, float(ic.x) + 0.97, float(ic.y) + 0.97, 0.06, Color(1.0, 0.88, 0.30, 0.94))
+		var span := 1.0
+		if host.obj_map.has(ic):
+			var io: Dictionary = host.obj_map[ic]
+			if int(io.get("footprint", 1)) >= 2:
+				span = 2.0
+		_draw_rect_outline(float(ic.x) + 0.03, float(ic.y) + 0.03, float(ic.x) + span - 0.03, float(ic.y) + span - 0.03, 0.06, Color(1.0, 0.88, 0.30, 0.94))
 
 	# 7. Tool placement preview
 	var tm: String = host.tool_mode

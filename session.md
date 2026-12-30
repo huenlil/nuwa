@@ -3,8 +3,8 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前進度**：UI Spec v3 **58/58 ✅** ＋ 實測修正完成（字體縮放、教學視窗關閉、對話泡泡去 `[對話]` ＋說話者選項預設關、小人列誤標 `遠`、補齊 `mood.*` 中文化）。
-- **主要目標**：待使用者關閉執行中遊戲後覆蓋匯出 `dist/nuwa-client.exe` 驗收修正，接著轉往 **P2**。
+- **目前進度**：UI Spec v3 **58/58 ✅** ＋ 實測修正完成（2.5D 視覺圈選與大樹 2×2 選取框、左下資訊面板自動並排／堆疊防重疊、字體縮放、教學視窗關閉、對話泡泡清潔）。
+- **主要目標**：最新 `dist/nuwa-client.exe` 已順利覆蓋匯出，供實機驗收；接著可轉往 **P2**。
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 
 ---
@@ -26,7 +26,10 @@
 - `cbf454c` `feat(client): monochrome icons, badges & production bars`
 - `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout`
 - `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards`
-- （本次）`fix(client): scale fonts, close tutorial & clean speech bubbles`（含 `main.gd`, `PROGRESS.md`, `session.md`）
+- `827a30d` `fix(client): scale fonts, close tutorial & clean speech bubbles`
+- `cdb36b5` `fix(client): 2.5D visual picking & non-overlapping inspectors`（含 `main.gd`, `world_25d.gd`, `PROGRESS.md`, `session.md`）
+- `d8aef84` `UI Fix plan + temp changes`（研究樹縮放／即時解鎖、`作息` 捷徑、`docs/nuwa_ui_polish_spec_1230-2.md`）
+- （本次）`fix(client): align resource picking & natural potato sprites`（修正礦點／零件重複 `+0.5` 偏移、`inv_cos_pitch` 圈選高度、重繪自然分枝馬鈴薯）
 
 ---
 
@@ -37,13 +40,13 @@
 | `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **121 passed; 0 failed**（Core 本批未修改） |
 | `godot.cmd --headless --check-only`（`i18n_data.gd`、`main.gd`） | exit 0；彩色 Emoji 掃描 `0` 筆 |
 | `dist/nuwa-core-serve.exe` | 已安裝（`4,356,608` bytes，`2026/12/30 11:57:54`） |
-| `dist/nuwa-client.exe` | `savepack` 已打包至 `dist/nuwa-client.tmp`，因使用者遊戲執行中鎖住 `nuwa-client.exe` 未覆蓋（未強制關閉） |
+| `dist/nuwa-client.exe` | 已重新匯出（exit 0，無鎖定） |
 
 ---
 
 ## 3. 目前阻塞點
 
-- `dist/nuwa-client.tmp` 已完成打包，待使用者關閉遊戲後重新匯出覆蓋即可生效。
+- 無。兩份 release 執行檔皆已更新且無鎖定。
 
 ---
 

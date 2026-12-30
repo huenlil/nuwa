@@ -999,6 +999,44 @@ func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh
 func _pawn_card_size(sz: int) -> Vector2:
 	return Vector2(clampf(roundf(sz * 8.2), 112.0, 210.0), roundf(sz * 3.8 + 16.0))
 
+func _layout_bottom_inspectors() -> void:
+	var sz := ui_font_size
+	var sc := float(sz) / 15.0
+	var bottom_bar_h := roundf(sz * 2.2 + 18.0)
+	var bottom_h := bottom_bar_h + 12.0
+	var ti_r := tile_info_panel.offset_right if tile_info_panel else clampf(roundf(230.0 * sc), 210.0, 320.0)
+	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
+	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)
+	var cell_w := clampf(roundf(280.0 * sc), 250.0, 380.0)
+	var cell_h := clampf(roundf(280.0 * sc), 240.0, 380.0)
+	if inspector_panel and not _win_has_custom(inspector_panel):
+		_restore_anchors(inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		inspector_panel.offset_left = ti_r + 6.0
+		inspector_panel.offset_right = ti_r + 6.0 + insp_w
+		inspector_panel.offset_bottom = -bottom_h - 4.0
+		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
+	if cell_inspector_panel and not _win_has_custom(cell_inspector_panel):
+		_restore_anchors(cell_inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+		if inspector_panel and inspector_panel.visible:
+			var vp_w := get_viewport_rect().size.x
+			var insp_right_x := (inspector_panel.global_position.x + inspector_panel.size.x) if _win_has_custom(inspector_panel) else inspector_panel.offset_right
+			if insp_right_x + 8.0 + cell_w < vp_w - 230.0:
+				cell_inspector_panel.offset_left = insp_right_x + 8.0
+				cell_inspector_panel.offset_right = insp_right_x + 8.0 + cell_w
+				cell_inspector_panel.offset_bottom = -bottom_h - 4.0
+				cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
+			else:
+				var ti_top := tile_info_panel.offset_top if tile_info_panel else (-bottom_h - roundf(sz * 3.8 + 16.0))
+				cell_inspector_panel.offset_left = 6.0
+				cell_inspector_panel.offset_right = 6.0 + cell_w
+				cell_inspector_panel.offset_bottom = ti_top - 6.0
+				cell_inspector_panel.offset_top = ti_top - 6.0 - cell_h
+		else:
+			cell_inspector_panel.offset_left = ti_r + 6.0
+			cell_inspector_panel.offset_right = ti_r + 6.0 + cell_w
+			cell_inspector_panel.offset_bottom = -bottom_h - 4.0
+			cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
+
 func _apply_font_size(sz: int) -> void:
 	if ui_theme:
 		ui_theme.default_font_size = sz
@@ -1079,25 +1117,10 @@ func _apply_font_size(sz: int) -> void:
 	if tile_info_panel and not _win_has_custom(tile_info_panel):
 		_restore_anchors(tile_info_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
 		tile_info_panel.offset_left = 6.0
-		tile_info_panel.offset_top = -bottom_h - roundf(sz * 3.8 + 16.0)
+		tile_info_panel.offset_top = -bottom_h - roundf(sz * 4.4 + 20.0)
 		tile_info_panel.offset_bottom = -bottom_h - 4.0
 		tile_info_panel.offset_right = clampf(roundf(230.0 * sc), 210.0, 320.0)
-	if inspector_panel and not _win_has_custom(inspector_panel):
-		var ti_r := tile_info_panel.offset_right if tile_info_panel else 230.0
-		_restore_anchors(inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		inspector_panel.offset_left = ti_r + 6.0
-		inspector_panel.offset_right = ti_r + 6.0 + insp_w
-		inspector_panel.offset_bottom = -bottom_h - 4.0
-		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
-	if cell_inspector_panel and not _win_has_custom(cell_inspector_panel):
-		var ti_r := tile_info_panel.offset_right if tile_info_panel else 230.0
-		var cell_w := clampf(roundf(270.0 * sc), 240.0, 360.0)
-		var cell_h := clampf(roundf(260.0 * sc), 220.0, 360.0)
-		_restore_anchors(cell_inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		cell_inspector_panel.offset_left = ti_r + 6.0
-		cell_inspector_panel.offset_right = ti_r + 6.0 + cell_w
-		cell_inspector_panel.offset_bottom = -bottom_h - 4.0
-		cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
+	_layout_bottom_inspectors()
 	if tool_banner:
 		tool_banner.offset_top = bar_y + card_bar_h + 4.0
 		tool_banner.offset_bottom = bar_y + card_bar_h + 4.0 + roundf(sz * 1.9 + 10.0)
@@ -8586,6 +8609,89 @@ func _cmd_animal(aid: int, op: String, toast_msg: String, immediate_pawn_action:
 	hud_dirty = true
 	queue_redraw()
 
+func _resolve_obj_anchor(cell: Vector2i) -> Vector2i:
+	if obj_map.has(cell):
+		var o: Dictionary = obj_map[cell]
+		var anc = o.get("anchor", null)
+		if anc is Array and (anc as Array).size() >= 2:
+			return Vector2i(int(anc[0]), int(anc[1]))
+	return cell
+
+func _projected_box_contains(screen_pos: Vector2, cx: float, cz: float, hw: float, h_top: float, z_pad: float = 0.35) -> bool:
+	var p0 := _world_2d_to_screen(Vector2((cx - hw) * TILE, (cz + z_pad) * TILE), 0.0)
+	var p1 := _world_2d_to_screen(Vector2((cx + hw) * TILE, (cz + z_pad) * TILE), 0.0)
+	var p2 := _world_2d_to_screen(Vector2((cx - hw) * TILE, (cz - z_pad) * TILE), h_top)
+	var p3 := _world_2d_to_screen(Vector2((cx + hw) * TILE, (cz - z_pad) * TILE), h_top)
+	var min_x := minf(minf(p0.x, p1.x), minf(p2.x, p3.x))
+	var max_x := maxf(maxf(p0.x, p1.x), maxf(p2.x, p3.x))
+	var min_y := minf(minf(p0.y, p1.y), minf(p2.y, p3.y))
+	var max_y := maxf(maxf(p0.y, p1.y), maxf(p2.y, p3.y))
+	return screen_pos.x >= min_x and screen_pos.x <= max_x and screen_pos.y >= min_y and screen_pos.y <= max_y
+
+func _pick_visual_cell(screen_pos: Vector2, ground_wpos: Vector2) -> Vector2i:
+	var gcell := Vector2i(int(floor(ground_wpos.x / TILE)), int(floor(ground_wpos.y / TILE)))
+	if not _is_25d():
+		return _resolve_obj_anchor(gcell)
+	var inv_cp := clampf(world_25d.inv_cos_pitch if world_25d else 2.0, 1.0, 2.5)
+	var res_local: Dictionary = {}
+	var res_arr = snap.get("resources", [])
+	if res_arr is Array:
+		for rv in res_arr:
+			if rv is Dictionary:
+				var rx := int(floor(float(rv.get("x", -999))))
+				var ry := int(floor(float(rv.get("y", -999))))
+				if rx >= gcell.x - 2 and rx <= gcell.x + 2 and ry >= gcell.y and ry <= gcell.y + 4:
+					res_local[Vector2i(rx, ry)] = rv
+	var items_local: Dictionary = {}
+	var items_arr = snap.get("items", [])
+	if items_arr is Array:
+		for itv in items_arr:
+			if itv is Dictionary:
+				var ix := int(floor(float(itv.get("x", -999))))
+				var iy := int(floor(float(itv.get("y", -999))))
+				if ix >= gcell.x - 2 and ix <= gcell.x + 2 and iy >= gcell.y and iy <= gcell.y + 4:
+					items_local[Vector2i(ix, iy)] = true
+	# Front-to-back scan so foreground tall sprites win over objects behind them
+	for dy in [4, 3, 2, 1, 0]:
+		var oy: int = gcell.y + int(dy)
+		for dx in [-2, -1, 0, 1, 2]:
+			var ox: int = gcell.x + int(dx)
+			var c := Vector2i(ox, oy)
+			if obj_map.has(c):
+				var o: Dictionary = obj_map[c]
+				if o.get("anchor", null) is Array:
+					continue
+				var kind := int(o.get("kind", 0))
+				if kind == 1:
+					var big := int(o.get("footprint", 1)) >= 2
+					var bx := float(ox + 1) if big else float(ox) + 0.5
+					var bz := (float(oy + 1) if big else float(oy)) + 0.80
+					var dw := 2.35 * (1.85 if big else 1.0)
+					var dh := dw * 1.05
+					if _projected_box_contains(screen_pos, bx, bz, dw * 0.36, dh * 0.88, 0.08):
+						return c
+				elif kind >= 2:
+					var oh := 0.75
+					var z_off := 0.0
+					if kind == 21: oh = 2.3
+					elif kind == 17: oh = 1.05
+					elif kind in [2, 6, 8, 11, 14, 15, 16, 18, 20, 22, 23, 24]: oh = 0.95
+					elif kind == 3:
+						oh = 0.55
+						z_off = -0.25
+					if _projected_box_contains(screen_pos, float(ox) + 0.5, float(oy) + 0.5 + z_off, 0.48, oh, 0.35):
+						return c
+			if res_local.has(c):
+				if _projected_box_contains(screen_pos, float(ox) + 0.5, float(oy) + 0.68, 0.56, 0.92 * inv_cp, 0.30):
+					return c
+			if items_local.has(c):
+				if _projected_box_contains(screen_pos, float(ox) + 0.5, float(oy) + 0.72, 0.48, 0.68 * inv_cp, 0.25):
+					return c
+			if bp_map.has(c):
+				if _projected_box_contains(screen_pos, float(ox) + 0.5, float(oy) + 0.5, 0.48, 0.55, 0.35):
+					return c
+	return _resolve_obj_anchor(gcell)
+
 func _cell_has_inspectable(cell: Vector2i) -> bool:
 	if obj_map.has(cell) or bp_map.has(cell) or zone_map.has(cell):
 		return true
@@ -8921,9 +9027,10 @@ func _process(delta: float) -> void:
 					cos(elapsed_total * 0.05) * 55.0)
 				queue_redraw()
 
-	# Update hovered tile coordinate
-	var wp := _screen_to_world_2d(get_viewport().get_mouse_position())
-	var nh := Vector2i(int(floor(wp.x / TILE)), int(floor(wp.y / TILE)))
+	# Update hovered tile coordinate (use visual 2.5D sprite picking when not placing blueprints)
+	var mpos := get_viewport().get_mouse_position()
+	var wp := _screen_to_world_2d(mpos)
+	var nh := _pick_visual_cell(mpos, wp) if tool_mode == "" else Vector2i(int(floor(wp.x / TILE)), int(floor(wp.y / TILE)))
 	if nh != hover_cell:
 		hover_cell = nh
 		hud_dirty = true
@@ -9476,6 +9583,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	var show_cell := show_animal or (inspect_cell.x >= 0 and inspect_cell.y >= 0)
 	if cell_inspector_panel and not (main_menu_overlay and main_menu_overlay.visible):
 		cell_inspector_panel.visible = show_cell
+	_layout_bottom_inspectors()
 	if heavy and show_cell:
 		_refresh_cell_inspector()
 
@@ -9605,6 +9713,12 @@ func _refresh_tile_info() -> void:
 	if zone_map.has(hover_cell):
 		parts.append(I18n.zone_name(int(zone_map[hover_cell]))
 			+ _zone_moisture_text(hover_cell))
+	if bp_map.has(hover_cell):
+		var bp: Dictionary = bp_map[hover_cell]
+		var tot := float(bp.get("work_total", 1))
+		var left := float(bp.get("work_left", tot))
+		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
+		parts.append("藍圖：%s (%d%%)" % [I18n.structure_name(str(bp.get("structure", ""))), pct])
 	if obj_map.has(hover_cell):
 		var o: Dictionary = obj_map[hover_cell]
 		var oname := _tree_name(o) if int(o.get("kind", 0)) == 1 \
@@ -9620,6 +9734,27 @@ func _refresh_tile_info() -> void:
 			parts.append("噴灌中 半徑%s" % _fmt_num(hst["radius"]) \
 				if bool(hst["active"]) else \
 				("[修] 損壞" if bool(hst["broken"]) else "未啟用"))
+	else:
+		var wv_arr = snap.get("wires", [])
+		if wv_arr is Array:
+			for wv in wv_arr:
+				if wv is Dictionary and int(wv.get("x", -999)) == hover_cell.x and int(wv.get("y", -999)) == hover_cell.y:
+					parts.append("電線（%s）" % ("供電中" if bool(wv.get("powered", true)) else "未供電"))
+					break
+	for rv in snap.get("resources", []):
+		if rv is Dictionary and int(floor(float(rv.get("x", -999)))) == hover_cell.x and int(floor(float(rv.get("y", -999)))) == hover_cell.y:
+			parts.append("礦點：%s（剩餘 %d）" % [I18n.item_name(str(rv.get("kind", "scrap"))), int(rv.get("quantity", 0))])
+			break
+	var h_items: Array[String] = []
+	for itv in snap.get("items", []):
+		if itv is Dictionary and int(itv.get("x", -999)) == hover_cell.x and int(itv.get("y", -999)) == hover_cell.y:
+			h_items.append("%s×%d" % [I18n.item_name(str(itv.get("item", ""))), int(itv.get("count", 1))])
+	if not h_items.is_empty():
+		parts.append("物品：" + "、".join(h_items))
+	for cv in snap.get("crops", []):
+		if cv is Dictionary and int(cv.get("x", -999)) == hover_cell.x and int(cv.get("y", -999)) == hover_cell.y:
+			parts.append("作物：%s (%d%%)" % [I18n.item_name(str(cv.get("crop", ""))), int(round(float(cv.get("growth", 0.0)) * 100.0))])
+			break
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			var pnm := str(p.get("name", "?"))
@@ -10715,10 +10850,11 @@ func _draw_resource(res_node: Dictionary) -> void:
 	_draw_resource_on(self, res_node, true)
 
 func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = true) -> void:
-	var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
+	var rxi := int(floor(float(res_node.get("x", 0.0))))
+	var ryi := int(floor(float(res_node.get("y", 0.0))))
 	var kind := str(res_node.get("kind", "scrap"))
 	var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
-	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
+	var c := Vector2(float(rxi) + 0.5, float(ryi) + 0.5) * TILE
 	_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
 	if res_textures.has(kind):
 		var rtex: Texture2D = res_textures[kind]
@@ -10726,7 +10862,7 @@ func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = 
 		var rh_tex := rw * float(rtex.get_height()) / maxf(1.0, float(rtex.get_width()))
 		canvas.draw_texture_rect(rtex, Rect2(c.x - rw * 0.5, c.y - rh_tex + TILE * 0.35, rw, rh_tex), false)
 	else:
-		var rh := _tile_hash(int(rx), int(ry))
+		var rh := _tile_hash(rxi, ryi)
 		var rock := Color(0.52, 0.50, 0.48)
 		var rock_d := rock.darkened(0.30)
 		var rock_l := rock.lightened(0.18)
@@ -10737,14 +10873,14 @@ func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = 
 			for i in range(7):
 				var a := TAU * float(i) / 7.0 + rh * 0.8
 				var rr := br * (0.78 + 0.30 * _tile_hash(
-					int(rx) * 7 + i, int(ry) * 7 + i))
+					rxi * 7 + i, ryi * 7 + i))
 				pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
 			canvas.draw_colored_polygon(pts, rock)
 			canvas.draw_polyline(pts + PackedVector2Array([pts[0]]), rock_d, 1.6)
 			canvas.draw_line(bc + Vector2(-br * 0.4, -br * 0.35),
 				bc + Vector2(br * 0.15, -br * 0.55), rock_l, 2.2)
 		for i in range(4):
-			var nh := _tile_hash(int(rx) + i * 13, int(ry) + i * 29)
+			var nh := _tile_hash(rxi + i * 13, ryi + i * 29)
 			var np := c + Vector2((nh - 0.5) * TILE * 0.85,
 				(fmod(nh * 5.0, 1.0) - 0.62) * TILE * 0.55)
 			canvas.draw_circle(np, TILE * 0.085, col)
@@ -10757,12 +10893,13 @@ func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = 
 	canvas.draw_string(ui_font, c + Vector2(-14, TILE * 0.58), I18n.item_name(kind), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 func _draw_resource_glint(res_node: Dictionary) -> void:
-	var rx := float(res_node.get("x", 0.0)); var ry := float(res_node.get("y", 0.0))
+	var rxi := int(floor(float(res_node.get("x", 0.0))))
+	var ryi := int(floor(float(res_node.get("y", 0.0))))
 	var kind := str(res_node.get("kind", "scrap"))
-	var c := Vector2(rx + 0.5, ry + 0.5) * TILE
+	var c := Vector2(float(rxi) + 0.5, float(ryi) + 0.5) * TILE
 	var glint_cfg: Array = RESOURCE_GLINT.get(kind, [Color.WHITE, 0.4])
 	for i in range(3):
-		var h := _tile_hash(int(rx) + i * 31, int(ry) + i * 17)
+		var h := _tile_hash(rxi + i * 31, ryi + i * 17)
 		var ph := fmod(elapsed_total / 2.8 + h, 1.0)
 		var env := pow(maxf(0.0, sin(ph * PI)), 6.0)
 		var alpha := env * float(glint_cfg[1])
@@ -11730,9 +11867,12 @@ func _draw() -> void:
 				draw_dashed_line(tpos, npos, Color(0.48, 0.92, 1.0, 0.82), 1.5, 6.0)
 				draw_arc(npos, 5.0, 0.0, TAU, 12, Color(0.48, 0.92, 1.0, 0.86), 1.5)
 
-	# Selected cell highlight
+	# Selected cell highlight (respect 2x2 big-tree / multi-tile footprint)
 	if inspect_cell.x >= 0 and inspect_cell.y >= 0:
-		draw_rect(Rect2(inspect_cell.x * TILE, inspect_cell.y * TILE, TILE, TILE), Color(1.0, 0.88, 0.30, 0.92), false, 2.0)
+		var span := 1.0
+		if obj_map.has(inspect_cell) and int((obj_map[inspect_cell] as Dictionary).get("footprint", 1)) >= 2:
+			span = 2.0
+		draw_rect(Rect2(inspect_cell.x * TILE, inspect_cell.y * TILE, TILE * span, TILE * span), Color(1.0, 0.88, 0.30, 0.92), false, 2.0)
 
 	# Tool placement preview
 	if tool_mode != "" and hover_cell.x >= 0 and hover_cell.y >= 0 and hover_cell.x < w and hover_cell.y < h:
@@ -12487,11 +12627,13 @@ func _clamp_ctx_menu_pos() -> void:
 func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> void:
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
-	var gx := int(floor(wpos.x / TILE))
-	var gy := int(floor(wpos.y / TILE))
-	if w <= 0 or h <= 0 or gx < 0 or gy < 0 or gx >= w or gy >= h:
+	var ground_gx := int(floor(wpos.x / TILE))
+	var ground_gy := int(floor(wpos.y / TILE))
+	if w <= 0 or h <= 0 or ground_gx < 0 or ground_gy < 0 or ground_gx >= w or ground_gy >= h:
 		return
-	var cell := Vector2i(gx, gy)
+	var cell := _pick_visual_cell(screen_pos, wpos)
+	var gx := cell.x
+	var gy := cell.y
 	var sel_p := _find_pawn(selected)
 	var has_active_pawn := (not sel_p.is_empty()) and bool(sel_p.get("alive", true)) and (not bool(sel_p.get("away", false)))
 	var who := "（%s%s）" % [str(sel_p.get("name", "")).get_slice("（", 0), "・佇列" if queue else ""] if has_active_pawn else ""
@@ -12499,11 +12641,11 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		if not has_active_pawn:
 			return
 		if queue:
-			_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": "goto", "x": gx, "y": gy, "queue": true})
-			_show_toast("已加入佇列：移動至 (%d, %d)" % [gx, gy])
+			_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": "goto", "x": ground_gx, "y": ground_gy, "queue": true})
+			_show_toast("已加入佇列：移動至 (%d, %d)" % [ground_gx, ground_gy])
 		else:
-			_send_json_line({"type": "goto", "pawn_id": selected, "x": gx, "y": gy})
-			_show_toast("移動至 (%d, %d)" % [gx, gy])
+			_send_json_line({"type": "goto", "pawn_id": selected, "x": ground_gx, "y": ground_gy})
+			_show_toast("移動至 (%d, %d)" % [ground_gx, ground_gy])
 	var send_prio := func(kind: String, action_id: String = "") -> void:
 		_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": kind, "action_id": action_id, "x": gx, "y": gy, "queue": queue})
 	var send_desig := func(kind: String) -> void:
@@ -12809,7 +12951,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					"designate":
 						_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": gx, "y": gy})
 				return
-			# Priority: hostile (attack) > pawn > cell/object
+			# Priority: hostile (attack) > pawn > cell/object (with 2.5D sprite torso screen hit-test)
+			var screen_hit_r := maxf(20.0, TILE * 0.65 * cam.zoom.x)
 			var best_hostile: Dictionary = {}
 			var best_hdist := TILE * 0.9
 			for hv in snap.get("hostiles", []):
@@ -12819,7 +12962,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				var hc := Vector2(float(hv.get("x", 0)) + 0.5,
 					float(hv.get("y", 0)) + 0.55) * TILE
 				var hd := wpos.distance_to(hc)
-				if hd < best_hdist:
+				var h_hit := hd < best_hdist
+				if not h_hit and _is_25d():
+					var hs := _world_2d_to_screen(hc, 0.65)
+					if event.position.distance_to(hs) < screen_hit_r:
+						h_hit = true
+						hd = event.position.distance_to(hs)
+				if h_hit:
 					best_hdist = hd
 					best_hostile = hv
 			if not best_hostile.is_empty():
@@ -12854,7 +13003,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not (p is Dictionary): continue
 				var pc := _pawn_world_pos(p)
 				var d := wpos.distance_to(pc)
-				if d < best_dist:
+				var p_hit := d < best_dist
+				if not p_hit and _is_25d():
+					var ps := _world_2d_to_screen(pc, 0.65)
+					if event.position.distance_to(ps) < screen_hit_r:
+						p_hit = true
+						d = event.position.distance_to(ps)
+				if p_hit:
 					best_dist = d
 					best_id = int(p.get("id", -1))
 			if best_id >= 0:
@@ -12871,7 +13026,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					inspect_cell = Vector2i(-1, -1)
 				else:
 					selected_animal_id = -1
-					var clicked_cell := Vector2i(gx, gy)
+					var clicked_cell := _pick_visual_cell(event.position, wpos)
 					if _cell_has_inspectable(clicked_cell):
 						inspect_cell = clicked_cell
 					else:

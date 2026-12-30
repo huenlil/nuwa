@@ -482,11 +482,12 @@ static func make_crop_image(species: String, stage: int) -> Image:
 	var herb_hi := Color(0.82, 0.68, 0.94, 1.0)
 	var blossom := Color(0.96, 0.93, 0.82, 1.0)
 
-	# Soft tilled soil mound at base
-	_fill_circle(img, 48.0, 82.0, 31.0, 10.0, outline)
-	_fill_circle(img, 48.0, 81.0, 29.0, 8.5, soil_dk)
-	_fill_circle(img, 48.0, 79.0, 24.0, 6.5, soil)
-	_fill_circle(img, 44.0, 77.0, 14.0, 3.5, soil_hi)
+	# Soft tilled soil ridge at base (subtle shadow, never a hard dark pancake)
+	var ridge_col := Color(0.38, 0.27, 0.17, 0.90) if stage >= 1 else Color(0.32, 0.22, 0.13, 0.96)
+	var ridge_hi := Color(0.50, 0.37, 0.24, 0.85)
+	_fill_circle(img, 48.0, 81.5, 29.0, 8.2, Color(0.24, 0.17, 0.11, 0.55 if stage >= 1 else 0.85))
+	_fill_circle(img, 48.0, 80.0, 26.5, 6.8, ridge_col)
+	_fill_circle(img, 46.0, 78.0, 18.0, 4.0, ridge_hi)
 
 	if stage <= 0:
 		# Seed mound with tiny shoots / seeds
@@ -545,30 +546,75 @@ static func make_crop_image(species: String, stage: int) -> Image:
 				_fill_circle(img, st.x - 1.0, st.y - 3.5, 2.2, 2.4, herb_hi)
 		return img
 
-	# Default / potato: lush green bush + golden potatoes peeking out at stage 3
-	var clusters := [
-		Vector2(32, 54), Vector2(64, 55), Vector2(48, 42),
-		Vector2(36, 41), Vector2(60, 42), Vector2(48, 56),
-	]
+	# Default / potato: rooted branching leafy stems + airy leaflets (no floating broccoli blobs)
+	var leaf_edge := Color(0.14, 0.27, 0.11, 0.92)
+	var stem_col_p := Color(0.28, 0.48, 0.19, 1.0)
+	var stem_specs: Array = []
 	if stage >= 3:
-		clusters.append(Vector2(48, 30))
-		clusters.append(Vector2(28, 47))
-		clusters.append(Vector2(68, 48))
-	for cl in clusters:
-		_fill_circle(img, cl.x, cl.y, 13.5, 11.5, outline)
-	for cl in clusters:
-		_fill_circle(img, cl.x, cl.y, 11.5, 9.5, leaf_dk)
-	for cl in clusters:
-		_fill_circle(img, cl.x - 1.0, cl.y - 2.0, 9.5, 7.5, leaf)
-		_fill_circle(img, cl.x - 2.5, cl.y - 4.0, 4.8, 3.5, leaf_hi)
+		stem_specs = [
+			[Vector2(42, 79), Vector2(24, 46), 3],
+			[Vector2(45, 79), Vector2(35, 32), 4],
+			[Vector2(48, 79), Vector2(48, 26), 4],
+			[Vector2(51, 79), Vector2(61, 33), 4],
+			[Vector2(54, 79), Vector2(72, 47), 3],
+		]
+	else:
+		stem_specs = [
+			[Vector2(43, 79), Vector2(29, 53), 2],
+			[Vector2(46, 79), Vector2(40, 44), 3],
+			[Vector2(49, 79), Vector2(56, 43), 3],
+			[Vector2(53, 79), Vector2(67, 54), 2],
+		]
+	# Draw stems rooted into soil mound first
+	for sp_s in stem_specs:
+		var p_base: Vector2 = sp_s[0]
+		var p_top: Vector2 = sp_s[1]
+		_draw_line(img, p_base, p_top, 4.6, leaf_edge)
+		_draw_line(img, p_base, p_top, 2.6, stem_col_p)
+	# Subtle base foliage skirt so stems feel anchored and lush
+	for bx in [36.0, 48.0, 60.0]:
+		_fill_circle(img, bx, 72.0, 8.2, 5.2, leaf_edge)
+		_fill_circle(img, bx, 71.5, 6.8, 4.2, leaf_dk)
+	# Alternating paired oval leaflets along each stem (back pass dark, front pass lit)
+	for sp_s in stem_specs:
+		var p_base: Vector2 = sp_s[0]
+		var p_top: Vector2 = sp_s[1]
+		var pairs: int = sp_s[2]
+		var dir := (p_top - p_base).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		for pi in range(pairs):
+			var t := 0.34 + 0.56 * (float(pi) / maxf(1.0, float(pairs - 1)))
+			var node := p_base.lerp(p_top, t)
+			var spread := lerpf(9.5, 6.5, t)
+			var lrx := lerpf(7.8, 5.8, t)
+			var lry := lerpf(4.8, 3.8, t)
+			for side_v in [-1.0, 1.0]:
+				var side: float = float(side_v)
+				var lc: Vector2 = node + perp * (side * spread) + Vector2(0.0, 1.0)
+				_fill_circle(img, lc.x, lc.y, lrx + 1.1, lry + 1.0, leaf_edge)
+				_fill_circle(img, lc.x, lc.y, lrx, lry, leaf_dk if t < 0.55 else leaf)
+				_fill_circle(img, lc.x - 1.2, lc.y - 1.0, lrx * 0.62, lry * 0.58, leaf if t < 0.55 else leaf_hi)
+		# Fresh terminal shoot leaflet at top of stem
+		_fill_circle(img, p_top.x, p_top.y, 6.2, 4.6, leaf_edge)
+		_fill_circle(img, p_top.x, p_top.y, 5.0, 3.6, leaf)
+		_fill_circle(img, p_top.x - 1.0, p_top.y - 1.0, 3.2, 2.2, leaf_hi)
+	if stage == 2:
+		# Subtle pale green/cream flower buds at upper stems
+		for bp in [Vector2(40, 42), Vector2(56, 41)]:
+			_fill_circle(img, bp.x, bp.y, 3.0, 3.0, leaf_edge)
+			_fill_circle(img, bp.x, bp.y, 2.0, 2.0, Color(0.84, 0.90, 0.68, 1.0))
 	if stage >= 3:
-		# Tiny pale blossoms on top of mature potato bush
-		for bp in [Vector2(38, 34), Vector2(56, 33), Vector2(48, 25)]:
-			_fill_circle(img, bp.x, bp.y, 4.0, 4.0, outline)
-			_fill_circle(img, bp.x, bp.y, 2.8, 2.8, blossom)
-		# Golden-tan potatoes peeking out at the soil base
-		for pp in [Vector2(33, 76), Vector2(48, 79), Vector2(62, 75)]:
-			_fill_circle(img, pp.x, pp.y, 8.8, 6.2, outline)
-			_fill_circle(img, pp.x, pp.y, 7.2, 4.8, potato_col)
-			_fill_circle(img, pp.x - 1.8, pp.y - 1.4, 3.4, 2.0, potato_hi)
+		# Delicate cream-white 5-dot potato blossoms on mature bush
+		for bp in [Vector2(35, 30), Vector2(48, 24), Vector2(61, 31)]:
+			for petal_v in [0.0, 1.256, 2.513, 3.770, 5.026]:
+				var petal_ang: float = float(petal_v)
+				var px: float = bp.x + cos(petal_ang) * 2.8
+				var py: float = bp.y + sin(petal_ang) * 2.4
+				_fill_circle(img, px, py, 2.2, 2.0, blossom)
+			_fill_circle(img, bp.x, bp.y, 1.6, 1.5, Color(0.92, 0.78, 0.30, 1.0))
+		# Earthy-gold potatoes nestled half-buried in the tilled soil ridge
+		for pp in [Vector2(34, 79), Vector2(48, 82), Vector2(62, 78)]:
+			_fill_circle(img, pp.x, pp.y, 7.6, 5.2, outline)
+			_fill_circle(img, pp.x, pp.y, 6.2, 4.0, potato_col)
+			_fill_circle(img, pp.x - 1.5, pp.y - 1.2, 3.0, 1.8, potato_hi)
 	return img
