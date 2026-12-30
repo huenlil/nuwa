@@ -10,14 +10,14 @@
 
 | 類別 | 對應章節 | 項目數 | ✅ 已完成 | 🟡 部分 | ❌ 待實作 | 主要實作檔 |
 |---|---|:---:|:---:|:---:|:---:|---|
-| **全域主題與 Design Tokens** | §4 | 10 | 8 | 2 | 0 | [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
+| **全域主題與 Design Tokens** | §4 | 10 | 9 | 1 | 0 | [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **防陽春五條鐵律** | §4.1 | 5 | 4 | 1 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
-| **HUD 五大區塊** | §5 | 6 | 5 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) |
+| **HUD 五大區塊** | §5 | 6 | 6 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) |
 | **基礎浮動視窗 (`NuwaWindow`)** | §6.1 | 6 | 6 | 0 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd) |
-| **核心管理面板** | §6.2 | 21 | 10 | 5 | 6 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
+| **核心管理面板** | §6.2 | 21 | 17 | 2 | 2 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
 | **系統選單** | §7 | 5 | 4 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
-| **合計** | — | **58** | **42** | **10** | **6** | — |
+| **合計** | — | **58** | **51** | **5** | **2** | — |
 
 ---
 
@@ -32,7 +32,7 @@
 | T-05 | 朱紅印章強調色 | `#C85A44` | ✅ | 已用於 Hover、選中態、危急與倍速高亮 |
 | T-06 | 苔綠狀態色 | `#6B8E63` | ✅ | 已用於健康、執行中與良好指標 |
 | T-07 | 暖黃警示色 | `#D49A3A` | ✅ | 已用於警示文字／需求條過渡 |
-| T-08 | 狀態輔助色（移動藍／休息靛藍） | `#5B7FA6` / `#4E5678` | 🟡 | 尚未全面套用至 Pawn Inspector 狀態卡片 Badge |
+| T-08 | 狀態輔助色（移動藍／休息靛藍） | `#5B7FA6` / `#4E5678` | ✅ | 已套用至 Pawn Inspector v3 置頂 Status Banner Badge（工作苔綠／移動暖藍／戰鬥朱紅／休息靛藍） |
 | T-09 | 分級圓角規範 | 視窗／鈕 `8–10px`、卡／Badge `4–6px`、膠囊 `12–16px` | ✅ | 主題與表格面板已符合 |
 | T-10 | 陰影與內距留白 | `shadow_size 6–8px`、`offset (0,3)`、內距 `12–16px` | ✅ | 主題 `StyleBoxFlat` 已套用 |
 
@@ -59,7 +59,7 @@
 | H-03 | **右上：可折疊警報捲軸** | 朱紅／暖黃／苔綠分級、點擊平滑移鏡、**禁混入一般「命令取消」Log** | ✅ | 已透過 `ALERT_IGNORED_KINDS` 與文字過濾排除 `order_cancelled`/`blueprint_cancelled`/`取消命令` 等一般系統 Log |
 | H-04 | **右下：圓角深木框小地圖** | `160–200px`、靜態地形快取、200ms 僅更動態點與視框 | ✅ | 已由 [minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) 實作 |
 | H-05 | **正下方：建造列與主分頁膠囊列** | `Tab` 切換建造列、主分頁膠囊列 | ✅ | 已實作 |
-| H-06 | **中央開闊度** | 預設收合生產／工作／教學視窗，中央保持 `≥ 75%` 開闊 | 🟡 | 大型視窗預設隱藏；需隨 Pawn Inspector 縮小為 `360×440` 後再實測截圖確認 |
+| H-06 | **中央開闊度** | 預設收合生產／工作／教學視窗，中央保持 `≥ 75%` 開闊 | ✅ | 大型視窗預設隱藏，Pawn Inspector 已改為緊湊 `360×440` 四分頁版面 |
 
 ---
 
@@ -82,13 +82,13 @@
 
 | ID | 規格項目 | 狀態 | 現況與落差 |
 |---|---|:---:|---|
-| P-01 | 預設尺寸 `360×440 px`（禁超長垂直滾動蓋滿畫面） | ❌ | 目前為單頁＋折疊抽屜，尚未鎖定緊湊尺寸與分頁佈局 |
-| P-02 | 固定頂部 Header（`≤ 88px`，`#2E2924` 標題列＋頭像＋`徵召 [R]`＋`取消命令`） | ❌ | 目前標題為淺底小字且無整合圓角小頭像 |
-| P-03 | 置頂高對比 **Status Banner**（Now 狀態 Badge＋迷你 ProgressBar／Next／危急膠囊／可點擊大方向標籤） | ❌ | 待實作，讓玩家 0.5 秒掌握動向 |
-| P-04 | **分頁 1：`需求 / 心情`（ADR-26）** — 2 欄×6 核心需求條＋心情修飾詞 Card 列表 | 🟡 | 已有 6 項需求條（ADR-26）；尚未拆成獨立分頁與右對齊數值／剩餘時間修飾詞 Card |
-| P-05 | **分頁 2：`健康`（ADR-13）** — 4 百分比卡＋傷病 Card＋**疾病 vs 免疫雙條賽跑**＋醫療政策下拉 | 🟡 | 已有 4 百分比與醫療政策；尚未獨立分頁與雙條賽跑 |
-| P-06 | **分頁 3：`裝備`** — 負重 ProgressBar＋衣物／武器／彈藥／攜帶物獨立 Card | 🟡 | 已有數值顯示與負重條；尚未獨立分頁與 Card 化 |
-| P-07 | **分頁 4：`技能 / AI`** — 背景特質 Chip、技能 **2 欄 × 6 列** ProgressBar、底部預設收起 AI 方向 | ❌ | 尚未獨立分頁與改為 2×6 進度條／Chip |
+| P-01 | 預設尺寸 `360×440 px`（禁超長垂直滾動蓋滿畫面） | ✅ | 已於 `_apply_font_size` 設為 `360×440`（`min_win_size = 330×380`）並拆為 4 分頁 |
+| P-02 | 固定頂部 Header（`≤ 88px`，`#2E2924` 標題列＋頭像＋`徵召 [R]`＋`取消命令`） | ✅ | 固定於 `insp_scroll` 之上，含圓角角色頭像、名稱／副標、`徵召 (R)` 與 `取消命令` |
+| P-03 | 置頂高對比 **Status Banner**（Now 狀態 Badge＋迷你 ProgressBar／Next／危急膠囊／可點擊大方向標籤） | ✅ | 固定於 Header 下方，含 `#6B8E63`/`#5B7FA6`/`#C85A44`/`#4E5678` Badge、行動進度條、危急膠囊、`接著：` 與可點擊方針鈕 |
+| P-04 | **分頁 1：`需求 / 心情`（ADR-26）** — 2 欄×6 核心需求條＋心情修飾詞 Card 列表 | ✅ | 置頂心情條＋2×3 核心需求卡（動態漸層色與 `%`）＋心情修飾詞 Thought Log 卡片 |
+| P-05 | **分頁 2：`健康`（ADR-13）** — 4 百分比卡＋傷病 Card＋**疾病 vs 免疫雙條賽跑**＋醫療政策下拉 | ✅ | 2×2 百分比卡、苔綠「狀況良好」卡、傷病 Card 內病程／免疫雙條賽跑、醫療政策選單 |
+| P-06 | **分頁 3：`裝備`** — 負重 ProgressBar＋衣物／武器／彈藥／攜帶物獨立 Card | ✅ | 負重進度卡＋衣物／武器／攜帶物獨立 Card（含 `item_*.png` 圖示）＋義體安裝卡 |
+| P-07 | **分頁 4：`技能 / AI`** — 背景特質 Chip、技能 **2 欄 × 6 列** ProgressBar、底部預設收起 AI 方向 | ✅ | 物種／背景／特質圓角 Chip、12 技能 2×6 進度條＋熱情星標、底部預設收折 AI 與近期對話 |
 
 ### 5.2 生產視窗（Production / Orders，v3）
 

@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（`T-UI-02`／`T-UI-05` 完成，尚未 push）
+> **最後更新**：2026-12-30（`T-UI-04` 完成，尚未 push）
 
 ---
 
@@ -11,10 +11,9 @@
 - **Git 分支**：`master`（本地超前 origin，尚未 push）
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 - **本批已完成**：
-  - `T-UI-02`（`R-03`, `R-04`, `R-05`）：清除 `main.gd`、`i18n_data.gd`、`locales/*.json` 全部 OS 彩色 Emoji（掃描 0 筆），改用單色漢字印記、幾何符號、`||/1x/3x/6x` 與 `_get_lock_icon()` 深木鎖頭貼圖；共用 `_make_badge()` 套用至生產／野生動物／遠征。
-  - `T-UI-05`（`PR-03`–`PR-05`, `M-04`, `M-07`）：`_add_grid_row` 支援 `progress` 進度條、`io_maps` 雙邊 `18×18` 圖示流、`badge`/`badges` 膠囊、`lock_icon` 與 `0.55` 未解鎖透明度，全面升級生產訂單／配方、野生動物與遠征表。
-  - 同步 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)（合計 **42 ✅ / 10 🟡 / 6 ❌**）。
-- **驗證狀態**：禁止 Emoji 掃描 `0` 筆；`i18n_data.gd`、`main.gd` `--check-only` exit 0；`cargo test --lib` **121/121 通過**（Core 未動）。
+  - `T-UI-04`（`P-01`–`P-07`, `T-08`, `H-06`）：**Pawn Inspector v3 完整重構** — `360×440`、固定頭像 Header、置頂 Status Banner（Badge＋行動進度條＋危急膠囊＋`接著`＋方針鈕）、4 分頁（需求/心情 2×3＋Thought Log｜健康 2×2＋病程／免疫雙條｜裝備獨立卡＋圖示｜技能 2×6＋Chip＋預設收折 AI）。
+  - 同步 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)（合計 **51 ✅ / 5 🟡 / 2 ❌**）。
+- **驗證狀態**：禁止 Emoji 掃描 `0` 筆；`main.gd` `--check-only` exit 0；`cargo test --lib` **121/121 通過**（Core 未動）。
 
 ---
 
@@ -34,7 +33,7 @@
 | `[x]` | `T-UI-01` | Phase 1：所有浮動視窗統一內建 `#2E2924` 深炭木標題列（`W-06`, `T-03`, `R-02`） | 已完成 | `client/nuwa_window.gd`, `client/main.gd` | 僅頂部圓角、淺字 `#F0E8DC`、可拖曳＋關閉鈕 |
 | `[x]` | `T-UI-02` | Phase 1：清除 `main.gd` 內 64+ 處系統彩色 Emoji，改用單色向量／和風圖示（`R-03`），並將共用 `_make_badge()` 全面套用至狀態／工作站（`R-04`） | 已完成 | `client/main.gd`, `client/i18n_data.gd`, `client/locales/*` | 掃描 0 筆彩色 Emoji，狀態／工作站皆用 Badge |
 | `[x]` | `T-UI-03` | Phase 1：頂部資源條移除 `#0–#7`、`停電#0.0` 等內部編號（`H-02`），警報列過濾一般命令取消 Log（`H-03`） | 已完成 | `client/main.gd` | 停電彙總成精簡膠囊，警報僅含需注意事件 |
-| `[ ]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | — | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
+| `[x]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | 已完成 | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[x]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | 已完成 | `client/main.gd` | 無文字括號堆砌，進度可視化 |
 | `[ ]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`X` 視覺強弱層級（`M-02`） | — | `client/main.gd` | 數字 `1–4` 顏色層級分明、易掃讀 |
 | `[ ]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、藍圖詳情卡核對（`M-09`）、設定選單補渲染倍率 `0.75x/1.0x/1.25x`（`S-03`） | — | `client/main.gd` | 倉庫與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
@@ -64,7 +63,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(client): monochrome icons, badges & production bars` — 清除全部 OS 彩色 Emoji（`T-UI-02`）、新增 `_get_lock_icon()`、升級 `_add_grid_row` 支援進度條／雙邊物資圖示／Badge／`0.55` 鎖定態（`T-UI-05`），同步 UI 矩陣至 42/58 ✅
+- `[x]`（本次）`feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅
+- `[x]` `cbf454c` `feat(client): monochrome icons, badges & production bars` — 清除全部 OS 彩色 Emoji（`T-UI-02`）、新增 `_get_lock_icon()`、升級 `_add_grid_row` 支援進度條／雙邊物資圖示／Badge／`0.55` 鎖定態（`T-UI-05`），同步 UI 矩陣至 42/58 ✅
 - `[x]` `9a05241` `feat(client): add charcoal window headers & clean HUD` — 統一 `#2E2924` 視窗標題列（`T-UI-01`）、資源條去 `#0.0` 編號與警報過濾（`T-UI-03`）、新增 `_make_badge()`、同步 UI 矩陣至 34/58 ✅
 - `[x]` `a5f3b55` `docs: clarify feature and progress commit rule` — 更新 `AGENTS.md` commit 分組規範
 - `[x]` `4aa6b82` `docs: sync progress and session handoff`

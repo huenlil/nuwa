@@ -368,18 +368,33 @@ var open_quit_prompt_on_start := false
 var health_open := false
 var gear_open := false
 var ai_orders_open := false
-var bio_open := false
-var skills_open := false
-var traits_open := false
-var lbl_health_summary: Label
-var btn_health_toggle: Button
-var health_detail_box: VBoxContainer
-var btn_gear_toggle: Button
-var gear_detail_box: VBoxContainer
 var btn_ai_orders_toggle: Button
 var ai_orders_detail_box: VBoxContainer
-var btn_bio_toggle: Button
-var bio_detail_box: VBoxContainer
+var insp_active_tab := "needs"
+var insp_tab_btns: Dictionary = {}
+var insp_tab_pages: Dictionary = {}
+var insp_portrait: TextureRect
+var lbl_sel_sub: Label
+var insp_status_badge_box: HBoxContainer
+var insp_status_sig := ""
+var insp_alert_badges_box: HFlowContainer
+var insp_alert_sig := ""
+var bar_job_prog: ProgressBar
+var lbl_sel_next: Label
+var btn_dir_chip: Button
+var mood_sources_box: VBoxContainer
+var mood_sources_sig := ""
+var lbl_gear_clothing: Label
+var icon_gear_clothing: TextureRect
+var lbl_gear_weapon: Label
+var icon_gear_weapon: TextureRect
+var lbl_gear_carry: Label
+var icon_gear_carry: TextureRect
+var bio_chips_flow: HFlowContainer
+var bio_chips_sig := ""
+var skill_bars: Dictionary = {}
+var skill_lvls: Dictionary = {}
+var skill_passions: Dictionary = {}
 
 # Debug console log cache (deduped)
 var debug_entries: Array[Dictionary] = []
@@ -464,10 +479,6 @@ var lbl_sel_dir_meta: Label
 var btn_ai_pawn: Button
 var btn_clear_dir: Button
 var btn_cancel_job: Button
-var btn_skills_toggle: Button
-var lbl_skills_body: Label
-var btn_traits_toggle: Button
-var lbl_traits_body: Label
 var lbl_social: Label
 var action_buttons: Array[Button] = []
 var lbl_cell_title: Label
@@ -621,7 +632,6 @@ var lbl_bleeding: Label
 var conditions_box: VBoxContainer
 var conditions_sig := ""
 var opt_medical: OptionButton
-var lbl_gear: Label
 var rescue_row: HBoxContainer
 var lbl_rescue: Label
 var btn_rescue: Button
@@ -960,8 +970,6 @@ func _apply_content_font_size(sz: int) -> void:
 	if lbl_events: lbl_events.add_theme_font_size_override("font_size", sz)
 	if lbl_alerts: lbl_alerts.add_theme_font_size_override("font_size", sz)
 	if lbl_cell_body: lbl_cell_body.add_theme_font_size_override("font_size", sz)
-	if lbl_skills_body: lbl_skills_body.add_theme_font_size_override("font_size", detail_sz)
-	if lbl_traits_body: lbl_traits_body.add_theme_font_size_override("font_size", detail_sz)
 	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
 	_syncing_font_controls = true
 	var prev_fill := _filling_settings
@@ -991,8 +999,8 @@ func _apply_font_size(sz: int) -> void:
 	var bottom_h := bottom_bar_h + 12.0  # reserved incl. capsule margins
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
-	var insp_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
-	var insp_h := clampf(roundf(310.0 * sc), 270.0, 400.0)  # compact core + collapsible drawers
+	var insp_w := clampf(roundf(360.0 * sc), 340.0, 460.0)
+	var insp_h := clampf(roundf(440.0 * sc), 400.0, 560.0)  # v3 compact 4-tab layout (Godot_spec.md 6.2.1)
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -2022,6 +2030,67 @@ func _get_lock_icon() -> Texture2D:
 	_lock_icon_tex = ImageTexture.create_from_image(img)
 	return _lock_icon_tex
 
+func _make_insp_card(bg: Color = Color(0.937, 0.902, 0.847, 0.96),
+		border: Color = Color(0.835, 0.784, 0.710, 0.95),
+		pad_x: int = 8, pad_y: int = 6) -> PanelContainer:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return pc
+
+func _mood_source_label(key: String) -> String:
+	const MOOD_ZH := {
+		"mood.needs": "基礎需求狀態",
+		"mood.own_bed": "擁有專屬床位",
+		"mood.bedroom_room": "獨立臥室",
+		"mood.own_sleeping_bag": "擁有睡袋",
+		"mood.no_dedicated_bed": "沒有專屬床位",
+		"mood.indoor_comfort": "室內舒適",
+		"mood.room_purpose": "符合空間用途",
+		"mood.outdoor_activity": "戶外活動",
+		"mood.clothing": "穿著衣物",
+		"mood.temp_discomfort": "氣溫不適",
+		"mood.slept_outdoors": "露宿戶外",
+		"mood.cyborg_charge": "義體人強制充電",
+		"mood.mission_reward": "任務獎勵",
+		"mood.starving": "嚴重飢餓",
+		"mood.hungry": "肚子餓",
+		"mood.exhausted": "極度疲憊",
+		"mood.pain": "疼痛不適",
+		"mood.wet": "身體濕冷",
+	}
+	if MOOD_ZH.has(key):
+		return str(MOOD_ZH[key])
+	return key.trim_prefix("mood.")
+
+func _set_bar_fill(bar: ProgressBar, col: Color, radius: int = 4) -> void:
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = col
+	fg.set_corner_radius_all(radius)
+	bar.add_theme_stylebox_override("fill", fg)
+
+func _switch_insp_tab(tab_id: String) -> void:
+	insp_active_tab = tab_id
+	for k in insp_tab_pages.keys():
+		var page: Control = insp_tab_pages[k]
+		if page:
+			page.visible = (str(k) == tab_id)
+	for k in insp_tab_btns.keys():
+		var b: Button = insp_tab_btns[k]
+		if b:
+			_style_filter_btn(b, str(k) == tab_id)
+	if insp_scroll:
+		insp_scroll.scroll_vertical = 0
+
 func _make_badge(text: String, bg_col: Color, text_col: Color = COL_INK,
 		border_col: Color = Color(0, 0, 0, 0)) -> PanelContainer:
 	var pc := PanelContainer.new()
@@ -2340,8 +2409,8 @@ func _setup_hud() -> void:
 	lbl_tile_info.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
 	tile_info_panel.add_child(lbl_tile_info)
 
-	# 7. Bottom-left/center: Compact Pawn Inspector (with close button + collapsible drawers)
-	inspector_panel = _make_nuwa_window("inspector", "br", Vector2(240, 160), true)
+	# 7. Bottom-left/center: Pawn Inspector v3 (360x440, fixed header + status banner + 4 tabs)
+	inspector_panel = _make_nuwa_window("inspector", "br", Vector2(330, 380), true)
 	inspector_panel.anchor_left = 0.0; inspector_panel.anchor_right = 0.0
 	inspector_panel.anchor_top = 1.0; inspector_panel.anchor_bottom = 1.0
 	inspector_panel.visible = false
@@ -2355,66 +2424,135 @@ func _setup_hud() -> void:
 			inspector_panel.visible = false
 			hud_dirty = true
 			queue_redraw(),
-		Color(COL_WASHI, 0.95), COL_WOOD, true)
-	insp_outer.add_theme_constant_override("separation", 3)
+		Color(COL_WASHI, 0.96), COL_WOOD, true)
+	insp_outer.add_theme_constant_override("separation", 5)
 
-	insp_scroll = ScrollContainer.new()
-	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	insp_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	insp_scroll.clip_contents = true
-	insp_scroll.get_v_scroll_bar().custom_minimum_size = Vector2(12, 0)
-	insp_outer.add_child(insp_scroll)
-
-	var insp_root := VBoxContainer.new()
-	insp_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	insp_scroll.add_child(insp_root)
-
-	# -- Pawn Inspector (compact real-time core + 4 collapsed secondary drawers) --
-	insp_pawn_box = VBoxContainer.new()
-	insp_pawn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	insp_pawn_box.add_theme_constant_override("separation", 4)
-	insp_root.add_child(insp_pawn_box)
-
+	# Fixed Header Row: rounded portrait + name/sub + draft & cancel buttons
 	var pn_hdr := HBoxContainer.new()
-	pn_hdr.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(pn_hdr)
+	pn_hdr.add_theme_constant_override("separation", 8)
+	insp_outer.add_child(pn_hdr)
+
+	var port_frame := PanelContainer.new()
+	var port_sb := StyleBoxFlat.new()
+	port_sb.bg_color = Color(0.937, 0.902, 0.847)
+	port_sb.border_color = COL_WOOD
+	port_sb.set_border_width_all(1)
+	port_sb.set_corner_radius_all(6)
+	port_sb.set_content_margin_all(2)
+	port_frame.add_theme_stylebox_override("panel", port_sb)
+	port_frame.custom_minimum_size = Vector2(42, 42)
+	port_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pn_hdr.add_child(port_frame)
+	insp_portrait = TextureRect.new()
+	insp_portrait.custom_minimum_size = Vector2(36, 36)
+	insp_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	insp_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	port_frame.add_child(insp_portrait)
+
+	var hdr_info := VBoxContainer.new()
+	hdr_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_info.add_theme_constant_override("separation", 1)
+	pn_hdr.add_child(hdr_info)
 	lbl_sel_name = Label.new()
 	lbl_sel_name.text = tr_key("ui.hud.no_pawn")
-	lbl_sel_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_sel_name.clip_text = true
 	lbl_sel_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	pn_hdr.add_child(lbl_sel_name)
+	hdr_info.add_child(lbl_sel_name)
+	lbl_sel_sub = Label.new()
+	lbl_sel_sub.text = ""
+	lbl_sel_sub.clip_text = true
+	lbl_sel_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	lbl_sel_sub.add_theme_font_size_override("font_size", 11)
+	lbl_sel_sub.add_theme_color_override("font_color", COL_MUTED)
+	hdr_info.add_child(lbl_sel_sub)
 
+	var hdr_btns := HBoxContainer.new()
+	hdr_btns.add_theme_constant_override("separation", 4)
+	hdr_btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pn_hdr.add_child(hdr_btns)
 	btn_draft = Button.new()
 	btn_draft.text = "徵召 (R)"
 	btn_draft.focus_mode = Control.FOCUS_NONE
 	btn_draft.pressed.connect(func() -> void: _toggle_draft(selected))
-	pn_hdr.add_child(btn_draft)
-
+	hdr_btns.add_child(btn_draft)
 	btn_cancel_job = Button.new()
 	btn_cancel_job.text = tr_key("ui.hud.cancel_job")
 	btn_cancel_job.focus_mode = Control.FOCUS_NONE
 	btn_cancel_job.pressed.connect(func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": selected}))
-	pn_hdr.add_child(btn_cancel_job)
+	hdr_btns.add_child(btn_cancel_job)
 
+	# Fixed High-Contrast Status Banner Card
+	var status_card := _make_insp_card(Color(0.937, 0.902, 0.847, 0.98), Color(0.80, 0.74, 0.65), 8, 6)
+	insp_outer.add_child(status_card)
+	var status_v := VBoxContainer.new()
+	status_v.add_theme_constant_override("separation", 4)
+	status_card.add_child(status_v)
+
+	var now_row := HBoxContainer.new()
+	now_row.add_theme_constant_override("separation", 6)
+	status_v.add_child(now_row)
+	insp_status_badge_box = HBoxContainer.new()
+	insp_status_badge_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	now_row.add_child(insp_status_badge_box)
+	var now_mid := VBoxContainer.new()
+	now_mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	now_mid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	now_mid.add_theme_constant_override("separation", 2)
+	now_row.add_child(now_mid)
 	lbl_sel_job = Label.new()
 	lbl_sel_job.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	insp_pawn_box.add_child(lbl_sel_job)
+	lbl_sel_job.add_theme_font_size_override("font_size", 13)
+	now_mid.add_child(lbl_sel_job)
+	bar_job_prog = _make_bar(COL_MOSS)
+	bar_job_prog.custom_minimum_size = Vector2(0, 6)
+	bar_job_prog.visible = false
+	var jbg := StyleBoxFlat.new()
+	jbg.bg_color = Color(0.84, 0.80, 0.74)
+	jbg.set_corner_radius_all(3)
+	bar_job_prog.add_theme_stylebox_override("background", jbg)
+	now_mid.add_child(bar_job_prog)
+	insp_alert_badges_box = HFlowContainer.new()
+	insp_alert_badges_box.add_theme_constant_override("h_separation", 3)
+	insp_alert_badges_box.add_theme_constant_override("v_separation", 2)
+	insp_alert_badges_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	now_row.add_child(insp_alert_badges_box)
+
+	var next_row := HBoxContainer.new()
+	next_row.add_theme_constant_override("separation", 6)
+	status_v.add_child(next_row)
+	lbl_sel_next = Label.new()
+	lbl_sel_next.text = "接著：待命"
+	lbl_sel_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_sel_next.clip_text = true
+	lbl_sel_next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	lbl_sel_next.add_theme_font_size_override("font_size", 11)
+	lbl_sel_next.add_theme_color_override("font_color", COL_MUTED)
+	next_row.add_child(lbl_sel_next)
+	btn_dir_chip = Button.new()
+	btn_dir_chip.text = "方針：無"
+	btn_dir_chip.focus_mode = Control.FOCUS_NONE
+	btn_dir_chip.add_theme_font_size_override("font_size", 11)
+	btn_dir_chip.pressed.connect(func() -> void:
+		_switch_insp_tab("bio")
+		ai_orders_open = true
+		hud_dirty = true)
+	next_row.add_child(btn_dir_chip)
 
 	lbl_draft_state = Label.new()
 	lbl_draft_state.text = ""
 	lbl_draft_state.visible = false
+	lbl_draft_state.add_theme_font_size_override("font_size", 11)
 	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
-	insp_pawn_box.add_child(lbl_draft_state)
+	status_v.add_child(lbl_draft_state)
 
-	# Rescue row — visible only when pawn.needs_rescue (downed / immobile).
 	rescue_row = HBoxContainer.new()
 	rescue_row.add_theme_constant_override("separation", 6)
 	rescue_row.visible = false
-	insp_pawn_box.add_child(rescue_row)
+	status_v.add_child(rescue_row)
 	lbl_rescue = Label.new()
 	lbl_rescue.text = "[救] 需救援"
+	lbl_rescue.add_theme_font_size_override("font_size", 11)
 	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
 	rescue_row.add_child(lbl_rescue)
 	btn_rescue = Button.new()
@@ -2428,22 +2566,74 @@ func _setup_hud() -> void:
 		hud_dirty = true)
 	rescue_row.add_child(btn_rescue)
 
-	# Urgent 1-line health warning (hidden when completely healthy).
-	lbl_health_summary = Label.new()
-	lbl_health_summary.text = ""
-	lbl_health_summary.visible = false
-	lbl_health_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_health_summary.add_theme_color_override("font_color", COL_VERMILION)
-	insp_pawn_box.add_child(lbl_health_summary)
+	# 4-Tab Bar
+	var insp_tab_row := HBoxContainer.new()
+	insp_tab_row.add_theme_constant_override("separation", 4)
+	insp_outer.add_child(insp_tab_row)
+	insp_tab_btns.clear()
+	insp_tab_pages.clear()
+	for td in [["needs", "需求/心情"], ["health", "健康"], ["gear", "裝備"], ["bio", "技能/AI"]]:
+		var tid: String = td[0]
+		var tb := Button.new()
+		tb.text = td[1]
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.add_theme_font_size_override("font_size", 12)
+		tb.pressed.connect(func() -> void: _switch_insp_tab(tid))
+		insp_tab_row.add_child(tb)
+		insp_tab_btns[tid] = tb
+
+	# Scrollable Tab Body
+	insp_scroll = ScrollContainer.new()
+	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	insp_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	insp_scroll.clip_contents = true
+	insp_scroll.get_v_scroll_bar().custom_minimum_size = Vector2(10, 0)
+	insp_outer.add_child(insp_scroll)
+
+	insp_pawn_box = VBoxContainer.new()
+	insp_pawn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_pawn_box.add_theme_constant_override("separation", 6)
+	insp_scroll.add_child(insp_pawn_box)
+
+	# -- Tab 1: Needs & Mood (ADR-26) --
+	var page_needs := VBoxContainer.new()
+	page_needs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_needs.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_needs)
+	insp_tab_pages["needs"] = page_needs
+
+	var mood_card := _make_insp_card()
+	page_needs.add_child(mood_card)
+	var mood_v := VBoxContainer.new()
+	mood_v.add_theme_constant_override("separation", 3)
+	mood_card.add_child(mood_v)
+	var mood_hdr := HBoxContainer.new()
+	mood_v.add_child(mood_hdr)
+	var mood_lbl := Label.new()
+	mood_lbl.text = tr_key("ui.hud.need_mood")
+	mood_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mood_lbl.add_theme_font_size_override("font_size", 12)
+	mood_hdr.add_child(mood_lbl)
+	var mood_val := Label.new()
+	mood_val.text = "—"
+	mood_val.add_theme_font_size_override("font_size", 12)
+	mood_hdr.add_child(mood_val)
+	var mood_bar := _make_bar(COL_MOSS)
+	mood_bar.custom_minimum_size = Vector2(0, 9)
+	mood_v.add_child(mood_bar)
+	need_labels["mood"] = mood_lbl
+	need_vals["mood"] = mood_val
+	need_bars["mood"] = mood_bar
 
 	var needs_grid := GridContainer.new()
-	needs_grid.columns = 4
-	needs_grid.add_theme_constant_override("h_separation", 6)
-	needs_grid.add_theme_constant_override("v_separation", 3)
-	insp_pawn_box.add_child(needs_grid)
-
+	needs_grid.columns = 2
+	needs_grid.add_theme_constant_override("h_separation", 8)
+	needs_grid.add_theme_constant_override("v_separation", 6)
+	needs_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_needs.add_child(needs_grid)
 	var need_defs := [
-		["mood", "ui.hud.need_mood", Color(0.46, 0.78, 0.48)],
 		["hunger", "ui.hud.need_hunger", Color(0.84, 0.56, 0.28)],
 		["sleep", "ui.hud.need_sleep", Color(0.38, 0.62, 0.90)],
 		["belonging", "ui.hud.need_belonging", Color(0.84, 0.52, 0.72)],
@@ -2453,58 +2643,94 @@ func _setup_hud() -> void:
 	]
 	for nd in need_defs:
 		var nk: String = nd[0]
-		var nl := Label.new(); nl.text = tr_key(nd[1]); needs_grid.add_child(nl)
-		var nb := _make_bar(nd[2]); nb.custom_minimum_size = Vector2(54, 11); needs_grid.add_child(nb)
+		var ncell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 7, 5)
+		var nv := VBoxContainer.new()
+		nv.add_theme_constant_override("separation", 2)
+		ncell.add_child(nv)
+		var nh := HBoxContainer.new()
+		nv.add_child(nh)
+		var nl := Label.new()
+		nl.text = tr_key(nd[1])
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nl.add_theme_font_size_override("font_size", 11)
+		nh.add_child(nl)
+		var nvl := Label.new()
+		nvl.text = "—"
+		nvl.add_theme_font_size_override("font_size", 11)
+		nvl.add_theme_color_override("font_color", COL_MUTED)
+		nh.add_child(nvl)
+		var nb := _make_bar(nd[2])
+		nb.custom_minimum_size = Vector2(0, 7)
+		nv.add_child(nb)
+		needs_grid.add_child(ncell)
 		need_labels[nk] = nl
+		need_vals[nk] = nvl
 		need_bars[nk] = nb
 
-	lbl_sel_dir = Label.new()
-	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
-	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_dir.add_theme_color_override("font_color", Color(0.42, 0.30, 0.58))
-	insp_pawn_box.add_child(lbl_sel_dir)
+	var ms_hdr := Label.new()
+	ms_hdr.text = "心情修飾詞"
+	ms_hdr.add_theme_font_size_override("font_size", 12)
+	ms_hdr.add_theme_color_override("font_color", COL_WOOD)
+	page_needs.add_child(ms_hdr)
+	mood_sources_box = VBoxContainer.new()
+	mood_sources_box.add_theme_constant_override("separation", 3)
+	page_needs.add_child(mood_sources_box)
 
-	insp_pawn_box.add_child(HSeparator.new())
+	# -- Tab 2: Health (ADR-13) --
+	var page_health := VBoxContainer.new()
+	page_health.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_health.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_health)
+	insp_tab_pages["health"] = page_health
 
-	# Drawer 1: Health & Medical (collapsed by default)
-	btn_health_toggle = Button.new()
-	btn_health_toggle.text = "▸ 健康與醫療"
-	btn_health_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_health_toggle.focus_mode = Control.FOCUS_NONE
-	btn_health_toggle.pressed.connect(func() -> void:
-		health_open = not health_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_health_toggle)
-	health_detail_box = VBoxContainer.new()
-	health_detail_box.visible = false
-	health_detail_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(health_detail_box)
 	var health_grid := GridContainer.new()
-	health_grid.columns = 3
-	health_grid.add_theme_constant_override("h_separation", 6)
-	health_grid.add_theme_constant_override("v_separation", 3)
-	health_detail_box.add_child(health_grid)
-	for hd in [["overall", "整體"], ["mobility", "移動"],
+	health_grid.columns = 2
+	health_grid.add_theme_constant_override("h_separation", 8)
+	health_grid.add_theme_constant_override("v_separation", 6)
+	health_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_health.add_child(health_grid)
+	for hd in [["overall", "健康"], ["mobility", "移動"],
 			["consciousness", "意識"], ["manipulation", "操作"]]:
-		var hl := Label.new(); hl.text = hd[1]; health_grid.add_child(hl)
+		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 5)
+		var hv_box := VBoxContainer.new()
+		hv_box.add_theme_constant_override("separation", 2)
+		hcard.add_child(hv_box)
+		var hh := HBoxContainer.new()
+		hv_box.add_child(hh)
+		var hl := Label.new()
+		hl.text = hd[1]
+		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hl.add_theme_font_size_override("font_size", 12)
+		hh.add_child(hl)
+		var hv := Label.new()
+		hv.text = "—"
+		hv.add_theme_font_size_override("font_size", 12)
+		hh.add_child(hv)
 		var hb := _make_bar(COL_MOSS)
-		hb.custom_minimum_size = Vector2(64, 11)
-		health_grid.add_child(hb)
+		hb.custom_minimum_size = Vector2(0, 7)
+		hv_box.add_child(hb)
+		health_grid.add_child(hcard)
 		health_bars[hd[0]] = hb
-		var hv := Label.new(); hv.text = "—"; health_grid.add_child(hv)
 		health_vals[hd[0]] = hv
+
 	lbl_bleeding = Label.new()
 	lbl_bleeding.text = "失血：—"
-	health_detail_box.add_child(lbl_bleeding)
+	lbl_bleeding.add_theme_font_size_override("font_size", 12)
+	page_health.add_child(lbl_bleeding)
+
 	conditions_box = VBoxContainer.new()
-	conditions_box.add_theme_constant_override("separation", 3)
-	health_detail_box.add_child(conditions_box)
+	conditions_box.add_theme_constant_override("separation", 4)
+	page_health.add_child(conditions_box)
+
+	var med_card := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
+	page_health.add_child(med_card)
 	var med_row := HBoxContainer.new()
 	med_row.add_theme_constant_override("separation", 6)
-	health_detail_box.add_child(med_row)
+	med_card.add_child(med_row)
 	var med_lbl := Label.new()
 	med_lbl.text = "醫療政策"
+	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	med_lbl.add_theme_font_size_override("font_size", 12)
 	med_row.add_child(med_lbl)
 	opt_medical = OptionButton.new()
 	for pn in MEDICAL_POLICY_NAMES:
@@ -2519,58 +2745,159 @@ func _setup_hud() -> void:
 		hud_dirty = true)
 	med_row.add_child(opt_medical)
 
-	# Drawer 2: Gear, Weapon & Prosthetics (collapsed by default)
-	btn_gear_toggle = Button.new()
-	btn_gear_toggle.text = "▸ 裝備、武器與義體"
-	btn_gear_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_gear_toggle.focus_mode = Control.FOCUS_NONE
-	btn_gear_toggle.pressed.connect(func() -> void:
-		gear_open = not gear_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_gear_toggle)
-	gear_detail_box = VBoxContainer.new()
-	gear_detail_box.visible = false
-	gear_detail_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(gear_detail_box)
-	lbl_gear = Label.new()
-	lbl_gear.text = "衣物：—\n武器：—\n攜帶：—"
-	lbl_gear.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gear_detail_box.add_child(lbl_gear)
-	var load_row := HBoxContainer.new()
-	load_row.add_theme_constant_override("separation", 6)
-	gear_detail_box.add_child(load_row)
-	bar_load = _make_bar(Color(0.85, 0.62, 0.25))
-	bar_load.custom_minimum_size = Vector2(90, 11)
-	load_row.add_child(bar_load)
+	# -- Tab 3: Gear --
+	var page_gear := VBoxContainer.new()
+	page_gear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_gear.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_gear)
+	insp_tab_pages["gear"] = page_gear
+
+	var load_card := _make_insp_card()
+	page_gear.add_child(load_card)
+	var load_v := VBoxContainer.new()
+	load_v.add_theme_constant_override("separation", 3)
+	load_card.add_child(load_v)
 	lbl_load = Label.new()
 	lbl_load.text = "負重 —"
-	load_row.add_child(lbl_load)
+	lbl_load.add_theme_font_size_override("font_size", 12)
+	load_v.add_child(lbl_load)
+	bar_load = _make_bar(Color(0.831, 0.604, 0.227))
+	bar_load.custom_minimum_size = Vector2(0, 8)
+	load_v.add_child(bar_load)
+
+	var make_gear_card := func(title_t: String) -> Array:
+		var gc := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 6)
+		var gv := VBoxContainer.new()
+		gv.add_theme_constant_override("separation", 4)
+		gc.add_child(gv)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		gv.add_child(row)
+		var ic := TextureRect.new()
+		ic.custom_minimum_size = Vector2(22, 22)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.visible = false
+		row.add_child(ic)
+		var col_v := VBoxContainer.new()
+		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_v.add_theme_constant_override("separation", 1)
+		row.add_child(col_v)
+		var t := Label.new()
+		t.text = title_t
+		t.add_theme_font_size_override("font_size", 11)
+		t.add_theme_color_override("font_color", COL_MUTED)
+		col_v.add_child(t)
+		var val := Label.new()
+		val.text = "—"
+		val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		val.add_theme_font_size_override("font_size", 12)
+		col_v.add_child(val)
+		page_gear.add_child(gc)
+		return [ic, val, gv]
+
+	var gc_cloth: Array = make_gear_card.call("衣物")
+	icon_gear_clothing = gc_cloth[0]
+	lbl_gear_clothing = gc_cloth[1]
+	var gc_wpn: Array = make_gear_card.call("武器")
+	icon_gear_weapon = gc_wpn[0]
+	lbl_gear_weapon = gc_wpn[1]
 	weapon_box = VBoxContainer.new()
 	weapon_box.add_theme_constant_override("separation", 4)
-	gear_detail_box.add_child(weapon_box)
+	(gc_wpn[2] as VBoxContainer).add_child(weapon_box)
+	var gc_carry: Array = make_gear_card.call("攜帶物")
+	icon_gear_carry = gc_carry[0]
+	lbl_gear_carry = gc_carry[1]
+
+	var pros_card := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 6)
+	page_gear.add_child(pros_card)
+	var pros_v := VBoxContainer.new()
+	pros_v.add_theme_constant_override("separation", 4)
+	pros_card.add_child(pros_v)
 	lbl_prosthetics = Label.new()
 	lbl_prosthetics.text = "義肢／植入體：—"
 	lbl_prosthetics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gear_detail_box.add_child(lbl_prosthetics)
+	lbl_prosthetics.add_theme_font_size_override("font_size", 12)
+	pros_v.add_child(lbl_prosthetics)
 	prosthetics_box = VBoxContainer.new()
 	prosthetics_box.add_theme_constant_override("separation", 4)
-	gear_detail_box.add_child(prosthetics_box)
+	pros_v.add_child(prosthetics_box)
 
-	# Drawer 3: AI Direction Details & Quick Orders (collapsed by default)
+	# -- Tab 4: Bio, Skills (2x6 bars) & Collapsible AI --
+	var page_bio := VBoxContainer.new()
+	page_bio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_bio.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_bio)
+	insp_tab_pages["bio"] = page_bio
+
+	bio_chips_flow = HFlowContainer.new()
+	bio_chips_flow.add_theme_constant_override("h_separation", 4)
+	bio_chips_flow.add_theme_constant_override("v_separation", 3)
+	page_bio.add_child(bio_chips_flow)
+
+	lbl_sel_meta = Label.new()
+	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sel_meta.add_theme_font_size_override("font_size", 11)
+	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
+	page_bio.add_child(lbl_sel_meta)
+
+	var skills_grid := GridContainer.new()
+	skills_grid.columns = 2
+	skills_grid.add_theme_constant_override("h_separation", 8)
+	skills_grid.add_theme_constant_override("v_separation", 5)
+	skills_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_bio.add_child(skills_grid)
+	skill_bars.clear()
+	skill_lvls.clear()
+	skill_passions.clear()
+	for sk_id in I18n.SKILL_ORDER:
+		var scell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 4)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 2)
+		scell.add_child(sv)
+		var sh := HBoxContainer.new()
+		sv.add_child(sh)
+		var sn := Label.new()
+		sn.text = I18n.skill_name(sk_id)
+		sn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sn.add_theme_font_size_override("font_size", 11)
+		sh.add_child(sn)
+		var sp_l := Label.new()
+		sp_l.text = ""
+		sp_l.add_theme_font_size_override("font_size", 11)
+		sp_l.add_theme_color_override("font_color", COL_VERMILION)
+		sh.add_child(sp_l)
+		var slv := Label.new()
+		slv.text = "0"
+		slv.add_theme_font_size_override("font_size", 11)
+		slv.add_theme_color_override("font_color", COL_INK)
+		sh.add_child(slv)
+		var sbar := _make_bar(Color(0.357, 0.498, 0.651))
+		sbar.custom_minimum_size = Vector2(0, 6)
+		sv.add_child(sbar)
+		skills_grid.add_child(scell)
+		skill_passions[sk_id] = sp_l
+		skill_lvls[sk_id] = slv
+		skill_bars[sk_id] = sbar
+
 	btn_ai_orders_toggle = Button.new()
-	btn_ai_orders_toggle.text = "▸ AI 方向詳情與快速指令"
+	btn_ai_orders_toggle.text = "▸ AI 方向指令與近期對話"
 	btn_ai_orders_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	btn_ai_orders_toggle.focus_mode = Control.FOCUS_NONE
 	btn_ai_orders_toggle.pressed.connect(func() -> void:
 		ai_orders_open = not ai_orders_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_ai_orders_toggle)
+		hud_dirty = true)
+	page_bio.add_child(btn_ai_orders_toggle)
+
 	ai_orders_detail_box = VBoxContainer.new()
 	ai_orders_detail_box.visible = false
 	ai_orders_detail_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(ai_orders_detail_box)
+	page_bio.add_child(ai_orders_detail_box)
+	lbl_sel_dir = Label.new()
+	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sel_dir.add_theme_color_override("font_color", Color(0.42, 0.30, 0.58))
+	ai_orders_detail_box.add_child(lbl_sel_dir)
 	lbl_sel_dir_meta = Label.new()
 	lbl_sel_dir_meta.text = ""
 	lbl_sel_dir_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2606,61 +2933,16 @@ func _setup_hud() -> void:
 		ab.pressed.connect(func() -> void: send_intent(act_id))
 		qa_grid.add_child(ab)
 		action_buttons.append(ab)
-
-	# Drawer 4: Bio, Skills, Traits & Recent Chat (collapsed by default)
-	btn_bio_toggle = Button.new()
-	btn_bio_toggle.text = "▸ 背景、技能、特質與對話"
-	btn_bio_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_bio_toggle.focus_mode = Control.FOCUS_NONE
-	btn_bio_toggle.pressed.connect(func() -> void:
-		bio_open = not bio_open
-		hud_dirty = true
-	)
-	insp_pawn_box.add_child(btn_bio_toggle)
-	bio_detail_box = VBoxContainer.new()
-	bio_detail_box.visible = false
-	bio_detail_box.add_theme_constant_override("separation", 4)
-	insp_pawn_box.add_child(bio_detail_box)
-	lbl_sel_meta = Label.new()
-	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
-	bio_detail_box.add_child(lbl_sel_meta)
-	btn_skills_toggle = Button.new()
-	btn_skills_toggle.text = "▸ " + tr_key("ui.hud.skills_toggle")
-	btn_skills_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_skills_toggle.focus_mode = Control.FOCUS_NONE
-	btn_skills_toggle.pressed.connect(func() -> void:
-		skills_open = not skills_open
-		hud_dirty = true
-	)
-	bio_detail_box.add_child(btn_skills_toggle)
-	lbl_skills_body = Label.new()
-	lbl_skills_body.visible = false
-	lbl_skills_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_skills_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
-	bio_detail_box.add_child(lbl_skills_body)
-	btn_traits_toggle = Button.new()
-	btn_traits_toggle.text = "▸ " + tr_key("ui.hud.traits_toggle")
-	btn_traits_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_traits_toggle.focus_mode = Control.FOCUS_NONE
-	btn_traits_toggle.pressed.connect(func() -> void:
-		traits_open = not traits_open
-		hud_dirty = true
-	)
-	bio_detail_box.add_child(btn_traits_toggle)
-	lbl_traits_body = Label.new()
-	lbl_traits_body.visible = false
-	lbl_traits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_traits_body.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
-	bio_detail_box.add_child(lbl_traits_body)
 	var soc_hdr := Label.new()
 	soc_hdr.text = tr_key("ui.hud.social_title")
 	soc_hdr.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
-	bio_detail_box.add_child(soc_hdr)
+	ai_orders_detail_box.add_child(soc_hdr)
 	lbl_social = Label.new()
 	lbl_social.text = tr_key("ui.hud.social_empty")
 	lbl_social.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	bio_detail_box.add_child(lbl_social)
+	ai_orders_detail_box.add_child(lbl_social)
+
+	_switch_insp_tab(insp_active_tab)
 
 	# -- Separate Cell / Object / Item Inspector Window --
 	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(230, 140), true)
@@ -8916,14 +9198,21 @@ func _refresh_pawn_inspector() -> void:
 		if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
 		if btn_clear_dir: btn_clear_dir.disabled = not live_connected
 		if btn_cancel_job: btn_cancel_job.disabled = not live_connected
-		_refresh_health_gear({})
+		inspector_panel.set_title("人物資訊")
+		if insp_portrait:
+			insp_portrait.texture = null
 		lbl_sel_name.remove_theme_color_override("font_color")
 		lbl_sel_job.remove_theme_color_override("font_color")
 		lbl_sel_name.text = tr_key("ui.hud.no_pawn")
+		if lbl_sel_sub: lbl_sel_sub.text = ""
 		lbl_sel_meta.text = ""
 		lbl_sel_job.text = ""
+		if lbl_sel_next: lbl_sel_next.text = "接著：待命"
+		if btn_dir_chip: btn_dir_chip.text = "方針：無"
+		if bar_job_prog: bar_job_prog.visible = false
 		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 		lbl_sel_dir_meta.text = ""
+		_refresh_health_gear({})
 		return
 
 	var sel_alive := bool(sel_p.get("alive", true))
@@ -8934,116 +9223,268 @@ func _refresh_pawn_inspector() -> void:
 	if btn_clear_dir: btn_clear_dir.disabled = not live_connected or not sel_alive
 	if btn_cancel_job: btn_cancel_job.disabled = not live_connected or not sel_alive
 
-	if sel_alive:
-		lbl_sel_name.remove_theme_color_override("font_color")
-		lbl_sel_job.remove_theme_color_override("font_color")
-		lbl_sel_name.text = ("[遠] " if sel_away else "") + str(sel_p.get("name", "?"))
-	else:
-		lbl_sel_name.text = "✕ " + str(sel_p.get("name", "?")) + "（已死亡）"
-		lbl_sel_name.add_theme_color_override("font_color", COL_VERMILION)
+	var pname := str(sel_p.get("name", "?"))
 	var sp_raw := str(sel_p.get("species", ""))
 	var bg_raw := str(sel_p.get("background", ""))
 	var pers_raw := str(sel_p.get("personality", ""))
-	var meta: Array[String] = []
-	if sp_raw != "" and sp_raw != "<null>": meta.append(I18n.species_name(sp_raw))
-	if bg_raw != "" and bg_raw != "<null>": meta.append(bg_raw)
-	if pers_raw != "" and pers_raw != "<null>": meta.append(pers_raw)
-	lbl_sel_meta.text = " · ".join(meta)
+	var sp_zh := I18n.species_name(sp_raw) if (sp_raw != "" and sp_raw != "<null>") else ""
+	var bg_txt := bg_raw if (bg_raw != "" and bg_raw != "<null>") else ""
+	var sub_parts: Array[String] = []
+	if sp_zh != "": sub_parts.append(sp_zh)
+	if bg_txt != "": sub_parts.append(bg_txt)
+
+	# Chrome title bar + rounded portrait
+	if sel_alive:
+		lbl_sel_name.remove_theme_color_override("font_color")
+		lbl_sel_job.remove_theme_color_override("font_color")
+		lbl_sel_name.text = ("[遠] " if sel_away else "") + pname
+		inspector_panel.set_title(pname + (" · " + sp_zh if sp_zh != "" else ""))
+	else:
+		lbl_sel_name.text = "✕ " + pname + "（已死亡）"
+		lbl_sel_name.add_theme_color_override("font_color", COL_VERMILION)
+		inspector_panel.set_title("✕ " + pname + "（已死亡）")
+	if lbl_sel_sub:
+		lbl_sel_sub.text = " · ".join(sub_parts)
+	if insp_portrait:
+		var sp_pid := _pawn_sprite_id(int(sel_p.get("id", 0)), sp_raw)
+		var pframes: Dictionary = pawn_frames.get(sp_pid, {})
+		var ptex: Texture2D = pframes.get("idle", pawn_textures.get(sp_pid, null))
+		insp_portrait.texture = ptex
+		insp_portrait.modulate = Color.WHITE if sel_alive else Color(0.55, 0.55, 0.55, 0.85)
+
+	# Status Banner (T-08 color badges + job progress + next + direction chip)
+	var jv = sel_p.get("job", null)
+	var jraw := "" if (jv == null or str(jv) == "") else str(jv)
+	var jt = sel_p.get("job_target", null)
+	var is_drafted_now := sel_alive and _is_drafted(sel_p)
+	var st_lbl := "待機"
+	var st_bg := Color(0.84, 0.80, 0.74)
+	var st_fg := COL_INK
+	if not sel_alive:
+		st_lbl = "已死亡"; st_bg = COL_VERMILION; st_fg = COL_PAPER_TEXT
+	elif sel_away:
+		st_lbl = "遠征"; st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
+	elif jraw in ["core:attack", "attack"] or is_drafted_now:
+		st_lbl = "戰鬥" if jraw in ["core:attack", "attack"] else "徵召"
+		st_bg = COL_VERMILION; st_fg = COL_PAPER_TEXT
+	elif jraw in ["core:sleep", "core:relax"]:
+		st_lbl = "休息"; st_bg = Color(0.306, 0.337, 0.471); st_fg = COL_PAPER_TEXT
+	elif jraw in ["core:goto", "core:haul", "core:deliver", "core:move_object"]:
+		st_lbl = "移動"; st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
+	elif jraw != "":
+		st_lbl = "工作中"; st_bg = COL_MOSS; st_fg = COL_PAPER_TEXT
+	var new_st_sig := st_lbl + "|" + str(st_bg)
+	if insp_status_badge_box and new_st_sig != insp_status_sig:
+		insp_status_sig = new_st_sig
+		for ch in insp_status_badge_box.get_children():
+			ch.queue_free()
+		insp_status_badge_box.add_child(_make_badge(st_lbl, st_bg, st_fg))
 
 	if not sel_alive:
-		lbl_sel_job.text = "✕ 已死亡 — 無法執行任務或接受指令"
+		lbl_sel_job.text = "已死亡 — 無法執行任務或接受指令"
 		lbl_sel_job.add_theme_color_override("font_color", COL_VERMILION)
+		if bar_job_prog: bar_job_prog.visible = false
+	elif sel_away:
+		lbl_sel_job.text = "遠征 #%s — 不在本圖" % str(sel_p.get("expedition_id", "?"))
+		if bar_job_prog: bar_job_prog.visible = false
 	else:
-		var jv = sel_p.get("job", null)
-		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
-		lbl_sel_job.text = "%s %s" % [I18n.action_icon(jraw), tr_key("ui.hud.job").format({"job": I18n.action_name(jraw)})]
-		if sel_away:
-			lbl_sel_job.text = "[遠] 遠征中（遠征 #%s）— 不在本圖" % str(sel_p.get("expedition_id", "?"))
+		var job_txt := I18n.action_name(jraw)
+		if jt is Dictionary and jt.has("x") and jt.has("y") and jraw != "":
+			job_txt += " → (%d,%d)" % [int(jt.get("x", 0)), int(jt.get("y", 0))]
 		var assign_txt := _assignment_text(sel_p.get("leader_assignment", null))
 		if assign_txt != "":
-			lbl_sel_job.text += "\n組長分工：%s" % assign_txt
+			job_txt += "（分工：" + assign_txt + "）"
+		lbl_sel_job.text = job_txt
+		if bar_job_prog:
+			var has_job := jraw != ""
+			bar_job_prog.visible = has_job
+			if has_job:
+				var ph := int(jt.get("phase", 0)) if jt is Dictionary else 0
+				bar_job_prog.max_value = 100.0
+				bar_job_prog.value = clampf(68.0 if ph > 0 else 36.0 + 18.0 * (0.5 + 0.5 * sin(elapsed_total * 2.4)), 10.0, 98.0)
+				_set_bar_fill(bar_job_prog, st_bg if st_lbl != "待機" else COL_MOSS, 3)
 
+	# Next action / queue line
+	if lbl_sel_next:
+		if not sel_alive:
+			lbl_sel_next.text = "接著：—"
+		else:
+			var jq = sel_p.get("job_queue", [])
+			var nxt_txt := "待命"
+			if jq is Array and not (jq as Array).is_empty():
+				var first_q = (jq as Array)[0]
+				var qid := str(first_q.get("action_id", first_q)) if first_q is Dictionary else str(first_q)
+				if qid not in ["", "<null>"]:
+					nxt_txt = I18n.action_name(qid)
+			elif sel_p.get("next_action", null) != null:
+				var na := str(sel_p.get("next_action", ""))
+				if na not in ["", "<null>"]:
+					nxt_txt = I18n.action_name(na)
+			lbl_sel_next.text = "接著：" + nxt_txt
+
+	# Direction chip in Status Banner + full detail in Bio tab
+	var dir_v = sel_p.get("direction", null)
+	if not sel_alive:
+		if btn_dir_chip:
+			btn_dir_chip.text = "方針：—"
+			btn_dir_chip.disabled = true
+		lbl_sel_dir.text = "—（已死亡）"
+		lbl_sel_dir_meta.text = ""
+	elif dir_v is Dictionary:
+		var goal_s := str(dir_v.get("goal", ""))
+		var rat := str(dir_v.get("rationale", ""))
+		var is_mock := rat.contains("mock direction") or rat.contains("fallback")
+		var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
+		if btn_dir_chip:
+			btn_dir_chip.disabled = false
+			var short_goal := goal_s if goal_s.length() <= 10 else goal_s.left(9) + "…"
+			btn_dir_chip.text = "方針：" + short_goal
+			btn_dir_chip.tooltip_text = goal_s + "（點擊檢視／修改 AI 方向）"
+		lbl_sel_dir.text = "◎ %s [%s]" % [goal_s, src_label]
+		var dm: Array[String] = []
+		var eff_v = sel_p.get("direction_effect", null)
+		if eff_v is Dictionary:
+			var raw_st := str(eff_v.get("status", "none"))
+			var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
+				else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
+			dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
+		if rat != "" and rat != "<null>":
+			dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
+		lbl_sel_dir_meta.text = "\n".join(dm)
+	else:
+		if btn_dir_chip:
+			btn_dir_chip.disabled = false
+			btn_dir_chip.text = "方針：無"
+			btn_dir_chip.tooltip_text = "點擊設定 AI 方向"
+		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+		lbl_sel_dir_meta.text = ""
+
+	# Needs & dynamic color gradient (moss -> warm yellow -> vermilion)
+	var is_bot := (sp_raw == "Robot" or sp_raw == "Android")
 	for nk in need_bars.keys():
 		var b: ProgressBar = need_bars[nk]
-		b.value = float(sel_p.get(nk, 50.0))
+		var val := clampf(float(sel_p.get(nk, 50.0)), 0.0, 100.0)
+		b.value = val
+		if need_vals.has(nk):
+			var vl: Label = need_vals[nk]
+			vl.text = "%d%%" % int(round(val))
+			vl.add_theme_color_override("font_color", COL_MOSS if val >= 60.0 else (Color(0.75, 0.50, 0.14) if val >= 30.0 else COL_VERMILION))
+		var ncol := COL_MOSS if val >= 60.0 else (Color(0.831, 0.604, 0.227) if val >= 30.0 else COL_VERMILION)
+		_set_bar_fill(b, ncol, 4)
 	if need_labels.has("hunger"):
 		var hl: Label = need_labels["hunger"]
-		hl.text = "電量" if (sp_raw == "Robot" or sp_raw == "Android") else tr_key("ui.hud.need_hunger")
+		hl.text = "電量" if is_bot else tr_key("ui.hud.need_hunger")
 	var can_charge := (sp_raw == "Robot" or sp_raw == "Android" or sp_raw == "Uploaded")
 	for ab in action_buttons:
 		if ab is Button and ab.tooltip_text == "core:charge":
 			ab.visible = can_charge
 
+	# Mood modifiers Thought Log cards (Tab 1)
+	if mood_sources_box:
+		var ms_v = sel_p.get("mood_sources", [])
+		var ms_arr: Array = ms_v if ms_v is Array else []
+		var ms_sig := str(selected) + "|"
+		for m in ms_arr:
+			if m is Dictionary:
+				ms_sig += "%s:%d|" % [str(m.get("key", "")), int(round(float(m.get("value", 0.0))))]
+		if ms_sig != mood_sources_sig:
+			mood_sources_sig = ms_sig
+			for ch in mood_sources_box.get_children():
+				ch.queue_free()
+			if ms_arr.is_empty():
+				var ec := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
+				var el := Label.new()
+				el.text = "尚無額外心情影響"
+				el.add_theme_font_size_override("font_size", 11)
+				el.add_theme_color_override("font_color", COL_MUTED)
+				ec.add_child(el)
+				mood_sources_box.add_child(ec)
+			else:
+				for m in ms_arr:
+					if not (m is Dictionary): continue
+					var mk := str(m.get("key", ""))
+					var mv := float(m.get("value", 0.0))
+					var mcard := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 4)
+					var mh := HBoxContainer.new()
+					mh.add_theme_constant_override("separation", 6)
+					mcard.add_child(mh)
+					var ml := Label.new()
+					ml.text = _mood_source_label(mk)
+					ml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					ml.add_theme_font_size_override("font_size", 11)
+					mh.add_child(ml)
+					var mval_l := Label.new()
+					mval_l.text = "%+d" % int(round(mv))
+					mval_l.add_theme_font_size_override("font_size", 11)
+					mval_l.add_theme_color_override("font_color", COL_MOSS if mv > 0.0 else (COL_VERMILION if mv < 0.0 else COL_MUTED))
+					mh.add_child(mval_l)
+					mood_sources_box.add_child(mcard)
+
 	_refresh_health_gear(sel_p)
 
-	if not sel_alive:
-		lbl_sel_dir.text = "—（已死亡）"
-		lbl_sel_dir_meta.text = ""
-	else:
-		var dir_v = sel_p.get("direction", null)
-		if dir_v is Dictionary:
-			var rat := str(dir_v.get("rationale", ""))
-			var is_mock := rat.contains("mock direction") or rat.contains("fallback")
-			var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
-			lbl_sel_dir.text = "◎ %s [%s]" % [str(dir_v.get("goal", "")), src_label]
-			var dm: Array[String] = []
-			var eff_v = sel_p.get("direction_effect", null)
-			if eff_v is Dictionary:
-				var raw_st := str(eff_v.get("status", "none"))
-				var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
-					else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
-				dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
-			if rat != "" and rat != "<null>":
-				dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
-			lbl_sel_dir_meta.text = "\n".join(dm)
-		else:
-			lbl_sel_dir.text = tr_key("ui.hud.direction_none")
-			lbl_sel_dir_meta.text = ""
+	# Alert badges in Status Banner (right-side urgent vermilion pills)
+	if insp_alert_badges_box:
+		var alerts: Array[String] = []
+		if sel_alive:
+			var h_dict: Dictionary = sel_p.get("health", {}) if sel_p.get("health") is Dictionary else {}
+			if _pct(h_dict.get("bleeding", null)) > 0.5:
+				alerts.append("失血")
+			var cond_list = h_dict.get("conditions", [])
+			if cond_list is Array and not (cond_list as Array).is_empty():
+				alerts.append("傷病")
+			if float(sel_p.get("mood", 50.0)) < 25.0:
+				alerts.append("瀕崩")
+			if bool(sel_p.get("needs_rescue", false)):
+				alerts.append("需救")
+			if not is_bot and float(sel_p.get("hunger", 100.0)) < 20.0:
+				alerts.append("飢餓")
+		var asig := str(selected) + "|" + ",".join(alerts)
+		if asig != insp_alert_sig:
+			insp_alert_sig = asig
+			for ch in insp_alert_badges_box.get_children():
+				ch.queue_free()
+			for al in alerts:
+				insp_alert_badges_box.add_child(_make_badge(al, COL_VERMILION, COL_PAPER_TEXT))
 
-	# Collapsible Drawer Toggles
-	if btn_health_toggle:
-		btn_health_toggle.text = ("▾ " if health_open else "▸ ") + str(btn_health_toggle.get_meta("_summary", "健康與醫療"))
-	if health_detail_box: health_detail_box.visible = health_open
-	if btn_gear_toggle:
-		btn_gear_toggle.text = ("▾ " if gear_open else "▸ ") + str(btn_gear_toggle.get_meta("_summary", "裝備、武器與義體"))
-	if gear_detail_box: gear_detail_box.visible = gear_open
-	if btn_ai_orders_toggle:
-		btn_ai_orders_toggle.text = ("▾ " if ai_orders_open else "▸ ") + "AI 方向詳情與快速指令"
-	if ai_orders_detail_box: ai_orders_detail_box.visible = ai_orders_open
-	if btn_bio_toggle:
-		btn_bio_toggle.text = ("▾ " if bio_open else "▸ ") + "背景、技能、特質與對話"
-	if bio_detail_box: bio_detail_box.visible = bio_open
-
-	# Collapsible Skills
-	btn_skills_toggle.text = ("▾ " if skills_open else "▸ ") + tr_key("ui.hud.skills_toggle")
-	lbl_skills_body.visible = skills_open
-	if skills_open:
-		var sk_v = sel_p.get("skills", {})
-		var s_lines: Array[String] = []
-		if sk_v is Dictionary:
-			for sk_id in I18n.SKILL_ORDER:
-				var info = sk_v.get(sk_id, null)
-				var lv := int(info.get("level", 0)) if info is Dictionary else 0
-				var pas := int(info.get("passion", 0)) if info is Dictionary else 0
-				var p_sym := "★" if pas >= 2 else ("☆" if pas == 1 else "")
-				var xpp := int(round(float(info.get(
-					"xp_progress", 0.0)) * 100.0)) \
-					if info is Dictionary else 0
-				s_lines.append("%s %d %s (%d%%)" % [
-					I18n.skill_name(sk_id), lv, p_sym, xpp])
-		lbl_skills_body.text = "  ".join(s_lines)
-
-	# Collapsible Traits
-	btn_traits_toggle.text = ("▾ " if traits_open else "▸ ") + tr_key("ui.hud.traits_toggle")
-	lbl_traits_body.visible = traits_open
-	if traits_open:
+	# Tab 4: Bio chips + Personality + 2x6 Skills ProgressBars + collapsible AI/Social
+	if bio_chips_flow:
 		var tr_v = sel_p.get("traits", [])
-		var t_names: Array[String] = []
-		if tr_v is Array:
-			for t in tr_v: t_names.append(I18n.trait_name(str(t)))
-		lbl_traits_body.text = "（無）" if t_names.is_empty() else "、".join(t_names)
+		var tr_arr: Array = tr_v if tr_v is Array else []
+		var csig := str(selected) + "|" + sp_zh + "|" + bg_txt + "|" + str(tr_arr)
+		if csig != bio_chips_sig:
+			bio_chips_sig = csig
+			for ch in bio_chips_flow.get_children():
+				ch.queue_free()
+			if sp_zh != "":
+				bio_chips_flow.add_child(_make_badge(sp_zh, Color(0.90, 0.86, 0.78), COL_INK, Color(0.76, 0.70, 0.60)))
+			if bg_txt != "":
+				bio_chips_flow.add_child(_make_badge(bg_txt, Color(0.86, 0.90, 0.84), COL_INK, COL_MOSS))
+			for t in tr_arr:
+				bio_chips_flow.add_child(_make_badge(I18n.trait_name(str(t)), Color(0.95, 0.91, 0.84), COL_WOOD, Color(0.80, 0.72, 0.60)))
+	lbl_sel_meta.text = ("性格：" + pers_raw) if (pers_raw != "" and pers_raw != "<null>") else ""
 
-	# Recent chat
+	var sk_v = sel_p.get("skills", {})
+	var sk_dict: Dictionary = sk_v if sk_v is Dictionary else {}
+	for sk_id in I18n.SKILL_ORDER:
+		var info = sk_dict.get(sk_id, null)
+		var lv := int(info.get("level", 0)) if info is Dictionary else 0
+		var pas := int(info.get("passion", 0)) if info is Dictionary else 0
+		var xpp := clampf(float(info.get("xp_progress", 0.0)) * 100.0, 0.0, 100.0) if info is Dictionary else 0.0
+		if skill_lvls.has(sk_id):
+			(skill_lvls[sk_id] as Label).text = str(lv)
+		if skill_passions.has(sk_id):
+			(skill_passions[sk_id] as Label).text = "★ " if pas >= 2 else ("☆ " if pas == 1 else "")
+		if skill_bars.has(sk_id):
+			var sb_sk: ProgressBar = skill_bars[sk_id]
+			sb_sk.value = xpp
+			_set_bar_fill(sb_sk, COL_VERMILION if pas >= 2 else Color(0.357, 0.498, 0.651), 3)
+
+	if btn_ai_orders_toggle:
+		btn_ai_orders_toggle.text = ("▾ " if ai_orders_open else "▸ ") + "AI 方向指令與近期對話"
+	if ai_orders_detail_box:
+		ai_orders_detail_box.visible = ai_orders_open
+
+	# Recent chat inside collapsible AI section
 	var slog_v = snap.get("social_log", [])
 	var c_lines: Array[String] = []
 	if slog_v is Array:
@@ -9238,42 +9679,56 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		for ch in conditions_box.get_children():
 			ch.queue_free()
 		if conds.is_empty():
+			var good_card := _make_insp_card(
+				Color(0.89, 0.94, 0.87, 0.96) if not health.is_empty() else Color(0.955, 0.930, 0.890),
+				COL_MOSS if not health.is_empty() else Color(0.84, 0.79, 0.72), 8, 6)
 			var none_lbl := Label.new()
-			none_lbl.text = "傷病：無" if not health.is_empty() \
+			none_lbl.text = "狀況良好 — 無傷病與感染" if not health.is_empty() \
 				else "傷病：—（core 未提供健康資料）"
-			none_lbl.add_theme_color_override("font_color", COL_MUTED)
-			conditions_box.add_child(none_lbl)
+			none_lbl.add_theme_font_size_override("font_size", 12)
+			none_lbl.add_theme_color_override("font_color", Color(0.24, 0.44, 0.24) if not health.is_empty() else COL_MUTED)
+			good_card.add_child(none_lbl)
+			conditions_box.add_child(good_card)
 		for c in conds:
 			if not (c is Dictionary):
 				continue
 			var kind := str(c.get("kind", ""))
 			var sev := _pct(c.get("severity", null))
-			var head := Label.new()
 			var treated := c.get("treated_quality", null) != null
+			var ccard := _make_insp_card(Color(0.97, 0.92, 0.90), Color(0.84, 0.62, 0.56), 8, 6)
+			var cv := VBoxContainer.new()
+			cv.add_theme_constant_override("separation", 3)
+			ccard.add_child(cv)
+			var head := Label.new()
 			head.text = "%s%s%s%s" % [
 				str(CONDITION_NAMES.get(kind, kind)),
 				"（嚴重度 %d%%）" % int(round(sev)) if sev >= 0.0 else "",
 				" 已治療" if treated else " 未治療",
 				" 需臥床" if bool(health.get(
 					"needs_bed_rest", false)) else ""]
+			head.add_theme_font_size_override("font_size", 12)
 			head.add_theme_color_override("font_color", COL_VERMILION)
-			conditions_box.add_child(head)
+			cv.add_child(head)
 			for race in [["病程", _pct(c.get("progress", null)), COL_VERMILION],
 					["免疫", _pct(c.get("immunity", null)), COL_MOSS]]:
 				var rrow := HBoxContainer.new()
 				rrow.add_theme_constant_override("separation", 6)
 				var rl := Label.new()
 				rl.text = race[0]
+				rl.add_theme_font_size_override("font_size", 11)
 				rrow.add_child(rl)
 				var rb := _make_bar(race[2])
-				rb.custom_minimum_size = Vector2(110, 9)
+				rb.custom_minimum_size = Vector2(0, 8)
+				rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				rb.value = maxf(0.0, float(race[1]))
 				rrow.add_child(rb)
 				var rv := Label.new()
 				rv.text = "%d%%" % int(round(float(race[1]))) \
 					if float(race[1]) >= 0.0 else "—"
+				rv.add_theme_font_size_override("font_size", 11)
 				rrow.add_child(rv)
-				conditions_box.add_child(rrow)
+				cv.add_child(rrow)
+			conditions_box.add_child(ccard)
 	# Medical policy dropdown (programmatic select emits no signal).
 	var policy := str(medical_override.get(selected,
 		health.get("medical_policy", "herbal")))
@@ -9281,24 +9736,42 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	var want_idx := pidx if pidx >= 0 else 1
 	if opt_medical.selected != want_idx:
 		opt_medical.select(want_idx)
-	opt_medical.disabled = not has_pawn
-	# Gear (fix <null> x0 carrying display).
+	opt_medical.disabled = not has_pawn or not is_alive
+	# Gear Cards (clothing, weapon, carrying + icons).
 	var gear: Dictionary = sel_p.get("gear", {}) \
 		if sel_p.get("gear") is Dictionary else {}
 	var carry_raw := str(gear.get("carrying", ""))
 	var carry_n := int(gear.get("carrying_count", 0))
 	var has_carry := carry_raw != "" and carry_raw != "<null>" and carry_n > 0
-	var needs_rescue := has_pawn and bool(sel_p.get("needs_rescue", false))
+	var needs_rescue := is_alive and bool(sel_p.get("needs_rescue", false))
 	if rescue_row:
 		rescue_row.visible = needs_rescue
 		btn_rescue.disabled = not needs_rescue or not live_connected
 		lbl_rescue.text = "[救] 需救援（倒地/無法行動）"
-	lbl_gear.text = "衣物：%s\n武器：%s\n攜帶：%s\n救援：%s" % [
-		_clothing_text(sel_p, gear) if has_pawn else "—",
-		_weapon_detail_text(sel_p) if has_pawn else "—",
-		("%s ×%d" % [I18n.item_name(carry_raw), carry_n])
-			if has_carry else "無",
-		"[救] 需救援" if needs_rescue else "無需"]
+	if lbl_gear_clothing:
+		lbl_gear_clothing.text = _clothing_text(sel_p, gear) if has_pawn else "—"
+	if icon_gear_clothing:
+		var cloth_id := ""
+		var cv_raw = sel_p.get("clothing", gear.get("clothing", null))
+		if cv_raw is String:
+			cloth_id = cv_raw
+		elif cv_raw is Dictionary:
+			cloth_id = str(cv_raw.get("item", cv_raw.get("id", cv_raw.get("kind", ""))))
+		icon_gear_clothing.texture = item_textures.get(cloth_id, null)
+		icon_gear_clothing.visible = icon_gear_clothing.texture != null
+	if lbl_gear_weapon:
+		lbl_gear_weapon.text = _weapon_detail_text(sel_p) if has_pawn else "—"
+	if icon_gear_weapon:
+		var cur_wid := _weapon_id_of(sel_p.get("weapon", null))
+		if cur_wid == "":
+			cur_wid = _weapon_id_of(gear.get("weapon", null))
+		icon_gear_weapon.texture = item_textures.get(cur_wid, null)
+		icon_gear_weapon.visible = icon_gear_weapon.texture != null
+	if lbl_gear_carry:
+		lbl_gear_carry.text = ("%s ×%d" % [I18n.item_name(carry_raw), carry_n]) if has_carry else "無"
+	if icon_gear_carry:
+		icon_gear_carry.texture = item_textures.get(carry_raw, null) if has_carry else null
+		icon_gear_carry.visible = icon_gear_carry.texture != null
 	var load_kg := float(gear.get("load_kg", -1.0))
 	var cap_kg := float(gear.get("capacity_kg", -1.0))
 	if load_kg >= 0.0 and cap_kg > 0.0:
@@ -9307,41 +9780,12 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		lbl_load.text = "負重 %.1f / %.1f kg" % [load_kg, cap_kg]
 		lbl_load.add_theme_color_override("font_color",
 			COL_VERMILION if load_kg > cap_kg else COL_INK)
+		_set_bar_fill(bar_load, COL_VERMILION if load_kg > cap_kg else Color(0.831, 0.604, 0.227), 4)
 	else:
 		bar_load.max_value = 1.0
 		bar_load.value = 0.0
 		lbl_load.text = "負重 —"
 		lbl_load.remove_theme_color_override("font_color")
-	# Urgent 1-line health warning + live drawer summary labels.
-	if lbl_health_summary:
-		var warn_parts: Array[String] = []
-		if bleed > 0.5:
-			warn_parts.append("失血 %d%%" % int(round(bleed)))
-		if not conds.is_empty():
-			warn_parts.append("傷病 %d 項" % conds.size())
-		if not warn_parts.is_empty():
-			lbl_health_summary.text = " · ".join(warn_parts) + "（展開「健康與醫療」查看）"
-			lbl_health_summary.visible = true
-		else:
-			lbl_health_summary.text = ""
-			lbl_health_summary.visible = false
-	if btn_health_toggle:
-		var overall_pct := _pct(health.get("overall", null))
-		var h_sum := "整體 %d%%" % int(round(overall_pct)) if overall_pct >= 0.0 else "整體 —"
-		if bleed > 0.5:
-			h_sum += " · 失血 %d%%" % int(round(bleed))
-		elif not conds.is_empty():
-			h_sum += " · 傷病 %d 項" % conds.size()
-		else:
-			h_sum += " · " + MEDICAL_POLICY_NAMES[want_idx]
-		btn_health_toggle.set_meta("_summary", "健康與醫療（%s）" % h_sum)
-	if btn_gear_toggle:
-		var cur_wid := _weapon_id_of(sel_p.get("weapon", null))
-		if cur_wid == "":
-			cur_wid = _weapon_id_of(gear.get("weapon", null))
-		var w_lbl := I18n.weapon_name(cur_wid) if cur_wid != "" else "無"
-		var l_lbl := ("%.1f/%.0fkg" % [load_kg, cap_kg]) if (load_kg >= 0.0 and cap_kg > 0.0) else "—"
-		btn_gear_toggle.set_meta("_summary", "裝備、武器與義體（武器：%s · %s）" % [w_lbl, l_lbl])
 	_refresh_prosthetics(sel_p)
 	_refresh_weapon_box(sel_p)
 
