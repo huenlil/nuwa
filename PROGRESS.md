@@ -65,11 +65,10 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）
-- `[x]` `4062c49` `fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
-- `[x]` `d8aef84` `UI Fix plan + temp changes` — 研究視窗科技樹字級縮放、換行解鎖說明、ADR-15 階層名稱、即時解鎖科技、底列 `作息` 捷徑與 [nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)
-- `[x]` `cdb36b5` `fix(client): 2.5D visual picking & non-overlapping inspectors` — 新增 2.5D 前後層螢幕空間精準物件／資源／藍圖／人物點選、大樹 2×2 選取框、左下 Hover 面板補齊藍圖／礦點／物品／作物／電線、`_layout_bottom_inspectors()` 自動並排或堆疊防止面板重疊
-- `[x]` `827a30d` `fix(client): scale fonts, close tutorial & clean speech bubbles` — 移除 Inspector／動態卡片硬編碼小字級並跟隨 `A-/A+` 即時縮放、教學視窗加 `✕`／關閉鈕、移除 `[對話]` 前綴並新增「對話泡泡顯示說話者名稱」（預設關）、修正小人列誤標 `遠` 與補齊 `mood.*` 中文化
+- `[x]` `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）
+- `[x]` `5ae6179` `fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
+- `[x]` `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors` — 新增 2.5D 前後層螢幕空間精準物件／資源／藍圖／人物點選、大樹 2×2 選取框、左下 Hover 面板補齊藍圖／礦點／物品／作物／電線、`_layout_bottom_inspectors()` 自動並排或堆疊防止面板重疊
+- `[x]` `2eebd02` `fix(client,core): scale UI & research fonts, close tutorial & instant unlock` — 移除硬編碼小字級並縮放研究樹節點與字體、ADR-15 階層名稱、即時解鎖科技、底列 `作息` 捷徑、教學視窗加關閉鈕、移除 `[對話]` 前綴並新增「對話泡泡顯示說話者」（預設關）、修正小人列誤標 `遠`
 - `[x]` `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards` — 完成工作優先級／24h 日程表（`T-UI-06`）、倉庫分類卡／建築預製卡／藍圖詳情卡（`T-UI-07`），**UI Spec v3 矩陣 58/58 ✅ 達成**
 - `[x]` `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅
 - `[x]` `cbf454c` `feat(client): monochrome icons, badges & production bars` — 清除全部 OS 彩色 Emoji（`T-UI-02`）、新增 `_get_lock_icon()`、升級 `_add_grid_row` 支援進度條／雙邊物資圖示／Badge／`0.55` 鎖定態（`T-UI-05`），同步 UI 矩陣至 42/58 ✅

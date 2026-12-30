@@ -26,11 +26,10 @@
 - `cbf454c` `feat(client): monochrome icons, badges & production bars`
 - `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout`
 - `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards`
-- `827a30d` `fix(client): scale fonts, close tutorial & clean speech bubbles`
-- `cdb36b5` `fix(client): 2.5D visual picking & non-overlapping inspectors`（含 `main.gd`, `world_25d.gd`, `PROGRESS.md`, `session.md`）
-- `d8aef84` `UI Fix plan + temp changes`（研究樹縮放／即時解鎖、`作息` 捷徑、`docs/nuwa_ui_polish_spec_1230-2.md`）
-- `4062c49` `fix(client): align resource picking & natural potato sprites`（修正礦點／零件重複 `+0.5` 偏移、`inv_cos_pitch` 圈選高度、重繪自然分枝馬鈴薯）
-- （本次）`feat(core,client): movable furniture & sleeping bag pack/deploy`（`move_object`/`cancel_move_object`/`pack_sleeping_bag`/`deploy_sleeping_bag`、捲軸睡袋貼圖、檢查器／右鍵／建造列 UI）
+- `2eebd02` `fix(client,core): scale UI & research fonts, close tutorial & instant unlock`（整併原 `c331312` 與 `d8aef84` 程式碼）
+- `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors`
+- `5ae6179` `fix(client): align resource picking & natural potato sprites`
+- `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy`
 
 ---
 

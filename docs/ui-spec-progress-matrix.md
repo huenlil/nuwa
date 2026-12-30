@@ -17,7 +17,8 @@
 | **核心管理面板** | §6.2 | 21 | 21 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
 | **系統選單** | §7 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
-| **合計** | — | **58** | **58** | **0** | **0** | — |
+| **UI Polish 最終收尾** | §6.2 / §7 | 7 | 0 | 7 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[i18n_data.gd](file:///D:/AILab/nuwa/client/i18n_data.gd)、[nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[lib.rs](file:///D:/AILab/nuwa/core/src/lib.rs) |
+| **合計** | — | **65** | **58** | **7** | **0** | — |
 
 ---
 
@@ -152,3 +153,17 @@
   - 完成 `PR-03`–`PR-05`（訂單 ProgressBar、雙邊物資圖示、Badge、`0.55` 鎖定態）。
   - 完成 `M-02`（工作矩陣隔行底色、頭像情緒點、`1–4` 顏色層級）。
   - 完成 `M-08`、`M-09`（倉庫與藍圖卡片化＋物資圖示）與 `S-03` 補齊渲染倍率選項。
+
+---
+
+## 9. UI Polish 最終收尾驗收（[nuwa_ui_polish_spec_1230-2.md](file:///D:/AILab/nuwa/docs/nuwa_ui_polish_spec_1230-2.md)）
+
+| ID | 驗收項目 | 狀態 | 備註 |
+|---|---|:---:|---|
+| POL-01 | 全畫面無 `water_shortage`、`slept indoors`、`make_*`、`home`、`fallback`、版本 hash 等 raw ID，且無 `[警]` 文字括號 | 🟡 | 待實作 |
+| POL-02 | 所有 `#2E2924` 深炭木標題列皆為 `#F0E8DC` 淺字；和紙底品項文字對比 `≥ #4A4238` | 🟡 | 待實作 |
+| POL-03 | Pawn Inspector 重組為 **`狀態` / `裝備` / `技能` / `AI`** 四分頁，去重複與 0 庫存義肢單行收合 | 🟡 | 待實作 |
+| POL-04 | 移除左下角常駐座標框；物件資訊卡改為**點選處 `12px` 錨定彈出**，自然物隱藏電網／重複耐久 | 🟡 | 待實作 |
+| POL-05 | 關閉 Debug Console 後右下角小地圖正常顯示 | 🟡 | 待實作 |
+| POL-06 | 野生動物座標單行不折行；警示與事件自動換行、教學最小尺寸、殖民者卡上內距與 1080p 預設校準 | 🟡 | 待實作 |
+| POL-07 | 離線 AI 狀態下停止每 200 tick 重複刷 `os error 10061`，僅狀態變更或手動重連記錄 | 🟡 | 待實作 |
