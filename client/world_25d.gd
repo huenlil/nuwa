@@ -182,6 +182,10 @@ func _build_atlases() -> void:
 			static_entries["res_" + str(k)] = host.res_textures[k]
 		for k in host.item_textures.keys():
 			static_entries["item_" + str(k)] = host.item_textures[k]
+		for k in host.obj_textures_by_name.keys():
+			static_entries["obj_" + str(k)] = host.obj_textures_by_name[k]
+		for k in host.crop_textures.keys():
+			static_entries["crop_" + str(k)] = host.crop_textures[k]
 	if not static_entries.has("tree_cedar"):
 		static_entries["tree_cedar"] = AtlasBuilder.make_cedar_image()
 	if not static_entries.has("tree_bamboo"):
@@ -190,8 +194,10 @@ func _build_atlases() -> void:
 		static_entries["res_stone"] = AtlasBuilder.make_stone_image()
 	for sp in ["potato", "rice", "herb"]:
 		for st in range(4):
-			static_entries["crop_%s_%d" % [sp, st]] = AtlasBuilder.make_crop_image(sp, st)
-	static_atlas = AtlasBuilder.pack_textures(static_entries, 2048, 4)
+			var ckey := "crop_%s_%d" % [sp, st]
+			if not static_entries.has(ckey):
+				static_entries[ckey] = AtlasBuilder.make_crop_image(sp, st)
+	static_atlas = AtlasBuilder.pack_textures(static_entries, 4096, 4)
 
 	var ent_entries: Dictionary = {}
 	if host:
@@ -203,8 +209,14 @@ func _build_atlases() -> void:
 			var afr: Dictionary = host.animal_frames[sp]
 			for fn in afr.keys():
 				ent_entries["a_%s_%s" % [str(sp), str(fn)]] = afr[fn]
-	ent_entries["raider"] = AtlasBuilder.make_raider_image()
-	ent_entries["caravan"] = AtlasBuilder.make_caravan_image()
+		if host.hostile_raider_tex != null:
+			ent_entries["raider"] = host.hostile_raider_tex
+		if host.caravan_tex != null:
+			ent_entries["caravan"] = host.caravan_tex
+	if not ent_entries.has("raider"):
+		ent_entries["raider"] = AtlasBuilder.make_raider_image()
+	if not ent_entries.has("caravan"):
+		ent_entries["caravan"] = AtlasBuilder.make_caravan_image()
 	entity_atlas = AtlasBuilder.pack_textures(ent_entries, 2048, 4)
 
 
@@ -736,55 +748,68 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						wcol = Color(0.43, 0.49, 0.55)
 					wall_xforms.append(Transform3D(Basis.IDENTITY, Vector3(cx, 0.425, cz)))
 					wall_cols.append(wcol)
-				3: # Bed (frame + mattress + pillow + blanket)
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.12, cz - 0.25), Vector3(0.84, 0.24, 1.48), Color(0.42, 0.29, 0.18))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz - 0.94), Vector3(0.84, 0.48, 0.12), Color(0.34, 0.23, 0.14))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz - 0.24), Vector3(0.72, 0.12, 1.32), Color(0.82, 0.79, 0.73))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz - 0.72), Vector3(0.58, 0.09, 0.24), Color(0.94, 0.91, 0.85))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz + 0.06), Vector3(0.74, 0.08, 0.78), Color(0.36, 0.49, 0.62))
-					_add_shadow(sh_xforms, sh_cols, cx, cz - 0.22, 1.15, 1.65, 0.30)
+				3: # Bed
+					if _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_bed", cx, float(oy), ox, th, 1.32, 0.72, 1.15, 0.75, 0.30):
+						pass
+					else:
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.12, cz - 0.25), Vector3(0.84, 0.24, 1.48), Color(0.42, 0.29, 0.18))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz - 0.94), Vector3(0.84, 0.48, 0.12), Color(0.34, 0.23, 0.14))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz - 0.24), Vector3(0.72, 0.12, 1.32), Color(0.82, 0.79, 0.73))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz - 0.72), Vector3(0.58, 0.09, 0.24), Color(0.94, 0.91, 0.85))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.36, cz + 0.06), Vector3(0.74, 0.08, 0.78), Color(0.36, 0.49, 0.62))
+						_add_shadow(sh_xforms, sh_cols, cx, cz - 0.22, 1.15, 1.65, 0.30)
 				4: # Workbench
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.26, cz), Vector3(0.86, 0.52, 0.76), Color(0.56, 0.36, 0.16))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.55, cz), Vector3(0.90, 0.08, 0.80), Color(0.66, 0.46, 0.24))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_workbench", cx, float(oy), ox, th, 1.18, 0.74, 1.12, 0.68, 0.30):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.26, cz), Vector3(0.86, 0.52, 0.76), Color(0.56, 0.36, 0.16))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.55, cz), Vector3(0.90, 0.08, 0.80), Color(0.66, 0.46, 0.24))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
 				6: # Terminal
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.38, cz), Vector3(0.72, 0.76, 0.62), Color(0.22, 0.28, 0.34))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.58, cz + 0.32), Vector3(0.52, 0.32, 0.05), Color(0.28, 0.86, 0.94))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.0, 0.85, 0.32)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_terminal", cx, float(oy), ox, th, 1.12, 0.76, 1.00, 0.60, 0.30):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.38, cz), Vector3(0.72, 0.76, 0.62), Color(0.22, 0.28, 0.34))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.58, cz + 0.32), Vector3(0.52, 0.32, 0.05), Color(0.28, 0.86, 0.94))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.0, 0.85, 0.32)
 				8: # Door (dynamic node)
 					wanted_doors[Vector2i(ox, oy)] = o
 				9: # Table
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.18, 0.44, 0.18), Color(0.42, 0.30, 0.18))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.60, 0.44, 0.26))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_table", cx, float(oy), ox, th, 1.14, 0.74, 1.05, 0.65, 0.28):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.18, 0.44, 0.18), Color(0.42, 0.30, 0.18))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.60, 0.44, 0.26))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
 				10: # Chair
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.46, 0.36, 0.46), Color(0.50, 0.36, 0.22))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.44, cz - 0.18), Vector3(0.46, 0.28, 0.10), Color(0.42, 0.30, 0.18))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.72, 0.62, 0.24)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_chair", cx, float(oy), ox, th, 0.86, 0.76, 0.72, 0.48, 0.24):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.46, 0.36, 0.46), Color(0.50, 0.36, 0.22))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.44, cz - 0.18), Vector3(0.46, 0.28, 0.10), Color(0.42, 0.30, 0.18))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 0.72, 0.62, 0.24)
 				11: # Lamp / Lantern
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.35, cz), Vector3(0.10, 0.70, 0.10), Color(0.32, 0.25, 0.19))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.76, cz), Vector3(0.28, 0.24, 0.28), Color(1.0, 0.84, 0.52))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.55, 0.42, 0.26)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_lamp", cx, float(oy), ox, th, 0.96, 0.78, 0.56, 0.38, 0.26):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.35, cz), Vector3(0.10, 0.70, 0.10), Color(0.32, 0.25, 0.19))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.76, cz), Vector3(0.28, 0.24, 0.28), Color(1.0, 0.84, 0.52))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 0.55, 0.42, 0.26)
 				12: # Heater
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.60, 0.60, 0.60), Color(0.74, 0.36, 0.20))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.64, cz), Vector3(0.28, 0.12, 0.28), Color(1.0, 0.65, 0.25))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.75, 0.30)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_heater", cx, float(oy), ox, th, 1.06, 0.76, 0.88, 0.56, 0.30):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.60, 0.60, 0.60), Color(0.74, 0.36, 0.20))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.64, cz), Vector3(0.28, 0.12, 0.28), Color(1.0, 0.65, 0.25))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.75, 0.30)
 				13: # WaterTank
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.45, cz), Vector3(0.76, 0.90, 0.76), Color(0.28, 0.54, 0.72))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.92, cz), Vector3(0.80, 0.08, 0.80), Color(0.68, 0.82, 0.92))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_water_tank", cx, float(oy), ox, th, 1.16, 0.76, 1.02, 0.62, 0.32):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.45, cz), Vector3(0.76, 0.90, 0.76), Color(0.28, 0.54, 0.72))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.92, cz), Vector3(0.80, 0.08, 0.80), Color(0.68, 0.82, 0.92))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
 				14: # ResearchBench
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.86, 0.56, 0.76), Color(0.28, 0.34, 0.54))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.62, cz), Vector3(0.64, 0.12, 0.34), Color(0.42, 0.82, 0.96))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_research_bench", cx, float(oy), ox, th, 1.22, 0.76, 1.12, 0.66, 0.30):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.86, 0.56, 0.76), Color(0.28, 0.34, 0.54))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.62, cz), Vector3(0.64, 0.12, 0.34), Color(0.42, 0.82, 0.96))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.95, 0.30)
 				15: # Stove
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.82, 0.60, 0.78), Color(0.36, 0.38, 0.42))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.63, cz), Vector3(0.34, 0.08, 0.34), Color(0.96, 0.46, 0.20))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.10, 0.90, 0.32)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_stove", cx, float(oy), ox, th, 1.18, 0.76, 1.06, 0.64, 0.32):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.30, cz), Vector3(0.82, 0.60, 0.78), Color(0.36, 0.38, 0.42))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.63, cz), Vector3(0.34, 0.08, 0.34), Color(0.96, 0.46, 0.20))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.10, 0.90, 0.32)
 				16: # CraftingBench
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.88, 0.56, 0.74), Color(0.58, 0.40, 0.20))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.59, cz), Vector3(0.76, 0.08, 0.22), Color(0.76, 0.80, 0.84))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.92, 0.30)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_crafting_bench", cx, float(oy), ox, th, 1.22, 0.75, 1.12, 0.66, 0.30):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.88, 0.56, 0.74), Color(0.58, 0.40, 0.20))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.59, cz), Vector3(0.76, 0.08, 0.22), Color(0.76, 0.80, 0.84))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.15, 0.92, 0.30)
 				17: # BerryBush
 					var qty := int(o.get("quantity", 1))
 					if uvs.has("tree_berry"):
@@ -805,55 +830,64 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						sh_xforms.append(Transform3D(Basis.from_scale(Vector3(bdw * 0.78, 1.0, bdw * 0.48)), Vector3(cx, 0.015, bz_b)))
 						sh_cols.append(Color(1, 1, 1, 0.34))
 				18: # Well
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.26, cz), Vector3(0.84, 0.52, 0.84), Color(0.54, 0.56, 0.60))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.48, cz), Vector3(0.58, 0.14, 0.58), Color(0.16, 0.42, 0.68))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.12, 0.90, 0.32)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_well", cx, float(oy), ox, th, 1.24, 0.78, 1.06, 0.66, 0.32):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.26, cz), Vector3(0.84, 0.52, 0.84), Color(0.54, 0.56, 0.60))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.48, cz), Vector3(0.58, 0.14, 0.58), Color(0.16, 0.42, 0.68))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.12, 0.90, 0.32)
 				19: # SleepingBag
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.06, cz - 0.12), Vector3(0.70, 0.12, 1.24), Color(0.52, 0.45, 0.31))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.11, cz - 0.58), Vector3(0.52, 0.08, 0.22), Color(0.92, 0.89, 0.82))
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_sleeping_bag", cx, float(oy), ox, th, 1.12, 0.62, 0.96, 0.60, 0.20):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.06, cz - 0.12), Vector3(0.70, 0.12, 1.24), Color(0.52, 0.45, 0.31))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.11, cz - 0.58), Vector3(0.52, 0.08, 0.22), Color(0.92, 0.89, 0.82))
 				20: # SolarPanel
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.14, cz), Vector3(0.24, 0.28, 0.24), Color(0.38, 0.40, 0.44))
-					var tilt := Basis(Vector3.RIGHT, -0.35).scaled(Vector3(0.88, 0.08, 0.68))
-					box_xforms.append(Transform3D(tilt, Vector3(cx, 0.34, cz)))
-					box_cols.append(Color(0.18, 0.32, 0.54))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.28)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_solar_panel", cx, float(oy), ox, th, 1.22, 0.76, 1.06, 0.64, 0.28):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.14, cz), Vector3(0.24, 0.28, 0.24), Color(0.38, 0.40, 0.44))
+						var tilt := Basis(Vector3.RIGHT, -0.35).scaled(Vector3(0.88, 0.08, 0.68))
+						box_xforms.append(Transform3D(tilt, Vector3(cx, 0.34, cz)))
+						box_cols.append(Color(0.18, 0.32, 0.54))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.28)
 				21: # WindTurbine (dynamic blades + static pole)
 					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.85, cz), Vector3(0.14, 1.70, 0.14), Color(0.62, 0.58, 0.52))
 					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.75, 0.52, 0.28)
 					wanted_turbines[Vector2i(ox, oy)] = o
 				22: # WoodGenerator
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.34, cz), Vector3(0.76, 0.68, 0.72), Color(0.42, 0.36, 0.30))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx + 0.18, 0.82, cz - 0.12), Vector3(0.18, 0.46, 0.18), Color(0.28, 0.24, 0.20))
-					_add_box(box_xforms, box_cols, Vector3(cx - 0.12, 0.36, cz + 0.37), Vector3(0.26, 0.24, 0.05), Color(1.0, 0.62, 0.22))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_wood_generator", cx, float(oy), ox, th, 1.20, 0.76, 1.04, 0.64, 0.32):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.34, cz), Vector3(0.76, 0.68, 0.72), Color(0.42, 0.36, 0.30))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx + 0.18, 0.82, cz - 0.12), Vector3(0.18, 0.46, 0.18), Color(0.28, 0.24, 0.20))
+						_add_box(box_xforms, box_cols, Vector3(cx - 0.12, 0.36, cz + 0.37), Vector3(0.26, 0.24, 0.05), Color(1.0, 0.62, 0.22))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
 				23: # Battery
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.32, cz), Vector3(0.66, 0.64, 0.58), Color(0.30, 0.44, 0.34))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.66, cz), Vector3(0.44, 0.08, 0.34), Color(0.96, 0.82, 0.36))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.72, 0.28)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_battery", cx, float(oy), ox, th, 1.08, 0.76, 0.92, 0.56, 0.28):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.32, cz), Vector3(0.66, 0.64, 0.58), Color(0.30, 0.44, 0.34))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.66, cz), Vector3(0.44, 0.08, 0.34), Color(0.96, 0.82, 0.36))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 0.90, 0.72, 0.28)
 				24: # Relay
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.72, cz), Vector3(0.12, 1.44, 0.12), Color(0.46, 0.40, 0.35))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 1.46, cz), Vector3(0.30, 0.18, 0.30), COL_VERMILION)
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.62, 0.45, 0.26)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_relay", cx, float(oy), ox, th, 1.38, 0.80, 0.80, 0.48, 0.26):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.72, cz), Vector3(0.12, 1.44, 0.12), Color(0.46, 0.40, 0.35))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 1.46, cz), Vector3(0.30, 0.18, 0.30), COL_VERMILION)
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 0.62, 0.45, 0.26)
 				25: # Sprinkler
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.18, cz), Vector3(0.14, 0.36, 0.14), Color(0.45, 0.50, 0.54))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.40, cz), Vector3(0.32, 0.10, 0.32), Color(0.30, 0.62, 0.86))
-				26: # Campfire (stone ring + crossed logs + warm flame core)
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.08, cz), Vector3(0.84, 0.16, 0.84), Color(0.46, 0.44, 0.40))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.56, 0.12, 0.16), Color(0.40, 0.25, 0.12))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.20, cz), Vector3(0.16, 0.12, 0.56), Color(0.36, 0.22, 0.11))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.34, cz), Vector3(0.28, 0.26, 0.28), Color(0.98, 0.52, 0.16))
-					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.46, cz), Vector3(0.16, 0.18, 0.16), Color(1.0, 0.86, 0.36))
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.88, 0.28)
-				27: # ChessTable (pedestal + wood top + checkered squares)
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.20, 0.44, 0.20), Color(0.42, 0.30, 0.18))
-					_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.58, 0.42, 0.25))
-					for bi in range(4):
-						for bj in range(4):
-							var sq_col := Color(0.92, 0.88, 0.76) if (bi + bj) % 2 == 0 else Color(0.22, 0.20, 0.18)
-							var bx := cx + (float(bi) - 1.5) * 0.15
-							var bz := cz + (float(bj) - 1.5) * 0.15
-							_add_box(box_xforms, box_cols, Vector3(bx, 0.535, bz), Vector3(0.15, 0.02, 0.15), sq_col)
-					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_sprinkler", cx, float(oy), ox, th, 0.88, 0.74, 0.64, 0.42, 0.24):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.18, cz), Vector3(0.14, 0.36, 0.14), Color(0.45, 0.50, 0.54))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.40, cz), Vector3(0.32, 0.10, 0.32), Color(0.30, 0.62, 0.86))
+				26: # Campfire
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_campfire", cx, float(oy), ox, th, 1.12, 0.74, 1.00, 0.66, 0.28):
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.08, cz), Vector3(0.84, 0.16, 0.84), Color(0.46, 0.44, 0.40))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.18, cz), Vector3(0.56, 0.12, 0.16), Color(0.40, 0.25, 0.12))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.20, cz), Vector3(0.16, 0.12, 0.56), Color(0.36, 0.22, 0.11))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.34, cz), Vector3(0.28, 0.26, 0.28), Color(0.98, 0.52, 0.16))
+						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.46, cz), Vector3(0.16, 0.18, 0.16), Color(1.0, 0.86, 0.36))
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.88, 0.28)
+				27: # ChessTable
+					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_chess_table", cx, float(oy), ox, th, 1.14, 0.75, 1.02, 0.64, 0.28):
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.22, cz), Vector3(0.20, 0.44, 0.20), Color(0.42, 0.30, 0.18))
+						_add_box(box_xforms, box_cols, Vector3(cx, 0.48, cz), Vector3(0.86, 0.08, 0.86), Color(0.58, 0.42, 0.25))
+						for bi in range(4):
+							for bj in range(4):
+								var sq_col := Color(0.92, 0.88, 0.76) if (bi + bj) % 2 == 0 else Color(0.22, 0.20, 0.18)
+								var bx := cx + (float(bi) - 1.5) * 0.15
+								var bz := cz + (float(bj) - 1.5) * 0.15
+								_add_box(box_xforms, box_cols, Vector3(bx, 0.535, bz), Vector3(0.15, 0.02, 0.15), sq_col)
+						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
 				5:
 					pass
 				_:
@@ -1746,6 +1780,26 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 			overlay_mesh.surface_add_vertex(_ov_verts[i])
 		overlay_mesh.surface_end()
 
+
+func _try_add_obj_sprite(ws_items: Array[Dictionary], sh_xforms: Array[Transform3D], sh_cols: Array[Color],
+		uvs: Dictionary, sizes: Dictionary, key: String, cx: float, oyf: float, ox: int, th: float,
+		w_tiles: float, z_off: float, sh_w: float, sh_h: float, sh_a: float) -> bool:
+	if not uvs.has(key):
+		return false
+	var ouv: Rect2 = uvs[key]
+	var osz: Vector2i = sizes.get(key, Vector2i(192, 192))
+	var oar := float(osz.x) / maxf(1.0, float(osz.y))
+	var ow := w_tiles
+	var oh := ow / oar
+	var oz := oyf + z_off + float(posmod(ox, 32)) * 0.0045 + th * 0.015
+	ws_items.append({
+		"xform": Transform3D(Basis.from_scale(Vector3(ow, oh, 1.0)), Vector3(cx, 0.0, oz)),
+		"col": Color(1.0, 1.0, 1.0, 0.0), # sway weight = 0 for buildings/furniture
+		"custom": Color(ouv.position.x, ouv.position.y, ouv.size.x, ouv.size.y),
+		"z": oz,
+	})
+	_add_shadow(sh_xforms, sh_cols, cx, oz, sh_w, sh_h, sh_a)
+	return true
 
 func get_perf_stats() -> Dictionary:
 	return {

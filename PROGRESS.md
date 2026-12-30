@@ -44,9 +44,9 @@
 
 | 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
 |:---:|---|---|---|---|---|
-| `[ ]` | `T-ART-01` | Phase A：補齊 `tree_bamboo.png`、`res_stone.png`、`hostile_raider.png` 與 3 種農作物（`potato`/`rice`/`herb` 成長階段圖） | — | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 消除世界自然物件與敵人程式假圖 |
-| `[ ]` | `T-ART-02` | Phase B：核心高能見度建築／家具 PNG（`bed`, `sleeping_bag`, `campfire`, `chess_table`, `stove`, `crafting_bench`, `research_bench`, `well`, `water_tank`, `solar_panel`, `battery`） | — | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 2D / 2.5D 一致顯示並更新矩陣 |
-| `[ ]` | `T-ART-03` | 微調：`item_milk.png` 瓶耳內圈透明挖空（可選，確認不誤傷瓶身） | — | `client/assets/item_milk.png` | 綠底檢視無白塊、瓶身完整 |
+| `[x]` | `T-ART-01` | Phase A：補齊 `tree_bamboo.png`、`res_stone.png`、`hostile_raider.png` 與 3 種農作物（`potato`/`rice`/`herb` 成長階段圖） | 已完成 | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 消除世界自然物件與敵人程式假圖（全數手繪 PNG 接線） |
+| `[x]` | `T-ART-02` | Phase B：核心高能見度建築／家具 PNG（`bed`, `sleeping_bag`, `campfire`, `chess_table`, `stove`, `crafting_bench`, `research_bench`, `well`, `water_tank`, `solar_panel`, `battery` 等 20 座＋`obj_caravan.png`＋`item_sleeping_bag.png`） | 已完成 | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 2D / 2.5D 一致顯示並更新矩陣 |
+| `[x]` | `T-ART-03` | 微調：`item_milk.png` 重繪為無耳玻璃牛奶瓶，徹底移除白塊 | 已完成 | `client/assets/item_milk.png` | 綠底檢視無白塊、瓶身完整 |
 
 ### P2 — 核心玩法與效能
 
@@ -65,7 +65,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover` — 完成 `POL-03`/`POL-04`（`狀態`/`裝備`/`技能`/`AI` 四分頁、移除左下常駐座標框改點選處 `12px` 錨定彈出、自然物隱藏電網與耐久），**UI 矩陣 65/65 ✅ 達成**
+- `[x]`（本次）`feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）並完成匯出
+- `[x]` `50ab60b` `feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover` — 完成 `POL-03`/`POL-04`（`狀態`/`裝備`/`技能`/`AI` 四分頁、移除左下常駐座標框改點選處 `12px` 錨定彈出、自然物隱藏電網與耐久），**UI 矩陣 65/65 ✅ 達成**
 - `[x]` `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff` — 完成 UI Polish `POL-01`/`POL-02`/`POL-05`/`POL-06`/`POL-07`（離線 AI 退避降噪、`124/124` 測試通過、清除 `[警]`／raw ID／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、警示換行、教學最小尺寸、野生動物座標欄寬、版本號移至設定頁）
 - `[x]` `4b82712` `docs(spec): merge UI polish spec & update matrix` — 整併 `nuwa_ui_polish_spec_1230-2.md` 至 `Godot_spec.md` 並加入 `POL-01`–`POL-07`
 - `[x]` `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）

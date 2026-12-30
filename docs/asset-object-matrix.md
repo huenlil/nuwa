@@ -12,12 +12,12 @@
 |---|---:|---:|---:|---|
 | **人物角色（Pawns）** | 8 位（×13 狀態） | ✅ 8 / 8（104 PNG） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **動物（Animals）** | 6 種（×5 狀態） | ✅ 6 / 6（30 PNG） | 0 | ⏳ `[DEFERRED / 最後製作]` |
-| **敵對生物（Hostiles）** | 2 種（`wolf` / `raider`） | 🟡 1 / 2（`wolf` 共用動物圖） | 1（`raider` 程式畫） | ⏳ `[DEFERRED / 最後製作]` |
-| **樹木／灌木（自然物件）** | 6 樹種＋漿果叢 | ✅ 6 / 7（缺 `bamboo`） | 1（`bamboo` 程式畫） | ⏳ `[DEFERRED / 最後製作]` |
-| **礦物節點（Resources）** | 7 種 | ✅ 6 / 7（缺 `stone`） | 1（`stone` 程式畫） | ⏳ `[DEFERRED / 最後製作]` |
-| **農作物（Crops）** | 3 種 | ❌ 0 / 3 | 3（全部程式畫） | ⏳ `[DEFERRED / 最後製作]` |
-| **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ❌ 0 / 25（`web/assets/` 僅有 4 張舊圖未接） | 25（2D 向量 + 2.5D 3D 方塊／圓柱） | ⏳ `[DEFERRED / 最後製作]` |
-| **可搬移資源／地面物品（Items）** | 39 種實作物品鍵 | ✅ 39 / 39（`client/assets/item_<id>.png`，2D + 2.5D 地面 & 搬運顯示） | 0（僅未知物品 fallback 色塊） | ⏳ `[DEFERRED / 最後製作]` |
+| **敵對生物（Hostiles）** | 2 種（`wolf` / `raider`） | ✅ 2 / 2（`wolf` 共用動物圖＋`hostile_raider.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
+| **樹木／灌木（自然物件）** | 6 樹種＋漿果叢 | ✅ 7 / 7（含 `tree_bamboo.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
+| **礦物節點（Resources）** | 7 種 | ✅ 7 / 7（含 `res_stone.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
+| **農作物（Crops）** | 3 種 | ✅ 3 / 3（`crop_*_2/3.png` 成熟與成長期＋0/1 階段程式發芽圖） | 0 | ⏳ `[DEFERRED / 最後製作]` |
+| **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ✅ 21 / 25（全部 20 座建築／家具＋商隊 `obj_caravan.png`） | 4（`wall`、`door`、`wind_turbine` 保留 3D 動畫網格＋`wire` 線條） | ⏳ `[DEFERRED / 最後製作]` |
+| **可搬移資源／地面物品（Items）** | 40 種實作物品鍵 | ✅ 40 / 40（新增 `item_sleeping_bag.png` 並更新去白版 `item_milk.png`） | 0（僅未知物品 fallback 色塊） | ⏳ `[DEFERRED / 最後製作]` |
 | **UI / 環境音 / BGM** | — | — | —（僅有 `Ambient` / `BGM` / `UI` bus 音量滑桿） | ⏳ `[DEFERRED / 最後製作]` |
 
 ---
@@ -26,31 +26,31 @@
 
 | Code | 物件 ID / 名稱 | 類別 | 實作 | 對應產生的可搬移資源（採集 / 生產 / 拆除退料） | 圖像資源（Client） | 音效 `[DEFERRED / 最後製作]` |
 |---:|---|---|:---:|---|---|---|
-| 1 | `tree` 樹（oak/pine/birch/cedar/dead/bamboo） | 自然 | ✅ | 砍伐→ `wood`（單樹×3、大樹×6） | ✅ 5 種 PNG（`tree_*.png`）；🟡 `bamboo` 程式貼圖 | ⏳ `sfx.chop_hit`, `sfx.tree_fall` |
+| 1 | `tree` 樹（oak/pine/birch/cedar/dead/bamboo） | 自然 | ✅ | 砍伐→ `wood`（單樹×3、大樹×6） | ✅ 6 種 PNG（含 `tree_bamboo.png`） | ⏳ `sfx.chop_hit`, `sfx.tree_fall` |
 | 17 | `berry_bush` 漿果叢 | 自然 | ✅ | 採集→ `food`（×2，可再生） | ✅ `tree_berry.png` | ⏳ `sfx.gather_bush` |
 | 2 | `wall` 牆（wood/stone/metal） | 結構 | ✅ | 拆除退料→ `wood` / `stone_block` / `steel` | ❌ 程式繪製（2D 矩形 / 2.5D 3D 牆體） | ⏳ `sfx.build_wall`, `sfx.demolish` |
 | 8 | `door` 門 | 結構 | ✅ | 拆除退料→ `plank` | ❌ 程式繪製（含開門動畫） | ⏳ `sfx.door_open`, `sfx.door_close` |
-| 3 | `bed` 床 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ❌ 程式繪製（`web/assets/obj-bed.png` 未接） | ⏳ `sfx.build_wood`, `sfx.move_object` |
-| 19 | `sleeping_bag` 睡袋 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移） | ❌ 程式繪製 | ⏳ `sfx.cloth_rustle` |
-| 9 | `table` 桌子 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移） | ❌ 程式繪製 | ⏳ `sfx.build_wood` |
-| 10 | `chair` 椅子 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移） | ❌ 程式繪製 | ⏳ `sfx.build_wood` |
-| 26 | `campfire` 營火 | 娛樂 | ✅ | 拆除退料→ `wood`（可整件搬移） | ❌ 程式繪製（2D 火焰＋煙霧 / 2.5D 圓石＋火芯） | ⏳ `amb.campfire_crackle`, `sfx.relax_fire` |
-| 27 | `chess_table` 棋桌 | 娛樂 | ✅ | 拆除退料→ `plank`（可整件搬移） | ❌ 程式繪製（2D/2.5D 黑白棋盤桌） | ⏳ `sfx.chess_piece` |
-| 4 | `workbench` 通用工作台 | 生產 | ✅ | 備援產出所有 `crafting_bench`/`stove` 配方物；拆除→ `plank` | ❌ 程式繪製（`web/assets/obj-workbench.png` 未接） | ⏳ `sfx.craft_work` |
-| 16 | `crafting_bench` 加工台 | 生產 | ✅ | 產出：`plank`、`saw`、`pot`、`stone_block`、`medicine`、`advanced_medicine`、`standard_battery`、`cloth`、`clothing`、`leather_clothing`、`prosthetic_arm`、`prosthetic_leg`、`neural_implant`、`club`、`bow`、`arrow`；拆除→ `plank` | ❌ 程式繪製 | ⏳ `sfx.craft_saw`, `sfx.craft_done` |
-| 15 | `stove` 爐灶 | 生產 | ✅ | 產出：`clean_water`、`preserved_food`、`steel`、`meal`、`cheese`；拆除→ `plank` | ❌ 程式繪製（2D 火焰＋煙霧） | ⏳ `sfx.stove_cook`, `sfx.water_boil` |
-| 14 | `research_bench` 研究台 | 生產 | ✅ | 產出：研究點數（無實體物）；拆除→ `plank` | ❌ 程式繪製（2D 螢幕掃描動畫） | ⏳ `sfx.research_tick`, `sfx.tech_unlock` |
-| 13 | `water_tank` 水缸 | 生產 | ✅ | 儲存 `raw_water` / `clean_water`（拆除退還存水＋`plank`） | ❌ 程式繪製 | ⏳ `sfx.water_pour`, `sfx.tank_leak` |
-| 18 | `well` 水井 | 生產 | ✅ | 取水→ `raw_water`（×4）；拆除→ `stone_block`×2＋`plank`×1 | ❌ 程式繪製 | ⏳ `sfx.water_fetch` |
-| 25 | `sprinkler` 灑水器 | 生產 | ✅ | 無產物（灌溉作物）；拆除退還半數 `parts` | ❌ 程式繪製（2D 旋轉水柱） | ⏳ `amb.sprinkler_spray` |
-| 6 | `terminal` 終端機 | 電力 | ✅ | 無產物（通訊範圍）；拆除→ `parts`×1 | ❌ 程式繪製（`web/assets/obj-terminal.png` 未接） | ⏳ `sfx.terminal_beep` |
-| 11 | `lamp` 燈 | 電力 | ✅ | 無產物（照明）；拆除→ `plank` | ❌ 程式繪製（2D `PointLight2D` / 2.5D 暖光） | ⏳ `sfx.switch_click` |
-| 12 | `heater` 暖爐 | 電力 | ✅ | 無產物（取暖）；拆除→ `plank` | ❌ 程式繪製（2D 火苗/煙） | ⏳ `amb.heater_hum` |
-| 20 | `solar_panel` 太陽能板 | 電力 | ✅ | 無產物（發電）；拆除退還半數 `parts`/`steel` | ❌ 程式繪製 | ⏳ `sfx.power_charge` |
-| 21 | `wind_turbine` 風力發電機 | 電力 | ✅ | 無產物（發電）；拆除退還半數 `parts`/`steel` | ❌ 程式繪製（含旋轉葉片動畫） | ⏳ `amb.turbine_whoosh` |
-| 22 | `wood_generator` 燃木發電機 | 電力 | ✅ | 耗 `wood` 發電；拆除退還剩餘 `wood`＋半數 `parts`/`steel` | ❌ 程式繪製 | ⏳ `amb.generator_run` |
-| 23 | `battery` 電池 | 電力 | ✅ | 儲電（供機器人／義體人 `core:charge`）；拆除退還半數 `parts`/`steel` | ❌ 程式繪製 | ⏳ `sfx.power_charge`, `sfx.power_outage` |
-| 24 | `relay` 中繼站 | 電力 | ✅ | 延伸電網／通訊；拆除退還半數 `parts`/`steel` | ❌ 程式繪製 | ⏳ `sfx.relay_ping` |
+| 3 | `bed` 床 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_bed.png` | ⏳ `sfx.build_wood`, `sfx.move_object` |
+| 19 | `sleeping_bag` 睡袋 | 家具 | ✅ | 打包→ `sleeping_bag`（可整件搬移 `move_object` / `deploy`） | ✅ `obj_sleeping_bag.png`＋`item_sleeping_bag.png` | ⏳ `sfx.cloth_rustle` |
+| 9 | `table` 桌子 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_table.png` | ⏳ `sfx.build_wood` |
+| 10 | `chair` 椅子 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_chair.png` | ⏳ `sfx.build_wood` |
+| 26 | `campfire` 營火 | 娛樂 | ✅ | 拆除退料→ `wood`（可整件搬移 `move_object`） | ✅ `obj_campfire.png` | ⏳ `amb.campfire_crackle`, `sfx.relax_fire` |
+| 27 | `chess_table` 棋桌 | 娛樂 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_chess_table.png` | ⏳ `sfx.chess_piece` |
+| 4 | `workbench` 通用工作台 | 生產 | ✅ | 備援產出所有 `crafting_bench`/`stove` 配方物；拆除→ `plank` | ✅ `obj_workbench.png` | ⏳ `sfx.craft_work` |
+| 16 | `crafting_bench` 加工台 | 生產 | ✅ | 產出：`plank`、`saw`、`pot`、`stone_block`、`medicine`、`advanced_medicine`、`standard_battery`、`cloth`、`clothing`、`leather_clothing`、`prosthetic_arm`、`prosthetic_leg`、`neural_implant`、`club`、`bow`、`arrow`；拆除→ `plank` | ✅ `obj_crafting_bench.png` | ⏳ `sfx.craft_saw`, `sfx.craft_done` |
+| 15 | `stove` 爐灶 | 生產 | ✅ | 產出：`clean_water`、`preserved_food`、`steel`、`meal`、`cheese`；拆除→ `plank` | ✅ `obj_stove.png` | ⏳ `sfx.stove_cook`, `sfx.water_boil` |
+| 14 | `research_bench` 研究台 | 生產 | ✅ | 產出：研究點數（無實體物）；拆除→ `plank` | ✅ `obj_research_bench.png` | ⏳ `sfx.research_tick`, `sfx.tech_unlock` |
+| 13 | `water_tank` 水缸 | 生產 | ✅ | 儲存 `raw_water` / `clean_water`（拆除退還存水＋`plank`） | ✅ `obj_water_tank.png` | ⏳ `sfx.water_pour`, `sfx.tank_leak` |
+| 18 | `well` 水井 | 生產 | ✅ | 取水→ `raw_water`（×4）；拆除→ `stone_block`×2＋`plank`×1 | ✅ `obj_well.png` | ⏳ `sfx.water_fetch` |
+| 25 | `sprinkler` 灑水器 | 生產 | ✅ | 無產物（灌溉作物）；拆除退還半數 `parts` | ✅ `obj_sprinkler.png` | ⏳ `amb.sprinkler_spray` |
+| 6 | `terminal` 終端機 | 電力 | ✅ | 無產物（通訊範圍）；拆除→ `parts`×1 | ✅ `obj_terminal.png` | ⏳ `sfx.terminal_beep` |
+| 11 | `lamp` 燈 | 電力 | ✅ | 無產物（照明）；拆除→ `plank` | ✅ `obj_lamp.png` | ⏳ `sfx.switch_click` |
+| 12 | `heater` 暖爐 | 電力 | ✅ | 無產物（取暖）；拆除→ `plank` | ✅ `obj_heater.png` | ⏳ `amb.heater_hum` |
+| 20 | `solar_panel` 太陽能板 | 電力 | ✅ | 無產物（發電）；拆除退還半數 `parts`/`steel` | ✅ `obj_solar_panel.png` | ⏳ `sfx.power_charge` |
+| 21 | `wind_turbine` 風力發電機 | 電力 | ✅ | 無產物（發電）；拆除退還半數 `parts`/`steel` | 🟡 保留 3D 旋轉葉片網格 | ⏳ `amb.turbine_whoosh` |
+| 22 | `wood_generator` 燃木發電機 | 電力 | ✅ | 耗 `wood` 發電；拆除退還剩餘 `wood`＋半數 `parts`/`steel` | ✅ `obj_wood_generator.png` | ⏳ `amb.generator_run` |
+| 23 | `battery` 電池 | 電力 | ✅ | 儲電（供機器人／義體人 `core:charge`）；拆除退還半數 `parts`/`steel` | ✅ `obj_battery.png` | ⏳ `sfx.power_charge`, `sfx.power_outage` |
+| 24 | `relay` 中繼站 | 電力 | ✅ | 延伸電網／通訊；拆除退還半數 `parts`/`steel` | ✅ `obj_relay.png` | ⏳ `sfx.relay_ping` |
 | — | `wire` 電線（wire 層） | 電力 | ✅ | 拆除退還 `scrap_metal` | ❌ 程式繪製線條 | ⏳ `sfx.wire_place` |
 
 ---
@@ -59,16 +59,16 @@
 
 | 類型 | ID / 名稱 | 實作 | 對應產生的可搬移資源 | 圖像資源（Client） | 音效 `[DEFERRED / 最後製作]` |
 |---|---|:---:|---|---|---|
-| 礦物節點 | `stone` 石礦 | ✅ | 開採→ `stone`（×2＋技能加成） | 🟡 無 PNG，程式貼圖（`make_stone_image()`） | ⏳ `sfx.mine_stone` |
+| 礦物節點 | `stone` 石礦 | ✅ | 開採→ `stone`（×2＋技能加成） | ✅ `res_stone.png` | ⏳ `sfx.mine_stone` |
 | 礦物節點 | `iron` 鐵礦 | ✅ | 開採→ `iron_ore`（×1＋加成） | ✅ `res_iron.png` | ⏳ `sfx.mine_metal` |
 | 礦物節點 | `gold` 金礦 | ✅ | 開採→ `gold_ore`（×1＋加成） | ✅ `res_gold.png` | ⏳ `sfx.mine_metal` |
 | 礦物節點 | `coal` 煤礦 | ✅ | 開採→ `coal`（×1＋加成） | ✅ `res_coal.png` | ⏳ `sfx.mine_stone` |
 | 礦物節點 | `scrap` 廢金屬堆 | ✅ | 開採→ `scrap_metal`（×1＋加成） | ✅ `res_scrap.png` | ⏳ `sfx.salvage_metal` |
 | 礦物節點 | `wreck` 機械殘骸 | ✅ | 開採→ `parts`（×1＋加成） | ✅ `res_wreck.png` | ⏳ `sfx.salvage_metal` |
 | 礦物節點 | `parts` 零件堆 | ✅ | 開採→ `parts`（×1＋加成） | ✅ `res_parts.png` | ⏳ `sfx.salvage_metal` |
-| 農作物 | `potato` 馬鈴薯 | ✅ | 收穫→ `potato`（×6） | ❌ 程式繪製 | ⏳ `sfx.sow`, `sfx.harvest` |
-| 農作物 | `rice` 稻米 | ✅ | 收穫→ `rice`（×8） | ❌ 程式繪製 | ⏳ `sfx.sow`, `sfx.harvest` |
-| 農作物 | `herb` 藥草 | ✅ | 收穫→ `herb`（×3） | ❌ 程式繪製 | ⏳ `sfx.sow`, `sfx.harvest` |
+| 農作物 | `potato` 馬鈴薯 | ✅ | 收穫→ `potato`（×6） | ✅ `crop_potato_2/3.png`（0/1 階段程式發芽） | ⏳ `sfx.sow`, `sfx.harvest` |
+| 農作物 | `rice` 稻米 | ✅ | 收穫→ `rice`（×8） | ✅ `crop_rice_2/3.png`（0/1 階段程式發芽） | ⏳ `sfx.sow`, `sfx.harvest` |
+| 農作物 | `herb` 藥草 | ✅ | 收穫→ `herb`（×3） | ✅ `crop_herb_2/3.png`（0/1 階段程式發芽） | ⏳ `sfx.sow`, `sfx.harvest` |
 
 ---
 
@@ -82,7 +82,7 @@
 | 動物 | `fox` 狐狸 | ✅ | 寵物陪伴；獵殺/屠宰→ `meat`×3、`leather`×2 | ✅ `animal_fox_*.png`（5 狀態） | ⏳ `sfx.animal_fox` |
 | 動物 | `deer` 鹿 | ✅ | 獵殺/屠宰→ `meat`×8、`leather`×3 | ✅ `animal_deer_*.png`（5 狀態） | ⏳ `sfx.animal_deer` |
 | 敵對 | `wolf` 狼 | ✅ | 擊殺掉落→ `meat`、`leather` | ✅ `animal_wolf_*.png`（5 狀態） | ⏳ `sfx.wolf_growl`, `sfx.wolf_bite` |
-| 敵對 | `raider` 襲擊者 | ✅ | 擊殺掉落→ `club`、`standard_battery` | 🟡 無 PNG，程式貼圖（`make_raider_image()`） | ⏳ `sfx.raid_horn`, `sfx.melee_hit` |
+| 敵對 | `raider` 襲擊者 | ✅ | 擊殺掉落→ `club`、`standard_battery` | ✅ `hostile_raider.png` | ⏳ `sfx.raid_horn`, `sfx.melee_hit` |
 | 角色 | `char0`–`char7`（8 位） | ✅ | 卸下裝備掉武器/箭矢；倒地/死亡掉搬運物 | ✅ `char0`–`char7` 全套 13 狀態 PNG（104 張） | ⏳ `sfx.footstep`, `sfx.eat`, `sfx.drink`, `sfx.pawn_hit`, `sfx.pawn_downed`, `sfx.chat_blip` |
 
 ---

@@ -613,13 +613,24 @@ const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
 const ANIMAL_FRAME_NAMES: Array[String] = ["idle", "walk1", "walk2",
 	"eat", "sleep"]
 var animal_frames: Dictionary = {}  # species -> {frame: Texture2D}
-var tree_textures: Dictionary = {}  # "pine"|"oak"|"birch"|"dead"|"berry" -> Texture2D
-var res_textures: Dictionary = {}   # "iron"|"gold"|"coal"|"scrap"|"wreck"|"parts" -> Texture2D
+var tree_textures: Dictionary = {}  # "pine"|"oak"|"birch"|"dead"|"berry"|"bamboo" -> Texture2D
+var res_textures: Dictionary = {}   # "iron"|"gold"|"coal"|"scrap"|"wreck"|"parts"|"stone" -> Texture2D
+var obj_textures: Dictionary = {}   # int ObjKind -> Texture2D
+var obj_textures_by_name: Dictionary = {}  # String name -> Texture2D
+var hostile_raider_tex: Texture2D
+var caravan_tex: Texture2D
+const OBJ_SPRITE_MAP := {
+	3: "bed", 4: "workbench", 6: "terminal", 9: "table", 10: "chair",
+	11: "lamp", 12: "heater", 13: "water_tank", 14: "research_bench",
+	15: "stove", 16: "crafting_bench", 18: "well", 19: "sleeping_bag",
+	20: "solar_panel", 22: "wood_generator", 23: "battery", 24: "relay",
+	25: "sprinkler", 26: "campfire", 27: "chess_table",
+}
 const ITEM_SPRITE_IDS: Array[String] = [
 	"wood", "plank", "stone", "stone_block", "iron_ore", "steel", "gold_ore", "coal", "scrap_metal",
 	"raw_water", "clean_water", "food", "preserved_food", "potato", "rice", "egg", "milk", "meat", "meal", "cheese", "herb",
 	"parts", "standard_battery", "saw", "pot", "wrench", "medicine", "advanced_medicine", "prosthetic_arm", "prosthetic_leg",
-	"neural_implant", "wool", "leather", "cloth", "clothing", "leather_clothing", "club", "bow", "arrow",
+	"neural_implant", "wool", "leather", "cloth", "clothing", "leather_clothing", "club", "bow", "arrow", "sleeping_bag",
 ]
 var item_textures: Dictionary = {}  # item_id -> Texture2D
 var crop_textures: Dictionary = {}  # "<species>_<stage>" -> Texture2D
@@ -1787,13 +1798,13 @@ func _load_animal_sprites() -> void:
 		animal_frames[sp] = frames
 
 func _load_world_sprites() -> void:
-	for k in ["pine", "cedar", "oak", "birch", "dead", "berry"]:
+	for k in ["pine", "cedar", "oak", "birch", "dead", "berry", "bamboo"]:
 		var fpath := "res://assets/tree_%s.png" % k
 		if ResourceLoader.exists(fpath):
 			var tex = load(fpath)
 			if tex is Texture2D:
 				tree_textures[k] = tex
-	for k in ["iron", "gold", "coal", "scrap", "wreck", "parts"]:
+	for k in ["iron", "gold", "coal", "scrap", "wreck", "parts", "stone"]:
 		var fpath := "res://assets/res_%s.png" % k
 		if ResourceLoader.exists(fpath):
 			var tex = load(fpath)
@@ -1805,8 +1816,30 @@ func _load_world_sprites() -> void:
 			var tex = load(fpath)
 			if tex is Texture2D:
 				item_textures[k] = tex
+	for ok_k in OBJ_SPRITE_MAP.keys():
+		var oname: String = str(OBJ_SPRITE_MAP[ok_k])
+		var opath := "res://assets/obj_%s.png" % oname
+		if ResourceLoader.exists(opath):
+			var otex = load(opath)
+			if otex is Texture2D:
+				obj_textures[int(ok_k)] = otex
+				obj_textures_by_name[oname] = otex
+	if ResourceLoader.exists("res://assets/hostile_raider.png"):
+		var htex = load("res://assets/hostile_raider.png")
+		if htex is Texture2D:
+			hostile_raider_tex = htex
+	if ResourceLoader.exists("res://assets/obj_caravan.png"):
+		var ctex_car = load("res://assets/obj_caravan.png")
+		if ctex_car is Texture2D:
+			caravan_tex = ctex_car
 	for sp in ["potato", "rice", "herb"]:
 		for st in range(4):
+			var cpath := "res://assets/crop_%s_%d.png" % [sp, st]
+			if ResourceLoader.exists(cpath):
+				var ctex = load(cpath)
+				if ctex is Texture2D:
+					crop_textures["%s_%d" % [sp, st]] = ctex
+					continue
 			var cimg := NuwaAtlasBuilder.make_crop_image(sp, st)
 			crop_textures["%s_%d" % [sp, st]] = ImageTexture.create_from_image(cimg)
 	if not item_textures.has("sleeping_bag"):
@@ -5791,10 +5824,15 @@ func _draw_caravan(cdata: Dictionary) -> void:
 	var c := Vector2(float(cdata.get("x", 0)) + 0.5,
 		float(cdata.get("y", 0)) + 0.6) * TILE
 	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.28),
-		TILE * 0.45, 0.32)
-	draw_string(ui_font, c + Vector2(-TILE * 0.32, TILE * 0.22),
-		"商", HORIZONTAL_ALIGNMENT_LEFT, -1,
-		clampi(int(TILE * 0.85), 16, 40), Color.WHITE)
+		TILE * 0.52, 0.32)
+	if caravan_tex != null:
+		var cw := TILE * 1.45
+		var ch := cw * float(caravan_tex.get_height()) / maxf(1.0, float(caravan_tex.get_width()))
+		draw_texture_rect(caravan_tex, Rect2(c.x - cw * 0.5, c.y + TILE * 0.32 - ch, cw, ch), false)
+	else:
+		draw_string(ui_font, c + Vector2(-TILE * 0.32, TILE * 0.22),
+			"商", HORIZONTAL_ALIGNMENT_LEFT, -1,
+			clampi(int(TILE * 0.85), 16, 40), Color.WHITE)
 	var fs := clampi(content_font_size - 2, 10, 22)
 	draw_string_outline(ui_font, c + Vector2(-16, -TILE * 0.35),
 		"商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
@@ -5823,11 +5861,14 @@ func _draw_hostile(hdata: Dictionary) -> void:
 		var wframe := "walk1" if fmod(elapsed_total / 0.24 \
 			+ float(int(hdata.get("id", 0))), 2.0) < 1.0 else "walk2"
 		wolf_tex = wolf_frames.get(wframe, wolf_frames.get("idle", null))
+	elif hostile_raider_tex != null and str(hdata.get("kind", "")) != "wolf":
+		wolf_tex = hostile_raider_tex
 	if wolf_tex:
 		var ww := TILE * 1.15
 		var wh := ww * float(wolf_tex.get_height()) / float(maxi(wolf_tex.get_width(), 1))
+		var hmod := Color.WHITE if alive else Color(0.55, 0.50, 0.48, 0.55)
 		draw_texture_rect(wolf_tex,
-			Rect2(c.x - ww * 0.5, c.y + TILE * 0.3 - wh, ww, wh), false)
+			Rect2(c.x - ww * 0.5, c.y + TILE * 0.3 - wh, ww, wh), false, hmod)
 	else:
 		draw_circle(c + Vector2(0, 2), TILE * 0.34, body)
 	if not wolf_tex:
@@ -12281,6 +12322,25 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				(oy + 2) * TILE - TILE * 0.12), TILE * 0.9, 0.30)
 		else:
 			_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
+	if obj_textures.has(kind):
+		var otex_2d: Texture2D = obj_textures[kind]
+		var ow_sc := 1.18
+		if kind in [10, 25]: ow_sc = 0.88
+		elif kind == 19: ow_sc = 1.08
+		elif kind in [3, 24]: ow_sc = 1.32
+		var oar := float(otex_2d.get_width()) / maxf(1.0, float(otex_2d.get_height()))
+		var odw := TILE * ow_sc
+		var odh := odw / oar
+		canvas.draw_texture_rect(otex_2d, Rect2(c.x - odw * 0.5, r.position.y + TILE * 0.92 - odh, odw, odh), false)
+		if kind == 25:
+			var st_o := _sprinkler_state(obj)
+			if bool(st_o["active"]):
+				var srad_o := float(st_o["radius"]) * TILE
+				canvas.draw_circle(c, srad_o, Color(0.36, 0.68, 0.92, 0.10))
+				canvas.draw_arc(c, srad_o, 0.0, TAU, 40, Color(0.36, 0.68, 0.92, 0.42), 1.5)
+		elif kind in [12, 15, 22, 26] and (kind == 26 or _station_active(ox, oy) or float(obj.get("power_output", 0.0)) > 0.0):
+			_draw_smoke_puffs(c.x, r.position.y + 2.0, _tile_hash(ox, oy), 0.65, kind == 22)
+		return
 	match kind:
 		1: # Tree species (Hu 2026-12-29): pine 松 / cedar 杉 /
 			# bamboo 竹叢 (multi-cell grove, per-cell culm cluster) /
@@ -12312,6 +12372,8 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				sprite_key = "birch" if absi(ox * 13 + oy * 7) % 4 == 0 else "oak"
 			elif species == "dead":
 				sprite_key = "dead"
+			elif species == "bamboo":
+				sprite_key = "bamboo"
 			if sprite_key != "" and tree_textures.has(sprite_key):
 				var ttex: Texture2D = tree_textures[sprite_key]
 				var sc_t := (1.8 if big else 1.0) * (0.90 + th * 0.20)
