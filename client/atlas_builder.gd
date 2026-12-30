@@ -461,3 +461,114 @@ static func make_caravan_image() -> Image:
 	_fill_circle(img, 96.0, 28.0, 12.0, 9.0, outline)
 	_fill_circle(img, 96.0, 28.0, 9.0, 7.0, coat_hi)
 	return img
+
+
+static func make_crop_image(species: String, stage: int) -> Image:
+	# 96x96 painterly 4-stage crop sprites (0=seed, 1=sprout, 2=growing, 3=mature).
+	var img := Image.create(96, 96, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var outline := Color(0.24, 0.17, 0.11, 1.0)
+	var soil_dk := Color(0.32, 0.22, 0.13, 1.0)
+	var soil := Color(0.46, 0.33, 0.20, 1.0)
+	var soil_hi := Color(0.56, 0.42, 0.26, 1.0)
+	var leaf_dk := Color(0.22, 0.42, 0.17, 1.0)
+	var leaf := Color(0.35, 0.60, 0.24, 1.0)
+	var leaf_hi := Color(0.52, 0.76, 0.34, 1.0)
+	var potato_col := Color(0.80, 0.64, 0.38, 1.0)
+	var potato_hi := Color(0.92, 0.78, 0.50, 1.0)
+	var rice_gold := Color(0.88, 0.72, 0.28, 1.0)
+	var rice_hi := Color(0.96, 0.85, 0.45, 1.0)
+	var herb_flower := Color(0.68, 0.50, 0.82, 1.0)
+	var herb_hi := Color(0.82, 0.68, 0.94, 1.0)
+	var blossom := Color(0.96, 0.93, 0.82, 1.0)
+
+	# Soft tilled soil mound at base
+	_fill_circle(img, 48.0, 82.0, 31.0, 10.0, outline)
+	_fill_circle(img, 48.0, 81.0, 29.0, 8.5, soil_dk)
+	_fill_circle(img, 48.0, 79.0, 24.0, 6.5, soil)
+	_fill_circle(img, 44.0, 77.0, 14.0, 3.5, soil_hi)
+
+	if stage <= 0:
+		# Seed mound with tiny shoots / seeds
+		for sp_p in [Vector2(36, 77), Vector2(48, 75), Vector2(60, 78)]:
+			_fill_circle(img, sp_p.x, sp_p.y, 4.0, 2.8, outline)
+			_fill_circle(img, sp_p.x, sp_p.y, 2.8, 1.9, Color(0.76, 0.66, 0.44, 1.0))
+			_draw_line(img, sp_p + Vector2(0, -1), sp_p + Vector2(0, -7), 3.0, outline)
+			_draw_line(img, sp_p + Vector2(0, -1), sp_p + Vector2(0, -7), 1.6, leaf_hi)
+		return img
+
+	if stage == 1:
+		# Fresh sprouts
+		for bx in [33.0, 48.0, 63.0]:
+			var top_y := 58.0 if bx == 48.0 else 63.0
+			_draw_line(img, Vector2(bx, 78.0), Vector2(bx, top_y), 4.0, outline)
+			_draw_line(img, Vector2(bx, 78.0), Vector2(bx, top_y), 2.2, leaf)
+			_fill_circle(img, bx - 5.0, top_y, 6.0, 3.6, outline)
+			_fill_circle(img, bx - 5.0, top_y, 4.6, 2.5, leaf_hi)
+			_fill_circle(img, bx + 5.0, top_y + 1.0, 6.0, 3.6, outline)
+			_fill_circle(img, bx + 5.0, top_y + 1.0, 4.6, 2.5, leaf)
+		return img
+
+	if species == "rice":
+		var stem_col := rice_gold if stage >= 3 else leaf
+		var tip_col := rice_hi if stage >= 3 else leaf_hi
+		var count := 7 if stage >= 3 else 5
+		for i in range(count):
+			var frac := float(i) / float(maxi(1, count - 1)) - 0.5
+			var bx := 48.0 + frac * 34.0
+			var tx := 48.0 + frac * 50.0
+			var ty := (24.0 if stage >= 3 else 36.0) + absf(frac) * 18.0
+			_draw_line(img, Vector2(bx, 78.0), Vector2(tx, ty), 4.8, outline)
+			_draw_line(img, Vector2(bx, 78.0), Vector2(tx, ty), 2.8, leaf if stage < 3 else Color(0.68, 0.62, 0.26, 1.0))
+			if stage >= 3:
+				# Drooping golden rice panicle
+				var droop := Vector2(tx + (8.0 if frac >= 0.0 else -8.0), ty + 11.0)
+				_draw_line(img, Vector2(tx, ty), droop, 7.0, outline)
+				_draw_line(img, Vector2(tx, ty), droop, 4.6, stem_col)
+				_fill_circle(img, droop.x, droop.y - 3.0, 3.2, 2.4, tip_col)
+			else:
+				_fill_circle(img, tx, ty, 3.5, 6.0, outline)
+				_fill_circle(img, tx, ty, 2.2, 4.5, tip_col)
+		return img
+
+	if species == "herb":
+		var bush_h := 32.0 if stage >= 3 else 44.0
+		for st in [Vector2(30, bush_h + 10), Vector2(40, bush_h + 2), Vector2(48, bush_h - 4), Vector2(58, bush_h + 3), Vector2(66, bush_h + 12)]:
+			_draw_line(img, Vector2(48.0, 78.0), st, 4.5, outline)
+			_draw_line(img, Vector2(48.0, 78.0), st, 2.5, leaf_dk)
+			_fill_circle(img, st.x, st.y + 8.0, 8.5, 6.5, outline)
+			_fill_circle(img, st.x, st.y + 8.0, 6.8, 4.8, leaf)
+			_fill_circle(img, st.x - 1.5, st.y + 6.5, 4.0, 2.8, leaf_hi)
+			if stage >= 3:
+				_fill_circle(img, st.x, st.y - 2.0, 5.8, 6.2, outline)
+				_fill_circle(img, st.x, st.y - 2.0, 4.4, 4.8, herb_flower)
+				_fill_circle(img, st.x - 1.0, st.y - 3.5, 2.2, 2.4, herb_hi)
+		return img
+
+	# Default / potato: lush green bush + golden potatoes peeking out at stage 3
+	var clusters := [
+		Vector2(32, 54), Vector2(64, 55), Vector2(48, 42),
+		Vector2(36, 41), Vector2(60, 42), Vector2(48, 56),
+	]
+	if stage >= 3:
+		clusters.append(Vector2(48, 30))
+		clusters.append(Vector2(28, 47))
+		clusters.append(Vector2(68, 48))
+	for cl in clusters:
+		_fill_circle(img, cl.x, cl.y, 13.5, 11.5, outline)
+	for cl in clusters:
+		_fill_circle(img, cl.x, cl.y, 11.5, 9.5, leaf_dk)
+	for cl in clusters:
+		_fill_circle(img, cl.x - 1.0, cl.y - 2.0, 9.5, 7.5, leaf)
+		_fill_circle(img, cl.x - 2.5, cl.y - 4.0, 4.8, 3.5, leaf_hi)
+	if stage >= 3:
+		# Tiny pale blossoms on top of mature potato bush
+		for bp in [Vector2(38, 34), Vector2(56, 33), Vector2(48, 25)]:
+			_fill_circle(img, bp.x, bp.y, 4.0, 4.0, outline)
+			_fill_circle(img, bp.x, bp.y, 2.8, 2.8, blossom)
+		# Golden-tan potatoes peeking out at the soil base
+		for pp in [Vector2(33, 76), Vector2(48, 79), Vector2(62, 75)]:
+			_fill_circle(img, pp.x, pp.y, 8.8, 6.2, outline)
+			_fill_circle(img, pp.x, pp.y, 7.2, 4.8, potato_col)
+			_fill_circle(img, pp.x - 1.8, pp.y - 1.4, 3.4, 2.0, potato_hi)
+	return img

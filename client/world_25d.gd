@@ -81,6 +81,7 @@ var mm_box_props: MultiMeshInstance3D
 var mm_cyl_props: MultiMeshInstance3D
 var mm_static_shadows: MultiMeshInstance3D
 var mm_crops: MultiMeshInstance3D
+var mm_crop_sprites: MultiMeshInstance3D
 var mm_items: MultiMeshInstance3D
 var mm_item_sprites: MultiMeshInstance3D
 var mm_item_shadows: MultiMeshInstance3D
@@ -187,6 +188,9 @@ func _build_atlases() -> void:
 		static_entries["tree_bamboo"] = AtlasBuilder.make_bamboo_image()
 	if not static_entries.has("res_stone"):
 		static_entries["res_stone"] = AtlasBuilder.make_stone_image()
+	for sp in ["potato", "rice", "herb"]:
+		for st in range(4):
+			static_entries["crop_%s_%d" % [sp, st]] = AtlasBuilder.make_crop_image(sp, st)
 	static_atlas = AtlasBuilder.pack_textures(static_entries, 2048, 4)
 
 	var ent_entries: Dictionary = {}
@@ -310,6 +314,7 @@ func _build_multimeshes() -> void:
 	var crop_box := BoxMesh.new()
 	crop_box.size = Vector3(0.55, 0.35, 0.55)
 	mm_crops = _make_mm("MM_Crops", crop_box, prop_mat, false)
+	mm_crop_sprites = _make_mm("MM_CropSprites", unit_quad, billboard_mat, true)
 
 	var item_box := BoxMesh.new()
 	item_box.size = Vector3(0.40, 0.28, 0.40)
@@ -992,80 +997,105 @@ func _sync_dynamic_props(wanted_doors: Dictionary, wanted_turbines: Dictionary) 
 
 
 func _rebuild_semi_dynamic_layers(snap: Dictionary) -> void:
-	# Crops (4 visual stages: seed -> sprout -> growing -> mature warm gold)
+	# Crops (4-stage painterly billboard sprites, cleanly behind ground items)
+	var s_uvs: Dictionary = static_atlas.get("uvs", {})
+	var s_sizes: Dictionary = static_atlas.get("sizes", {})
 	var crop_xforms: Array[Transform3D] = []
 	var crop_cols: Array[Color] = []
+	var crop_sprite_entries: Array[Dictionary] = []
 	var crops = snap.get("crops", [])
 	if crops is Array:
 		for cr in crops:
 			if not (cr is Dictionary):
 				continue
-			var cx := float(cr.get("x", 0)) + 0.5
-			var cz := float(cr.get("y", 0)) + 0.5
-			var prog := clampf(float(cr.get("progress", cr.get("growth", 0.5))), 0.0, 1.0)
-			var h_sc := lerpf(0.18, 1.15, prog)
-			var w_sc := lerpf(0.35, 1.05, prog)
-			var col := Color(0.45, 0.36, 0.22)
-			if prog >= 0.90:
-				col = Color(0.88, 0.74, 0.28) # mature warm gold
-			elif prog >= 0.50:
-				col = Color(0.34, 0.66, 0.28)
-			elif prog >= 0.20:
-				col = Color(0.48, 0.74, 0.36)
-			crop_xforms.append(Transform3D(Basis.from_scale(Vector3(w_sc, h_sc, w_sc)), Vector3(cx, 0.175 * h_sc, cz)))
-			crop_cols.append(col)
+			var cx_i := int(cr.get("x", 0))
+			var cx := float(cx_i) + 0.5
+			var cz := float(cr.get("y", 0)) + 0.44 + float(posmod(cx_i, 16)) * 0.001
+			var csp := str(cr.get("crop", "potato"))
+			var prog := clampf(float(cr.get("growth", cr.get("progress", 0.5))), 0.0, 1.0)
+			var stage: int = host._crop_stage(prog)
+			var ckey := "crop_%s_%d" % [csp, stage]
+			if not s_uvs.has(ckey):
+				ckey = "crop_potato_%d" % stage
+			if s_uvs.has(ckey):
+				var cuv: Rect2 = s_uvs[ckey]
+				var csc := 0.70 if stage == 0 else (0.80 if stage == 1 else (0.88 if stage == 2 else 0.94))
+				crop_sprite_entries.append({
+					"xform": Transform3D(Basis.from_scale(Vector3(csc, csc, 1.0)), Vector3(cx, 0.0, cz)),
+					"col": Color(1.0, 1.0, 1.0, 0.05 if stage == 0 else 0.28),
+					"custom": Color(cuv.position.x, cuv.position.y, cuv.size.x, cuv.size.y),
+					"z": cz,
+				})
+			else:
+				var h_sc := lerpf(0.18, 1.15, prog)
+				var w_sc := lerpf(0.35, 1.05, prog)
+				crop_xforms.append(Transform3D(Basis.from_scale(Vector3(w_sc, h_sc, w_sc)), Vector3(cx, 0.175 * h_sc, float(cr.get("y", 0)) + 0.5)))
+				crop_cols.append(Color(0.88, 0.74, 0.28) if prog >= 0.90 else Color(0.34, 0.66, 0.28))
+	crop_sprite_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["z"]) < float(b["z"]))
+	var mm_crs := _ensure_mm_capacity(mm_crop_sprites, crop_sprite_entries.size())
+	for i in range(crop_sprite_entries.size()):
+		var cse: Dictionary = crop_sprite_entries[i]
+		mm_crs.set_instance_transform(i, cse["xform"])
+		mm_crs.set_instance_color(i, cse["col"])
+		mm_crs.set_instance_custom_data(i, cse["custom"])
 	var mm_cr := _ensure_mm_capacity(mm_crops, crop_xforms.size())
 	for i in range(crop_xforms.size()):
 		mm_cr.set_instance_transform(i, crop_xforms[i])
 		mm_cr.set_instance_color(i, crop_cols[i])
 
-	# Ground items (billboard sprites from static_atlas; fallback box for unknown items)
+	# Ground items (deterministic sub-tile fan-out cleanly IN FRONT of crops)
 	var item_xforms: Array[Transform3D] = []
 	var item_cols: Array[Color] = []
 	var item_sprite_entries: Array[Dictionary] = []
 	var ish_xforms: Array[Transform3D] = []
 	var ish_cols: Array[Color] = []
-	var s_uvs: Dictionary = static_atlas.get("uvs", {})
-	var s_sizes: Dictionary = static_atlas.get("sizes", {})
 	var items = snap.get("items", [])
 	if items is Array:
-		for it in items:
-			if not (it is Dictionary):
-				continue
-			var ix_i := int(it.get("x", 0))
-			var ix := float(ix_i) + 0.5
-			var iz := float(it.get("y", 0)) + 0.62 + float(posmod(ix_i, 16)) * 0.002
-			var iname := str(it.get("item", ""))
-			var ikey := "item_" + iname
-			if s_uvs.has(ikey):
-				var iuv: Rect2 = s_uvs[ikey]
-				var isz: Vector2i = s_sizes.get(ikey, Vector2i(128, 128))
-				var iar := float(isz.x) / maxf(1.0, float(isz.y))
-				var iw := 0.68
-				var ih := iw / iar
-				if ih > 0.68:
-					ih = 0.68
-					iw = ih * iar
-				item_sprite_entries.append({
-					"xform": Transform3D(Basis.from_scale(Vector3(iw, ih, 1.0)), Vector3(ix, 0.0, iz)),
-					"col": Color(1.0, 1.0, 1.0, 0.0), # sway weight = 0 for ground items
-					"custom": Color(iuv.position.x, iuv.position.y, iuv.size.x, iuv.size.y),
-					"z": iz,
-				})
-				ish_xforms.append(Transform3D(Basis.from_scale(Vector3(0.58, 1.0, 0.36)), Vector3(ix, 0.014, iz)))
-				ish_cols.append(Color(1, 1, 1, 0.30))
-			else:
-				var icol := Color(0.86, 0.66, 0.36)
-				if iname == "food" or iname == "preserved_food":
-					icol = Color(0.86, 0.42, 0.36)
-				elif iname == "wood":
-					icol = Color(0.60, 0.40, 0.22)
-				elif iname == "plank":
-					icol = Color(0.76, 0.56, 0.32)
-				elif iname.contains("water"):
-					icol = Color(0.36, 0.68, 0.92)
-				item_xforms.append(Transform3D(Basis.IDENTITY, Vector3(ix, 0.14, float(it.get("y", 0)) + 0.5)))
-				item_cols.append(icol)
+		var grouped_items: Dictionary = host._group_items_by_cell(items)
+		for cell_v in grouped_items.keys():
+			var cell: Vector2i = cell_v
+			var cell_list: Array = grouped_items[cell_v]
+			var cnt_in_cell := cell_list.size()
+			for si in range(cnt_in_cell):
+				var it: Dictionary = cell_list[si]
+				var lay: Dictionary = host._item_slot_layout(si, cnt_in_cell)
+				var off: Vector2 = lay["off"]
+				var sc: float = lay["scale"]
+				var ix := float(cell.x) + 0.5 + off.x
+				var iz := float(cell.y) + 0.72 + off.y + float(si) * 0.004 + float(posmod(cell.x, 16)) * 0.001
+				var iname := str(it.get("item", ""))
+				var ikey := "item_" + iname
+				if s_uvs.has(ikey):
+					var iuv: Rect2 = s_uvs[ikey]
+					var isz: Vector2i = s_sizes.get(ikey, Vector2i(128, 128))
+					var iar := float(isz.x) / maxf(1.0, float(isz.y))
+					var max_d := 0.72 * sc
+					var iw := max_d
+					var ih := iw / iar
+					if ih > max_d:
+						ih = max_d
+						iw = ih * iar
+					item_sprite_entries.append({
+						"xform": Transform3D(Basis.from_scale(Vector3(iw, ih, 1.0)), Vector3(ix, 0.02, iz)),
+						"col": Color(1.06, 1.06, 1.06, 0.0), # sway weight = 0, slight clarity pop
+						"custom": Color(iuv.position.x, iuv.position.y, iuv.size.x, iuv.size.y),
+						"z": iz,
+					})
+					ish_xforms.append(Transform3D(Basis.from_scale(Vector3(0.58 * sc, 1.0, 0.36 * sc)), Vector3(ix, 0.015, iz)))
+					ish_cols.append(Color(1, 1, 1, 0.30))
+				else:
+					var icol := Color(0.86, 0.66, 0.36)
+					if iname == "food" or iname == "preserved_food":
+						icol = Color(0.86, 0.42, 0.36)
+					elif iname == "wood":
+						icol = Color(0.60, 0.40, 0.22)
+					elif iname == "plank":
+						icol = Color(0.76, 0.56, 0.32)
+					elif iname.contains("water"):
+						icol = Color(0.36, 0.68, 0.92)
+					item_xforms.append(Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), Vector3(ix, 0.14 * sc, iz)))
+					item_cols.append(icol)
 	item_sprite_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["z"]) < float(b["z"]))
 	var mm_is := _ensure_mm_capacity(mm_item_sprites, item_sprite_entries.size())

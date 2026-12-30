@@ -598,6 +598,7 @@ const ITEM_SPRITE_IDS: Array[String] = [
 	"neural_implant", "wool", "leather", "cloth", "clothing", "leather_clothing", "club", "bow", "arrow",
 ]
 var item_textures: Dictionary = {}  # item_id -> Texture2D
+var crop_textures: Dictionary = {}  # "<species>_<stage>" -> Texture2D
 var animal_visual: Dictionary = {}  # id -> {pos:Vector2,face,last_move}
 var door_open: Dictionary = {}      # "x,y" -> openness 0..1
 const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
@@ -1725,6 +1726,53 @@ func _load_world_sprites() -> void:
 			var tex = load(fpath)
 			if tex is Texture2D:
 				item_textures[k] = tex
+	for sp in ["potato", "rice", "herb"]:
+		for st in range(4):
+			var cimg := NuwaAtlasBuilder.make_crop_image(sp, st)
+			crop_textures["%s_%d" % [sp, st]] = ImageTexture.create_from_image(cimg)
+
+func _crop_stage(growth: float) -> int:
+	if growth < 0.25: return 0
+	if growth < 0.55: return 1
+	if growth < 0.90: return 2
+	return 3
+
+func _item_slot_layout(idx_in_cell: int, count_in_cell: int) -> Dictionary:
+	if count_in_cell <= 1:
+		return {"off": Vector2.ZERO, "scale": 1.0}
+	if count_in_cell == 2:
+		var offs2 := [Vector2(-0.22, -0.04), Vector2(0.22, 0.06)]
+		return {"off": offs2[idx_in_cell % 2], "scale": 0.78}
+	if count_in_cell <= 4:
+		var offs4 := [
+			Vector2(-0.21, -0.16), Vector2(0.21, -0.16),
+			Vector2(-0.21, 0.18), Vector2(0.21, 0.18),
+		]
+		return {"off": offs4[idx_in_cell % 4], "scale": 0.68}
+	var offs9 := [
+		Vector2(-0.26, -0.20), Vector2(0.0, -0.20), Vector2(0.26, -0.20),
+		Vector2(-0.26, 0.0), Vector2(0.0, 0.0), Vector2(0.26, 0.0),
+		Vector2(-0.26, 0.20), Vector2(0.0, 0.20), Vector2(0.26, 0.20),
+	]
+	return {"off": offs9[idx_in_cell % 9], "scale": 0.54}
+
+func _group_items_by_cell(items: Array) -> Dictionary:
+	var grouped: Dictionary = {}
+	for it in items:
+		if not (it is Dictionary):
+			continue
+		var cell := Vector2i(int(it.get("x", 0)), int(it.get("y", 0)))
+		if not grouped.has(cell):
+			grouped[cell] = []
+		(grouped[cell] as Array).append(it)
+	for ck in grouped.keys():
+		(grouped[ck] as Array).sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ia := int(a.get("id", 0))
+			var ib := int(b.get("id", 0))
+			if ia != ib:
+				return ia < ib
+			return str(a.get("item", "")) < str(b.get("item", "")))
+	return grouped
 
 func _animal_frame_name(a: Dictionary, moving: bool) -> String:
 	var aid := int(a.get("id", 0))
@@ -10437,34 +10485,60 @@ func _draw() -> void:
 			if has_missing_alert:
 				draw_string(ui_font, Vector2((bx + 1) * TILE - 11, by * TILE + 11), "⚠", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.78, 0.24))
 
-	# Layer 4b: Ground Items
+	# Layer 4a2: Crops (4-stage painterly sprites, behind ground items)
+	if snap.has("crops") and (snap.get("crops") is Array):
+		for cr in snap.get("crops"):
+			if not (cr is Dictionary): continue
+			var cx_i := int(cr.get("x", 0)); var cy_i := int(cr.get("y", 0))
+			if cx_i < x0 - 1 or cx_i > x1 + 1 or cy_i < y0 - 1 or cy_i > y1 + 1: continue
+			var csp := str(cr.get("crop", "potato"))
+			var cprog := clampf(float(cr.get("growth", cr.get("progress", 0.5))), 0.0, 1.0)
+			var cstage := _crop_stage(cprog)
+			var ckey := "%s_%d" % [csp, cstage]
+			var ctex: Texture2D = crop_textures.get(ckey, crop_textures.get("potato_%d" % cstage, null))
+			if ctex != null:
+				var sway_c := sin(elapsed_total * 1.4 + float(cx_i) * 1.7 + float(cy_i) * 2.3) * 1.2
+				var cc := Vector2(cx_i + 0.5, cy_i + 0.52) * TILE
+				draw_texture_rect(ctex, Rect2(cc - Vector2(14.0 - sway_c, 16.0), Vector2(28.0, 28.0)), false)
+
+	# Layer 4b: Ground Items (deterministic sub-tile fan-out so shared tiles never overlap)
 	if snap.has("items") and (snap.get("items") is Array):
-		for it in snap.get("items"):
-			if not (it is Dictionary): continue
-			var ix := int(it.get("x", 0)); var iy := int(it.get("y", 0))
-			if ix < x0 or ix > x1 or iy < y0 or iy > y1: continue
-			var c := Vector2(ix + 0.5, iy + 0.5) * TILE
-			var iname := str(it.get("item", ""))
-			var icnt := int(it.get("count", 1))
-			var itex: Texture2D = item_textures.get(iname, null)
-			if itex != null:
-				_draw_ellipse_shadow(c + Vector2(0, 8.0), 9.5, 0.28)
-				draw_texture_rect(itex, Rect2(c - Vector2(12, 12), Vector2(24, 24)), false)
-				if cam.zoom.x >= 0.75:
-					var ic_fs := clampi(content_font_size - 3, 9, 22)
-					var ic_txt := str(icnt)
-					draw_string_outline(ui_font, c + Vector2(3, 10), ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.85))
-					draw_string(ui_font, c + Vector2(3, 10), ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
-			else:
-				var icol := Color(0.86, 0.66, 0.36)
-				if iname == "food" or iname == "preserved_food": icol = Color(0.86, 0.42, 0.36)
-				elif iname == "wood": icol = Color(0.60, 0.40, 0.22)
-				elif iname == "plank": icol = Color(0.76, 0.56, 0.32)
-				elif iname.contains("water"): icol = Color(0.36, 0.68, 0.92)
-				draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), icol)
-				draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), Color(0.1, 0.1, 0.1, 0.7), false, 1.0)
-				if cam.zoom.x >= 0.75:
-					draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color.WHITE)
+		var grouped_items := _group_items_by_cell(snap.get("items"))
+		for cell_v in grouped_items.keys():
+			var cell: Vector2i = cell_v
+			if cell.x < x0 or cell.x > x1 or cell.y < y0 or cell.y > y1: continue
+			var cell_list: Array = grouped_items[cell_v]
+			var cnt_in_cell := cell_list.size()
+			for si in range(cnt_in_cell):
+				var it: Dictionary = cell_list[si]
+				var lay := _item_slot_layout(si, cnt_in_cell)
+				var off: Vector2 = lay["off"]
+				var sc: float = lay["scale"]
+				var c := Vector2(float(cell.x) + 0.5 + off.x, float(cell.y) + 0.5 + off.y) * TILE
+				var iname := str(it.get("item", ""))
+				var icnt := int(it.get("count", 1))
+				var itex: Texture2D = item_textures.get(iname, null)
+				if itex != null:
+					var dsz := 24.0 * sc
+					_draw_ellipse_shadow(c + Vector2(0, dsz * 0.34), dsz * 0.40, 0.28)
+					draw_texture_rect(itex, Rect2(c - Vector2(dsz * 0.5, dsz * 0.5), Vector2(dsz, dsz)), false)
+					if cam.zoom.x >= 0.75:
+						var ic_fs := clampi(int(round(float(content_font_size - 3) * maxf(0.75, sc))), 8, 22)
+						var ic_txt := str(icnt)
+						var tpos := c + Vector2(dsz * 0.10, dsz * 0.42)
+						draw_string_outline(ui_font, tpos, ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.85))
+						draw_string(ui_font, tpos, ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
+				else:
+					var bsz := 12.0 * sc
+					var icol := Color(0.86, 0.66, 0.36)
+					if iname == "food" or iname == "preserved_food": icol = Color(0.86, 0.42, 0.36)
+					elif iname == "wood": icol = Color(0.60, 0.40, 0.22)
+					elif iname == "plank": icol = Color(0.76, 0.56, 0.32)
+					elif iname.contains("water"): icol = Color(0.36, 0.68, 0.92)
+					draw_rect(Rect2(c - Vector2(bsz * 0.5, bsz * 0.5), Vector2(bsz, bsz)), icol)
+					draw_rect(Rect2(c - Vector2(bsz * 0.5, bsz * 0.5), Vector2(bsz, bsz)), Color(0.1, 0.1, 0.1, 0.7), false, 1.0)
+					if cam.zoom.x >= 0.75:
+						draw_string(ui_font, c + Vector2(-3, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 8, 22), Color.WHITE)
 
 	# Layer 4c: Designations
 	var desigs = snap.get("designations", [])
@@ -10669,16 +10743,25 @@ func _draw_speech_overlay() -> void:
 				if bpos.x < -30.0 or bpos.x > vp_size.x + 30.0 or bpos.y < -30.0 or bpos.y > vp_size.y + 30.0: continue
 				speech_overlay.draw_string(ui_font, bpos, "⚠", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.78, 0.24))
 
-		# Ground item counts (micro LOD)
+		# Ground item counts (micro LOD, fanned out matching 2.5D sub-tile positions)
 		if cam.zoom.x >= 0.75 and snap.get("items") is Array:
-			var ic_fs := clampi(content_font_size - 3, 9, 20)
-			for it in snap.get("items"):
-				if not (it is Dictionary): continue
-				var ipos := _world_2d_to_screen(Vector2(float(it.get("x", 0)) + 0.5, float(it.get("y", 0)) + 0.5) * TILE, 0.25)
-				if ipos.x < -30.0 or ipos.x > vp_size.x + 30.0 or ipos.y < -30.0 or ipos.y > vp_size.y + 30.0: continue
-				var itxt := str(int(it.get("count", 1)))
-				speech_overlay.draw_string_outline(ui_font, ipos + Vector2(4, 9), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
-				speech_overlay.draw_string(ui_font, ipos + Vector2(4, 9), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
+			var grouped_ov := _group_items_by_cell(snap.get("items"))
+			var base_ic_fs := clampi(content_font_size - 3, 9, 20)
+			for cell_v in grouped_ov.keys():
+				var cell: Vector2i = cell_v
+				var cell_list: Array = grouped_ov[cell_v]
+				var cnt_in_cell := cell_list.size()
+				for si in range(cnt_in_cell):
+					var it: Dictionary = cell_list[si]
+					var lay := _item_slot_layout(si, cnt_in_cell)
+					var off: Vector2 = lay["off"]
+					var sc: float = lay["scale"]
+					var ipos := _world_2d_to_screen(Vector2(float(cell.x) + 0.5 + off.x, float(cell.y) + 0.72 + off.y) * TILE, 0.18 * sc)
+					if ipos.x < -30.0 or ipos.x > vp_size.x + 30.0 or ipos.y < -30.0 or ipos.y > vp_size.y + 30.0: continue
+					var ic_fs := maxi(8, int(round(float(base_ic_fs) * (0.82 if cnt_in_cell > 4 else 1.0))))
+					var itxt := str(int(it.get("count", 1)))
+					speech_overlay.draw_string_outline(ui_font, ipos + Vector2(3, 8), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
+					speech_overlay.draw_string(ui_font, ipos + Vector2(3, 8), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
 
 		# Animal designation badges (always visible) & species names (micro LOD / selected)
 		if snap.get("animals") is Array:
