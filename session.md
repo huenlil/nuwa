@@ -3,8 +3,9 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前分支 / HEAD**：`master` @ `256c397`（本地多個 commit 尚未 push）
-- **主要目標**：完成 UI Spec v3 整併與夜晚光影修正、驗證河流／涉水過河與系統視窗 6 分頁新版執行檔。
+- **目前分支 / HEAD**：`master` @ `8b997b3`（本地多個 commit 尚未 push；緊接將以獨立 doc commit 同步本檔與 `PROGRESS.md`）
+- **主要目標**：完成作物貼圖／同格多物資分格與死亡狀態清理／UI 修正，依功能組別分開 commit 並重新建置匯出執行檔。
+- **Commit 分組規範**：同組功能（例如同一個 UI 修正）可一起 commit；非同組功能與文件／規格變更必須分開 commit。
 
 ---
 
@@ -15,41 +16,38 @@
 - `4c8e1ea` `feat(assets): add 39 item sprites for ground & haul`（39 張 `128×128` RGBA PNG，已接線 2D/2.5D 地面與搬運）
 - `6721e4e` `docs(spec): merge UI spec v3 and add progress matrix`（整併至 `docs/Godot_spec.md`，新增 `docs/ui-spec-progress-matrix.md`，移除舊草稿）
 - `256c397` `docs(spec): merge night lighting readability spec`（整併至 `docs/Godot_spec.md` §4.2 與矩陣 §7，移除舊草稿）
+- `7c7af1f` `docs: add multi-AI progress tracker and handoff guide`
+- `8b5ebb6` `feat(core,client): rivers, wading, grid UI & night light`
+- `33cdb07` `fix(client): add crop sprites & tile item fan-out`（`client/atlas_builder.gd`, `client/main.gd`, `client/world_25d.gd`）
+- `8b997b3` `fix(core,client): clear dead pawn state & UI`（`core/src/lib.rs`, `client/main.gd`, `client/world_25d.gd`）
 
 ---
 
-## 2. 工作區未 Commit 的功能變更（刻意與文件 commit 分離）
+## 2. 驗證與執行檔狀態
 
-| 檔案 | 變更摘要 | 驗證狀態 |
-|---|---|---|
-| `core/src/lib.rs` | 有機雙諧波河流＋四向圓潤池塘、`ShallowWater` 涉水減速（`≤0.45×`）＋`Sand`（`0.90×`）、`Pawn.recent_steps`（`#[serde(skip)]`）＋snapshot `"trail"` | `cargo test --lib` **120/120 通過**；`dist/nuwa-core-serve.exe` 已安裝（`4,355,584` bytes） |
-| `client/world_25d.gd` | 預計算 `water_field_map`（對角橋接、深水、淺灘、沙岸）、柔和暖光 `#FFE0A8`＋重疊衰減、`bp_mat` 吃進 `day_tint`、夜間角色底光提亮 12%–16% 與腳底淡環 | `--check-only` exit 0 |
-| `client/shaders/terrain_25d.gdshader` | 平滑水體場取樣、順流水波紋、淺灘踏石與破碎岸邊泡沫 | 隨 `savepack` 打包完成 |
-| `client/atlas_builder.gd` | `make_warm_light_image()` 改平滑高斯衰減至 `alpha = 0` | `--check-only` exit 0 |
-| `client/ui/paper_vignette.gdshader` | 暗角 `0.18 → 0.12`、中心無暗化半徑 `0.55 → 0.70`、噪點 `0.08 → 0.06` | 隨 `savepack` 打包完成 |
-| `client/main.gd` | `"trail"` 弧長平滑插值（門檻 `4 → 16` 格）＋2D 淺灘踏石；系統視窗 6 分頁統一格線／篩選／圖示＋修正 `組長分工表`；2D 夜晚色溫 `#637193`、5 段高斯 `light_texture`＋降能 `0.72`、雨絲 `#B8C8DC` Alpha `0.26`／`420`、藍圖調色、夜間腳底淡環 | `--check-only` exit 0 |
+| 項目 | 結果 |
+|---|---|
+| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **121 passed; 0 failed**（含新測試 `dead_pawn_clears_job_draft_leader_and_sanitizes_on_load`） |
+| `godot.cmd --headless --check-only`（`main.gd`、`world_25d.gd`） | exit 0 |
+| `cargo build --release --bin serve` → `dist/nuwa-core-serve.exe` | 已安裝（`4,356,608` bytes，`2026/12/30 11:57:54`） |
+| `godot.cmd --export-release` → `dist/nuwa-client.exe` | 已安裝（`107,730,680` bytes，`2026/12/30 11:57:31`） |
 
 ---
 
 ## 3. 目前阻塞點
 
-- `dist/nuwa-client.tmp` 已完成打包，但使用者目前開啟遊戲中鎖住了 `dist/nuwa-client.exe`，導致重新命名失敗。
-- **規則提醒**：絕不強制關閉使用者的 `nuwa-client.exe`／`nuwa-core-serve.exe`。
+- 無。工作區功能程式碼皆已 commit，兩份 release 執行檔皆已更新且無鎖定。
 
 ---
 
 ## 4. 接手後立即做的下一步（Next Actions）
 
-1. 請使用者關閉遊戲後，執行：
-   ```powershell
-   Remove-Item -Force -ErrorAction SilentlyContinue D:\AILab\nuwa\dist\nuwa-client.tmp
-   godot.cmd --headless --path D:\AILab\nuwa\client --export-release "Windows Desktop" "D:/AILab/nuwa/dist/nuwa-client.exe"
-   ```
-2. 讓使用者實機確認 4 件事：河流形狀與踏石、涉水過河無瞬移、系統視窗 6 分頁格線與分工表、夜晚光影可讀性。
-3. 確認沒問題後：
-   - 更新 `docs/ui-spec-progress-matrix.md`（將 `N-01`–`N-05` 與 6 分頁對應列改 `✅`）。
-   - 將目前未 commit 的 6 個程式碼檔獨立 commit（不與 doc commit 混在一起）。
-4. 接著依 [PROGRESS.md](PROGRESS.md) 推進 **P1（UI Spec v3）**：
+1. 讓使用者實機確認（開舊存檔 `autosave.json` 時自動清理 4 位死者的殘留任務與組長指派）：
+   - 巴瑞·歐卡佛等 4 位死者在上方小人列移至尾端、灰化並標註 `☠ 已死亡`。
+   - 點選死者時，Inspector 顯示紅字 `☠ ...（已死亡）`、禁用徵召／取消命令／工作指令，不再顯示 `組長分工` 或 `工作：進食`，地圖上無黃色工作目標線。
+   - 順帶確認河流形狀與踏石、涉水過河、系統視窗 6 分頁格線與夜晚光影。
+2. 實機確認沒問題後，更新 `docs/ui-spec-progress-matrix.md`（將 `N-01`–`N-05` 與 6 分頁對應列改 `✅`，獨立 doc commit）。
+3. 接著依 [PROGRESS.md](PROGRESS.md) 推進 **P1（UI Spec v3）**：
    - `T-UI-01` `#2E2924` 統一標題列
    - `T-UI-02` 去 64+ 處系統彩色 Emoji ＋ Badge/Chip 元件
    - `T-UI-03` 頂部資源條去 `#0.0/#1.0` 內部編號與警報過濾
