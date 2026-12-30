@@ -1,0 +1,90 @@
+# PROGRESS.md — Nuwa 總進度看板與多 AI TODO List
+
+> **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
+> **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
+> **最後更新**：2026-12-30（`HEAD` = `256c397`，尚未 push）
+
+---
+
+## 1. 目前狀態快照（Active Workspace WIP）
+
+- **Git 分支**：`master`（本地超前 origin，尚未 push）
+- **最新 Commit**：`256c397` `docs(spec): merge night lighting readability spec`
+- **工作區未 commit 功能變更（待使用者關閉遊戲匯出驗證後再 commit）**：
+  - `core/src/lib.rs`：有機雙諧波河流曲線、四向圓潤池塘、淺灘涉水減速（`ShallowWater ≤ 0.45×`、`Sand 0.90×`）、`Pawn.recent_steps` 瞬態步進軌跡（snapshot `"trail"`）防瞬移。**`cargo test --lib` 120/120 通過**，`dist/nuwa-core-serve.exe` 已安裝。
+  - `client/world_25d.gd` + `client/shaders/terrain_25d.gdshader`：預計算平滑 `water_field_map`（對角溪流橋接、順流水波紋、淺灘踏石）、2.5D 柔和暖光 `#FFE0A8` 與鄰燈重疊衰減、`bp_mat` 吃進日夜調色、夜間實體底光提亮 12%–16%、夜間腳底淡環。
+  - `client/atlas_builder.gd`：`make_warm_light_image()` 改為平滑高斯羽化至 `alpha = 0`。
+  - `client/ui/paper_vignette.gdshader`：暗角降至 `0.12`、中心 `0.70` 零暗化、和紙噪點 `0.06`。
+  - `client/main.gd`：
+    - 依 `"trail"` 弧長平滑插值移動（瞬移硬切門檻 `4 → 16` 格）＋ 2D 淺灘踏石。
+    - 系統視窗 **全部 6 個分頁**（動物／野生／生產／貿易／派系訴求／遠征）統一格線表格、分類／物種篩選、`20×20` 圖示、頂部 Tab 選中態修正、修正 `組長分工表` `pawn → pawn` bug。
+    - 2D 夜晚色溫 `#637193`、`light_texture` 5 段高斯羽化＋`PointLight2D` 能量降至 `lerpf(0.08, 0.72)`、雨絲 `#B8C8DC` Alpha `0.26`／`amount=420`、2D 藍圖吃進調色、2D 夜間腳底淡環。
+- **目前阻塞**：`dist/nuwa-client.tmp` 已完成打包，但使用者遊戲開啟中鎖住 `dist/nuwa-client.exe`，待關閉後覆蓋匯出。
+
+---
+
+## 2. 優先順序 TODO Backlog（多 AI 可認領）
+
+### P0 — 立即收尾與驗證
+
+| 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
+|:---:|---|---|---|---|---|
+| `[!]` | `T-REL-01` | 覆蓋匯出最新 `dist/nuwa-client.exe` 並實機確認河流、涉水過河、系統 6 分頁、夜晚光影 | 待使用者關遊戲 | `dist/nuwa-client.exe` | 關閉遊戲後 `--export-release` exit 0，無 `.tmp` 殘留 |
+| `[ ]` | `T-REL-02` | 驗證通過後，更新 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 的 `N-01`–`N-05` 與 6 分頁狀態為 `✅`，並獨立 commit 功能變更 | — | `core/src/lib.rs`, `client/*`, `docs/ui-spec-progress-matrix.md` | 使用者同意後 commit，與文件 commit 分離 |
+
+### P1 — UI Spec v3 對齊（詳細表見 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)）
+
+| 狀態 | ID | 任務（對應矩陣 ID） | Owner | 相關檔案 | 驗收標準 |
+|:---:|---|---|---|---|---|
+| `[ ]` | `T-UI-01` | Phase 1：所有浮動視窗統一內建 `#2E2924` 深炭木標題列（`W-06`, `T-03`, `R-02`） | — | `client/nuwa_window.gd`, `client/main.gd` | 僅頂部圓角、淺字 `#F0E8DC`、可拖曳＋關閉鈕 |
+| `[ ]` | `T-UI-02` | Phase 1：清除 `main.gd` 內 64+ 處系統彩色 Emoji，改用單色向量／和風圖示（`R-03`），並建立共用圓角 Badge/Chip 工廠函式（`R-04`） | — | `client/main.gd` | 全專案無 OS 原生彩色 Emoji，狀態／工作站皆用 Badge |
+| `[ ]` | `T-UI-03` | Phase 1：頂部資源條移除 `#0–#7`、`停電#0.0` 等內部編號（`H-02`），警報列過濾一般命令取消 Log（`H-03`） | — | `client/main.gd` | 停電彙總成精簡膠囊，警報僅含需注意事件 |
+| `[ ]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | — | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
+| `[ ]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | — | `client/main.gd` | 無文字括號堆砌，進度可視化 |
+| `[ ]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`X` 視覺強弱層級（`M-02`） | — | `client/main.gd` | 數字 `1–4` 顏色層級分明、易掃讀 |
+| `[ ]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、藍圖詳情卡核對（`M-09`）、設定選單補渲染倍率 `0.75x/1.0x/1.25x`（`S-03`） | — | `client/main.gd` | 倉庫與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
+
+### P2 — 美術素材補齊（詳細表見 [docs/asset-object-matrix.md](docs/asset-object-matrix.md)）
+
+| 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
+|:---:|---|---|---|---|---|
+| `[ ]` | `T-ART-01` | Phase A：補齊 `tree_bamboo.png`、`res_stone.png`、`hostile_raider.png` 與 3 種農作物（`potato`/`rice`/`herb` 成長階段圖） | — | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 消除世界自然物件與敵人程式假圖 |
+| `[ ]` | `T-ART-02` | Phase B：核心高能見度建築／家具 PNG（`bed`, `sleeping_bag`, `campfire`, `chess_table`, `stove`, `crafting_bench`, `research_bench`, `well`, `water_tank`, `solar_panel`, `battery`） | — | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 2D / 2.5D 一致顯示並更新矩陣 |
+| `[ ]` | `T-ART-03` | 微調：`item_milk.png` 瓶耳內圈透明挖空（可選，確認不誤傷瓶身） | — | `client/assets/item_milk.png` | 綠底檢視無白塊、瓶身完整 |
+
+### P2 — 核心玩法與效能
+
+| 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
+|:---:|---|---|---|---|---|
+| `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
+| `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
+
+### Phase Z — 延後項目（最後製作）
+
+| 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
+|:---:|---|---|---|---|---|
+| `[Z]` | `T-AUD-01` | 音效系統（`Ambient`/`BGM`/`UI` bus 池、UI SFX、對照 [docs/asset-object-matrix.md](docs/asset-object-matrix.md) 全部 cue、環境音與 BGM） | 延後 | `client/audio/*` | `[DEFERRED / 最後製作]` |
+
+---
+
+## 3. 近期已完成里程碑（最近 8 個 Commit）
+
+- `[x]` `256c397` `docs(spec): merge night lighting readability spec` — 整併夜晚光影規格至 `Godot_spec.md` §4.2 & 進度矩陣
+- `[x]` `6721e4e` `docs(spec): merge UI spec v3 and add progress matrix` — 整併 UI Spec v3 並建立 `docs/ui-spec-progress-matrix.md`（58 項）
+- `[x]` `4c8e1ea` `feat(assets): add 39 item sprites for ground & haul` — 39 張 `128×128` 透明物資 PNG，2D／2.5D 地面與搬運接線
+- `[x]` `1930c31` `docs: add asset and object matrix` — 建立物件／資源／圖像／延後音效矩陣
+- `[x]` `b0b004c` `feat(core): hunt chain, species needs & combat AI` — 打獵製武鏈、娛樂平衡（營火／棋桌）、`飢餓 > 飲水 > 睡眠 > 其它`、機器人／義體人差異、戰鬥反擊／逃跑
+- `[x]` `c526f34` `feat(client): organic water edges & animal hunting` — 動物選取／狩獵、初版有機岸線
+- `[x]` `b03f079` `feat(client): add 2.5D renderer & compact inspector` — Godot 2.5D 正交管線與折疊式人物資訊
+- `[x]` `d1fb70d` `docs(spec): merge ADR-28 2.5D & 250x250 baseline` — Option D 增量同步驗收與 250×250 基準
+
+---
+
+## 4. 追蹤文件索引
+
+- 協作規範：[AGENTS.md](AGENTS.md)
+- 交接日誌：[session.md](session.md)
+- UI 進度矩陣：[docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)
+- 物件／素材／音效矩陣：[docs/asset-object-matrix.md](docs/asset-object-matrix.md)
+- 殖民者需求優先級矩陣：[docs/colonist-needs-priority-matrix.md](docs/colonist-needs-priority-matrix.md)
+- 權威規格：[docs/Godot_spec.md](docs/Godot_spec.md)、[docs/spec.md](docs/spec.md)、[docs/decisions.md](docs/decisions.md)
