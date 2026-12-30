@@ -7889,7 +7889,14 @@ impl Sim {
         let seq = self.caravan_seq;
         self.caravan_seq += 1;
         let id = seq + 1;
-        let names = ["河岸商隊", "舊世界行商", "北境駝隊", "電池商會"];
+        let name_key = format!("caravan.name.{}", (seq as usize) % 4);
+        let fallback_names = ["河岸商隊", "舊世界行商", "北境駝隊", "電池商會"];
+        let localized_name = self.locale.tr(&name_key);
+        let names = if localized_name != name_key {
+            [localized_name.as_str(), localized_name.as_str(), localized_name.as_str(), localized_name.as_str()]
+        } else {
+            fallback_names
+        };
         let goods: [(&str, i64); 8] = [("food", 20), ("herb", 8),
             ("medicine", 4), ("parts", 6), ("steel", 4),
             ("preserved_food", 8), ("advanced_medicine", 2),
@@ -18789,16 +18796,21 @@ impl Sim {
         let n = Self::parse_mission_number(t).unwrap_or(1)
             .clamp(1, 24);
         let lower = t.to_lowercase();
+        let zh = !self.locale.lang.starts_with("en");
         if t.contains("工作間") || t.contains("工作室")
             || t.contains("工坊") || lower.contains("workshop") {
             Ok(("workshop".into(), n,
-                format!("建造 {n} 個工作間（工作站＋儲物＋燈）")))
+                if zh { format!("建造 {n} 個工作間（工作站＋儲物＋燈）") }
+                else { format!("Build {n} workshop(s) (stations + storage + lamp)") }))
         } else if t.contains("水缸") || t.contains("儲水")
             || lower.contains("water tank") {
             Ok(("water_tank".into(), n,
-                format!("建造 {n} 個水缸")))
+                if zh { format!("建造 {n} 個水缸") }
+                else { format!("Build {n} water tank(s)") }))
         } else if t.contains("床") || lower.contains("bed") {
-            Ok(("beds".into(), n, format!("建造 {n} 張床")))
+            Ok(("beds".into(), n,
+                if zh { format!("建造 {n} 張床") }
+                else { format!("Build {n} bed(s)") }))
         } else if t.contains("房子") || t.contains("住所")
             || t.contains("小木屋") || t.contains("可住")
             || lower.contains("house") || lower.contains("cabin") {
@@ -18806,9 +18818,14 @@ impl Sim {
             let cap = if t.contains("人") || lower.contains("people")
                 { n } else { n * 2 };
             Ok(("house".into(), cap,
-                format!("建造可住 {cap} 人的房子")))
+                if zh { format!("建造可住 {cap} 人的房子") }
+                else { format!("Build housing for {cap} people") }))
         } else {
-            Err("無法解析任務：目前支援房子（可住N人）、工作間/工作室、水缸、床；例「建造可住4人的房子」「建造四個工作間的工作室」".into())
+            Err(if zh {
+                "無法解析任務：目前支援房子（可住N人）、工作間/工作室、水缸、床；例「建造可住4人的房子」「建造四個工作間的工作室」".into()
+            } else {
+                "Could not parse mission: supports house (for N people), workshop, water tank, bed.".into()
+            })
         }
     }
     fn mission_candidates(&self) -> Vec<(i32, i32)> {
@@ -19457,9 +19474,11 @@ impl Sim {
                               "highlands", "wetlands"];
                 let biome = biomes[(seed as usize)
                     % biomes.len()].to_string();
+                let default_dest = self.locale.tr("expedition.unknown_site");
                 let destination = v["destination"].as_str()
                     .filter(|t| !t.is_empty())
-                    .unwrap_or("未知遺跡").to_string();
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| if default_dest != "expedition.unknown_site" { default_dest } else { "Unknown Ruins".into() });
                 let known = match biome.as_str() {
                     "forest" => vec!["wood", "food", "herb"],
                     "riverlands" => vec!["raw_water", "food",

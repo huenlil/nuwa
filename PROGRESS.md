@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（保護拖曳輸入、採集框選涵蓋成熟作物與再生中漿果提示、強化指令標記可讀性與枯枝區分，127/127 測試通過並重新匯出，尚未 push）
+> **最後更新**：2026-12-30（完成全介面 i18n 外置與 `set_locale` 雙端同步：`client` 1,504 keys、`core` 547 keys、`client/**/*.gd` 零硬編碼中文；127/127 測試與雙語 smoke test 通過並重新匯出，尚未 push）
 
 ---
 
@@ -11,10 +11,11 @@
 - **Git 分支**：`master`（本地超前 origin，尚未 push）
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 - **本批已完成**：
+  - `T-I18N-01`（全域 i18n 外置與雙端同步）：移除 `client/*.gd` 所有硬編碼中文字串與重複對照表（`client/locales/{zh-Hant,en}.json` 共 **1,504 keys**，`0` CJK in `en.json`、`0` 硬編碼中文於 `client/**/*.gd`）；`core/locales/{zh-Hant,en}.json` 補齊至 **547 keys**；`serve.rs` 新增 `set_locale` 指令，client 連線／切換語言即時同步並重繪 HUD、建置列、底列與研究視窗；修復未翻譯的房間名稱（`room.*`）、性格（`personality.*`）、傷口部位（`body_part.*`）與 core 錯誤訊息（`translate_core_error`）。
   - `T-UI-06`（`M-02`, `M-03`）：工作視窗升級為雙分頁 — **工作優先級矩陣**（`#EFE6D8` 隔行底色、頭像＋情緒點、`1–4`/`✕` 視覺層級＋勾選模式切換）與 **日程表 (24h)**（深木／靛藍／暖橘／苔綠畫筆、拖曳刷塗、日夜班預設）。
   - `T-UI-07`（`M-08`, `M-09`, `R-01`, `T-02`, `S-03`）：倉庫三大分類外框卡＋`item_*.png` 圖示＋趨勢 Badge、建築／預製視窗分類卡片＋鎖頭 `0.55`、地塊資訊藍圖詳情卡（施工進度條＋材料交付進度＋電網供電 Badge），並核對 `S-03` 已含 `render_scale` 與 `particle_density`。
-  - [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 達成 **58 / 58 ✅（0 🟡 / 0 ❌）**。
-- **驗證狀態**：禁止 Emoji 掃描 `0` 筆；`main.gd` `--check-only` exit 0；`cargo test --lib` **121/121 通過**（Core 未動）。
+  - [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 達成 **65 / 65 ✅（0 🟡 / 0 ❌）**。
+- **驗證狀態**：`client/**/*.gd` 硬編碼中文 `0` 筆；雙端 JSON key／format parity 100%；`--check-only` exit 0（0 errors）；雙語 smoke test `SMOKE_I18N_PASS`；`cargo test --lib` **127/127 通過**；兩份 release 執行檔已重新建置／匯出。
 
 ---
 
@@ -65,7 +66,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(core,client): orders bar, box select & death cause` — 獨立單排「指令」列與「藍圖」列（移除 `ScrollContainer` 裁切與重複分類列）、RW 風格 2D/2.5D 左鍵拖曳框選與 `_input()` 防吃事件保護、採集框選涵蓋成熟作物與再生中漿果提示／枯綠區分、移除無效「指定採集」按鈕、強化指令標記底框與高度、修復物件彈窗標題縮排與 `fetch_water` 水域地形碼 `5/6`、Core 補齊死亡原因 `death_cause`/`death_detail`/`death_tick` 與舊存檔回填及矩形藍圖（`127/127` 通過）
+- `[x]`（本次）`refactor(i18n): externalize all UI strings to locales` — 將 `client/*.gd` 全部硬編碼中文字串（955 處／758 個唯一字串）與對照表外置至 `client/locales/{zh-Hant,en}.json`（1,504 keys），補齊 `core/locales` 至 547 keys 並新增 `serve.rs` `set_locale` 同步指令；修復 `room.*`、`personality.*`、`body_part.*` 與 core 錯誤訊息未翻譯問題；清理 `zh-Hant.json` 中英夾雜詞彙；雙語 smoke test 與 127/127 測試通過並重匯出 `dist/*.exe`
+- `[x]` `74abf64` `feat(core,client): orders bar, box select & death cause` — 獨立單排「指令」列與「藍圖」列（移除 `ScrollContainer` 裁切與重複分類列）、RW 風格 2D/2.5D 左鍵拖曳框選與 `_input()` 防吃事件保護、採集框選涵蓋成熟作物與再生中漿果提示／枯綠區分、移除無效「指定採集」按鈕、強化指令標記底框與高度、修復物件彈窗標題縮排與 `fetch_water` 水域地形碼 `5/6`、Core 補齊死亡原因 `death_cause`/`death_detail`/`death_tick` 與舊存檔回填及矩形藍圖（`127/127` 通過）
 - `[x]` `18eebe2` `fix(core,client): scope power to electric objects` — 限縮 `object_powered()`／`build_object_json()` 僅對電力裝置輸出 `powered`/`network_id`、非電力物件恆視為不需要電力；機器人充電判定改依 `has_power_for_charge()` 避免孤立燈誤吃 `mood.power_outage`；client 新增 `POWER_OBJ_KINDS`、簡化未接線電器顯示、區分頂部列真停電與未接線電器、藍圖／家具下層電線改明確標示；新增單元測試（`125/125` 通過）
 - `[x]` `885bec7` `feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）
 - `[x]` `abffd69` `feat(core,client): complete UI polish spec POL-01 to POL-07` — 完成全套 UI Polish（i18n 清理、移除 raw ID／`[警]`／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、離線 AI 退避降噪、Pawn Inspector 四分頁 `狀態`/`裝備`/`技能`/`AI`、點選處錨定物件彈窗），**UI 矩陣 65/65 ✅ 達成**

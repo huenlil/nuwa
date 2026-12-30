@@ -538,5 +538,12 @@
   "ui.power_network": "Power network",
   "ui.expedition_party": "Expedition party",
   "ui.expedition_loot": "Expedition loot",
-  "ui.expedition_log": "Expedition log"
+  "ui.expedition_log": "Expedition log",
+  "room.cabin": "Cabin",
+  "prefab.cabin2": "2-Person Cabin",
+  "expedition.unknown_site": "Unknown Ruins",
+  "caravan.name.0": "Riverbank Caravan",
+  "caravan.name.1": "Old-World Traders",
+  "caravan.name.2": "Northern Camel Train",
+  "caravan.name.3": "Battery Guild"
 }

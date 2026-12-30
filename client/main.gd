@@ -20,25 +20,15 @@ const UI_SETTINGS_PATH := "user://ui_settings.json"
 const SETTINGS_PATH := "user://settings.json"
 # Warehouse categories (Godot_spec.md 3.1): raw / processed / goods.
 const WAREHOUSE_CATS := [
-	["基礎原料", ["wood", "stone", "iron", "gold", "coal", "scrap", "wreck",
+	["raw", ["wood", "stone", "iron", "gold", "coal", "scrap", "wreck",
 		"rice", "potato", "herb", "dirty_water"]],
-	["加工建材與物資", ["plank", "stone_brick", "steel", "parts", "saw",
+	["processed", ["plank", "stone_brick", "steel", "parts", "saw",
 		"pot", "wrench", "clean_water", "leather", "cloth", "clothing"]],
-	["生活消費品", ["food", "preserved_food", "beer", "meal", "cheese",
+	["goods", ["food", "preserved_food", "beer", "meal", "cheese",
 		"meat", "egg", "milk", "wool"]],
 ]
-const WEATHER_NAMES := {"clear": "晴", "rain": "雨", "snow": "雪", "wind": "微風"}
 const WEATHER_ICONS := {"clear": "◎", "rain": "┆", "snow": "※", "wind": "≈"}
-const CONDITION_NAMES := {
-	"infection": "感染", "wound": "傷口", "disease": "疾病", "flu": "流感",
-	"bleeding": "失血", "fracture": "骨折", "burn": "燒傷",
-	"hypothermia": "失溫", "heatstroke": "中暑", "poisoning": "中毒",
-	"malnutrition": "營養不良", "pain": "疼痛", "scar": "疤痕",
-	"injury": "受傷", "illness": "疾病",
-	"starvation": "飢餓", "exhaustion": "衰竭",
-}
 const MEDICAL_POLICIES := ["none", "herbal", "advanced"]
-const MEDICAL_POLICY_NAMES := ["無（不治療）", "草藥", "精良醫藥"]
 const DEFAULT_FONT_SIZE := 16
 const MIN_FONT_SIZE := 12
 const MAX_FONT_SIZE := 28
@@ -242,18 +232,6 @@ const QUICK_ACTIONS := [
 
 const SPEEDS := [0, 1, 3, 6]
 const SPEED_LABELS := ["||", "1x", "3x", "6x"]
-
-const DESIGNATION_ICONS := {
-	"chop": "伐",
-	"gather": "採",
-	"mine": "礦",
-	"haul": "搬",
-	"demolish": "拆",
-	"build": "建",
-	"fetch_water": "水",
-	"sow": "播",
-	"harvest": "收",
-}
 
 # CanvasModulate day/night keyframes (Godot_spec.md 4.2): dawn #B8C8DC,
 # day #FFF6E8, dusk #E8A67A, night #637193 (within #5B698C-#6A789B floor).
@@ -612,8 +590,6 @@ var prod_station_filter := "all"
 var prod_cat_filter := "all"
 var animal_species_filter := "all"
 var trade_cat_filter := "all"
-const ANIMAL_NAMES := {"rabbit": "兔子", "chicken": "雞",
-	"fox": "狐狸", "deer": "鹿", "goat": "山羊", "wolf": "狼"}
 const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
 	"deer", "goat", "wolf"]
 const ANIMAL_FRAME_NAMES: Array[String] = ["idle", "walk1", "walk2",
@@ -647,11 +623,6 @@ const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
 	"fox": Color(0.85, 0.48, 0.22),
 	"deer": Color(0.62, 0.45, 0.30),
 	"goat": Color(0.88, 0.84, 0.76)}
-const DEMAND_NAMES := {"medical_care": "醫療照護",
-	"water_security": "飲水保障", "food_security": "糧食保障",
-	"rest": "休息保障", "recognition": "認可與地位"}
-const FACTION_NAMES := {"commander_circle": "指揮官圈",
-	"autonomists": "自治派", "independents": "獨立派"}
 var warehouse_sig := ""
 # Inspector health/gear/draft widgets
 var btn_draft: Button
@@ -800,33 +771,12 @@ func _ready() -> void:
 
 # ---- Locale & Fonts ----
 func _load_locale() -> void:
-	var ff := FileAccess.open("res://locales/en.json", FileAccess.READ)
-	if ff:
-		var parsed = JSON.parse_string(ff.get_as_text())
-		if parsed is Dictionary:
-			fallback_dict = parsed
-	var raw_loc := OS.get_locale()
-	var lang_pref := str(settings.get("language", "system"))
-	if lang_pref == "zh-Hant":
-		raw_loc = "zh_TW"
-	elif lang_pref == "en":
-		raw_loc = "en"
-	var loc_file := ""
-	if raw_loc.begins_with("zh_TW") or raw_loc.begins_with("zh_HK") or raw_loc.begins_with("zh_MO") or raw_loc.begins_with("zh_Hant") or raw_loc.begins_with("zh-Hant"):
-		loc_file = "res://locales/zh-Hant.json"
-	elif FileAccess.file_exists("res://locales/%s.json" % raw_loc):
-		loc_file = "res://locales/%s.json" % raw_loc
-	elif FileAccess.file_exists("res://locales/%s.json" % raw_loc.replace("_", "-")):
-		loc_file = "res://locales/%s.json" % raw_loc.replace("_", "-")
-	if loc_file != "":
-		var lf := FileAccess.open(loc_file, FileAccess.READ)
-		if lf:
-			var parsed = JSON.parse_string(lf.get_as_text())
-			if parsed is Dictionary:
-				locale_dict = parsed
+	I18n.load_locale(str(settings.get("language", "system")))
+	locale_dict = I18n._locale
+	fallback_dict = I18n._fallback
 
-func tr_key(key: String) -> String:
-	return str(locale_dict.get(key, fallback_dict.get(key, key)))
+func tr_key(key: String, args: Dictionary = {}) -> String:
+	return I18n.t(key, args)
 
 func _setup_font_and_theme() -> void:
 	ui_font = SystemFont.new()
@@ -1562,10 +1512,10 @@ func _weather_label() -> String:
 	if not bool(w["has_data"]):
 		# Older core: no weather block, but outdoor_temp may exist.
 		if snap.has("outdoor_temp"):
-			return "氣溫 %.0f°C" % float(snap.get("outdoor_temp", 0.0))
-		return "天氣 —"
+			return tr_key("ui.s0000") % float(snap.get("outdoor_temp", 0.0))
+		return tr_key("ui.s0001")
 	return "%s %s %.0f°C" % [str(WEATHER_ICONS.get(w["kind"], "◎")),
-		str(WEATHER_NAMES.get(w["kind"], "晴")), float(w["temperature_c"])]
+		I18n.weather_name(str(w["kind"])), float(w["temperature_c"])]
 
 func _streak_texture() -> ImageTexture:
 	# Vertical rain streak: bright core fading at both ends.
@@ -2157,41 +2107,7 @@ func _make_insp_card(bg: Color = Color(0.937, 0.902, 0.847, 0.96),
 	return pc
 
 func _mood_source_label(key: String) -> String:
-	const MOOD_ZH := {
-		"mood.needs": "基礎需求狀態",
-		"mood.own_bed": "擁有專屬床位",
-		"mood.bedroom_room": "獨立臥室",
-		"mood.own_sleeping_bag": "擁有睡袋",
-		"mood.no_dedicated_bed": "沒有專屬床位",
-		"mood.indoor_comfort": "室內舒適",
-		"mood.room_purpose": "符合空間用途",
-		"mood.outdoor_activity": "戶外活動",
-		"mood.clothing": "穿著衣物",
-		"mood.temp_discomfort": "氣溫不適",
-		"mood.slept_outdoors": "露宿戶外",
-		"mood.slept_indoors": "室內睡眠",
-		"mood.cyborg_charge": "義體人強制充電",
-		"mood.mission_reward": "任務獎勵",
-		"mood.starving": "嚴重飢餓",
-		"mood.hungry": "肚子餓",
-		"mood.exhausted": "極度疲憊",
-		"mood.pain": "疼痛不適",
-		"mood.wet": "身體濕冷",
-		"mood.weather": "天氣影響",
-		"mood.power_outage": "基地停電",
-		"mood.low_power": "電力不足",
-		"mood.water_shortage": "嚴重缺水",
-		"mood.water_low": "飲水偏低",
-		"mood.food_shortage": "嚴重缺糧",
-		"mood.food_low": "食物偏低",
-		"mood.resource_crisis": "物資危機",
-		"mood.social_status": "社群地位",
-		"mood.jealousy": "嫉妒情緒",
-		"mood.fire_nearby": "附近起火",
-	}
-	if MOOD_ZH.has(key):
-		return str(MOOD_ZH[key])
-	return key.trim_prefix("mood.")
+	return I18n.mood_source_name(key)
 
 func _set_bar_fill(bar: ProgressBar, col: Color, radius: int = 4) -> void:
 	var fg := StyleBoxFlat.new()
@@ -2373,22 +2289,22 @@ func _setup_hud() -> void:
 		surv_labels[k] = l
 
 	lbl_surv_power = Label.new()
-	lbl_surv_power.text = "電力 50/200"
+	lbl_surv_power.text = tr_key("ui.s0002")
 	top_h.add_child(lbl_surv_power)
 
 	lbl_surv_pop = Label.new()
-	lbl_surv_pop.text = "居民 0"
+	lbl_surv_pop.text = tr_key("ui.s0003")
 	top_h.add_child(lbl_surv_pop)
 
 	lbl_surv_season = Label.new()
-	lbl_surv_season.text = "春 1"
+	lbl_surv_season.text = tr_key("ui.s0004")
 	lbl_surv_season.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
 	top_h.add_child(lbl_surv_season)
 
 	var btn_warehouse := Button.new()
-	btn_warehouse.text = "倉庫總覽"
+	btn_warehouse.text = tr_key("ui.s0005")
 	btn_warehouse.focus_mode = Control.FOCUS_NONE
-	btn_warehouse.tooltip_text = "依原料／加工／消費品分類查看庫存與產銷趨勢"
+	btn_warehouse.tooltip_text = tr_key("ui.s0006")
 	btn_warehouse.pressed.connect(func() -> void: _toggle_modal(warehouse_win))
 	top_h.add_child(btn_warehouse)
 
@@ -2505,7 +2421,7 @@ func _setup_hud() -> void:
 	minimap_panel.add_child(mm_outer)
 
 	var mm_hdr := Label.new()
-	mm_hdr.text = "小地圖"
+	mm_hdr.text = tr_key("ui.s0007")
 	mm_hdr.add_theme_font_size_override("font_size", 11)
 	mm_hdr.add_theme_color_override("font_color", COL_PAPER_TEXT)
 	mm_outer.add_child(mm_hdr)
@@ -2541,7 +2457,7 @@ func _setup_hud() -> void:
 	root.add_child(inspector_panel)
 
 	var insp_outer: VBoxContainer = inspector_panel.setup_chrome(
-		"人物資訊", true, 8, func() -> void:
+		tr_key("ui.s0008"), true, 8, func() -> void:
 			selected = -1
 			follow_selected = false
 			targeted_hostile_id = null
@@ -2595,7 +2511,7 @@ func _setup_hud() -> void:
 	hdr_btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pn_hdr.add_child(hdr_btns)
 	btn_draft = Button.new()
-	btn_draft.text = "徵召 (R)"
+	btn_draft.text = tr_key("ui.s0009")
 	btn_draft.focus_mode = Control.FOCUS_NONE
 	btn_draft.pressed.connect(func() -> void: _toggle_draft(selected))
 	hdr_btns.add_child(btn_draft)
@@ -2644,14 +2560,14 @@ func _setup_hud() -> void:
 	next_row.add_theme_constant_override("separation", 6)
 	status_v.add_child(next_row)
 	lbl_sel_next = Label.new()
-	lbl_sel_next.text = "接著：待命"
+	lbl_sel_next.text = tr_key("ui.s0010")
 	lbl_sel_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_sel_next.clip_text = true
 	lbl_sel_next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	lbl_sel_next.add_theme_color_override("font_color", COL_MUTED)
 	next_row.add_child(lbl_sel_next)
 	btn_dir_chip = Button.new()
-	btn_dir_chip.text = "方針：無"
+	btn_dir_chip.text = tr_key("ui.s0011")
 	btn_dir_chip.focus_mode = Control.FOCUS_NONE
 	btn_dir_chip.pressed.connect(func() -> void:
 		_switch_insp_tab("ai")
@@ -2669,17 +2585,17 @@ func _setup_hud() -> void:
 	rescue_row.visible = false
 	status_v.add_child(rescue_row)
 	lbl_rescue = Label.new()
-	lbl_rescue.text = "[救] 需救援"
+	lbl_rescue.text = tr_key("ui.s0012")
 	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
 	rescue_row.add_child(lbl_rescue)
 	btn_rescue = Button.new()
-	btn_rescue.text = "指定救援"
+	btn_rescue.text = tr_key("ui.s0013")
 	btn_rescue.focus_mode = Control.FOCUS_NONE
 	btn_rescue.pressed.connect(func() -> void:
 		if not _send_json_line({"type": "rescue", "pawn_id": selected}):
-			_show_toast("未連線：救援指令未送出", true)
+			_show_toast(tr_key("ui.s0014"), true)
 		else:
-			_show_toast("已指定救援")
+			_show_toast(tr_key("ui.s0015"))
 		hud_dirty = true)
 	rescue_row.add_child(btn_rescue)
 
@@ -2689,7 +2605,7 @@ func _setup_hud() -> void:
 	insp_outer.add_child(insp_tab_row)
 	insp_tab_btns.clear()
 	insp_tab_pages.clear()
-	for td in [["status", "狀態"], ["gear", "裝備"], ["skills", "技能"], ["ai", "AI"]]:
+	for td in [["status", tr_key("ui.s0016")], ["gear", tr_key("ui.s0017")], ["skills", tr_key("ui.s0018")], ["ai", "AI"]]:
 		var tid: String = td[0]
 		var tb := Button.new()
 		tb.text = td[1]
@@ -2726,8 +2642,8 @@ func _setup_hud() -> void:
 	health_grid.add_theme_constant_override("v_separation", 6)
 	health_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_status.add_child(health_grid)
-	for hd in [["overall", "健康"], ["mobility", "移動"],
-			["consciousness", "意識"], ["manipulation", "操作"]]:
+	for hd in [["overall", tr_key("ui.s0019")], ["mobility", tr_key("ui.s0020")],
+			["consciousness", tr_key("ui.s0021")], ["manipulation", tr_key("ui.s0022")]]:
 		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 5)
 		var hv_box := VBoxContainer.new()
 		hv_box.add_theme_constant_override("separation", 2)
@@ -2761,20 +2677,20 @@ func _setup_hud() -> void:
 	med_row.add_theme_constant_override("separation", 6)
 	page_status.add_child(med_row)
 	var med_lbl := Label.new()
-	med_lbl.text = "醫療政策"
+	med_lbl.text = tr_key("ui.s0023")
 	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	med_lbl.add_theme_color_override("font_color", COL_MUTED)
 	med_row.add_child(med_lbl)
 	opt_medical = OptionButton.new()
-	for pn in MEDICAL_POLICY_NAMES:
-		opt_medical.add_item(pn)
+	for pid_k in MEDICAL_POLICIES:
+		opt_medical.add_item(I18n.medical_policy_name(pid_k))
 	opt_medical.focus_mode = Control.FOCUS_NONE
 	opt_medical.item_selected.connect(func(idx: int) -> void:
 		var policy: String = MEDICAL_POLICIES[clampi(idx, 0, 2)]
 		medical_override[selected] = policy
 		if not _send_json_line({"type": "medical_policy",
 				"pawn_id": selected, "policy": policy}):
-			_show_toast("未連線：醫療政策未送出", true)
+			_show_toast(tr_key("ui.s0024"), true)
 		hud_dirty = true)
 	med_row.add_child(opt_medical)
 
@@ -2838,7 +2754,7 @@ func _setup_hud() -> void:
 		need_bars[nk] = nb
 
 	var ms_hdr := Label.new()
-	ms_hdr.text = "心情修飾詞"
+	ms_hdr.text = tr_key("ui.s0025")
 	ms_hdr.add_theme_color_override("font_color", COL_WOOD)
 	page_status.add_child(ms_hdr)
 	mood_sources_box = VBoxContainer.new()
@@ -2858,7 +2774,7 @@ func _setup_hud() -> void:
 	load_v.add_theme_constant_override("separation", 3)
 	load_card.add_child(load_v)
 	lbl_load = Label.new()
-	lbl_load.text = "負重 —"
+	lbl_load.text = tr_key("ui.s0026")
 	load_v.add_child(lbl_load)
 	bar_load = _make_bar(Color(0.831, 0.604, 0.227))
 	bar_load.custom_minimum_size = Vector2(0, 8)
@@ -2893,16 +2809,16 @@ func _setup_hud() -> void:
 		page_gear.add_child(gc)
 		return [ic, val, gv]
 
-	var gc_cloth: Array = make_gear_card.call("衣物")
+	var gc_cloth: Array = make_gear_card.call(tr_key("ui.s0027"))
 	icon_gear_clothing = gc_cloth[0]
 	lbl_gear_clothing = gc_cloth[1]
-	var gc_wpn: Array = make_gear_card.call("武器")
+	var gc_wpn: Array = make_gear_card.call(tr_key("ui.s0028"))
 	icon_gear_weapon = gc_wpn[0]
 	lbl_gear_weapon = gc_wpn[1]
 	weapon_box = VBoxContainer.new()
 	weapon_box.add_theme_constant_override("separation", 4)
 	(gc_wpn[2] as VBoxContainer).add_child(weapon_box)
-	var gc_carry: Array = make_gear_card.call("攜帶物")
+	var gc_carry: Array = make_gear_card.call(tr_key("ui.s0029"))
 	icon_gear_carry = gc_carry[0]
 	lbl_gear_carry = gc_carry[1]
 
@@ -2912,7 +2828,7 @@ func _setup_hud() -> void:
 	pros_v.add_theme_constant_override("separation", 4)
 	pros_card.add_child(pros_v)
 	lbl_prosthetics = Label.new()
-	lbl_prosthetics.text = "義肢／植入體：—"
+	lbl_prosthetics.text = tr_key("ui.s0030")
 	lbl_prosthetics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pros_v.add_child(lbl_prosthetics)
 	prosthetics_box = VBoxContainer.new()
@@ -3043,7 +2959,7 @@ func _setup_hud() -> void:
 	root.add_child(cell_inspector_panel)
 
 	var cell_outer: VBoxContainer = cell_inspector_panel.setup_chrome(
-		"物件資訊", true, 8, func() -> void:
+		tr_key("ui.s0031"), true, 8, func() -> void:
 			selected_animal_id = -1
 			inspect_cell = Vector2i(-1, -1)
 			cell_inspector_panel.visible = false
@@ -3101,12 +3017,12 @@ func _setup_hud() -> void:
 	clock_panel.add_child(clk_v)
 
 	lbl_clock_time = Label.new()
-	lbl_clock_time.text = "晝 06:00"
+	lbl_clock_time.text = tr_key("ui.s0032")
 	lbl_clock_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	clk_v.add_child(lbl_clock_time)
 
 	lbl_clock_sub = Label.new()
-	lbl_clock_sub.text = "春 1 · Tick 0 · " + tr_key("ui.hud.weather_placeholder")
+	lbl_clock_sub.text = tr_key("ui.s0033") + tr_key("ui.hud.weather_placeholder")
 	lbl_clock_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	lbl_clock_sub.add_theme_color_override("font_color", COL_MUTED)
 	clk_v.add_child(lbl_clock_sub)
@@ -3156,7 +3072,7 @@ func _setup_hud() -> void:
 
 	for mdef in I18n.MENU_DEFS:
 		var mid: String = mdef["id"]
-		var mlabel: String = mdef["label"]
+		var mlabel: String = I18n.menu_label(mid)
 		var mb := Button.new()
 		mb.text = mlabel
 		mb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -3226,7 +3142,7 @@ func _setup_hud() -> void:
 	tutorial_panel.custom_minimum_size = Vector2(320, 150)
 	root.add_child(tutorial_panel)
 	var tut_v: VBoxContainer = tutorial_panel.setup_chrome(
-		"教學", true, 8, func() -> void:
+		tr_key("ui.s0034"), true, 8, func() -> void:
 			tutorial_dismissed = true
 			tutorial_panel.visible = false,
 		Color(0.98, 0.93, 0.80, 0.96), Color(0.85, 0.62, 0.20), true)
@@ -3242,34 +3158,34 @@ func _setup_hud() -> void:
 	tut_btns.add_theme_constant_override("separation", 6)
 	tut_v.add_child(tut_btns)
 	btn_tutorial_skip = Button.new()
-	btn_tutorial_skip.text = "跳過教學"
+	btn_tutorial_skip.text = tr_key("ui.s0035")
 	btn_tutorial_skip.focus_mode = Control.FOCUS_NONE
 	btn_tutorial_skip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_tutorial_skip.pressed.connect(func() -> void:
-		if btn_tutorial_skip.text == "關閉":
+		if btn_tutorial_skip.text == tr_key("ui.s0036"):
 			tutorial_dismissed = true
 			tutorial_panel.visible = false
 			return
 		if not _send_json_line({"type": "tutorial", "op": "skip"}):
-			_show_toast("未連線：跳過教學指令未送出", true)
+			_show_toast(tr_key("ui.s0037"), true)
 		else:
 			tutorial_local_state = "skipped"
 			tutorial_dismissed = true
 			tutorial_panel.visible = false
-			_show_toast("已跳過教學（可在設定或重置教學再查看）")
+			_show_toast(tr_key("ui.s0038"))
 		hud_dirty = true)
 	tut_btns.add_child(btn_tutorial_skip)
 	btn_tutorial_reset = Button.new()
-	btn_tutorial_reset.text = "重置教學"
+	btn_tutorial_reset.text = tr_key("ui.s0039")
 	btn_tutorial_reset.focus_mode = Control.FOCUS_NONE
 	btn_tutorial_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_tutorial_reset.pressed.connect(func() -> void:
 		if not _send_json_line({"type": "tutorial", "op": "reset"}):
-			_show_toast("未連線：重置教學指令未送出", true)
+			_show_toast(tr_key("ui.s0040"), true)
 		else:
 			tutorial_local_state = ""
 			tutorial_dismissed = false
-			_show_toast("教學已重置")
+			_show_toast(tr_key("ui.s0041"))
 		hud_dirty = true)
 	tut_btns.add_child(btn_tutorial_reset)
 
@@ -3422,16 +3338,16 @@ func _rebuild_build_bar() -> void:
 			build_cat_row.visible = false
 			for kind_v in ["chop", "gather", "mine", "fetch_water", "haul", "demolish"]:
 				var cap_kind: String = str(kind_v)
-				add_item.call("%s %s" % [str(DESIGNATION_ICONS.get(cap_kind, "•")),
+				add_item.call("%s %s" % [I18n.designation_icon(cap_kind),
 					I18n.action_name("core:" + cap_kind)],
-					"左鍵點擊或拖曳框選：" + I18n.action_name("core:" + cap_kind),
+					tr_key("ui.s0042") + I18n.action_name("core:" + cap_kind),
 					func() -> void:
 						_enter_tool_mode("designate", "", "", cap_kind),
 					false, tool_mode == "designate" and tool_designate_kind == cap_kind)
-			add_item.call("✕ 取消指令", "左鍵點擊或拖曳框選取消已指定的採集／砍樹／開採／搬運／拆除",
+			add_item.call(tr_key("ui.s0043"), tr_key("ui.s0044"),
 				func() -> void: _enter_tool_mode("cancel_designation", "", "", ""),
 				false, tool_mode == "cancel_designation")
-			add_item.call("✖ 刪除／拆除", "左鍵點擊或拖曳框選刪除區域、取消藍圖、指定拆除",
+			add_item.call(tr_key("ui.s0045"), tr_key("ui.s0046"),
 				func() -> void: _enter_tool_mode("erase", "", "", ""),
 				false, tool_mode == "erase")
 		"prefab":
@@ -3441,8 +3357,8 @@ func _rebuild_build_bar() -> void:
 					continue
 				var pid := str(pf.get("id", ""))
 				var cap_pid := pid
-				add_item.call("[組] " + I18n.structure_name(pid),
-					"%d×%d，R 旋轉" % [int(pf.get("w", 1)), int(pf.get("h", 1))],
+				add_item.call(tr_key("ui.s0047") + I18n.structure_name(pid),
+					tr_key("ui.s0048") % [int(pf.get("w", 1)), int(pf.get("h", 1))],
 					func() -> void:
 						tool_prefab_rot = 0
 						_enter_tool_mode("prefab", "", cap_pid, ""),
@@ -3469,8 +3385,8 @@ func _rebuild_build_bar() -> void:
 				build_cat_row.add_child(b)
 			if build_category == "furniture" and packed_bags > 0:
 				var bag_btn := Button.new()
-				bag_btn.text = "展開睡袋 (×%d)" % packed_bags
-				bag_btn.tooltip_text = "使用已打包的睡袋快速展開（免材料）"
+				bag_btn.text = tr_key("ui.s0049") % packed_bags
+				bag_btn.tooltip_text = tr_key("ui.s0050")
 				bag_btn.focus_mode = Control.FOCUS_NONE
 				bag_btn.add_theme_color_override("font_color", COL_MOSS)
 				bag_btn.pressed.connect(func() -> void:
@@ -3492,14 +3408,14 @@ func _rebuild_build_bar() -> void:
 				var locked := not bool(d.get("unlocked", true))
 				var cap_st := st
 				add_item.call(I18n.structure_name(st),
-					" ".join(cost_parts) + ("（需研究解鎖）" if locked else "")
-					+ ("；電線鋪在物件下層，連通發電／電池／耗電裝置成同一電網，未連線裝置未供電" if st == "wire" else ""),
+					" ".join(cost_parts) + (tr_key("ui.s0051") if locked else "")
+					+ (tr_key("ui.s0052") if st == "wire" else ""),
 					func() -> void:
 						_enter_tool_mode("blueprint", cap_st, "", ""), locked,
 					tool_mode == "blueprint" and tool_structure == cap_st)
 	if build_item_row.get_child_count() == 0:
 		var empty := Label.new()
-		empty.text = "（此分類尚無項目）"
+		empty.text = tr_key("ui.s0053")
 		empty.add_theme_color_override("font_color", COL_MUTED)
 		build_item_row.add_child(empty)
 	if build_bar_panel:
@@ -3512,7 +3428,7 @@ func _setup_warehouse_window(root: Control) -> void:
 	warehouse_win = _make_modal("warehouse", 560.0)
 	root.add_child(warehouse_win)
 	var v: VBoxContainer = warehouse_win.setup_chrome(
-		"倉庫與產銷平衡", true, 12, func() -> void: _hide_modal(warehouse_win))
+		tr_key("ui.s0054"), true, 12, func() -> void: _hide_modal(warehouse_win))
 	v.add_theme_constant_override("separation", 6)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, 460)
@@ -3524,7 +3440,7 @@ func _setup_warehouse_window(root: Control) -> void:
 	warehouse_box.add_theme_constant_override("separation", 4)
 	scroll.add_child(warehouse_box)
 	var foot := Label.new()
-	foot.text = "趨勢：與約 1 遊戲小時前庫存比較（▲ 淨產出 / ▼ 淨消耗）"
+	foot.text = tr_key("ui.s0055")
 	foot.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(foot)
 
@@ -3537,16 +3453,16 @@ func _setup_systems_window(root: Control) -> void:
 	sys_win = _make_modal("systems", 620.0)
 	root.add_child(sys_win)
 	var v: VBoxContainer = sys_win.setup_chrome(
-		"系統", true, 12, func() -> void: _hide_modal(sys_win))
+		tr_key("ui.s0056"), true, 12, func() -> void: _hide_modal(sys_win))
 	v.add_theme_constant_override("separation", 6)
 	sys_title = sys_win.title_label
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	v.add_child(tabs)
 	sys_tab_btns.clear()
-	for tab in [["animals", "動物"], ["wildlife", "野生"],
-			["production", "生產"], ["trade", "貿易"],
-			["factions", "派系訴求"], ["expedition", "遠征"]]:
+	for tab in [["animals", tr_key("ui.s0057")], ["wildlife", tr_key("ui.s0058")],
+			["production", tr_key("ui.s0059")], ["trade", tr_key("ui.s0060")],
+			["factions", tr_key("ui.s0061")], ["expedition", tr_key("ui.s0062")]]:
 		var tb := Button.new()
 		tb.text = tab[1]
 		tb.focus_mode = Control.FOCUS_NONE
@@ -3566,7 +3482,7 @@ func _setup_systems_window(root: Control) -> void:
 
 func _sys_cmd(d: Dictionary) -> void:
 	if not _send_json_line(d):
-		_show_toast("未連線：指令未送出", true)
+		_show_toast(tr_key("ui.s0063"), true)
 	sys_built_sig = ""
 
 func _sys_row(text: String, buttons: Array) -> void:
@@ -3606,17 +3522,17 @@ func _blocked_text(b: Variant) -> String:
 	var txt := str(b) if b != null else ""
 	if txt in ["", "<null>", "none"]:
 		return ""
-	if txt == "suspended": return "已暫停"
-	if txt == "done": return "已完成"
-	if txt == "stock_reached": return "庫存已達標"
+	if txt == "suspended": return tr_key("ui.s0064")
+	if txt == "done": return tr_key("ui.s0065")
+	if txt == "stock_reached": return tr_key("ui.s0066")
 	if txt.begins_with("locked:"):
-		return "需研究「%s」" % I18n.tech_name(txt.substr(7))
+		return tr_key("ui.s0067") % I18n.tech_name(txt.substr(7))
 	if txt.begins_with("missing_tool:"):
-		return "缺工具 %s" % I18n.item_name(txt.substr(13))
+		return tr_key("ui.s0068") % I18n.item_name(txt.substr(13))
 	if txt.begins_with("missing_input:"):
-		return "缺材料 %s" % I18n.item_name(txt.substr(14))
+		return tr_key("ui.s0069") % I18n.item_name(txt.substr(14))
 	if txt.begins_with("no_"):
-		return "缺工作站 %s" % I18n.structure_name(txt.substr(3))
+		return tr_key("ui.s0070") % I18n.structure_name(txt.substr(3))
 	return txt
 
 # pawn.prosthetics may be ["prosthetic_arm", ...],
@@ -3708,23 +3624,23 @@ func _weapon_detail_text(pawn: Dictionary) -> String:
 	var combat := _pawn_combat(pawn)
 	var cover := _cover_pct(combat.get("cover", null))
 	if wid == "":
-		return "無（徒手）" + (("　防 掩體 %d%%" % cover) if cover >= 0 else "")
+		return tr_key("ui.s0071") + ((tr_key("ui.s0072") % cover) if cover >= 0 else "")
 	var out := I18n.weapon_name(wid)
 	if true:
 		var parts: Array[String] = []
 		if v is Dictionary and v.get("damage", null) != null:
-			parts.append("傷害 %s" % _fmt_num(v.get("damage")))
+			parts.append(tr_key("ui.s0073") % _fmt_num(v.get("damage")))
 		if v is Dictionary and v.get("range", null) != null:
-			parts.append("射程 %s" % _fmt_num(v.get("range")))
+			parts.append(tr_key("ui.s0074") % _fmt_num(v.get("range")))
 		if combat.get("ammo", null) != null:
-			parts.append("箭矢 %s" % _fmt_num(combat.get("ammo")))
+			parts.append(tr_key("ui.s0075") % _fmt_num(combat.get("ammo")))
 		if combat.get("quiver", null) != null:
-			parts.append("箭袋 %s" % _fmt_num(combat.get("quiver")))
+			parts.append(tr_key("ui.s0076") % _fmt_num(combat.get("quiver")))
 		if cover >= 0:
-			parts.append("防 掩體 %d%%" % cover)
+			parts.append(tr_key("ui.s0077") % cover)
 		if v is Dictionary and v.get("quality", null) != null:
 			var q = v.get("quality")
-			parts.append("品質 %s" % (str(q) if q is String
+			parts.append(tr_key("ui.s0078") % (str(q) if q is String
 				else "%d%%" % int(round(_pct(q)))))
 		if not parts.is_empty():
 			out += "（" + "、".join(parts) + "）"
@@ -3802,18 +3718,18 @@ func _object_network_text(o: Dictionary) -> String:
 			and int(net.get("wire_cells", 0)) == 0 \
 			and int(net.get("gen", 0)) == 0 \
 			and int(net.get("cap", 0)) == 0:
-		return "供電：未接線（需用電線連至發電或電池）"
-	var txt := "電網：%s　供電：%s" % [
-		("電網 %d" % (int(nid) + 1)) if nid != null else "未連接",
-		"—" if powered == null else ("供電中" if bool(powered) else "未供電")]
+		return tr_key("ui.s0079")
+	var txt := tr_key("ui.s0080") % [
+		(tr_key("ui.s0081") % (int(nid) + 1)) if nid != null else tr_key("ui.s0082"),
+		"—" if powered == null else (tr_key("ui.s0083") if bool(powered) else tr_key("ui.s0084"))]
 	if not net.is_empty():
-		txt += "（發電 %d／耗電 %d／儲電 %d/%d／電線 %s 格／裝置 %s／耗電裝置 %s%s）" % [
+		txt += tr_key("ui.s0085") % [
 			int(net.get("gen", 0)), int(net.get("use", 0)),
 			int(net.get("stored", 0)), int(net.get("cap", 0)),
 			_fmt_num(net.get("wire_cells", null)),
 			_fmt_num(net.get("devices", null)),
 			_fmt_num(net.get("consumers", null)),
-			"／停電" if bool(net.get("outage", false)) else ""]
+			tr_key("ui.s0086") if bool(net.get("outage", false)) else ""]
 	return txt
 
 func _exp_party_members(e: Dictionary) -> Array:
@@ -3837,27 +3753,27 @@ func _exp_nodes(e: Dictionary) -> Array:
 
 func _exp_action_zh(a: Variant) -> String:
 	var key := str(a)
-	return str({"move": "移動", "moving": "移動", "travel": "趕路",
-		"gather": "採集", "gathering": "採集", "mine": "開採",
-		"chop": "砍伐", "haul": "搬運", "eat": "進食",
-		"sleep": "睡覺", "rest": "休息", "return": "返回",
-		"returning": "返回", "idle": "待機", "explore": "探索",
-		"exploring": "探索", "fight": "戰鬥", "flee": "撤退",
-		"load": "裝載", "unload": "卸載"}.get(key,
-		I18n.action_name(key) if key != "" else "待機"))
+	return str({"move": tr_key("ui.s0020"), "moving": tr_key("ui.s0020"), "travel": tr_key("ui.s0087"),
+		"gather": tr_key("ui.s0088"), "gathering": tr_key("ui.s0088"), "mine": tr_key("ui.s0089"),
+		"chop": tr_key("ui.s0090"), "haul": tr_key("ui.s0091"), "eat": tr_key("ui.s0092"),
+		"sleep": tr_key("ui.s0093"), "rest": tr_key("ui.s0094"), "return": tr_key("ui.s0095"),
+		"returning": tr_key("ui.s0095"), "idle": tr_key("ui.s0096"), "explore": tr_key("ui.s0097"),
+		"exploring": tr_key("ui.s0097"), "fight": tr_key("ui.s0098"), "flee": tr_key("ui.s0099"),
+		"load": tr_key("ui.s0100"), "unload": tr_key("ui.s0101")}.get(key,
+		I18n.action_name(key) if key != "" else tr_key("ui.s0096")))
 
 func _exp_phase_zh(e: Dictionary) -> String:
 	var phase := str(e.get("phase", e.get("status", "")))
-	return str({"travelling": "[遠] 前往中", "traveling": "[遠] 前往中",
-		"exploring": "探索中", "gathering": "採集中",
-		"working": "礦 工作中", "returning": "返回中",
-		"completed": "已完成", "recalled": "已召回",
-		"cancelled": "已取消", "pending": "待出發",
-		"active": "進行中", "arrived": "已抵達"}.get(phase, phase))
+	return str({"travelling": tr_key("ui.s0102"), "traveling": tr_key("ui.s0102"),
+		"exploring": tr_key("ui.s0103"), "gathering": tr_key("ui.s0104"),
+		"working": tr_key("ui.s0105"), "returning": tr_key("ui.s0106"),
+		"completed": tr_key("ui.s0065"), "recalled": tr_key("ui.s0107"),
+		"cancelled": tr_key("ui.s0108"), "pending": tr_key("ui.s0109"),
+		"active": tr_key("ui.s0110"), "arrived": tr_key("ui.s0111")}.get(phase, phase))
 
 func _exp_detail_lines(e: Dictionary) -> Array[String]:
 	var lines: Array[String] = []
-	lines.append("階段：%s" % _exp_phase_zh(e))
+	lines.append(tr_key("ui.s0112") % _exp_phase_zh(e))
 	var members := _exp_party_members(e)
 	for m in members:
 		if not (m is Dictionary):
@@ -3870,21 +3786,21 @@ func _exp_detail_lines(e: Dictionary) -> Array[String]:
 			line += " → (%s,%s)" % [_fmt_num(m.get("target_x")),
 				_fmt_num(m.get("target_y"))]
 		if str(m.get("carrying", "")) not in ["", "<null>"]:
-			line += "　攜帶 %s" % I18n.item_name(str(m.get("carrying")))
+			line += tr_key("ui.s0113") % I18n.item_name(str(m.get("carrying")))
 		if m.get("hunger", null) != null:
-			line += "　飢餓 %d" % int(round(float(m.get("hunger"))))
+			line += tr_key("ui.s0114") % int(round(float(m.get("hunger"))))
 		if m.get("sleep", null) != null:
-			line += "　睡眠 %d" % int(round(float(m.get("sleep"))))
+			line += tr_key("ui.s0115") % int(round(float(m.get("sleep"))))
 		lines.append(line)
 	var node_parts: Array[String] = []
 	for nd in _exp_nodes(e):
 		if nd is Dictionary:
-			node_parts.append("%s (%s,%s) 剩 %s" % [
-				I18n.item_name(str(nd.get("kind", nd.get("item", "資源")))),
+			node_parts.append(tr_key("ui.s0116") % [
+				I18n.item_name(str(nd.get("kind", nd.get("item", tr_key("ui.s0117"))))),
 				_fmt_num(nd.get("x", null)), _fmt_num(nd.get("y", null)),
 				_fmt_num(nd.get("quantity", nd.get("count", null)))])
 	if not node_parts.is_empty():
-		lines.append("資源節點：" + "、".join(node_parts))
+		lines.append(tr_key("ui.s0118") + "、".join(node_parts))
 	var loot_parts: Array[String] = []
 	var loot = e.get("loot", null)
 	if loot is Dictionary:
@@ -3901,11 +3817,11 @@ func _exp_detail_lines(e: Dictionary) -> Array[String]:
 					_fmt_num(it.get("count", it.get("quantity", 1)))])
 			elif str(it) != "":
 				loot_parts.append(I18n.item_name(str(it)))
-	lines.append("戰利品：" + ("、".join(loot_parts)
-		if not loot_parts.is_empty() else "（尚無）"))
+	lines.append(tr_key("ui.s0119") + ("、".join(loot_parts)
+		if not loot_parts.is_empty() else tr_key("ui.s0120")))
 	var log = e.get("log", null)
 	if log is Array and not (log as Array).is_empty():
-		lines.append("最近紀錄：")
+		lines.append(tr_key("ui.s0121"))
 		var start := maxi(0, (log as Array).size() - 5)
 		for i in range((log as Array).size() - 1, start - 1, -1):
 			var le = log[i]
@@ -3969,7 +3885,7 @@ func _hostile_name_text(h: Dictionary) -> String:
 	if nm != "":
 		return nm
 	var kind := _str_field(h, ["kind", "type", "species"])
-	return I18n.hostile_name(kind) if kind != "" else "敵對者"
+	return I18n.hostile_name(kind) if kind != "" else tr_key("ui.s0122")
 
 # HP fraction 0..1, or -1 when core sends no usable health field.
 func _hostile_hp_frac(h: Dictionary) -> float:
@@ -4019,12 +3935,12 @@ func _preview_person_text(person: Dictionary) -> String:
 		head.append("「%s」" % nm)
 	var bg := _str_field(person, ["background"])
 	if bg != "":
-		head.append("背景：%s" % I18n.background_name(bg))
+		head.append(tr_key("ui.s0123") % I18n.background_name(bg))
 	var sp := _str_field(person, ["species"])
 	if sp != "" and sp != "Human":
 		head.append(I18n.species_name(sp))
 	if person.get("age", null) != null:
-		head.append("%s 歲" % _fmt_num(person.get("age")))
+		head.append(tr_key("ui.s0124") % _fmt_num(person.get("age")))
 	var pers := _str_field(person, ["personality"])
 	if pers != "":
 		head.append(pers)
@@ -4032,7 +3948,7 @@ func _preview_person_text(person: Dictionary) -> String:
 		lines.append(" · ".join(head))
 	var sk := _skills_preview_text(person.get("skills", null))
 	if sk != "":
-		lines.append("技能：" + sk)
+		lines.append(tr_key("ui.s0125") + sk)
 	var traits = person.get("traits", null)
 	if traits is Array and not (traits as Array).is_empty():
 		var tnames: Array[String] = []
@@ -4044,7 +3960,7 @@ func _preview_person_text(person: Dictionary) -> String:
 			elif str(t) not in ["", "<null>"]:
 				tnames.append(I18n.trait_name(str(t)))
 		if not tnames.is_empty():
-			lines.append("特質：" + "、".join(tnames))
+			lines.append(tr_key("ui.s0126") + "、".join(tnames))
 	return "\n".join(lines)
 
 # incidents[].preview -> multi-line card detail ("" when absent).
@@ -4091,13 +4007,13 @@ func _refresh_seed_section() -> void:
 	var code := str(vals[0])
 	var seed := str(vals[1])
 	if code == "" and seed == "":
-		lbl_seed_code.text = "世界種子：（core 未提供 share_code / world_seed）"
+		lbl_seed_code.text = tr_key("ui.s0127")
 	else:
 		var lines: Array[String] = []
 		if seed != "":
-			lines.append("世界種子 world_seed：%s" % seed)
+			lines.append(tr_key("ui.s0128") % seed)
 		if code != "":
-			lines.append("分享碼 share_code：%s" % code)
+			lines.append(tr_key("ui.s0129") % code)
 		lbl_seed_code.text = "\n".join(lines)
 	if btn_seed_copy:
 		btn_seed_copy.disabled = code == "" and seed == ""
@@ -4137,30 +4053,30 @@ func _refresh_tutorial() -> void:
 		body = _str_field(step, ["body", "text", "hint", "description"])
 	tutorial_panel.visible = true
 	if done:
-		lbl_tutorial_title.text = "教學（已完成／已跳過）"
-		lbl_tutorial_body.text = "教學已結束。想重看一次可按「重置教學」。"
+		lbl_tutorial_title.text = tr_key("ui.s0130")
+		lbl_tutorial_body.text = tr_key("ui.s0131")
 		lbl_tutorial_progress.text = ""
 	else:
-		lbl_tutorial_title.text = "教學" + (("：" + title)
+		lbl_tutorial_title.text = tr_key("ui.s0034") + (("：" + title)
 			if title != "" else "")
 		lbl_tutorial_body.text = body if body != "" \
-			else "（core 未提供教學步驟文字）"
+			else tr_key("ui.s0132")
 		var total := int(t.get("total", t.get("step_count",
 			(steps as Array).size() if steps is Array else 0)))
 		if total > 0:
-			lbl_tutorial_progress.text = "步驟 %d / %d" % [
+			lbl_tutorial_progress.text = tr_key("ui.s0133") % [
 				clampi(idx + 1, 1, total), total]
 		elif t.get("progress", null) != null:
-			lbl_tutorial_progress.text = "進度 %d%%" % int(round(
+			lbl_tutorial_progress.text = tr_key("ui.s0134") % int(round(
 				_pct(t.get("progress"))))
 		else:
 			lbl_tutorial_progress.text = ""
 	if btn_tutorial_skip:
 		if done:
-			btn_tutorial_skip.text = "關閉"
+			btn_tutorial_skip.text = tr_key("ui.s0036")
 			btn_tutorial_skip.disabled = false
 		else:
-			btn_tutorial_skip.text = "跳過教學"
+			btn_tutorial_skip.text = tr_key("ui.s0035")
 			btn_tutorial_skip.disabled = not live_connected
 	if btn_tutorial_reset:
 		btn_tutorial_reset.disabled = not live_connected
@@ -4180,9 +4096,9 @@ func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 			caption_parts.append(pname)
 		var biome := _str_field(pv, ["biome"])
 		if biome != "":
-			caption_parts.append("生態域 %s" % I18n.biome_name(biome))
+			caption_parts.append(tr_key("ui.s0135") % I18n.biome_name(biome))
 		if pv.get("seed", null) != null:
-			caption_parts.append("種子 %s" % str(pv.get("seed")))
+			caption_parts.append(tr_key("ui.s0136") % str(pv.get("seed")))
 		for key in ["resources", "pois", "markers", "objects"]:
 			if pv.get(key) is Array:
 				markers.append_array(pv.get(key))
@@ -4252,9 +4168,9 @@ func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 		var mx := int(mk.get("x", -1))
 		var my := int(mk.get("y", -1))
 		var mkind := _str_field(mk, ["kind", "type", "item", "label"])
-		var mkind_zh := str({"camp": "營地", "home": "營地",
-			"landing": "登陸點", "poi": "興趣點",
-			"ruin": "廢墟", "ruins": "廢墟"}.get(mkind,
+		var mkind_zh := str({"camp": tr_key("ui.s0137"), "home": tr_key("ui.s0137"),
+			"landing": tr_key("ui.s0138"), "poi": tr_key("ui.s0139"),
+			"ruin": tr_key("ui.s0140"), "ruins": tr_key("ui.s0140")}.get(mkind,
 			I18n.item_name(mkind)))
 		if mkind != "" and not res_names.has(mkind_zh):
 			res_names.append(mkind_zh)
@@ -4278,15 +4194,15 @@ func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 			var nx := int(nd.get("x", -1))
 			var ny := int(nd.get("y", -1))
 			var qty = nd.get("quantity", nd.get("count", null))
-			node_parts.append("%s 剩 %s" % [
-				I18n.item_name(str(nd.get("kind", nd.get("item", "資源")))),
+			node_parts.append(tr_key("ui.s0141") % [
+				I18n.item_name(str(nd.get("kind", nd.get("item", tr_key("ui.s0117"))))),
 				_fmt_num(qty)])
 			if nx >= 0 and ny >= 0 and nx < mw and ny < mh:
 				img.set_pixel(nx, ny, Color(0.45, 0.42, 0.36)
 					if qty != null and int(qty) <= 0
 					else Color(1.0, 0.72, 0.30))
 		if not node_parts.is_empty():
-			caption_parts.append("節點：" + "、".join(node_parts))
+			caption_parts.append(tr_key("ui.s0142") + "、".join(node_parts))
 		var mp2 = exp.get("map_preview", null)
 		if mp2 is Dictionary and mp2.get("party") is Dictionary:
 			var pp: Dictionary = mp2.get("party")
@@ -4294,7 +4210,7 @@ func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 			var py := int(pp.get("y", -1))
 			if px >= 0 and py >= 0 and px < mw and py < mh:
 				img.set_pixel(px, py, Color(0.98, 0.95, 0.92))
-			caption_parts.append("隊伍平均位置 (%s,%s)" % [
+			caption_parts.append(tr_key("ui.s0143") % [
 				_fmt_num(pp.get("x", null)), _fmt_num(pp.get("y", null))])
 		var member_cols := [Color(0.78, 0.35, 0.27),
 			Color(0.24, 0.49, 0.69), Color(0.42, 0.56, 0.39),
@@ -4316,7 +4232,7 @@ func _map_preview_texture(preview: Variant, exp: Dictionary = {}) -> Array:
 			mi += 1
 	caption_parts.append("%d×%d" % [mw, mh])
 	if not res_names.is_empty():
-		caption_parts.append("標記：" + "、".join(res_names))
+		caption_parts.append(tr_key("ui.s0144") + "、".join(res_names))
 	return [ImageTexture.create_from_image(img),
 		"　".join(caption_parts)]
 
@@ -4356,12 +4272,12 @@ func _item_category_id(item_id: String) -> String:
 
 func _item_category_label(cat: String) -> String:
 	return str({
-		"all": "全部分類",
-		"food": "食物／飲水",
-		"material": "建材／工具",
-		"textile": "紡織／衣物",
-		"medical": "醫療／義體",
-		"combat": "武器／彈藥",
+		"all": tr_key("ui.s0145"),
+		"food": tr_key("ui.s0146"),
+		"material": tr_key("ui.s0147"),
+		"textile": tr_key("ui.s0148"),
+		"medical": tr_key("ui.s0149"),
+		"combat": tr_key("ui.s0150"),
 	}.get(cat, cat))
 
 func _make_info_banner() -> Array:
@@ -4692,11 +4608,11 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	sys_built_sig = sig
 	for ch in sys_box.get_children():
 		ch.queue_free()
-	sys_title.text = {"animals": "動物（已馴養）",
-		"wildlife": "野生動物", "trade": "貿易（商隊／遠端訂購・標準電池結算）",
-		"production": "生產（配方／訂單佇列）",
-		"expedition": "遠征（多地圖）",
-		"factions": "派系訴求／組長分工"}.get(sys_mode, "系統")
+	sys_title.text = {"animals": tr_key("ui.s0151"),
+		"wildlife": tr_key("ui.s0152"), "trade": tr_key("ui.s0153"),
+		"production": tr_key("ui.s0154"),
+		"expedition": tr_key("ui.s0155"),
+		"factions": tr_key("ui.s0156")}.get(sys_mode, tr_key("ui.s0056"))
 	var pawn_name := func(pid: int) -> String:
 		var q := _find_pawn(pid)
 		return str(q.get("name", "#" + str(pid))) \
@@ -4728,13 +4644,13 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		af_row.add_theme_constant_override("h_separation", 6)
 		af_row.add_theme_constant_override("v_separation", 4)
 		var af_lbl := Label.new()
-		af_lbl.text = "物種："
+		af_lbl.text = tr_key("ui.s0157")
 		af_lbl.custom_minimum_size = Vector2(48, 0)
 		af_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		af_lbl.add_theme_color_override("font_color", COL_WOOD)
 		af_row.add_child(af_lbl)
 		var all_sp_btn := Button.new()
-		all_sp_btn.text = "全部 (%d)" % matched.size()
+		all_sp_btn.text = tr_key("ui.s0158") % matched.size()
 		all_sp_btn.focus_mode = Control.FOCUS_NONE
 		_style_filter_btn(all_sp_btn, animal_species_filter == "all")
 		all_sp_btn.pressed.connect(func() -> void:
@@ -4748,7 +4664,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				continue
 			var cap_sp: String = sp_k
 			var spb := Button.new()
-			spb.text = "%s (%d)" % [str(ANIMAL_NAMES.get(sp_k, sp_k)), sc]
+			spb.text = "%s (%d)" % [I18n.animal_name(sp_k), sc]
 			spb.focus_mode = Control.FOCUS_NONE
 			_style_filter_btn(spb, animal_species_filter == sp_k)
 			spb.pressed.connect(func() -> void:
@@ -4765,31 +4681,31 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				continue
 			filtered_a.append(a)
 
-		_sys_section_title("%s（顯示 %d / 總計 %d 隻）" % [
-			"已馴養動物" if want_tamed else "野生動物", filtered_a.size(), matched.size()])
+		_sys_section_title(tr_key("ui.s0159") % [
+			tr_key("ui.s0160") if want_tamed else tr_key("ui.s0152"), filtered_a.size(), matched.size()])
 		var atbl := _make_table_panel()
 		var avbox: VBoxContainer = atbl[1]
 		if want_tamed:
 			_add_grid_row(avbox, [
-				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
-				{"text": "座標", "min_w": 96, "center": true},
-				{"text": "類型／產出", "min_w": 125, "expand": true, "ratio": 0.9},
-				{"text": "主人", "min_w": 108},
-				{"text": "屠宰產出", "min_w": 115, "center": true},
-				{"text": "操作", "min_w": 170, "center": true},
+				{"text": tr_key("ui.s0057"), "min_w": 130, "expand": true, "ratio": 1.0},
+				{"text": tr_key("ui.s0161"), "min_w": 96, "center": true},
+				{"text": tr_key("ui.s0162"), "min_w": 125, "expand": true, "ratio": 0.9},
+				{"text": tr_key("ui.s0163"), "min_w": 108},
+				{"text": tr_key("ui.s0164"), "min_w": 115, "center": true},
+				{"text": tr_key("ui.s0022"), "min_w": 170, "center": true},
 			], true, 0)
 		else:
 			_add_grid_row(avbox, [
-				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
-				{"text": "座標", "min_w": 96, "center": true},
-				{"text": "馴養進度", "min_w": 92, "center": true},
-				{"text": "屠宰產出", "min_w": 115, "center": true},
-				{"text": "指定狀態", "min_w": 96, "center": true},
-				{"text": "操作", "min_w": 225, "center": true},
+				{"text": tr_key("ui.s0057"), "min_w": 130, "expand": true, "ratio": 1.0},
+				{"text": tr_key("ui.s0161"), "min_w": 96, "center": true},
+				{"text": tr_key("ui.s0165"), "min_w": 92, "center": true},
+				{"text": tr_key("ui.s0164"), "min_w": 115, "center": true},
+				{"text": tr_key("ui.s0166"), "min_w": 96, "center": true},
+				{"text": tr_key("ui.s0022"), "min_w": 225, "center": true},
 			], true, 0)
 		if filtered_a.is_empty():
 			_add_grid_row(avbox, [
-				{"text": "（目前無符合動物）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0167"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		else:
 			for ai in range(filtered_a.size()):
@@ -4798,35 +4714,35 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				var sp := str(a.get("species", ""))
 				var a_frames: Dictionary = animal_frames.get(sp, {})
 				var a_icon: Texture2D = a_frames.get("idle", null)
-				var name_txt := "%s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid]
+				var name_txt := "%s #%d" % [I18n.animal_name(sp), aid]
 				var pos_txt := "(%d, %d)" % [int(a.get("x", 0)), int(a.get("y", 0))]
 				var yield_parts: Array[String] = []
 				if a.get("meat_yield", null) != null:
-					yield_parts.append("肉×" + _fmt_num(a.get("meat_yield")))
+					yield_parts.append(tr_key("ui.s0168") + _fmt_num(a.get("meat_yield")))
 				if a.get("leather_yield", null) != null:
-					yield_parts.append("皮×" + _fmt_num(a.get("leather_yield")))
+					yield_parts.append(tr_key("ui.s0169") + _fmt_num(a.get("leather_yield")))
 				var yield_txt := " ".join(yield_parts) if not yield_parts.is_empty() else "—"
 				var hunt_des := bool(a.get("hunt_designated", false))
 				var slaughter_des := bool(a.get("slaughter_designated", false))
 				var tame_des := bool(a.get("tame_designated", false))
 				if want_tamed:
 					var owner = a.get("owner_id", null)
-					var extra := "寵物" if bool(a.get("pet", false)) else "畜牧"
+					var extra := tr_key("ui.s0170") if bool(a.get("pet", false)) else tr_key("ui.s0171")
 					if str(a.get("product", "")) != "":
-						extra += "・產出 " + I18n.item_name(str(a.get("product", "")))
+						extra += tr_key("ui.s0172") + I18n.item_name(str(a.get("product", "")))
 					if slaughter_des:
-						extra += "[屠宰指定]"
+						extra += tr_key("ui.s0173")
 					var tbuttons: Array = []
 					if slaughter_des:
-						tbuttons.append(["取消屠宰", {"type": "animal", "op": "cancel_slaughter", "animal_id": aid}])
+						tbuttons.append([tr_key("ui.s0174"), {"type": "animal", "op": "cancel_slaughter", "animal_id": aid}])
 					else:
-						tbuttons.append(["指定屠宰", {"type": "animal", "op": "designate_slaughter", "animal_id": aid}])
-					tbuttons.append(["放生", {"type": "animal", "op": "release", "animal_id": aid}])
+						tbuttons.append([tr_key("ui.s0175"), {"type": "animal", "op": "designate_slaughter", "animal_id": aid}])
+					tbuttons.append([tr_key("ui.s0176"), {"type": "animal", "op": "release", "animal_id": aid}])
 					_add_grid_row(avbox, [
 						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
 						{"text": pos_txt, "min_w": 96, "center": true},
 						{"text": extra, "min_w": 125, "expand": true, "ratio": 0.9},
-						{"text": pawn_name.call(int(owner)) if owner != null else "無", "min_w": 108},
+						{"text": pawn_name.call(int(owner)) if owner != null else tr_key("ui.s0177"), "min_w": 108},
 						{"text": yield_txt, "min_w": 115, "center": true},
 						{"min_w": 170, "buttons": tbuttons},
 					], false, ai)
@@ -4834,18 +4750,18 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					var prog_txt := "%d%%" % int(round(float(a.get("tame_progress", 0.0)) * 100.0))
 					var st_badges: Array = []
 					if hunt_des:
-						st_badges.append({"text": "獵殺", "bg": COL_VERMILION, "fg": COL_PAPER_TEXT})
+						st_badges.append({"text": tr_key("ui.s0178"), "bg": COL_VERMILION, "fg": COL_PAPER_TEXT})
 					if tame_des:
-						st_badges.append({"text": "馴養", "bg": COL_MOSS, "fg": COL_PAPER_TEXT})
+						st_badges.append({"text": tr_key("ui.s0179"), "bg": COL_MOSS, "fg": COL_PAPER_TEXT})
 					var wbuttons: Array = []
 					if hunt_des:
-						wbuttons.append(["取消獵殺", {"type": "animal", "op": "cancel_hunt", "animal_id": aid}])
+						wbuttons.append([tr_key("ui.s0180"), {"type": "animal", "op": "cancel_hunt", "animal_id": aid}])
 					else:
-						wbuttons.append(["指定獵殺", {"type": "animal", "op": "designate_hunt", "animal_id": aid}])
+						wbuttons.append([tr_key("ui.s0181"), {"type": "animal", "op": "designate_hunt", "animal_id": aid}])
 					if tame_des:
-						wbuttons.append(["取消馴養", {"type": "animal", "op": "cancel_tame", "animal_id": aid}])
+						wbuttons.append([tr_key("ui.s0182"), {"type": "animal", "op": "cancel_tame", "animal_id": aid}])
 					else:
-						wbuttons.append(["指定馴養（耗食物）", {"type": "animal", "op": "designate_tame", "animal_id": aid}])
+						wbuttons.append([tr_key("ui.s0183"), {"type": "animal", "op": "designate_tame", "animal_id": aid}])
 					_add_grid_row(avbox, [
 						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
 						{"text": pos_txt, "min_w": 96, "center": true},
@@ -4856,7 +4772,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					], false, ai)
 		sys_box.add_child(atbl[0])
 		var atip := Label.new()
-		atip.text = "雞產蛋、山羊產奶、兔子產羊毛；兔／狐為寵物跟隨主人。野生可指定獵殺，已馴養可指定屠宰（產出肉／皮）。"
+		atip.text = tr_key("ui.s0184")
 		atip.add_theme_color_override("font_color", Color(0.45, 0.40, 0.34))
 		atip.add_theme_font_size_override("font_size", clampi(content_font_size - 2, 11, 18))
 		atip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4893,12 +4809,12 @@ func _rebuild_systems_window(force: bool = false) -> void:
 
 		# Category counts under the currently selected station filter.
 		var cat_order := [
-			["all", "全部分類"],
-			["food", "食物／飲水"],
-			["material", "建材／工具"],
-			["textile", "紡織／衣物"],
-			["medical", "醫療／義體"],
-			["combat", "武器／彈藥"],
+			["all", tr_key("ui.s0145")],
+			["food", tr_key("ui.s0146")],
+			["material", tr_key("ui.s0147")],
+			["textile", tr_key("ui.s0148")],
+			["medical", tr_key("ui.s0149")],
+			["combat", tr_key("ui.s0150")],
 		]
 		var cat_counts: Dictionary = {"all": 0, "food": 0, "material": 0, "textile": 0, "medical": 0, "combat": 0}
 		for rv in recipes:
@@ -4931,13 +4847,13 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		st_row.add_theme_constant_override("h_separation", 6)
 		st_row.add_theme_constant_override("v_separation", 4)
 		var st_lbl := Label.new()
-		st_lbl.text = "裝置："
+		st_lbl.text = tr_key("ui.s0185")
 		st_lbl.custom_minimum_size = Vector2(48, 0)
 		st_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		st_lbl.add_theme_color_override("font_color", COL_WOOD)
 		st_row.add_child(st_lbl)
 		var all_st_btn := Button.new()
-		all_st_btn.text = "全部裝置 (%d)" % recipes.size()
+		all_st_btn.text = tr_key("ui.s0186") % recipes.size()
 		all_st_btn.focus_mode = Control.FOCUS_NONE
 		_style_filter_btn(all_st_btn, prod_station_filter == "all")
 		all_st_btn.pressed.connect(func() -> void:
@@ -4965,7 +4881,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		cat_row.add_theme_constant_override("h_separation", 6)
 		cat_row.add_theme_constant_override("v_separation", 4)
 		var cat_lbl := Label.new()
-		cat_lbl.text = "分類："
+		cat_lbl.text = tr_key("ui.s0187")
 		cat_lbl.custom_minimum_size = Vector2(48, 0)
 		cat_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		cat_lbl.add_theme_color_override("font_color", COL_WOOD)
@@ -5000,8 +4916,8 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			filtered_bills.append(b)
 
 		var bill_head := Label.new()
-		bill_head.text = "訂單佇列（%d 筆）" % filtered_bills.size() \
-			+ ("" if prod_station_filter == "all" else "　・篩選裝置：%s" % I18n.structure_name(prod_station_filter))
+		bill_head.text = tr_key("ui.s0188") % filtered_bills.size() \
+			+ ("" if prod_station_filter == "all" else tr_key("ui.s0189") % I18n.structure_name(prod_station_filter))
 		bill_head.add_theme_color_override("font_color", COL_VERMILION)
 		bill_head.add_theme_font_size_override("font_size", clampi(content_font_size + 1, 13, 22))
 		sys_box.add_child(bill_head)
@@ -5009,15 +4925,15 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		var bill_tbl := _make_table_panel()
 		var bill_vbox: VBoxContainer = bill_tbl[1]
 		_add_grid_row(bill_vbox, [
-			{"text": "項目", "min_w": 170, "expand": true, "ratio": 1.3},
-			{"text": "裝置", "min_w": 70, "center": true},
-			{"text": "模式／進度", "min_w": 165, "expand": true, "ratio": 1.0},
-			{"text": "狀態", "min_w": 108, "center": true},
-			{"text": "操作", "min_w": 176, "center": true},
+			{"text": tr_key("ui.s0190"), "min_w": 170, "expand": true, "ratio": 1.3},
+			{"text": tr_key("ui.s0191"), "min_w": 70, "center": true},
+			{"text": tr_key("ui.s0192"), "min_w": 165, "expand": true, "ratio": 1.0},
+			{"text": tr_key("ui.s0016"), "min_w": 108, "center": true},
+			{"text": tr_key("ui.s0022"), "min_w": 176, "center": true},
 		], true, 0)
 		if filtered_bills.is_empty():
 			_add_grid_row(bill_vbox, [
-				{"text": "（目前無訂單，請從下方配方下單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0193"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		else:
 			for bi in range(filtered_bills.size()):
@@ -5033,12 +4949,12 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				var title_txt := "#%d %s" % [bid, I18n.recipe_name(b_rid)]
 				var title_badges: Array = []
 				if bool(b.get("auto", false)):
-					title_badges.append({"text": "自動", "bg": Color(0.95, 0.86, 0.64), "fg": COL_INK, "border": Color(0.75, 0.56, 0.22)})
+					title_badges.append({"text": tr_key("ui.s0194"), "bg": Color(0.95, 0.86, 0.64), "fg": COL_INK, "border": Color(0.75, 0.56, 0.22)})
 				var prog_spec: Dictionary
 				if mode_raw == "count":
 					var pmax := float(maxi(maxi(done_n + rem_n, amt_n), 1))
 					prog_spec = {"val": float(done_n), "max": pmax,
-						"text": "做 %d｜完成 %d・剩 %d" % [amt_n, done_n, rem_n],
+						"text": tr_key("ui.s0195") % [amt_n, done_n, rem_n],
 						"color": Color(0.357, 0.498, 0.651)}
 				elif mode_raw == "until":
 					var cur_stock := 0
@@ -5048,19 +4964,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 						cur_stock = int(stock_p.get(first_k, 0))
 					var umax := float(maxi(amt_n, 1))
 					prog_spec = {"val": float(mini(cur_stock, maxi(amt_n, 1))), "max": umax,
-						"text": "目標庫存 %d｜現有 %d" % [amt_n, cur_stock],
+						"text": tr_key("ui.s0196") % [amt_n, cur_stock],
 						"color": COL_MOSS if cur_stock >= amt_n else Color(0.831, 0.604, 0.227)}
 				else:
 					prog_spec = {"val": 1.0, "max": 1.0,
-						"text": "持續生產｜累計 %d" % done_n,
+						"text": tr_key("ui.s0197") % done_n,
 						"color": COL_MOSS}
 				var suspended := bool(b.get("suspended", false))
 				var blocked := _blocked_text(b.get("blocked", null))
-				var st_badge := {"text": "等待", "bg": Color(0.90, 0.86, 0.80), "fg": COL_INK}
+				var st_badge := {"text": tr_key("ui.s0198"), "bg": Color(0.90, 0.86, 0.80), "fg": COL_INK}
 				if bool(b.get("active", false)):
-					st_badge = {"text": "執行中", "bg": Color(0.357, 0.498, 0.651), "fg": COL_PAPER_TEXT}
+					st_badge = {"text": tr_key("ui.s0199"), "bg": Color(0.357, 0.498, 0.651), "fg": COL_PAPER_TEXT}
 				elif suspended:
-					st_badge = {"text": "暫停", "bg": Color(0.86, 0.82, 0.76), "fg": COL_MUTED}
+					st_badge = {"text": tr_key("ui.s0200"), "bg": Color(0.86, 0.82, 0.76), "fg": COL_MUTED}
 				elif blocked != "":
 					st_badge = {"text": blocked, "bg": COL_VERMILION, "fg": COL_PAPER_TEXT}
 				_add_grid_row(bill_vbox, [
@@ -5071,9 +4987,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"min_w": 176, "buttons": [
 						["↑", {"type": "bill", "op": "up", "id": bid}],
 						["↓", {"type": "bill", "op": "down", "id": bid}],
-						["繼續" if suspended else "暫停",
+						[tr_key("ui.s0201") if suspended else tr_key("ui.s0200"),
 							{"type": "bill", "id": bid, "op": "resume" if suspended else "suspend"}],
-						["刪除", {"type": "bill", "op": "delete", "id": bid}],
+						[tr_key("ui.s0202"), {"type": "bill", "op": "delete", "id": bid}],
 					]},
 				], false, bi)
 		sys_box.add_child(bill_tbl[0])
@@ -5102,7 +5018,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			return I18n.recipe_name(str(a.get("id", ""))) < I18n.recipe_name(str(b.get("id", ""))))
 
 		var rec_head := Label.new()
-		rec_head.text = "配方列表（顯示 %d / 總計 %d 項）" % [filtered_recipes.size(), recipes.size()]
+		rec_head.text = tr_key("ui.s0203") % [filtered_recipes.size(), recipes.size()]
 		rec_head.add_theme_color_override("font_color", COL_VERMILION)
 		rec_head.add_theme_font_size_override("font_size", clampi(content_font_size + 1, 13, 22))
 		sys_box.add_child(rec_head)
@@ -5110,19 +5026,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		var rec_tbl := _make_table_panel()
 		var rec_vbox: VBoxContainer = rec_tbl[1]
 		_add_grid_row(rec_vbox, [
-			{"text": "配方", "min_w": 155, "expand": true, "ratio": 1.0},
-			{"text": "裝置", "min_w": 70, "center": true},
-			{"text": "材料 → 產出", "min_w": 210, "expand": true, "ratio": 1.45},
-			{"text": "工具／解鎖條件", "min_w": 145, "expand": true, "ratio": 0.95},
-			{"text": "下單", "min_w": 154, "center": true},
+			{"text": tr_key("ui.s0204"), "min_w": 155, "expand": true, "ratio": 1.0},
+			{"text": tr_key("ui.s0191"), "min_w": 70, "center": true},
+			{"text": tr_key("ui.s0205"), "min_w": 210, "expand": true, "ratio": 1.45},
+			{"text": tr_key("ui.s0206"), "min_w": 145, "expand": true, "ratio": 0.95},
+			{"text": tr_key("ui.s0207"), "min_w": 154, "center": true},
 		], true, 0)
 		if recipes.is_empty():
 			_add_grid_row(rec_vbox, [
-				{"text": "（core 未提供配方清單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0208"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		elif filtered_recipes.is_empty():
 			_add_grid_row(rec_vbox, [
-				{"text": "（此篩選條件下無符合配方）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0209"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		else:
 			for ri in range(filtered_recipes.size()):
@@ -5132,9 +5048,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				var cond_parts: Array[String] = []
 				var tool_id := str(r.get("tool", ""))
 				if tool_id not in ["", "<null>"]:
-					cond_parts.append("%s (庫存 %d)" % [I18n.item_name(tool_id), int(stock_p.get(tool_id, 0))])
+					cond_parts.append(tr_key("ui.s0210") % [I18n.item_name(tool_id), int(stock_p.get(tool_id, 0))])
 				if not unlocked:
-					cond_parts.append("需研究「%s」" % I18n.tech_name(str(r.get("required_tech", ""))))
+					cond_parts.append(tr_key("ui.s0067") % I18n.tech_name(str(r.get("required_tech", ""))))
 				var cond_txt := "｜".join(cond_parts) if not cond_parts.is_empty() else "—"
 				var cond_col := Color(0.68, 0.42, 0.16) if not unlocked else (COL_INK if not cond_parts.is_empty() else Color(0.55, 0.50, 0.44))
 				_add_grid_row(rec_vbox, [
@@ -5143,15 +5059,15 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"io_maps": {"in": r.get("consumes", {}), "out": r.get("produces", {})}, "min_w": 210, "expand": true, "ratio": 1.45},
 					{"text": cond_txt, "min_w": 145, "expand": true, "ratio": 0.95, "color": cond_col, "lock_icon": not unlocked},
 					{"min_w": 154, "buttons": [
-						["做1", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1}, not unlocked, "尚未解鎖"],
-						["做5", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5}, not unlocked, "尚未解鎖"],
-						["持續", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0}, not unlocked, "尚未解鎖"],
+						[tr_key("ui.s0211"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1}, not unlocked, tr_key("ui.s0212")],
+						[tr_key("ui.s0213"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5}, not unlocked, tr_key("ui.s0212")],
+						[tr_key("ui.s0214"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0}, not unlocked, tr_key("ui.s0212")],
 					]},
 				], false, ri, not unlocked)
 		sys_box.add_child(rec_tbl[0])
 
 		var tip := Label.new()
-		tip.text = "義肢／神經植入體製作後，在小人資訊卡按「安裝」；馬鈴薯／米飯餐在爐灶烹煮。"
+		tip.text = tr_key("ui.s0215")
 		tip.add_theme_color_override("font_color", Color(0.45, 0.40, 0.34))
 		tip.add_theme_font_size_override("font_size", clampi(content_font_size - 2, 11, 18))
 		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5162,18 +5078,18 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			if snap.get("maps") is Array else []
 		var exps: Array = snap.get("expeditions", []) \
 			if snap.get("expeditions") is Array else []
-		_sys_section_title("目的地地圖（%d 張）" % maps.size())
+		_sys_section_title(tr_key("ui.s0216") % maps.size())
 		var mtbl := _make_table_panel()
 		var mvbox: VBoxContainer = mtbl[1]
 		_add_grid_row(mvbox, [
-			{"text": "地圖", "min_w": 165, "expand": true, "ratio": 1.1},
-			{"text": "類型／距離", "min_w": 125, "center": true},
-			{"text": "種子／詳情", "min_w": 180, "expand": true, "ratio": 1.2},
-			{"text": "操作", "min_w": 92, "center": true},
+			{"text": tr_key("ui.s0217"), "min_w": 165, "expand": true, "ratio": 1.1},
+			{"text": tr_key("ui.s0218"), "min_w": 125, "center": true},
+			{"text": tr_key("ui.s0219"), "min_w": 180, "expand": true, "ratio": 1.2},
+			{"text": tr_key("ui.s0022"), "min_w": 92, "center": true},
 		], true, 0)
 		if maps.is_empty():
 			_add_grid_row(mvbox, [
-				{"text": "（core 未提供地圖清單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0220"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		var m_idx := 0
 		var map_previews: Array = []
@@ -5185,7 +5101,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				continue
 			var mname := str(m.get("name", ""))
 			if mname in ["", "<null>"]:
-				mname = "地圖 #%s" % str(mid)
+				mname = tr_key("ui.s0221") % str(mid)
 			else:
 				mname = I18n.map_name(mname)
 			var is_sel := str(exp_selected_map_id) == str(mid)
@@ -5194,10 +5110,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			if mkind not in ["", "<null>", "home", "main"]:
 				type_parts.append(mkind)
 			if m.get("distance", null) != null:
-				type_parts.append("距離 " + _fmt_num(m.get("distance")))
+				type_parts.append(tr_key("ui.s0222") + _fmt_num(m.get("distance")))
 			var info_parts: Array[String] = []
 			if m.get("seed", null) != null:
-				info_parts.append("種子 " + str(m.get("seed")))
+				info_parts.append(tr_key("ui.s0223") + str(m.get("seed")))
 			if str(m.get("detail", "")) not in ["", "<null>"]:
 				info_parts.append(str(m.get("detail", "")))
 			var cap_mid = mid
@@ -5206,24 +5122,24 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				{"text": "｜".join(type_parts) if not type_parts.is_empty() else "—", "min_w": 125, "center": true},
 				{"text": "｜".join(info_parts) if not info_parts.is_empty() else "—", "min_w": 180, "expand": true, "ratio": 1.2},
 				{"min_w": 92, "buttons": [
-					["已選" if is_sel else "選擇", func() -> void: exp_selected_map_id = cap_mid, is_sel],
+					[tr_key("ui.s0224") if is_sel else tr_key("ui.s0225"), func() -> void: exp_selected_map_id = cap_mid, is_sel],
 				]},
 			], false, m_idx)
 			m_idx += 1
 			if m.get("map_preview", null) != null:
-				map_previews.append([m.get("map_preview"), "%s 預覽" % mname])
+				map_previews.append([m.get("map_preview"), tr_key("ui.s0226") % mname])
 		sys_box.add_child(mtbl[0])
 		for mp in map_previews:
 			_add_map_preview_row(mp[0], mp[1])
 
-		_sys_section_title("選成員（遠征中／死亡者不可選）")
+		_sys_section_title(tr_key("ui.s0227"))
 		var ptbl := _make_table_panel()
 		var pvbox: VBoxContainer = ptbl[1]
 		_add_grid_row(pvbox, [
-			{"text": "選取", "min_w": 56, "center": true},
-			{"text": "成員", "min_w": 170, "expand": true, "ratio": 1.0},
-			{"text": "狀態", "min_w": 150, "expand": true, "ratio": 0.9},
-			{"text": "操作", "min_w": 96, "center": true},
+			{"text": tr_key("ui.s0228"), "min_w": 56, "center": true},
+			{"text": tr_key("ui.s0229"), "min_w": 170, "expand": true, "ratio": 1.0},
+			{"text": tr_key("ui.s0016"), "min_w": 150, "expand": true, "ratio": 0.9},
+			{"text": tr_key("ui.s0022"), "min_w": 96, "center": true},
 		], true, 0)
 		var p_idx := 0
 		var member_ids: Array = []
@@ -5239,9 +5155,9 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			_add_grid_row(pvbox, [
 				{"text": "☑" if picked else "☐", "min_w": 56, "center": true, "color": Color(0.20, 0.50, 0.30) if picked else Color(0.45, 0.42, 0.38)},
 				{"text": str(p.get("name", "?")), "min_w": 170, "expand": true, "ratio": 1.0},
-				{"badge": {"text": "遠征中 #%s" % str(p.get("expedition_id", "?")), "bg": Color(0.831, 0.604, 0.227), "fg": COL_PAPER_TEXT} if away else {"text": "待命", "bg": COL_MOSS, "fg": COL_PAPER_TEXT}, "min_w": 150, "expand": true, "ratio": 0.9, "center": true},
+				{"badge": {"text": tr_key("ui.s0230") % str(p.get("expedition_id", "?")), "bg": Color(0.831, 0.604, 0.227), "fg": COL_PAPER_TEXT} if away else {"text": tr_key("ui.s0231"), "bg": COL_MOSS, "fg": COL_PAPER_TEXT}, "min_w": 150, "expand": true, "ratio": 0.9, "center": true},
 				{"min_w": 96, "buttons": [
-					["取消" if picked else "加入", func() -> void:
+					[tr_key("ui.s0232") if picked else tr_key("ui.s0233"), func() -> void:
 						if bool(exp_selected_members.get(cap_pid, false)):
 							exp_selected_members.erase(cap_pid)
 						else:
@@ -5251,7 +5167,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			p_idx += 1
 		if p_idx == 0:
 			_add_grid_row(pvbox, [
-				{"text": "（無可選成員）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0234"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		sys_box.add_child(ptbl[0])
 
@@ -5260,16 +5176,16 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		var lrow := HBoxContainer.new()
 		lrow.add_theme_constant_override("separation", 8)
 		var llbl := Label.new()
-		llbl.text = "已選 %d 人 → %s" % [member_ids.size(),
-			"地圖 #%s" % str(exp_selected_map_id) if exp_selected_map_id != null else "（未選地圖）"]
+		llbl.text = tr_key("ui.s0235") % [member_ids.size(),
+			tr_key("ui.s0221") % str(exp_selected_map_id) if exp_selected_map_id != null else tr_key("ui.s0236")]
 		llbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		llbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		lrow.add_child(llbl)
 		var lb := Button.new()
-		lb.text = "[遠] 發射遠征"
+		lb.text = tr_key("ui.s0237")
 		lb.focus_mode = Control.FOCUS_NONE
 		lb.disabled = not can_launch
-		lb.tooltip_text = "先選地圖與成員"
+		lb.tooltip_text = tr_key("ui.s0238")
 		lb.pressed.connect(func() -> void:
 			_sys_cmd({"type": "expedition", "op": "launch",
 				"map_id": exp_selected_map_id,
@@ -5279,19 +5195,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		(launch_bar[1] as VBoxContainer).add_child(lrow)
 		sys_box.add_child(launch_bar[0])
 
-		_sys_section_title("進行中遠征（%d 支）" % exps.size())
+		_sys_section_title(tr_key("ui.s0239") % exps.size())
 		var etbl := _make_table_panel()
 		var evbox: VBoxContainer = etbl[1]
 		_add_grid_row(evbox, [
-			{"text": "編號", "min_w": 72, "center": true},
-			{"text": "狀態", "min_w": 96, "center": true},
-			{"text": "成員", "min_w": 175, "expand": true, "ratio": 1.1},
-			{"text": "目的地／預計抵達", "min_w": 200, "expand": true, "ratio": 1.2},
-			{"text": "操作", "min_w": 84, "center": true},
+			{"text": tr_key("ui.s0240"), "min_w": 72, "center": true},
+			{"text": tr_key("ui.s0016"), "min_w": 96, "center": true},
+			{"text": tr_key("ui.s0229"), "min_w": 175, "expand": true, "ratio": 1.1},
+			{"text": tr_key("ui.s0241"), "min_w": 200, "expand": true, "ratio": 1.2},
+			{"text": tr_key("ui.s0022"), "min_w": 84, "center": true},
 		], true, 0)
 		if exps.is_empty():
 			_add_grid_row(evbox, [
-				{"text": "（目前無進行中遠征）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0242"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		var exp_extras: Array = []
 		for ei in range(exps.size()):
@@ -5300,11 +5216,11 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				continue
 			var eid = e.get("id", e.get("expedition_id", -1))
 			var estatus := str(e.get("status", ""))
-			var estatus_zh := str({"traveling": "前往中", "travelling": "前往中",
-				"exploring": "探索中", "returning": "返程中",
-				"arrived": "已抵達", "completed": "已完成",
-				"done": "已完成", "recalled": "已召回",
-				"pending": "待出發", "active": "進行中"}.get(estatus, estatus))
+			var estatus_zh := str({"traveling": tr_key("ui.s0243"), "travelling": tr_key("ui.s0243"),
+				"exploring": tr_key("ui.s0103"), "returning": tr_key("ui.s0244"),
+				"arrived": tr_key("ui.s0111"), "completed": tr_key("ui.s0065"),
+				"done": tr_key("ui.s0065"), "recalled": tr_key("ui.s0107"),
+				"pending": tr_key("ui.s0109"), "active": tr_key("ui.s0110")}.get(estatus, estatus))
 			var names: Array[String] = []
 			for pm in _exp_party_members(e):
 				if pm is Dictionary:
@@ -5316,15 +5232,15 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var d_parts: Array[String] = []
 			var emap = e.get("map_id", e.get("destination", null))
 			if emap != null:
-				d_parts.append("目的地 #%s" % str(emap))
+				d_parts.append(tr_key("ui.s0245") % str(emap))
 			var eta = e.get("eta_tick", e.get("return_tick", null))
 			if eta != null:
-				d_parts.append("tick %s（剩 %d）" % [str(eta), maxi(0, int(eta) - int(snap.get("tick", 0)))])
+				d_parts.append(tr_key("ui.s0246") % [str(eta), maxi(0, int(eta) - int(snap.get("tick", 0)))])
 			if str(e.get("detail", "")) not in ["", "<null>"]:
 				d_parts.append(str(e.get("detail", "")))
 			var ebuttons: Array = []
 			if estatus not in ["completed", "done", "recalled"]:
-				ebuttons.append(["召回", {"type": "expedition", "op": "recall", "expedition_id": eid, "id": eid}])
+				ebuttons.append([tr_key("ui.s0247"), {"type": "expedition", "op": "recall", "expedition_id": eid, "id": eid}])
 			_add_grid_row(evbox, [
 				{"text": "#" + str(eid), "min_w": 72, "center": true},
 				{"text": _exp_phase_zh(e) if str(e.get("phase", "")) != "" else estatus_zh, "min_w": 96, "center": true},
@@ -5341,10 +5257,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				_sys_row(dline, [])
 			if e.get("map_preview", null) != null:
 				_add_map_preview_row(e.get("map_preview"),
-					"遠征 #%s 目的地小地圖（●每位隊員）" % str(eid), e)
+					tr_key("ui.s0248") % str(eid), e)
 			elif not _exp_party_members(e).is_empty():
 				_add_map_preview_row({"w": 40, "h": 40, "terrain": []},
-					"遠征 #%s 目的地小地圖（●每位隊員）" % str(eid), e)
+					tr_key("ui.s0248") % str(eid), e)
 		return
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
@@ -5355,7 +5271,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		var batteries := int(trade.get("batteries", 0))
 		var comm_avail := bool(trade.get("comm_available", false))
 		var comm_kind := str(trade.get("comm_kind", ""))
-		var comm_name := str({"terminal": "通訊終端機", "relay": "中繼站", "none": "無", "": "無"}.get(comm_kind, comm_kind))
+		var comm_name := str({"terminal": tr_key("ui.s0249"), "relay": tr_key("ui.s0250"), "none": tr_key("ui.s0177"), "": tr_key("ui.s0177")}.get(comm_kind, comm_kind))
 		var catalogue: Array = trade.get("remote_catalogue", []) \
 			if trade.get("remote_catalogue") is Array else []
 		var orders: Array = trade.get("remote_orders", []) \
@@ -5374,10 +5290,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			bico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			top_line.add_child(bico)
 		var tl := Label.new()
-		var c_state := "商隊停留至 tick %d（目前 %d）" % [int(caravan.get("leaves_tick", 0)), int(snap.get("tick", 0))] \
+		var c_state := tr_key("ui.s0251") % [int(caravan.get("leaves_tick", 0)), int(snap.get("tick", 0))] \
 			if caravan is Dictionary \
-			else "商隊未到・下次抵達約 tick %d（目前 %d）" % [int(trade.get("next_arrival_tick", 0)), int(snap.get("tick", 0))]
-		tl.text = "持有標準電池：%d　｜　%s" % [batteries, c_state]
+			else tr_key("ui.s0252") % [int(trade.get("next_arrival_tick", 0)), int(snap.get("tick", 0))]
+		tl.text = tr_key("ui.s0253") % [batteries, c_state]
 		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top_line.add_child(tl)
@@ -5385,15 +5301,15 @@ func _rebuild_systems_window(force: bool = false) -> void:
 
 		var rmeta: Array[String] = []
 		if comm_avail:
-			rmeta.append("通訊可用（%s）" % comm_name)
+			rmeta.append(tr_key("ui.s0254") % comm_name)
 		else:
-			rmeta.append("遠端訂購需先研究「通訊終端」並建終端機／中繼站")
+			rmeta.append(tr_key("ui.s0255"))
 		if trade.get("remote_markup", null) != null:
-			rmeta.append("加價 " + _markup_text(float(trade.get("remote_markup", 0.0))))
+			rmeta.append(tr_key("ui.s0256") + _markup_text(float(trade.get("remote_markup", 0.0))))
 		if trade.get("remote_delivery_ticks", null) != null:
-			rmeta.append("配送約 %d tick" % int(trade.get("remote_delivery_ticks", 0)))
+			rmeta.append(tr_key("ui.s0257") % int(trade.get("remote_delivery_ticks", 0)))
 		if trade.get("remote_fee", null) != null:
-			rmeta.append("運費 %s 電池/筆" % _fmt_num(trade.get("remote_fee")))
+			rmeta.append(tr_key("ui.s0258") % _fmt_num(trade.get("remote_fee")))
 		var ml := Label.new()
 		ml.text = "｜".join(rmeta)
 		ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5424,7 +5340,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		tcat_row.add_theme_constant_override("h_separation", 6)
 		tcat_row.add_theme_constant_override("v_separation", 4)
 		var tc_lbl := Label.new()
-		tc_lbl.text = "分類："
+		tc_lbl.text = tr_key("ui.s0187")
 		tc_lbl.custom_minimum_size = Vector2(48, 0)
 		tc_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		tc_lbl.add_theme_color_override("font_color", COL_WOOD)
@@ -5459,20 +5375,20 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				var ra := int(cat_rank_t.get(_item_category_id(a), 9))
 				var rb := int(cat_rank_t.get(_item_category_id(b), 9))
 				return ra < rb if ra != rb else I18n.item_name(a) < I18n.item_name(b))
-			_sys_section_title("商隊交易（%d 項）" % c_items.size())
+			_sys_section_title(tr_key("ui.s0259") % c_items.size())
 			var ctbl := _make_table_panel()
 			var cvbox: VBoxContainer = ctbl[1]
 			_add_grid_row(cvbox, [
-				{"text": "物資", "min_w": 150, "expand": true, "ratio": 1.2},
-				{"text": "商隊庫存", "min_w": 78, "center": true},
-				{"text": "買價", "min_w": 64, "center": true},
-				{"text": "賣價", "min_w": 64, "center": true},
-				{"text": "我方庫存", "min_w": 78, "center": true},
-				{"text": "操作", "min_w": 200, "center": true},
+				{"text": tr_key("ui.s0260"), "min_w": 150, "expand": true, "ratio": 1.2},
+				{"text": tr_key("ui.s0261"), "min_w": 78, "center": true},
+				{"text": tr_key("ui.s0262"), "min_w": 64, "center": true},
+				{"text": tr_key("ui.s0263"), "min_w": 64, "center": true},
+				{"text": tr_key("ui.s0264"), "min_w": 78, "center": true},
+				{"text": tr_key("ui.s0022"), "min_w": 200, "center": true},
 			], true, 0)
 			if c_items.is_empty():
 				_add_grid_row(cvbox, [
-					{"text": "（此分類商隊無可交易物資）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+					{"text": tr_key("ui.s0265"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 				], false, 0)
 			for ci in range(c_items.size()):
 				var item: String = c_items[ci]
@@ -5484,10 +5400,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"text": str(int(pr.get("sell", 0))), "min_w": 64, "center": true},
 					{"text": str(int(stock.get(item, 0))), "min_w": 78, "center": true},
 					{"min_w": 200, "buttons": [
-						["買1", {"type": "trade", "op": "buy", "item": item, "amount": 1}],
-						["買5", {"type": "trade", "op": "buy", "item": item, "amount": 5}],
-						["賣1", {"type": "trade", "op": "sell", "item": item, "amount": 1}],
-						["賣5", {"type": "trade", "op": "sell", "item": item, "amount": 5}],
+						[tr_key("ui.s0266"), {"type": "trade", "op": "buy", "item": item, "amount": 1}],
+						[tr_key("ui.s0267"), {"type": "trade", "op": "buy", "item": item, "amount": 5}],
+						[tr_key("ui.s0268"), {"type": "trade", "op": "sell", "item": item, "amount": 1}],
+						[tr_key("ui.s0269"), {"type": "trade", "op": "sell", "item": item, "amount": 5}],
 					]},
 				], false, ci)
 			sys_box.add_child(ctbl[0])
@@ -5509,23 +5425,23 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var ra := int(cat_rank_t.get(_item_category_id(ia), 9))
 			var rb := int(cat_rank_t.get(_item_category_id(ib), 9))
 			return ra < rb if ra != rb else I18n.item_name(ia) < I18n.item_name(ib))
-		_sys_section_title("遠端訂購目錄（顯示 %d / 總計 %d 項）" % [f_cat.size(), catalogue.size()])
+		_sys_section_title(tr_key("ui.s0270") % [f_cat.size(), catalogue.size()])
 		var rtbl := _make_table_panel()
 		var rvbox: VBoxContainer = rtbl[1]
 		_add_grid_row(rvbox, [
-			{"text": "物資", "min_w": 165, "expand": true, "ratio": 1.3},
-			{"text": "分類", "min_w": 100, "center": true},
-			{"text": "遠端價（電池）", "min_w": 115, "center": true},
-			{"text": "我方庫存", "min_w": 82, "center": true},
-			{"text": "下單", "min_w": 145, "center": true},
+			{"text": tr_key("ui.s0260"), "min_w": 165, "expand": true, "ratio": 1.3},
+			{"text": tr_key("ui.s0271"), "min_w": 100, "center": true},
+			{"text": tr_key("ui.s0272"), "min_w": 115, "center": true},
+			{"text": tr_key("ui.s0264"), "min_w": 82, "center": true},
+			{"text": tr_key("ui.s0207"), "min_w": 145, "center": true},
 		], true, 0)
 		if catalogue.is_empty():
 			_add_grid_row(rvbox, [
-				{"text": "（尚無／core 未提供遠端目錄）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0273"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		elif f_cat.is_empty():
 			_add_grid_row(rvbox, [
-				{"text": "（此分類無符合商品）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0274"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		else:
 			for ri in range(f_cat.size()):
@@ -5534,30 +5450,30 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				_add_grid_row(rvbox, [
 					{"text": I18n.item_name(ritem), "min_w": 165, "expand": true, "ratio": 1.3, "icon": item_textures.get(ritem, null)},
 					{"text": _item_category_label(_item_category_id(ritem)), "min_w": 100, "center": true},
-					{"text": _fmt_num(entry.get("price", null)) + " 電池", "min_w": 115, "center": true},
+					{"text": _fmt_num(entry.get("price", null)) + tr_key("ui.s0275"), "min_w": 115, "center": true},
 					{"text": str(int(stock.get(ritem, 0))), "min_w": 82, "center": true},
 					{"min_w": 145, "buttons": [
-						["訂購1", {"type": "trade", "op": "order", "item": ritem, "amount": 1, "count": 1}, not comm_avail, "需終端機／中繼站"],
-						["訂購5", {"type": "trade", "op": "order", "item": ritem, "amount": 5, "count": 5}, not comm_avail, "需終端機／中繼站"],
+						[tr_key("ui.s0276"), {"type": "trade", "op": "order", "item": ritem, "amount": 1, "count": 1}, not comm_avail, tr_key("ui.s0277")],
+						[tr_key("ui.s0278"), {"type": "trade", "op": "order", "item": ritem, "amount": 5, "count": 5}, not comm_avail, tr_key("ui.s0277")],
 					]},
 				], false, ri, not comm_avail)
 		sys_box.add_child(rtbl[0])
 
 		# Remote orders table
-		_sys_section_title("進行中遠端訂單（%d 筆）" % orders.size())
+		_sys_section_title(tr_key("ui.s0279") % orders.size())
 		var otbl := _make_table_panel()
 		var ovbox: VBoxContainer = otbl[1]
 		_add_grid_row(ovbox, [
-			{"text": "項目", "min_w": 165, "expand": true, "ratio": 1.2},
-			{"text": "數量", "min_w": 64, "center": true},
-			{"text": "費用", "min_w": 88, "center": true},
-			{"text": "狀態", "min_w": 88, "center": true},
-			{"text": "預計抵達", "min_w": 145, "center": true},
-			{"text": "操作", "min_w": 96, "center": true},
+			{"text": tr_key("ui.s0190"), "min_w": 165, "expand": true, "ratio": 1.2},
+			{"text": tr_key("ui.s0280"), "min_w": 64, "center": true},
+			{"text": tr_key("ui.s0281"), "min_w": 88, "center": true},
+			{"text": tr_key("ui.s0016"), "min_w": 88, "center": true},
+			{"text": tr_key("ui.s0282"), "min_w": 145, "center": true},
+			{"text": tr_key("ui.s0022"), "min_w": 96, "center": true},
 		], true, 0)
 		if orders.is_empty():
 			_add_grid_row(ovbox, [
-				{"text": "（目前無進行中遠端訂單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				{"text": tr_key("ui.s0283"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
 		else:
 			for oi in range(orders.size()):
@@ -5567,19 +5483,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				var oid := int(o.get("id", -1))
 				var oitem := str(o.get("item", ""))
 				var ostatus := str(o.get("status", ""))
-				var ostatus_zh := str({"pending": "待處理", "ordered": "已下單", "in_transit": "配送中",
-					"shipping": "配送中", "delivered": "已送達", "arrived": "已送達",
-					"completed": "已完成", "cancelled": "已取消", "canceled": "已取消",
-					"failed": "失敗"}.get(ostatus, ostatus))
+				var ostatus_zh := str({"pending": tr_key("ui.s0284"), "ordered": tr_key("ui.s0285"), "in_transit": tr_key("ui.s0286"),
+					"shipping": tr_key("ui.s0286"), "delivered": tr_key("ui.s0287"), "arrived": tr_key("ui.s0287"),
+					"completed": tr_key("ui.s0065"), "cancelled": tr_key("ui.s0108"), "canceled": tr_key("ui.s0108"),
+					"failed": tr_key("ui.s0288")}.get(ostatus, ostatus))
 				var eta := int(o.get("eta_tick", 0))
-				var eta_text := "tick %d（剩 %d）" % [eta, maxi(0, eta - int(snap.get("tick", 0)))] if eta > 0 else "—"
+				var eta_text := tr_key("ui.s0289") % [eta, maxi(0, eta - int(snap.get("tick", 0)))] if eta > 0 else "—"
 				var obuttons: Array = []
 				if ostatus not in ["delivered", "arrived", "completed", "cancelled", "canceled", "failed"]:
-					obuttons.append(["取消訂單", {"type": "trade", "op": "cancel_order", "order_id": oid}])
+					obuttons.append([tr_key("ui.s0290"), {"type": "trade", "op": "cancel_order", "order_id": oid}])
 				_add_grid_row(ovbox, [
 					{"text": "#%d %s" % [oid, I18n.item_name(oitem)], "min_w": 165, "expand": true, "ratio": 1.2, "icon": item_textures.get(oitem, null)},
 					{"text": "×%d" % int(o.get("count", 0)), "min_w": 64, "center": true},
-					{"text": _fmt_num(o.get("cost", null)) + " 電池", "min_w": 88, "center": true},
+					{"text": _fmt_num(o.get("cost", null)) + tr_key("ui.s0275"), "min_w": 88, "center": true},
 					{"text": ostatus_zh, "min_w": 88, "center": true},
 					{"text": eta_text, "min_w": 145, "center": true},
 					{"min_w": 96, "buttons": obuttons},
@@ -5587,26 +5503,26 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		sys_box.add_child(otbl[0])
 		return
 	# Factions & Leader tab
-	_sys_section_title("組長與推選")
+	_sys_section_title(tr_key("ui.s0291"))
 	var leader: Dictionary = snap.get("leader", {}) \
 		if snap.get("leader") is Dictionary else {}
 	var leader_id := int(leader.get("id", -1)) if leader.get("id", null) != null else -1
 	var leader_name := str(leader.get("name", ""))
 	if leader_name == "" or leader_name == "<null>":
-		leader_name = pawn_name.call(leader_id) if leader_id >= 0 else "（尚無）"
+		leader_name = pawn_name.call(leader_id) if leader_id >= 0 else tr_key("ui.s0120")
 	var leader_mode := str(leader.get("mode", ""))
-	var leader_mode_zh := str({"appointed": "指定", "appointment": "指定",
-		"manual": "指定", "elected": "推選", "election": "推選",
-		"vote": "推選", "voting": "推選", "none": "尚未產生",
-		"": "尚未產生"}.get(leader_mode, leader_mode))
+	var leader_mode_zh := str({"appointed": tr_key("ui.s0292"), "appointment": tr_key("ui.s0292"),
+		"manual": tr_key("ui.s0292"), "elected": tr_key("ui.s0293"), "election": tr_key("ui.s0293"),
+		"vote": tr_key("ui.s0293"), "voting": tr_key("ui.s0293"), "none": tr_key("ui.s0294"),
+		"": tr_key("ui.s0294")}.get(leader_mode, leader_mode))
 	var appointed_id := int(leader.get("appointed_id", -1)) if leader.get("appointed_id", null) != null else -1
-	var leader_line := "組長：%s　｜　模式：%s" % [leader_name, leader_mode_zh]
+	var leader_line := tr_key("ui.s0295") % [leader_name, leader_mode_zh]
 	if appointed_id >= 0:
-		leader_line += "（指定對象：%s）" % pawn_name.call(appointed_id)
+		leader_line += tr_key("ui.s0296") % pawn_name.call(appointed_id)
 	if leader.get("work_bonus", null) != null:
-		leader_line += "　｜　工作加成 " + _bonus_text(float(leader.get("work_bonus", 0.0)))
+		leader_line += tr_key("ui.s0297") + _bonus_text(float(leader.get("work_bonus", 0.0)))
 	if leader.is_empty():
-		leader_line += "（core 未提供組長資料）"
+		leader_line += tr_key("ui.s0298")
 	var lbanner := _make_info_banner()
 	var lh := HBoxContainer.new()
 	lh.add_theme_constant_override("separation", 6)
@@ -5617,14 +5533,14 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	ltxt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	lh.add_child(ltxt)
 	var b_clear := Button.new()
-	b_clear.text = "恢復推選"
+	b_clear.text = tr_key("ui.s0299")
 	b_clear.focus_mode = Control.FOCUS_NONE
 	b_clear.disabled = appointed_id < 0 and leader_mode != "appointed"
-	b_clear.tooltip_text = "目前非指定模式"
+	b_clear.tooltip_text = tr_key("ui.s0300")
 	b_clear.pressed.connect(func() -> void: _sys_cmd({"type": "leader", "op": "clear_appointment"}))
 	lh.add_child(b_clear)
 	var b_elect := Button.new()
-	b_elect.text = "立即推選"
+	b_elect.text = tr_key("ui.s0301")
 	b_elect.focus_mode = Control.FOCUS_NONE
 	b_elect.pressed.connect(func() -> void: _sys_cmd({"type": "leader", "op": "elect"}))
 	lh.add_child(b_elect)
@@ -5635,14 +5551,14 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	var vtbl := _make_table_panel()
 	var vvbox: VBoxContainer = vtbl[1]
 	_add_grid_row(vvbox, [
-		{"text": "成員", "min_w": 180, "expand": true, "ratio": 1.3},
-		{"text": "得票", "min_w": 80, "center": true},
-		{"text": "評分", "min_w": 90, "center": true},
-		{"text": "操作", "min_w": 120, "center": true},
+		{"text": tr_key("ui.s0229"), "min_w": 180, "expand": true, "ratio": 1.3},
+		{"text": tr_key("ui.s0302"), "min_w": 80, "center": true},
+		{"text": tr_key("ui.s0303"), "min_w": 90, "center": true},
+		{"text": tr_key("ui.s0022"), "min_w": 120, "center": true},
 	], true, 0)
 	if votes.is_empty():
 		_add_grid_row(vvbox, [
-			{"text": "（尚無推選紀錄）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			{"text": tr_key("ui.s0304"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 		], false, 0)
 	else:
 		for vi in range(votes.size()):
@@ -5659,17 +5575,17 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				{"text": _fmt_num(v.get("votes", null)), "min_w": 80, "center": true},
 				{"text": _fmt_num(v.get("score", null)) if v.get("score", null) != null else "—", "min_w": 90, "center": true},
 				{"min_w": 120, "buttons": [
-					["指定為組長", {"type": "leader", "op": "appoint", "pawn_id": vpid}, vpid < 0 or vpid == appointed_id, "已指定" if vpid == appointed_id else ""],
+					[tr_key("ui.s0305"), {"type": "leader", "op": "appoint", "pawn_id": vpid}, vpid < 0 or vpid == appointed_id, tr_key("ui.s0306") if vpid == appointed_id else ""],
 				]},
 			], false, vi)
 	sys_box.add_child(vtbl[0])
 
 	# Leader work assignments (reads action_id, reason, status — never pawn name!)
-	_sys_section_title("組長分工表")
+	_sys_section_title(tr_key("ui.s0307"))
 	var assignments = leader.get("assignments", null)
 	var assign_rows: Array = []  # [pawn_id, task_text, reason_text, status_text]
-	var status_map := {"active": "執行中", "accepted": "已接受", "refused": "已拒絕",
-		"pending": "待回應", "done": "已完成", "expired": "已逾期"}
+	var status_map := {"active": tr_key("ui.s0199"), "accepted": tr_key("ui.s0308"), "refused": tr_key("ui.s0309"),
+		"pending": tr_key("ui.s0310"), "done": tr_key("ui.s0065"), "expired": tr_key("ui.s0311")}
 	if assignments is Dictionary:
 		for k in assignments.keys():
 			var av = assignments[k]
@@ -5715,14 +5631,14 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	var astbl := _make_table_panel()
 	var asvbox: VBoxContainer = astbl[1]
 	_add_grid_row(asvbox, [
-		{"text": "成員", "min_w": 150, "expand": true, "ratio": 0.9},
-		{"text": "指派工作", "min_w": 140, "expand": true, "ratio": 0.9},
-		{"text": "原因", "min_w": 180, "expand": true, "ratio": 1.3},
-		{"text": "狀態", "min_w": 84, "center": true},
+		{"text": tr_key("ui.s0229"), "min_w": 150, "expand": true, "ratio": 0.9},
+		{"text": tr_key("ui.s0312"), "min_w": 140, "expand": true, "ratio": 0.9},
+		{"text": tr_key("ui.s0313"), "min_w": 180, "expand": true, "ratio": 1.3},
+		{"text": tr_key("ui.s0016"), "min_w": 84, "center": true},
 	], true, 0)
 	if assign_rows.is_empty():
 		_add_grid_row(asvbox, [
-			{"text": "（尚無分工：組長產生後會依專長分派工作）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			{"text": tr_key("ui.s0314"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 		], false, 0)
 	else:
 		for ai in range(assign_rows.size()):
@@ -5730,7 +5646,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var apid := int(ar[0])
 			var ap := _find_pawn(apid)
 			var amark := "★ " if apid >= 0 and apid == leader_id else ""
-			var aaway := " 遠" if bool(ap.get("away", false)) else ""
+			var aaway := tr_key("ui.s0315") if bool(ap.get("away", false)) else ""
 			var task_disp := str(ar[1]) if str(ar[1]) != "" else "—"
 			_add_grid_row(asvbox, [
 				{"text": amark + pawn_name.call(apid) + aaway, "min_w": 150, "expand": true, "ratio": 0.9},
@@ -5741,19 +5657,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	sys_box.add_child(astbl[0])
 
 	# Factions & grievances table
-	_sys_section_title("派系成員與不滿度")
+	_sys_section_title(tr_key("ui.s0316"))
 	var factions: Dictionary = snap.get("factions", {}) if snap.get("factions") is Dictionary else {}
 	var groups: Array = factions.get("groups", []) if factions.get("groups") is Array else []
 	var ftbl := _make_table_panel()
 	var fvbox: VBoxContainer = ftbl[1]
 	_add_grid_row(fvbox, [
-		{"text": "派系", "min_w": 115},
-		{"text": "成員", "min_w": 280, "expand": true, "ratio": 1.8},
-		{"text": "不滿度", "min_w": 90, "center": true},
+		{"text": tr_key("ui.s0317"), "min_w": 115},
+		{"text": tr_key("ui.s0229"), "min_w": 280, "expand": true, "ratio": 1.8},
+		{"text": tr_key("ui.s0318"), "min_w": 90, "center": true},
 	], true, 0)
 	if groups.is_empty():
 		_add_grid_row(fvbox, [
-			{"text": "（目前無派系資料）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			{"text": tr_key("ui.s0319"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 		], false, 0)
 	else:
 		for gi in range(groups.size()):
@@ -5766,7 +5682,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var gr := int(round(float(g.get("grievance", 0.0))))
 			var gr_col := Color(0.72, 0.22, 0.16) if gr >= 60 else (Color(0.72, 0.44, 0.14) if gr >= 30 else Color(0.24, 0.50, 0.28))
 			_add_grid_row(fvbox, [
-				{"text": str(FACTION_NAMES.get(str(g.get("faction", "")), str(g.get("faction", "")))), "min_w": 115},
+				{"text": I18n.faction_name(str(g.get("faction", ""))), "min_w": 115},
 				{"text": "、".join(names) if not names.is_empty() else "—", "min_w": 280, "expand": true, "ratio": 1.8},
 				{"text": str(gr), "min_w": 90, "center": true, "color": gr_col},
 			], false, gi)
@@ -5774,19 +5690,19 @@ func _rebuild_systems_window(force: bool = false) -> void:
 
 	# Faction demands table
 	var demands: Array = factions.get("demands", []) if factions.get("demands") is Array else []
-	_sys_section_title("派系訴求（%d 筆）" % demands.size())
+	_sys_section_title(tr_key("ui.s0320") % demands.size())
 	var dtbl := _make_table_panel()
 	var dvbox: VBoxContainer = dtbl[1]
 	_add_grid_row(dvbox, [
-		{"text": "派系", "min_w": 110},
-		{"text": "訴求", "min_w": 115},
-		{"text": "狀態", "min_w": 80, "center": true},
-		{"text": "期限／詳情", "min_w": 220, "expand": true, "ratio": 1.5},
-		{"text": "操作", "min_w": 118, "center": true},
+		{"text": tr_key("ui.s0317"), "min_w": 110},
+		{"text": tr_key("ui.s0321"), "min_w": 115},
+		{"text": tr_key("ui.s0016"), "min_w": 80, "center": true},
+		{"text": tr_key("ui.s0322"), "min_w": 220, "expand": true, "ratio": 1.5},
+		{"text": tr_key("ui.s0022"), "min_w": 118, "center": true},
 	], true, 0)
 	if demands.is_empty():
 		_add_grid_row(dvbox, [
-			{"text": "目前沒有派系訴求。傷病未治／缺水缺糧／疲勞／被忽視累積不滿時派系會提出訴求。", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			{"text": tr_key("ui.s0323"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 		], false, 0)
 	else:
 		for di in range(demands.size()):
@@ -5795,22 +5711,22 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				continue
 			var did := int(d.get("id", -1))
 			var status := str(d.get("status", ""))
-			var st_zh := str({"pending": "待回應", "accepted": "已接受",
-				"met": "已滿足", "fulfilled": "已滿足",
-				"refused": "已拒絕", "expired": "已逾期"}.get(status, status))
+			var st_zh := str({"pending": tr_key("ui.s0310"), "accepted": tr_key("ui.s0308"),
+				"met": tr_key("ui.s0324"), "fulfilled": tr_key("ui.s0324"),
+				"refused": tr_key("ui.s0309"), "expired": tr_key("ui.s0311")}.get(status, status))
 			var d_col := Color(0.72, 0.24, 0.16) if status in ["expired", "refused"] else (Color(0.24, 0.50, 0.28) if status in ["met", "fulfilled"] else Color(0.68, 0.44, 0.14))
-			var detail_txt := "期限 tick %d" % int(d.get("deadline_tick", 0))
+			var detail_txt := tr_key("ui.s0325") % int(d.get("deadline_tick", 0))
 			if str(d.get("detail", "")) not in ["", "<null>"]:
 				detail_txt += "｜" + str(d.get("detail", ""))
 			var buttons: Array = []
 			if status == "pending":
 				buttons = [
-					["接受", {"type": "faction", "op": "accept", "demand_id": did}],
-					["拒絕", {"type": "faction", "op": "refuse", "demand_id": did}],
+					[tr_key("ui.s0326"), {"type": "faction", "op": "accept", "demand_id": did}],
+					[tr_key("ui.s0327"), {"type": "faction", "op": "refuse", "demand_id": did}],
 				]
 			_add_grid_row(dvbox, [
-				{"text": str(FACTION_NAMES.get(str(d.get("faction", "")), str(d.get("faction", "")))), "min_w": 110},
-				{"text": str(DEMAND_NAMES.get(str(d.get("kind", "")), str(d.get("kind", "")))), "min_w": 115},
+				{"text": I18n.faction_name(str(d.get("faction", ""))), "min_w": 110},
+				{"text": I18n.demand_name(str(d.get("kind", ""))), "min_w": 115},
 				{"text": st_zh, "min_w": 80, "center": true, "color": d_col},
 				{"text": detail_txt, "min_w": 220, "expand": true, "ratio": 1.5},
 				{"min_w": 118, "buttons": buttons},
@@ -5846,7 +5762,7 @@ func _draw_animal(a: Dictionary) -> void:
 		draw_texture_rect(tex, dst, false)
 		if frame == "sleep":
 			draw_string(ui_font, c + Vector2(TILE * 0.3, -TILE * 0.72),
-				"睡", HORIZONTAL_ALIGNMENT_LEFT, -1,
+				tr_key("ui.s0328"), HORIZONTAL_ALIGNMENT_LEFT, -1,
 				clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	else:
 		# Fallback shapes until animal PNGs are committed.
@@ -5864,27 +5780,27 @@ func _draw_animal(a: Dictionary) -> void:
 				Color(0.85, 0.30, 0.22))
 	if bool(a.get("tamed", false)):
 		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1),
-			"寵" if bool(a.get("pet", false)) else "家",
+			tr_key("ui.s0329") if bool(a.get("pet", false)) else tr_key("ui.s0330"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	elif bool(a.get("tame_designated", false)):
-		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1), "馴",
+		draw_string(ui_font, c + Vector2(r * 0.7, -r * 1.1), tr_key("ui.s0331"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	if bool(a.get("hunt_designated", false)) \
 			or bool(a.get("slaughter_designated", false)):
 		draw_string(ui_font, c + Vector2(-r * 1.5, -r * 1.1),
-			"獵" if bool(a.get("hunt_designated", false)) else "屠",
+			tr_key("ui.s0332") if bool(a.get("hunt_designated", false)) else tr_key("ui.s0333"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(content_font_size - 2, 10, 22), Color.WHITE)
 	if cam.zoom.x >= 0.85:
 		var fs := clampi(content_font_size - 3, 9, 22)
 		draw_string_outline(ui_font, c + Vector2(-14, r + 13),
-			str(ANIMAL_NAMES.get(sp, sp)),
+			I18n.animal_name(sp),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
 			Color(0.16, 0.13, 0.10, 0.85))
 		draw_string(ui_font, c + Vector2(-14, r + 13),
-			str(ANIMAL_NAMES.get(sp, sp)),
+			I18n.animal_name(sp),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 func _draw_caravan(cdata: Dictionary) -> void:
@@ -5898,13 +5814,13 @@ func _draw_caravan(cdata: Dictionary) -> void:
 		draw_texture_rect(caravan_tex, Rect2(c.x - cw * 0.5, c.y + TILE * 0.32 - ch, cw, ch), false)
 	else:
 		draw_string(ui_font, c + Vector2(-TILE * 0.32, TILE * 0.22),
-			"商", HORIZONTAL_ALIGNMENT_LEFT, -1,
+			tr_key("ui.s0334"), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(int(TILE * 0.85), 16, 40), Color.WHITE)
 	var fs := clampi(content_font_size - 2, 10, 22)
 	draw_string_outline(ui_font, c + Vector2(-16, -TILE * 0.35),
-		"商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
+		tr_key("ui.s0335"), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
 		Color(0.16, 0.13, 0.10, 0.85))
-	draw_string(ui_font, c + Vector2(-16, -TILE * 0.35), "商隊",
+	draw_string(ui_font, c + Vector2(-16, -TILE * 0.35), tr_key("ui.s0335"),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 
@@ -5951,7 +5867,7 @@ func _draw_hostile(hdata: Dictionary) -> void:
 				Color(0.85, 0.87, 0.90), 2.4)
 			var wid := _weapon_id_of(hdata.get("weapon", null))
 			draw_string(ui_font, c + Vector2(TILE * 0.34, -TILE * 0.52),
-				"戰", HORIZONTAL_ALIGNMENT_LEFT, -1,
+				tr_key("ui.s0336"), HORIZONTAL_ALIGNMENT_LEFT, -1,
 				clampi(content_font_size - 2, 10, 22), Color.WHITE)
 			if wid != "" and cam.zoom.x >= 0.85:
 				draw_string(ui_font, c + Vector2(TILE * 0.42, TILE * 0.42),
@@ -5964,7 +5880,7 @@ func _draw_hostile(hdata: Dictionary) -> void:
 	var nm := _hostile_name_text(hdata)
 	var hcover := _cover_pct(hdata.get("cover", null))
 	if hcover >= 0:
-		nm += " 防%d%%" % hcover
+		nm += tr_key("ui.s0337") % hcover
 	var fs := clampi(content_font_size - 2, 10, 22)
 	var nm_w := ui_font.get_string_size(nm,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -6011,7 +5927,7 @@ func _warehouse_rows() -> Array:
 			var val := _stock_val(stock, "raw_water") \
 				+ _stock_val(stock, "dirty_water") if k == "dirty_water" \
 				else _stock_val(stock, k)
-			rows.append({"cat": str(cat_def[0]), "key": k,
+			rows.append({"cat": I18n.warehouse_cat_name(str(cat_def[0])), "key": k,
 				"label": I18n.item_name(k), "value": val})
 		if ci == 1:
 			var extra: Array = []
@@ -6021,7 +5937,7 @@ func _warehouse_rows() -> Array:
 					extra.append(ks)
 			extra.sort()
 			for ks in extra:
-				rows.append({"cat": str(cat_def[0]), "key": ks,
+				rows.append({"cat": I18n.warehouse_cat_name(str(cat_def[0])), "key": ks,
 					"label": I18n.item_name(ks),
 					"value": _stock_val(stock, ks)})
 	return rows
@@ -6072,7 +5988,7 @@ func _rebuild_warehouse_window() -> void:
 		cat_lbl.add_theme_color_override("font_color", Color(0.32, 0.24, 0.18))
 		hh.add_child(cat_lbl)
 		var cnt_lbl := Label.new()
-		cnt_lbl.text = "%d 項" % citems.size()
+		cnt_lbl.text = tr_key("ui.s0338") % citems.size()
 		cnt_lbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 		cnt_lbl.add_theme_color_override("font_color", COL_MUTED)
 		hh.add_child(cnt_lbl)
@@ -6130,17 +6046,17 @@ func _rebuild_warehouse_window() -> void:
 			trend_wrap.alignment = BoxContainer.ALIGNMENT_END
 			if d == 999999:
 				var tl := Label.new()
-				tl.text = "· 尚無歷史"
+				tl.text = tr_key("ui.s0339")
 				tl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				tl.add_theme_color_override("font_color", COL_MUTED)
 				trend_wrap.add_child(tl)
 			elif d > 0:
-				trend_wrap.add_child(_make_badge("▲ +%d /時" % d, Color(0.86, 0.92, 0.84), Color(0.24, 0.44, 0.24), COL_MOSS))
+				trend_wrap.add_child(_make_badge(tr_key("ui.s0340") % d, Color(0.86, 0.92, 0.84), Color(0.24, 0.44, 0.24), COL_MOSS))
 			elif d < 0:
-				trend_wrap.add_child(_make_badge("▼ %d /時" % d, Color(0.96, 0.87, 0.84), COL_VERMILION, COL_VERMILION))
+				trend_wrap.add_child(_make_badge(tr_key("ui.s0341") % d, Color(0.96, 0.87, 0.84), COL_VERMILION, COL_VERMILION))
 			else:
 				var tl2 := Label.new()
-				tl2.text = "─ 持平"
+				tl2.text = tr_key("ui.s0342")
 				tl2.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				tl2.add_theme_color_override("font_color", COL_MUTED)
 				trend_wrap.add_child(tl2)
@@ -6353,19 +6269,19 @@ func _rebuild_prefab_window() -> void:
 		prefab_content.add_child(pcard)
 
 # ---- Work Priority & 24h Schedule Modal ----
-const SCHED_DEFS := {
-	"work": ["工", "工作", Color(0.353, 0.290, 0.227)],
-	"sleep": ["睡", "睡眠", Color(0.306, 0.337, 0.471)],
-	"recreation": ["憩", "娛樂", Color(0.831, 0.545, 0.247)],
-	"anything": ["自", "自由", Color(0.420, 0.557, 0.388)],
+const SCHED_COLORS := {
+	"work": Color(0.353, 0.290, 0.227),
+	"sleep": Color(0.306, 0.337, 0.471),
+	"recreation": Color(0.831, 0.545, 0.247),
+	"anything": Color(0.420, 0.557, 0.388),
 }
 
 func _style_sched_btn(b: Button, kind: String) -> void:
-	var def: Array = SCHED_DEFS.get(kind, SCHED_DEFS["anything"])
-	b.text = str(def[0])
-	b.tooltip_text = str(def[1])
+	var col: Color = SCHED_COLORS.get(kind, SCHED_COLORS["anything"])
+	b.text = I18n.schedule_icon(kind)
+	b.tooltip_text = I18n.schedule_name(kind)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = def[2]
+	sb.bg_color = col
 	sb.set_corner_radius_all(3)
 	sb.content_margin_left = 1
 	sb.content_margin_right = 1
@@ -6373,7 +6289,7 @@ func _style_sched_btn(b: Button, kind: String) -> void:
 	sb.content_margin_bottom = 2
 	b.add_theme_stylebox_override("normal", sb)
 	var sbh := sb.duplicate() as StyleBoxFlat
-	sbh.bg_color = (def[2] as Color).lightened(0.12)
+	sbh.bg_color = col.lightened(0.12)
 	b.add_theme_stylebox_override("hover", sbh)
 	b.add_theme_stylebox_override("pressed", sbh)
 	b.add_theme_color_override("font_color", COL_PAPER_TEXT)
@@ -6451,7 +6367,7 @@ func _setup_work_window(root: Control) -> void:
 	top_bar.add_theme_constant_override("separation", 6)
 	v.add_child(top_bar)
 	work_tab_btns.clear()
-	for td in [["priorities", "工作優先級"], ["schedule", "日程表 (24h)"]]:
+	for td in [["priorities", tr_key("ui.s0343")], ["schedule", tr_key("ui.s0344")]]:
 		var tid: String = td[0]
 		var tb := Button.new()
 		tb.text = td[1]
@@ -6465,7 +6381,7 @@ func _setup_work_window(root: Control) -> void:
 	spc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(spc)
 	work_mode_btn = Button.new()
-	work_mode_btn.text = "模式：數字 1–4"
+	work_mode_btn.text = tr_key("ui.s0345")
 	work_mode_btn.focus_mode = Control.FOCUS_NONE
 	work_mode_btn.pressed.connect(func() -> void:
 		work_check_mode = not work_check_mode
@@ -6477,14 +6393,13 @@ func _setup_work_window(root: Control) -> void:
 	sched_toolbar.visible = false
 	v.add_child(sched_toolbar)
 	var blbl := Label.new()
-	blbl.text = "畫筆："
+	blbl.text = tr_key("ui.s0346")
 	blbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 	sched_toolbar.add_child(blbl)
 	sched_brush_btns.clear()
 	for sk in ["work", "sleep", "recreation", "anything"]:
-		var sdef: Array = SCHED_DEFS[sk]
 		var bb := Button.new()
-		bb.text = "%s %s" % [sdef[0], sdef[1]]
+		bb.text = "%s %s" % [I18n.schedule_icon(sk), I18n.schedule_name(sk)]
 		bb.focus_mode = Control.FOCUS_NONE
 		var sk_cap: String = sk
 		bb.pressed.connect(func() -> void:
@@ -6493,7 +6408,7 @@ func _setup_work_window(root: Control) -> void:
 		sched_toolbar.add_child(bb)
 		sched_brush_btns[sk] = bb
 	var bhint := Label.new()
-	bhint.text = "　點選或拖曳格子刷塗時段"
+	bhint.text = tr_key("ui.s0347")
 	bhint.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 	bhint.add_theme_color_override("font_color", COL_MUTED)
 	sched_toolbar.add_child(bhint)
@@ -6528,14 +6443,14 @@ func _rebuild_work_window() -> void:
 		_style_filter_btn(work_tab_btns[tk], str(tk) == work_mode_tab)
 	if work_mode_btn:
 		work_mode_btn.visible = (work_mode_tab == "priorities")
-		work_mode_btn.text = "模式：勾選 ☑/☐" if work_check_mode else "模式：數字 1–4"
+		work_mode_btn.text = tr_key("ui.s0348") if work_check_mode else tr_key("ui.s0345")
 	if sched_toolbar:
 		sched_toolbar.visible = (work_mode_tab == "schedule")
 	for sk in sched_brush_btns.keys():
 		var sb_b: Button = sched_brush_btns[sk]
-		var sdef: Array = SCHED_DEFS[sk]
+		var bcol: Color = SCHED_COLORS.get(str(sk), SCHED_COLORS["anything"])
 		var bsb := StyleBoxFlat.new()
-		bsb.bg_color = sdef[2]
+		bsb.bg_color = bcol
 		bsb.border_color = COL_VERMILION if str(sk) == sched_brush else Color(0.24, 0.20, 0.16)
 		bsb.set_border_width_all(2 if str(sk) == sched_brush else 1)
 		bsb.set_corner_radius_all(4)
@@ -6616,7 +6531,7 @@ func _rebuild_work_window() -> void:
 	if work_mode_tab == "priorities":
 		var hdr: HBoxContainer = make_row_panel.call(true, 0)
 		var ch_nm := Label.new()
-		ch_nm.text = "殖民者"
+		ch_nm.text = tr_key("ui.s0349")
 		ch_nm.custom_minimum_size = Vector2(150, 0)
 		ch_nm.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
 		hdr.add_child(ch_nm)
@@ -6654,7 +6569,7 @@ func _rebuild_work_window() -> void:
 	else:
 		var shdr: HBoxContainer = make_row_panel.call(true, 0)
 		var sch_nm := Label.new()
-		sch_nm.text = "殖民者"
+		sch_nm.text = tr_key("ui.s0349")
 		sch_nm.custom_minimum_size = Vector2(126, 0)
 		sch_nm.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 		sch_nm.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
@@ -6668,7 +6583,7 @@ func _rebuild_work_window() -> void:
 			hl.add_theme_color_override("font_color", Color(0.32, 0.26, 0.20))
 			shdr.add_child(hl)
 		var pr_h := Label.new()
-		pr_h.text = "預設"
+		pr_h.text = tr_key("ui.s0350")
 		pr_h.custom_minimum_size = Vector2(72, 0)
 		pr_h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		pr_h.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
@@ -6716,10 +6631,10 @@ func _rebuild_work_window() -> void:
 			pre_box.custom_minimum_size = Vector2(72, 0)
 			pre_box.alignment = BoxContainer.ALIGNMENT_CENTER
 			pre_box.add_theme_constant_override("separation", 3)
-			for pdef in [["日", "default"], ["夜", "night_owl"]]:
+			for pdef in [[tr_key("ui.s0351"), "default"], [tr_key("ui.s0352"), "night_owl"]]:
 				var pb := Button.new()
 				pb.text = pdef[0]
-				pb.tooltip_text = "套用" + ("日班預設" if pdef[1] == "default" else "夜貓子預設")
+				pb.tooltip_text = tr_key("ui.s0353") + (tr_key("ui.s0354") if pdef[1] == "default" else tr_key("ui.s0355"))
 				pb.focus_mode = Control.FOCUS_NONE
 				pb.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 3))
 				var cap_pid2 := pid
@@ -6763,7 +6678,7 @@ func _setup_research_window(root: Control) -> void:
 	tech_tree_ctrl.tech_chosen.connect(func(tid: String) -> void:
 		_send_json_line({"type": "tech", "id": tid})
 		hud_dirty = true
-		_show_toast("已選擇研究：%s" % I18n.tech_name(tid)))
+		_show_toast(tr_key("ui.s0356") % I18n.tech_name(tid)))
 	if tech_tree_ctrl.has_method("set_font_size"):
 		tech_tree_ctrl.set_font_size(ui_font_size)
 	res_scroll.add_child(tech_tree_ctrl)
@@ -6805,7 +6720,7 @@ func _rebuild_research_window() -> void:
 	lbl_res_points.text = tr_key("ui.research.points").format({"points": "%.1f" % pts})
 	lbl_res_current.text = tr_key("ui.research.current").format({
 		"tech": tr_key("ui.research.none") if cur == "" else I18n.tech_name(cur)
-	}) + "　（點「可研究」節點選擇）"
+	}) + tr_key("ui.s0357")
 	tech_tree_ctrl.set_data(defs, pts)
 	_sync_research_scroll_size()
 
@@ -6895,9 +6810,9 @@ func _ingest_debug_records() -> void:
 				debug_seen[key] = true
 				var rat := I18n.ai_rationale_text(str(a.get("rationale", "")))
 				var err := str(a.get("error", ""))
-				var line := "[%d] %s AI[%s/%s] 目標：%s" % [tk, pname, st, rs, goal]
-				if rat != "": line += " | 理由：" + rat
-				if err != "": line += " | 錯誤：" + err
+				var line := tr_key("ui.s0358") % [tk, pname, st, rs, goal]
+				if rat != "": line += tr_key("ui.s0359") + rat
+				if err != "": line += tr_key("ui.s0360") + err
 				debug_entries.push_front({"tick": tk, "pawn": pname, "src": "l3", "text": line})
 	while debug_entries.size() > MAX_DEBUG_ENTRIES:
 		debug_entries.pop_back()
@@ -7252,9 +7167,18 @@ func _on_settings_apply() -> void:
 	pending_settings = _applied_settings_snapshot()
 	_recompute_settings_dirty()
 	if str(settings.get("language", "system")) != prev_language:
-		_show_toast("設定已套用（語言於下次啟動生效）")
+		_load_locale()
+		_send_json_line({"type": "set_locale", "lang": I18n.current_lang()})
+		hud_dirty = true
+		build_built_sig = ""
+		_rebuild_build_bar()
+		for mid_k in menu_buttons.keys():
+			(menu_buttons[mid_k] as Button).text = I18n.menu_label(str(mid_k))
+		if research_win and research_win.visible:
+			_rebuild_research_window()
+		_show_toast(tr_key("ui.s0361"))
 	else:
-		_show_toast("設定已套用")
+		_show_toast(tr_key("ui.s0362"))
 
 func _on_settings_reset() -> void:
 	pending_settings = _settings_defaults()
@@ -7273,7 +7197,7 @@ func _on_settings_reset() -> void:
 			(ctrl as OptionButton).select(maxi(0, values.find(val)))
 	_filling_settings = false
 	_recompute_settings_dirty()
-	_show_toast("已載入預設值，按「套用」生效")
+	_show_toast(tr_key("ui.s0363"))
 
 func _set_row(parent: VBoxContainer, label_text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
@@ -7346,7 +7270,7 @@ func _setup_menu_window(root: Control) -> void:
 	menu_win.custom_minimum_size = Vector2(640, 540)
 	root.add_child(menu_win)
 	var v: VBoxContainer = menu_win.setup_chrome(
-		"設定 Options", true, 12, func() -> void: _hide_modal(menu_win))
+		tr_key("ui.s0364"), true, 12, func() -> void: _hide_modal(menu_win))
 	v.add_theme_constant_override("separation", 8)
 	lbl_menu_title = menu_win.title_label
 
@@ -7367,26 +7291,26 @@ func _setup_menu_window(root: Control) -> void:
 	v.add_child(settings_tabs)
 
 	# --- Video ---
-	var video := _settings_tab_page("畫面")
-	_add_set_option(video, "resolution", "解析度",
+	var video := _settings_tab_page(tr_key("ui.s0365"))
+	_add_set_option(video, "resolution", tr_key("ui.s0366"),
 		["1280 × 720 (HD)", "1600 × 900", "1920 × 1080 (FHD)", "2560 × 1440 (2K)", "3840 × 2160 (4K)"],
 		["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"])
-	_add_set_option(video, "window_mode", "顯示模式",
-		["視窗模式", "無邊框全螢幕 (Borderless)", "全螢幕"],
+	_add_set_option(video, "window_mode", tr_key("ui.s0367"),
+		[tr_key("ui.s0368"), tr_key("ui.s0369"), tr_key("ui.s0370")],
 		["windowed", "borderless", "fullscreen"])
-	_add_set_option(video, "render_mode", "渲染模式",
-		["2.5D 正交立體（預設）", "2D 平面（相容／省電）"],
+	_add_set_option(video, "render_mode", tr_key("ui.s0371"),
+		[tr_key("ui.s0372"), tr_key("ui.s0373")],
 		["2.5d", "2d"])
-	_add_set_option(video, "camera_pitch", "2.5D 視角俯角",
-		["55°（低俯角立體）", "60°（標準微縮）", "65°（高俯角建造）"],
+	_add_set_option(video, "camera_pitch", tr_key("ui.s0374"),
+		[tr_key("ui.s0375"), tr_key("ui.s0376"), tr_key("ui.s0377")],
 		[55, 60, 65])
-	_add_set_option(video, "render_scale", "3D 渲染倍率",
-		["0.75×（極速內顯）", "1.0×（標準）", "1.25×（銳利）"],
+	_add_set_option(video, "render_scale", tr_key("ui.s0378"),
+		[tr_key("ui.s0379"), tr_key("ui.s0380"), tr_key("ui.s0381")],
 		[0.75, 1.0, 1.25])
-	_add_set_check(video, "vsync", "VSync 垂直同步")
-	_add_set_slider(video, "particle_density", "粒子密度",
+	_add_set_check(video, "vsync", tr_key("ui.s0382"))
+	_add_set_slider(video, "particle_density", tr_key("ui.s0383"),
 		0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(video, "paper_alpha", "和紙紋理透明度", 0.0, 0.16, 0.01, "%.2f")
+	_add_set_slider(video, "paper_alpha", tr_key("ui.s0384"), 0.0, 0.16, 0.01, "%.2f")
 	video.add_child(HSeparator.new())
 	slider_font_size = _add_set_slider(video, "font_size",
 		tr_key("ui.menu.font_size"), MIN_FONT_SIZE, MAX_FONT_SIZE, 1, "%.0f")
@@ -7408,79 +7332,79 @@ func _setup_menu_window(root: Control) -> void:
 			slider_content_font_size.value = psz)
 		preset_row.add_child(pb)
 	lbl_menu_hint = Label.new()
-	lbl_menu_hint.text = "變更於按「套用」後生效並存入 user://settings.json；上方 A-/A+ 仍即時調整字級。"
+	lbl_menu_hint.text = tr_key("ui.s0385")
 	lbl_menu_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_menu_hint.add_theme_color_override("font_color", COL_MUTED)
 	video.add_child(lbl_menu_hint)
 
 	# --- Audio ---
-	var audio := _settings_tab_page("音效")
-	_add_set_slider(audio, "master_volume", "主音量", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(audio, "ambient_volume", "環境音（雨／風／蟲鳴）", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	var audio := _settings_tab_page(tr_key("ui.s0386"))
+	_add_set_slider(audio, "master_volume", tr_key("ui.s0387"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(audio, "ambient_volume", tr_key("ui.s0388"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
 	_add_set_slider(audio, "bgm_volume", "BGM", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(audio, "ui_volume", "UI 音效", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
+	_add_set_slider(audio, "ui_volume", tr_key("ui.s0389"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
 
 	# --- Controls ---
-	var controls := _settings_tab_page("操作")
+	var controls := _settings_tab_page(tr_key("ui.s0022"))
 	var bind_grid := GridContainer.new()
 	bind_grid.columns = 2
 	bind_grid.add_theme_constant_override("h_separation", 24)
 	bind_grid.add_theme_constant_override("v_separation", 6)
 	controls.add_child(bind_grid)
 	for bind_def in [
-			["平移鏡頭", "WASD / 方向鍵（按住 Shift 加速）"], ["縮放", "滾輪 / Q・E"],
-			["暫停 / 繼續", "Space"], ["倍速 1x / 3x / 6x", "1 / 2 / 3"],
-			["徵召切換（選取小人時）", "R"], ["藍圖旋轉（預製模式）", "R"],
-			["建造工具列", "Tab"], ["跟隨選取小人", "F"],
-			["回到營地", "C / Home"], ["關閉視窗 / 暫停選單", "ESC"]]:
+			[tr_key("ui.s0390"), tr_key("ui.s0391")], [tr_key("ui.s0392"), tr_key("ui.s0393")],
+			[tr_key("ui.s0394"), "Space"], [tr_key("ui.s0395"), "1 / 2 / 3"],
+			[tr_key("ui.s0396"), "R"], [tr_key("ui.s0397"), "R"],
+			[tr_key("ui.s0398"), "Tab"], [tr_key("ui.s0399"), "F"],
+			[tr_key("ui.s0400"), "C / Home"], [tr_key("ui.s0401"), "ESC"]]:
 		var a := Label.new(); a.text = bind_def[0]; bind_grid.add_child(a)
 		var b := Label.new(); b.text = bind_def[1]
 		b.add_theme_color_override("font_color", COL_MUTED)
 		bind_grid.add_child(b)
 	var bind_note := Label.new()
-	bind_note.text = "鍵位目前為固定配置（自訂綁定尚未開放）。"
+	bind_note.text = tr_key("ui.s0402")
 	bind_note.add_theme_color_override("font_color", COL_MUTED)
 	controls.add_child(bind_note)
 	controls.add_child(HSeparator.new())
-	_add_set_slider(controls, "pan_speed", "WASD 鍵盤移動速度", 0.3, 3.0, 0.1, "%.1fx")
-	_add_set_check(controls, "edge_scroll", "滑鼠移至螢幕邊緣捲動")
-	_add_set_slider(controls, "edge_scroll_speed", "滑鼠邊緣捲動速度", 0.3, 3.0, 0.1, "%.1fx")
+	_add_set_slider(controls, "pan_speed", tr_key("ui.s0403"), 0.3, 3.0, 0.1, "%.1fx")
+	_add_set_check(controls, "edge_scroll", tr_key("ui.s0404"))
+	_add_set_slider(controls, "edge_scroll_speed", tr_key("ui.s0405"), 0.3, 3.0, 0.1, "%.1fx")
 
 	# --- Gameplay (+ AI merged in) ---
-	var gameplay := _settings_tab_page("遊戲性")
-	_add_set_option(gameplay, "autosave", "自動存檔頻率",
-		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
-	_add_set_option(gameplay, "language", "語言 Language",
-		["系統 System", "繁體中文", "English"], ["system", "zh-Hant", "en"])
-	_add_set_check(gameplay, "speech_show_speaker", "對話泡泡顯示說話者名稱")
+	var gameplay := _settings_tab_page(tr_key("ui.s0406"))
+	_add_set_option(gameplay, "autosave", tr_key("ui.s0407"),
+		[tr_key("ui.s0408"), tr_key("ui.s0409"), tr_key("ui.s0410"), tr_key("ui.s0036")], ["daily", "half_daily", "event", "off"])
+	_add_set_option(gameplay, "language", tr_key("ui.s0411"),
+		[tr_key("ui.s0412"), tr_key("ui.s0413"), "English"], ["system", "zh-Hant", "en"])
+	_add_set_check(gameplay, "speech_show_speaker", tr_key("ui.s0414"))
 	gameplay.add_child(HSeparator.new())
 	# World seed share/import (snapshot.share_code / world_seed).
 	var seed_hdr := Label.new()
-	seed_hdr.text = "世界種子分享"
+	seed_hdr.text = tr_key("ui.s0415")
 	seed_hdr.add_theme_color_override("font_color",
 		Color(0.62, 0.28, 0.20))
 	gameplay.add_child(seed_hdr)
 	lbl_seed_code = Label.new()
-	lbl_seed_code.text = "世界種子：（core 未提供）"
+	lbl_seed_code.text = tr_key("ui.s0416")
 	lbl_seed_code.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	gameplay.add_child(lbl_seed_code)
 	var seed_copy_row := HBoxContainer.new()
 	seed_copy_row.add_theme_constant_override("separation", 6)
 	gameplay.add_child(seed_copy_row)
 	btn_seed_copy = Button.new()
-	btn_seed_copy.text = "複製分享碼"
+	btn_seed_copy.text = tr_key("ui.s0417")
 	btn_seed_copy.focus_mode = Control.FOCUS_NONE
 	btn_seed_copy.pressed.connect(func() -> void:
 		var vals := _seed_values()
 		var code := str(vals[0]) if str(vals[0]) != "" else str(vals[1])
 		if code == "":
-			_show_toast("尚無可複製的分享碼／種子", true)
+			_show_toast(tr_key("ui.s0418"), true)
 		else:
 			DisplayServer.clipboard_set(code)
-			_show_toast("已複製分享碼：%s" % code))
+			_show_toast(tr_key("ui.s0419") % code))
 	seed_copy_row.add_child(btn_seed_copy)
 	var seed_hint := Label.new()
-	seed_hint.text = "貼給別人即可重現同一張地圖（mod 集合不同時地圖可能不同）。"
+	seed_hint.text = tr_key("ui.s0420")
 	seed_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	seed_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	seed_hint.add_theme_color_override("font_color", COL_MUTED)
@@ -7489,22 +7413,22 @@ func _setup_menu_window(root: Control) -> void:
 	seed_import_row.add_theme_constant_override("separation", 6)
 	gameplay.add_child(seed_import_row)
 	edt_seed_import = LineEdit.new()
-	edt_seed_import.placeholder_text = "貼上分享碼／種子以匯入…"
+	edt_seed_import.placeholder_text = tr_key("ui.s0421")
 	edt_seed_import.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	seed_import_row.add_child(edt_seed_import)
 	btn_seed_import = Button.new()
-	btn_seed_import.text = "匯入種子"
+	btn_seed_import.text = tr_key("ui.s0422")
 	btn_seed_import.focus_mode = Control.FOCUS_NONE
 	var do_seed_import := func() -> void:
 		var code := edt_seed_import.text.strip_edges()
 		if code == "":
-			_show_toast("先貼上分享碼／種子", true)
+			_show_toast(tr_key("ui.s0423"), true)
 			return
 		if not _send_json_line({"type": "seed", "op": "import",
 				"code": code}):
-			_show_toast("未連線：匯入種子指令未送出", true)
+			_show_toast(tr_key("ui.s0424"), true)
 		else:
-			_show_toast("已送出匯入種子（core 將重新生成世界）")
+			_show_toast(tr_key("ui.s0425"))
 		hud_dirty = true
 	btn_seed_import.pressed.connect(do_seed_import)
 	edt_seed_import.text_submitted.connect(
@@ -7512,7 +7436,7 @@ func _setup_menu_window(root: Control) -> void:
 	seed_import_row.add_child(btn_seed_import)
 
 	# --- Dedicated AI Model Tab ---
-	var ai_tab := _settings_tab_page("AI 模型")
+	var ai_tab := _settings_tab_page(tr_key("ui.s0426"))
 	_build_ai_section(ai_tab)
 
 	# --- Footer: Version + Apply / Reset / Close (spec 7.3) ---
@@ -7521,13 +7445,13 @@ func _setup_menu_window(root: Control) -> void:
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
 	var lbl_ver := Label.new()
-	lbl_ver.text = "版本：" + str(snap.get("version", "dev"))
+	lbl_ver.text = tr_key("ui.s0427") + str(snap.get("version", "dev"))
 	lbl_ver.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 3))
 	lbl_ver.add_theme_color_override("font_color", COL_MUTED)
 	lbl_ver.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(lbl_ver)
 	var b_reset_layout := Button.new()
-	b_reset_layout.text = "重設視窗佈局"
+	b_reset_layout.text = tr_key("ui.s0428")
 	b_reset_layout.focus_mode = Control.FOCUS_NONE
 	b_reset_layout.pressed.connect(func() -> void:
 		saved_win_rects.clear()
@@ -7535,30 +7459,30 @@ func _setup_menu_window(root: Control) -> void:
 			w.clear_custom_rect()
 		_apply_font_size(ui_font_size)
 		_save_ui_settings_disk()
-		_show_toast("視窗佈局已重設"))
+		_show_toast(tr_key("ui.s0429")))
 	foot.add_child(b_reset_layout)
 	var b_reset := Button.new()
-	b_reset.text = "重設預設值 Reset"
+	b_reset.text = tr_key("ui.s0430")
 	b_reset.focus_mode = Control.FOCUS_NONE
 	b_reset.pressed.connect(_on_settings_reset)
 	foot.add_child(b_reset)
 	btn_settings_apply = Button.new()
-	btn_settings_apply.text = "套用 Apply"
+	btn_settings_apply.text = tr_key("ui.s0431")
 	btn_settings_apply.focus_mode = Control.FOCUS_NONE
 	btn_settings_apply.pressed.connect(_on_settings_apply)
 	foot.add_child(btn_settings_apply)
 	var b_close := Button.new()
-	b_close.text = "關閉 Close"
+	b_close.text = tr_key("ui.s0432")
 	b_close.focus_mode = Control.FOCUS_NONE
 	b_close.pressed.connect(func() -> void: _hide_modal(menu_win))
 	foot.add_child(b_close)
 
 	settings_confirm = ConfirmationDialog.new()
 	settings_confirm.theme = ui_theme
-	settings_confirm.title = "未套用的變更"
-	settings_confirm.dialog_text = "設定有未套用的變更，確定要捨棄並關閉嗎？"
-	settings_confirm.ok_button_text = "捨棄變更"
-	settings_confirm.cancel_button_text = "繼續編輯"
+	settings_confirm.title = tr_key("ui.s0433")
+	settings_confirm.dialog_text = tr_key("ui.s0434")
+	settings_confirm.ok_button_text = tr_key("ui.s0435")
+	settings_confirm.cancel_button_text = tr_key("ui.s0436")
 	settings_confirm.confirmed.connect(func() -> void:
 		settings_dirty = false
 		_force_close_settings = true
@@ -7687,14 +7611,14 @@ func _on_ai_manual(update_all: bool) -> void:
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
 		return
 	if not bool(cfg.get("enabled", false)):
-		lbl_ai_status.text = "AI 尚未啟用：請先勾選「啟用 AI 方向（本地模型）」並儲存設定"
+		lbl_ai_status.text = tr_key("ui.s0437")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
-		_show_toast("AI 尚未啟用，請先到「AI」設定勾選啟用並儲存", true)
+		_show_toast(tr_key("ui.s0438"), true)
 		return
 	if str(cfg.get("model", "")).strip_edges() == "":
-		lbl_ai_status.text = "請先填寫模型名稱（Model）"
+		lbl_ai_status.text = tr_key("ui.s0439")
 		lbl_ai_status.add_theme_color_override("font_color", Color(0.72, 0.28, 0.22))
-		_show_toast("請先填寫模型名稱（Model）", true)
+		_show_toast(tr_key("ui.s0439"), true)
 		return
 	var target = null if update_all else selected
 	_send_json_line({"type": "ai_manual", "pawn_id": target})
@@ -7795,26 +7719,26 @@ func _setup_main_menu_overlay(root: Control) -> void:
 	v.add_theme_constant_override("separation", 10)
 	card.add_child(v)
 	var title := Label.new()
-	title.text = "女媧 Nuwa"
+	title.text = tr_key("ui.s0440")
 	title.add_theme_font_size_override("font_size", 44)
 	title.add_theme_color_override("font_color", COL_INK)
 	v.add_child(title)
 	var sub := Label.new()
-	sub.text = "我們還在、還在一起"
+	sub.text = tr_key("ui.s0441")
 	sub.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(sub)
-	v.add_child(_menu_button("● 繼續遊戲 Continue", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0442"), func() -> void:
 		_set_main_menu_visible(false)))
-	v.add_child(_menu_button("○ 新聚落 New Colony", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0443"), func() -> void:
 		_send_json_line({"type": "new_game",
 			"seed": int(Time.get_unix_time_from_system()) % 100000})
 		_set_main_menu_visible(false)
-		_show_toast("新聚落建立中…")))
-	v.add_child(_menu_button("○ 讀取存檔 Load Game", func() -> void:
+		_show_toast(tr_key("ui.s0444"))))
+	v.add_child(_menu_button(tr_key("ui.s0445"), func() -> void:
 		_open_save_window()))
-	v.add_child(_menu_button("○ 設定 Options", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0446"), func() -> void:
 		_show_modal(menu_win)))
-	v.add_child(_menu_button("○ 離開 Quit", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0447"), func() -> void:
 		_perform_quit()))
 
 func _set_main_menu_visible(show: bool) -> void:
@@ -7863,22 +7787,22 @@ func _setup_pause_overlay(root: Control) -> void:
 	v.add_theme_constant_override("separation", 8)
 	card.add_child(v)
 	var title := Label.new()
-	title.text = "暫停"
+	title.text = tr_key("ui.s0200")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 26)
 	v.add_child(title)
-	v.add_child(_menu_button("返回遊戲 Resume", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0448"), func() -> void:
 		_set_pause_visible(false)))
-	v.add_child(_menu_button("儲存 Save", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0449"), func() -> void:
 		_open_save_window()))
-	v.add_child(_menu_button("讀取 Load", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0450"), func() -> void:
 		_open_save_window()))
-	v.add_child(_menu_button("設定 Options", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0364"), func() -> void:
 		_show_modal(menu_win)))
-	v.add_child(_menu_button("返回主選單 Main Menu", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0451"), func() -> void:
 		pause_overlay.visible = false
 		_set_main_menu_visible(true)))
-	v.add_child(_menu_button("離開遊戲 Quit", func() -> void:
+	v.add_child(_menu_button(tr_key("ui.s0452"), func() -> void:
 		_request_quit_with_save_prompt()))
 
 func _set_pause_visible(show: bool) -> void:
@@ -7915,13 +7839,13 @@ func _setup_quit_confirm_overlay(root: Control) -> void:
 	v.add_theme_constant_override("separation", 10)
 	card.add_child(v)
 	var title := Label.new()
-	title.text = "離開遊戲前是否先存檔？"
+	title.text = tr_key("ui.s0453")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", COL_VERMILION)
 	v.add_child(title)
 	var sub := Label.new()
-	sub.text = "選擇槽位儲存目前進度，或直接離開遊戲。"
+	sub.text = tr_key("ui.s0454")
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.add_theme_color_override("font_color", COL_INK)
@@ -7930,10 +7854,10 @@ func _setup_quit_confirm_overlay(root: Control) -> void:
 	slot_row.add_theme_constant_override("separation", 8)
 	v.add_child(slot_row)
 	var slot_lbl := Label.new()
-	slot_lbl.text = "存檔槽位："
+	slot_lbl.text = tr_key("ui.s0455")
 	slot_row.add_child(slot_lbl)
 	quit_slot_edit = LineEdit.new()
-	quit_slot_edit.placeholder_text = "槽位名稱（英數、-、_）"
+	quit_slot_edit.placeholder_text = tr_key("ui.s0456")
 	quit_slot_edit.text = "slot1"
 	quit_slot_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slot_row.add_child(quit_slot_edit)
@@ -7947,19 +7871,19 @@ func _setup_quit_confirm_overlay(root: Control) -> void:
 	btn_row.add_theme_constant_override("separation", 8)
 	v.add_child(btn_row)
 	btn_quit_save = Button.new()
-	btn_quit_save.text = "儲存並離開"
+	btn_quit_save.text = tr_key("ui.s0457")
 	btn_quit_save.focus_mode = Control.FOCUS_NONE
 	btn_quit_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_quit_save.pressed.connect(_on_quit_save_pressed)
 	btn_row.add_child(btn_quit_save)
 	btn_quit_nosave = Button.new()
-	btn_quit_nosave.text = "直接離開（不存檔）"
+	btn_quit_nosave.text = tr_key("ui.s0458")
 	btn_quit_nosave.focus_mode = Control.FOCUS_NONE
 	btn_quit_nosave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_quit_nosave.pressed.connect(_perform_quit)
 	btn_row.add_child(btn_quit_nosave)
 	btn_quit_cancel = Button.new()
-	btn_quit_cancel.text = "取消"
+	btn_quit_cancel.text = tr_key("ui.s0232")
 	btn_quit_cancel.focus_mode = Control.FOCUS_NONE
 	btn_quit_cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_quit_cancel.pressed.connect(_cancel_quit_prompt)
@@ -7995,14 +7919,14 @@ func _request_quit_with_save_prompt() -> void:
 func _on_quit_save_pressed() -> void:
 	var slot := quit_slot_edit.text.strip_edges()
 	if slot == "":
-		lbl_quit_status.text = "請輸入存檔槽位名稱"
+		lbl_quit_status.text = tr_key("ui.s0459")
 		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 		return
 	quit_after_save = true
 	quit_save_timer = 0.0
 	btn_quit_save.disabled = true
 	btn_quit_nosave.disabled = true
-	lbl_quit_status.text = "正在儲存至槽位 %s…" % slot
+	lbl_quit_status.text = tr_key("ui.s0460") % slot
 	lbl_quit_status.add_theme_color_override("font_color", COL_MUTED)
 	if save_slot_edit:
 		save_slot_edit.text = slot
@@ -8010,7 +7934,7 @@ func _on_quit_save_pressed() -> void:
 		quit_after_save = false
 		btn_quit_save.disabled = false
 		btn_quit_nosave.disabled = false
-		lbl_quit_status.text = "尚未連上 core，無法存檔；可選擇直接離開。"
+		lbl_quit_status.text = tr_key("ui.s0461")
 		lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 
 func _cancel_quit_prompt() -> void:
@@ -8035,7 +7959,7 @@ func _setup_save_window(root: Control) -> void:
 	save_win = _make_modal("save", 760.0)
 	root.add_child(save_win)
 	var v: VBoxContainer = save_win.setup_chrome(
-		"存檔／讀檔", true, 12, func() -> void: _hide_modal(save_win))
+		tr_key("ui.s0462"), true, 12, func() -> void: _hide_modal(save_win))
 	v.add_theme_constant_override("separation", 8)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 12)
@@ -8058,23 +7982,23 @@ func _setup_save_window(root: Control) -> void:
 	save_preview_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	right.add_child(save_preview_rect)
 	save_preview_label = Label.new()
-	save_preview_label.text = "選擇存檔槽位"
+	save_preview_label.text = tr_key("ui.s0463")
 	save_preview_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(save_preview_label)
 	save_slot_edit = LineEdit.new()
-	save_slot_edit.placeholder_text = "槽位名稱（英數、-、_）"
+	save_slot_edit.placeholder_text = tr_key("ui.s0456")
 	save_slot_edit.text = "slot1"
 	right.add_child(save_slot_edit)
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 6)
 	right.add_child(btn_row)
 	var b_save := Button.new()
-	b_save.text = "覆蓋儲存"
+	b_save.text = tr_key("ui.s0464")
 	b_save.focus_mode = Control.FOCUS_NONE
 	b_save.pressed.connect(func() -> void: _save_to_slot())
 	btn_row.add_child(b_save)
 	var b_load := Button.new()
-	b_load.text = "讀取"
+	b_load.text = tr_key("ui.s0465")
 	b_load.focus_mode = Control.FOCUS_NONE
 	b_load.pressed.connect(func() -> void:
 		var slot := save_slot_edit.text.strip_edges()
@@ -8082,7 +8006,7 @@ func _setup_save_window(root: Control) -> void:
 			_send_json_line({"type": "save", "op": "load", "slot": slot}))
 	btn_row.add_child(b_load)
 	var b_del := Button.new()
-	b_del.text = "刪除"
+	b_del.text = tr_key("ui.s0202")
 	b_del.focus_mode = Control.FOCUS_NONE
 	b_del.pressed.connect(func() -> void:
 		var slot := save_slot_edit.text.strip_edges()
@@ -8093,18 +8017,18 @@ func _setup_save_window(root: Control) -> void:
 	set_row.add_theme_constant_override("separation", 6)
 	v.add_child(set_row)
 	var set_lbl := Label.new()
-	set_lbl.text = "模式／自動存檔："
+	set_lbl.text = tr_key("ui.s0466")
 	set_row.add_child(set_lbl)
 	opt_save_mode = OptionButton.new()
-	opt_save_mode.add_item("自由模式", 0)
-	opt_save_mode.add_item("鐵人模式", 1)
+	opt_save_mode.add_item(tr_key("ui.s0467"), 0)
+	opt_save_mode.add_item(tr_key("ui.s0468"), 1)
 	set_row.add_child(opt_save_mode)
 	opt_save_autosave = OptionButton.new()
 	for i in range(4):
-		opt_save_autosave.add_item(["每日", "半日", "事件", "關閉"][i], i)
+		opt_save_autosave.add_item([tr_key("ui.s0408"), tr_key("ui.s0409"), tr_key("ui.s0410"), tr_key("ui.s0036")][i], i)
 	set_row.add_child(opt_save_autosave)
 	var b_apply := Button.new()
-	b_apply.text = "套用設定"
+	b_apply.text = tr_key("ui.s0469")
 	b_apply.focus_mode = Control.FOCUS_NONE
 	b_apply.pressed.connect(func() -> void:
 		var mode := "ironman" if opt_save_mode.selected == 1 else "free"
@@ -8120,7 +8044,7 @@ func _setup_save_window(root: Control) -> void:
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
 	var bc := Button.new()
-	bc.text = "關閉"
+	bc.text = tr_key("ui.s0036")
 	bc.focus_mode = Control.FOCUS_NONE
 	bc.pressed.connect(func() -> void: _hide_modal(save_win))
 	foot.add_child(bc)
@@ -8131,7 +8055,7 @@ func _open_save_window() -> void:
 func _request_save_list() -> void:
 	if not _send_json_line({"type": "save", "op": "list"}):
 		if save_status_label:
-			save_status_label.text = "尚未連上 core，無法讀取存檔清單"
+			save_status_label.text = tr_key("ui.s0470")
 
 func _save_to_slot(override_slot: String = "") -> bool:
 	var slot := override_slot.strip_edges() if override_slot.strip_edges() != "" else (
@@ -8155,7 +8079,7 @@ func _refresh_save_list() -> void:
 		ch.queue_free()
 	if save_slots.is_empty():
 		var empty := Label.new()
-		empty.text = "（尚無存檔）"
+		empty.text = tr_key("ui.s0471")
 		empty.add_theme_color_override("font_color", COL_MUTED)
 		save_list_box.add_child(empty)
 	for meta in save_slots:
@@ -8165,7 +8089,7 @@ func _refresh_save_list() -> void:
 		var b := Button.new()
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.focus_mode = Control.FOCUS_NONE
-		b.text = "%s　第 %d 天 · %d 人 · %s" % [slot,
+		b.text = tr_key("ui.s0472") % [slot,
 			int(meta.get("day", 1)), int(meta.get("population", 0)),
 			str(meta.get("mode", "free"))]
 		if slot == selected_save_slot:
@@ -8188,7 +8112,7 @@ func _select_save_slot(meta: Dictionary) -> void:
 	var when := ""
 	if saved_at > 0:
 		when = Time.get_datetime_string_from_unix_time(saved_at, true)
-	save_preview_label.text = "槽位 %s\n第 %d 天 · 人口 %d · Tick %d\n模式 %s · 自動存檔 %s\n儲存時間 %s" % [
+	save_preview_label.text = tr_key("ui.s0473") % [
 		selected_save_slot, int(meta.get("day", 1)),
 		int(meta.get("population", 0)), int(meta.get("tick", 0)),
 		str(meta.get("mode", "free")), str(meta.get("autosave", "daily")), when]
@@ -8213,11 +8137,11 @@ func _handle_save_reply(v: Dictionary) -> void:
 			if btn_quit_save: btn_quit_save.disabled = false
 			if btn_quit_nosave: btn_quit_nosave.disabled = false
 			if lbl_quit_status:
-				lbl_quit_status.text = "存檔失敗：" + err
+				lbl_quit_status.text = tr_key("ui.s0474") + err
 				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 		if save_status_label:
-			save_status_label.text = "存檔操作失敗：" + err
-		_show_toast("存檔失敗：" + err, true)
+			save_status_label.text = tr_key("ui.s0475") + err
+		_show_toast(tr_key("ui.s0474") + err, true)
 		return
 	var res = v.get("result", {})
 	match op:
@@ -8230,17 +8154,17 @@ func _handle_save_reply(v: Dictionary) -> void:
 					settings["autosave"] = str(save_settings.get("autosave", "daily"))
 			_refresh_save_list()
 			if save_status_label:
-				save_status_label.text = "共 %d 個存檔（core/saves，與 Web 共用）" % save_slots.size()
+				save_status_label.text = tr_key("ui.s0476") % save_slots.size()
 		"save":
 			if quit_after_save:
 				_perform_quit()
 				return
-			_show_toast("已儲存到槽位 " + save_slot_edit.text.strip_edges())
+			_show_toast(tr_key("ui.s0477") + save_slot_edit.text.strip_edges())
 			_request_save_list()
 		"load":
 			if ai_settings_loaded:
 				_sync_ai_config_to_server()
-			_show_toast("存檔已讀取")
+			_show_toast(tr_key("ui.s0478"))
 			_hide_modal(save_win)
 			if pause_overlay:
 				pause_overlay.visible = false
@@ -8250,14 +8174,14 @@ func _handle_save_reply(v: Dictionary) -> void:
 		"import":
 			if ai_settings_loaded:
 				_sync_ai_config_to_server()
-			_show_toast("存檔已匯入")
+			_show_toast(tr_key("ui.s0479"))
 			centered_once = false
 		"delete":
-			_show_toast("存檔已刪除")
+			_show_toast(tr_key("ui.s0480"))
 			selected_save_slot = ""
 			_request_save_list()
 		"settings":
-			_show_toast("存檔設定已套用")
+			_show_toast(tr_key("ui.s0481"))
 			_request_save_list()
 
 # ---- Tool Modes ----
@@ -8388,23 +8312,23 @@ func _finish_tool_drag() -> void:
 			var dname := I18n.action_name("core:" + tool_designate_kind)
 			if tool_designate_kind == "gather":
 				if hits > 0 and reg > 0:
-					_show_toast("已指定 %s（%d 處；另有 %d 叢再生中）" % [dname, hits, reg])
+					_show_toast(tr_key("ui.s0482") % [dname, hits, reg])
 				elif hits > 0:
-					_show_toast("已指定 %s（%d 處）" % [dname, hits])
+					_show_toast(tr_key("ui.s0483") % [dname, hits])
 				elif reg > 0:
-					_show_toast("範圍內 %d 叢漿果叢皆在再生中，尚無可採集果實" % reg, true)
+					_show_toast(tr_key("ui.s0484") % reg, true)
 				else:
-					_show_toast("範圍內沒有可採集的漿果叢或成熟作物", true)
+					_show_toast(tr_key("ui.s0485"), true)
 			elif hits > 0:
-				_show_toast("已指定 %s（%d 處）" % [dname, hits])
+				_show_toast(tr_key("ui.s0483") % [dname, hits])
 			else:
-				_show_toast("範圍內沒有可%s的目標" % dname, true)
+				_show_toast(tr_key("ui.s0486") % dname, true)
 		"cancel_designation":
 			_send_json_line({"type": "cancel_designation", "x": x1, "y": y1, "x2": x2, "y2": y2})
-			_show_toast("已取消範圍指令（%d×%d）" % [drect.size.x, drect.size.y])
+			_show_toast(tr_key("ui.s0487") % [drect.size.x, drect.size.y])
 		"erase":
 			_send_json_line({"type": "erase", "x": x1, "y": y1, "x2": x2, "y2": y2})
-			_show_toast("已清除／指定拆除（%d×%d）" % [drect.size.x, drect.size.y])
+			_show_toast(tr_key("ui.s0488") % [drect.size.x, drect.size.y])
 		"blueprint":
 			_send_json_line({"type": "blueprint", "structure": tool_structure, "x": x1, "y": y1, "x2": x2, "y2": y2})
 	hud_dirty = true
@@ -8469,9 +8393,9 @@ func _update_tool_banner() -> void:
 		"designate":
 			tool_banner_label.text = tr_key("ui.hud.designate_hint").format({"name": I18n.action_name("core:" + tool_designate_kind)})
 		"move":
-			tool_banner_label.text = "搬移 %s：左鍵點選目標位置（右鍵／ESC 取消）" % tool_move_name
+			tool_banner_label.text = tr_key("ui.s0489") % tool_move_name
 		"deploy_sleeping_bag":
-			tool_banner_label.text = "展開睡袋：左鍵點選放置位置（右鍵／ESC 取消）"
+			tool_banner_label.text = tr_key("ui.s0490")
 
 func _is_typing_focus() -> bool:
 	if _any_modal_visible():
@@ -8923,7 +8847,7 @@ func _hit_test_animal(wpos: Vector2) -> Dictionary:
 
 func _cmd_animal(aid: int, op: String, toast_msg: String, immediate_pawn_action: String = "") -> void:
 	if not _send_json_line({"type": "animal", "op": op, "animal_id": int(aid)}):
-		_show_toast("未連線：動物指令未送出", true)
+		_show_toast(tr_key("ui.s0491"), true)
 		return
 	if immediate_pawn_action != "" and selected >= 0:
 		_send_json_line({"type": "intent", "pawn_id": int(selected), "action_id": immediate_pawn_action, "params": {"animal_id": int(aid)}})
@@ -9154,7 +9078,7 @@ func _process(delta: float) -> void:
 			if btn_quit_save: btn_quit_save.disabled = false
 			if btn_quit_nosave: btn_quit_nosave.disabled = false
 			if lbl_quit_status:
-				lbl_quit_status.text = "存檔回應逾時，請重試或直接離開。"
+				lbl_quit_status.text = tr_key("ui.s0492")
 				lbl_quit_status.add_theme_color_override("font_color", COL_VERMILION)
 
 	# Poll TCP stream
@@ -9164,6 +9088,7 @@ func _process(delta: float) -> void:
 		if not live_connected:
 			live_connected = true
 			hud_dirty = true
+			_send_json_line({"type": "set_locale", "lang": I18n.current_lang()})
 			if ai_settings_loaded and not ai_config_synced:
 				ai_config_synced = true
 				_sync_ai_config_to_server()
@@ -9203,9 +9128,9 @@ func _process(delta: float) -> void:
 						elif msg_t == "cmd_reply" and bool(v.get("ok", false)) \
 								and str(v.get("cmd", "")) == "new_game":
 							centered_once = false
-							_show_toast("新聚落已建立")
+							_show_toast(tr_key("ui.s0493"))
 						elif msg_t == "cmd_reply" and not bool(v.get("ok", true)):
-							_show_toast("%s：%s" % [str(v.get("cmd", "")), str(v.get("error", "error"))], true)
+							_show_toast("%s：%s" % [str(v.get("cmd", "")), I18n.translate_core_error(str(v.get("error", "error")))], true)
 			if diff_desync:
 				# lost the diff chain: reconnect, server resends full
 				peer.disconnect_from_host()
@@ -9469,7 +9394,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		var val := dw if k == "dirty_water" else _stock_val(stock, k)
 		lbl.text = "%s %d%s" % [I18n.item_name(k), val, _trend_suffix(k, val)]
 		var td := _trend_delta(k, val)
-		lbl.tooltip_text = "近 1 遊戲小時：%s" % ("尚無足夠歷史" if td == 999999 else ("%+d" % td))
+		lbl.tooltip_text = tr_key("ui.s0494") % (tr_key("ui.s0495") if td == 999999 else ("%+d" % td))
 		var col := COL_INK
 		match k:
 			"clean_water":
@@ -9510,27 +9435,27 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 				if bool(n.get("outage", false)):
 					if is_unwired_solo:
 						unwired_count += 1
-						net_state = " 未接線"
+						net_state = tr_key("ui.s0496")
 					else:
 						out_count += 1
-						net_state = " 停電"
+						net_state = tr_key("ui.s0497")
 				var nid_disp := int(n.get("id", 0)) + 1
-				net_tips.append("電網 %d：發%d/耗%d 儲%d/%d 線%s 裝置%s/耗電%s%s" % [
+				net_tips.append(tr_key("ui.s0498") % [
 					nid_disp, int(n.get("gen", 0)),
 					int(n.get("use", 0)), int(n.get("stored", 0)),
 					int(n.get("cap", 0)), _fmt_num(n.get("wire_cells", null)),
 					_fmt_num(n.get("devices", null)),
 					_fmt_num(n.get("consumers", null)),
 					net_state])
-		lbl_surv_power.text = "電力 %d/%d%s%s" % [pst, pcap,
+		lbl_surv_power.text = tr_key("ui.s0499") % [pst, pcap,
 			_trend_suffix("power", pst),
-			("・停電 %d 處" % out_count) if out_count > 0 else ""]
-		lbl_surv_power.tooltip_text = "發電 %d／耗電 %d%s%s%s" % [
+			(tr_key("ui.s0500") % out_count) if out_count > 0 else ""]
+		lbl_surv_power.tooltip_text = tr_key("ui.s0501") % [
 			int(pw.get("gen", 0)), int(pw.get("use", 0)),
-			("；電線 %s 格" % _fmt_num(pw.get("wire_count", null)))
+			(tr_key("ui.s0502") % _fmt_num(pw.get("wire_count", null)))
 				if pw.get("wire_count", null) != null else "",
 			("；" + "；".join(net_tips)) if not net_tips.is_empty() else "",
-			("；另有 %d 處電器未接線" % unwired_count) if unwired_count > 0 else ""]
+			(tr_key("ui.s0503") % unwired_count) if unwired_count > 0 else ""]
 		lbl_surv_power.add_theme_color_override("font_color",
 			Color(0.72, 0.26, 0.20) if pst <= 5 or out_count > 0 else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
 
@@ -9539,11 +9464,11 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		if p is Dictionary and bool(p.get("alive", true)):
 			mood_sum += float(p.get("mood", 50.0))
 	var avg_mood := int(round(mood_sum / float(maxi(pop, 1)))) if pop > 0 else 0
-	lbl_surv_pop.text = "居民 %d · 心情 %d" % [pop, avg_mood]
+	lbl_surv_pop.text = tr_key("ui.s0504") % [pop, avg_mood]
 	lbl_surv_pop.add_theme_color_override("font_color",
 		Color(0.30, 0.42, 0.28) if avg_mood >= 55 else (Color(0.66, 0.46, 0.12) if avg_mood >= 30 else Color(0.72, 0.26, 0.20)))
 	var seas_v = snap.get("season", null)
-	var seas_str := "春 1"
+	var seas_str := tr_key("ui.s0004")
 	if seas_v is Dictionary:
 		seas_str = "%s %d" % [I18n.season_name(str(seas_v.get("name", "spring"))), int(seas_v.get("day", 1))]
 	lbl_surv_season.text = seas_str
@@ -9590,29 +9515,29 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			match ik:
 				"fire":
 					ilevel = "critical"
-					itext = "[火] 火災！點擊前往滅火"
+					itext = tr_key("ui.s0505")
 				"tank_leak":
-					itext = "[水] 儲水倉破損漏水！點擊前往維修"
+					itext = tr_key("ui.s0506")
 				"refugee":
-					itext = "[援] 難民求援" + suffix
+					itext = tr_key("ui.s0507") + suffix
 					if inc.get("expires_tick", null) != null:
-						itext += "（期限 tick %d）" % int(inc.get("expires_tick", 0))
+						itext += tr_key("ui.s0508") % int(inc.get("expires_tick", 0))
 					if istatus == "pending":
 						iactions = [
-							["接受", {"type": "incident", "op": "accept",
+							[tr_key("ui.s0326"), {"type": "incident", "op": "accept",
 								"incident_id": iid, "id": iid}],
-							["拒絕", {"type": "incident", "op": "refuse",
+							[tr_key("ui.s0327"), {"type": "incident", "op": "refuse",
 								"incident_id": iid, "id": iid}]]
 				"caravan_ambush":
 					ilevel = "critical"
-					itext = "[襲] 商隊遇襲！" + suffix + " 點擊前往"
+					itext = tr_key("ui.s0509") + suffix + tr_key("ui.s0510")
 				"raid", "hostile_raid", "hostiles":
 					ilevel = "critical"
-					itext = "[襲] 敵對襲擊！" + suffix + " 點擊前往迎戰"
+					itext = tr_key("ui.s0511") + suffix + tr_key("ui.s0512")
 				"equipment_failure":
-					itext = "[修] 設備故障" + suffix + " 點擊前往維修"
+					itext = tr_key("ui.s0513") + suffix + tr_key("ui.s0514")
 				_:
-					itext = "事件：" + I18n.incident_name(ik) + suffix
+					itext = tr_key("ui.s0515") + I18n.incident_name(ik) + suffix
 			cards.append({"level": ilevel, "text": itext,
 				"detail": _incident_preview_text(inc.get("preview", null)),
 				"actions": iactions,
@@ -9631,7 +9556,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 					first_hy = float(hv.get("y", -1))
 		if alive_hostiles > 0:
 			cards.append({"level": "critical",
-				"text": "[襲] 敵對者 %d 名在地圖上！點擊前往，點敵對者下令攻擊" % alive_hostiles,
+				"text": tr_key("ui.s0516") % alive_hostiles,
 				"x": first_hx, "y": first_hy})
 	var ma = snap.get("material_alerts", [])
 	if ma is Array:
@@ -9640,7 +9565,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			var it := I18n.item_name(str(a.get("item", "")))
 			var miss := int(a.get("missing", 0))
 			var lbl_txt := str(a.get("label", ""))
-			var txt := "[缺] 缺 %s×%d" % [it, miss]
+			var txt := tr_key("ui.s0517") % [it, miss]
 			if lbl_txt != "":
 				var lbl_zh := I18n.recipe_name(lbl_txt)
 				if lbl_zh == lbl_txt:
@@ -9659,7 +9584,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		for z in za:
 			if z is Dictionary and str(z.get("kind", "")) == "no_stockpile":
 				cards.append({"level": "warning",
-					"text": "無儲物區：搬運暫停", "x": -1.0, "y": -1.0})
+					"text": tr_key("ui.s0518"), "x": -1.0, "y": -1.0})
 	var ev_details = snap.get("event_details", [])
 	if ev_details is Array and not ev_details.is_empty():
 		var shown := 0
@@ -9669,7 +9594,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			if not (ev is Dictionary): continue
 			var ek := str(ev.get("kind", ""))
 			var etxt := str(ev.get("text", ""))
-			if ek in ALERT_IGNORED_KINDS or etxt.contains("取消命令") or etxt.contains("命令取消") or etxt.contains("order_cancelled"):
+			if ek in ALERT_IGNORED_KINDS or etxt.contains(tr_key("ui.s0519")) or etxt.contains(tr_key("ui.s0520")) or etxt.contains("order_cancelled"):
 				continue
 			var level := "info"
 			if ek.contains("fire") or ek.contains("breach") or ek.contains("mood") \
@@ -9689,7 +9614,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			if shown >= 8:
 				break
 			var s := str(ev_s)
-			if s.contains("取消命令") or s.contains("命令取消") or s.contains("order_cancelled") or s.contains("blueprint_cancelled"):
+			if s.contains(tr_key("ui.s0519")) or s.contains(tr_key("ui.s0520")) or s.contains("order_cancelled") or s.contains("blueprint_cancelled"):
 				continue
 			cards.append({"level": "info", "text": "• " + s,
 				"x": -1.0, "y": -1.0})
@@ -9735,7 +9660,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			var cy := float(card["y"])
 			btn.tooltip_text = str(card["text"]) + (("\n" + str(card.get("detail", ""))) if str(card.get("detail", "")) != "" else "")
 			if cx >= 0.0 and cy >= 0.0:
-				btn.tooltip_text += "\n點擊跳轉 (%d, %d)" % [int(cx), int(cy)]
+				btn.tooltip_text += tr_key("ui.s0521") % [int(cx), int(cy)]
 				btn.pressed.connect(func() -> void:
 					_jump_camera_to(cx, cy))
 			else:
@@ -9776,7 +9701,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 					var acmd: Dictionary = adef[1]
 					ab.pressed.connect(func() -> void:
 						if not _send_json_line(acmd):
-							_show_toast("未連線：指令未送出", true)
+							_show_toast(tr_key("ui.s0063"), true)
 						alerts_sig = ""
 						hud_dirty = true)
 					crow.add_child(ab)
@@ -9834,12 +9759,12 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		hh = int(floor(hf))
 		mm = int(floor((hf - float(hh)) * 60.0))
 		phase = str(t_v.get("phase", "day"))
-	var p_icon := "夜"
-	if phase == "dawn": p_icon = "晨"
-	elif phase == "day": p_icon = "晝"
-	elif phase == "dusk": p_icon = "昏"
+	var p_icon := tr_key("ui.s0352")
+	if phase == "dawn": p_icon = tr_key("ui.s0522")
+	elif phase == "day": p_icon = tr_key("ui.s0523")
+	elif phase == "dusk": p_icon = tr_key("ui.s0524")
 	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
-	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s" % [day_n, seas_str,
+	lbl_clock_sub.text = tr_key("ui.s0525") % [day_n, seas_str,
 		int(snap.get("tick", 0)), _weather_label()]
 
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
@@ -9878,23 +9803,23 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		if not ai_on:
 			ab.text = "AI"
 			ab.remove_theme_color_override("font_color")
-			ab.tooltip_text = "AI 已停用"
+			ab.tooltip_text = tr_key("ui.s0526")
 		elif ai_pending > 0:
 			ab.text = "AI …"
 			ab.add_theme_color_override("font_color", Color(0.75, 0.48, 0.14))
-			ab.tooltip_text = "AI 請求處理中（%d 筆）" % ai_pending
+			ab.tooltip_text = tr_key("ui.s0527") % ai_pending
 		elif ai_conn_ok == false:
 			ab.text = "AI !"
 			ab.add_theme_color_override("font_color", COL_VERMILION)
-			ab.tooltip_text = "AI 離線／異常：%s" % (ai_conn_err if ai_conn_err != "" else "無法連線")
+			ab.tooltip_text = tr_key("ui.s0528") % (ai_conn_err if ai_conn_err != "" else tr_key("ui.s0529"))
 		elif ai_conn_ok == true:
 			ab.text = "AI ●"
 			ab.add_theme_color_override("font_color", Color(0.25, 0.50, 0.28))
-			ab.tooltip_text = "AI 連線正常（%s）" % str(ai_obj["config"].get("model", ""))
+			ab.tooltip_text = tr_key("ui.s0530") % str(ai_obj["config"].get("model", ""))
 		else:
 			ab.text = "AI ○"
 			ab.add_theme_color_override("font_color", Color(0.62, 0.42, 0.18))
-			ab.tooltip_text = "AI 已勾選啟用（連線檢查中…）"
+			ab.tooltip_text = tr_key("ui.s0531")
 	if lbl_ai_info and ai_obj is Dictionary:
 		var last_txt := tr_key("ui.ai.none")
 		if not ai_av.is_empty() and ai_av[0] is Dictionary:
@@ -10024,14 +9949,14 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			var jzh := I18n.action_name(jraw)
 			var jicon := I18n.action_icon(jraw)
 			var p_away := bool(p.get("away", false))
-			lname.text = ("[救] " if bool(p.get("needs_rescue", false)) else "") + ("[遠] " if p_away else "") + pname
+			lname.text = (tr_key("ui.s0532") if bool(p.get("needs_rescue", false)) else "") + (tr_key("ui.s0533") if p_away else "") + pname
 			lname.remove_theme_color_override("font_color")
-			ljob.text = "[遠] 遠征中" if p_away else "%s %s" % [jicon, jzh]
+			ljob.text = tr_key("ui.s0534") if p_away else "%s %s" % [jicon, jzh]
 			ljob.add_theme_color_override("font_color", COL_MUTED)
 			var mood := float(p.get("mood", 50.0))
 			mbar_c.value = mood
 			mbar_c.modulate = Color.WHITE
-			btn_c.tooltip_text = "%s%s%s\n工作：%s\n心情：%d" % [pname, "\n[救] 需救援" if bool(p.get("needs_rescue", false)) else "", "\n[遠] 遠征中（#%s）" % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
+			btn_c.tooltip_text = tr_key("ui.s0535") % [pname, tr_key("ui.s0536") if bool(p.get("needs_rescue", false)) else "", tr_key("ui.s0537") % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
 			if pid == selected:
 				btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
 			else:
@@ -10046,7 +9971,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			ljob.add_theme_color_override("font_color", COL_VERMILION)
 			mbar_c.value = 0.0
 			mbar_c.modulate = Color(0.55, 0.55, 0.55, 0.55)
-			btn_c.tooltip_text = "%s\n✕ 已死亡\n死因：%s" % [pname, d_full]
+			btn_c.tooltip_text = tr_key("ui.s0538") % [pname, d_full]
 			var dborder := COL_VERMILION if pid == selected else Color(0.56, 0.50, 0.46)
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.84, 0.80, 0.76, 0.78), dborder, 2))
 	var order_idx := 0
@@ -10079,7 +10004,7 @@ func _refresh_tile_info() -> void:
 		var tot := float(bp.get("work_total", 1))
 		var left := float(bp.get("work_left", tot))
 		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
-		parts.append("藍圖：%s (%d%%)" % [I18n.structure_name(str(bp.get("structure", ""))), pct])
+		parts.append(tr_key("ui.s0539") % [I18n.structure_name(str(bp.get("structure", ""))), pct])
 	if obj_map.has(hover_cell):
 		var o: Dictionary = obj_map[hover_cell]
 		var oname := _tree_name(o) if int(o.get("kind", 0)) == 1 \
@@ -10092,46 +10017,46 @@ func _refresh_tile_info() -> void:
 			parts.append(oname)
 		if int(o.get("kind", 0)) == 25:
 			var hst := _sprinkler_state(o)
-			parts.append("噴灌中 半徑%s" % _fmt_num(hst["radius"]) \
+			parts.append(tr_key("ui.s0540") % _fmt_num(hst["radius"]) \
 				if bool(hst["active"]) else \
-				("[修] 損壞" if bool(hst["broken"]) else "未啟用"))
+				(tr_key("ui.s0541") if bool(hst["broken"]) else tr_key("ui.s0542")))
 	else:
 		var wv_arr = snap.get("wires", [])
 		if wv_arr is Array:
 			for wv in wv_arr:
 				if wv is Dictionary and int(wv.get("x", -999)) == hover_cell.x and int(wv.get("y", -999)) == hover_cell.y:
-					parts.append("電線（%s）" % ("供電中" if bool(wv.get("powered", true)) else "未供電"))
+					parts.append(tr_key("ui.s0543") % (tr_key("ui.s0083") if bool(wv.get("powered", true)) else tr_key("ui.s0084")))
 					break
 	for rv in snap.get("resources", []):
 		if rv is Dictionary and int(floor(float(rv.get("x", -999)))) == hover_cell.x and int(floor(float(rv.get("y", -999)))) == hover_cell.y:
-			parts.append("礦點：%s（剩餘 %d）" % [I18n.item_name(str(rv.get("kind", "scrap"))), int(rv.get("quantity", 0))])
+			parts.append(tr_key("ui.s0544") % [I18n.item_name(str(rv.get("kind", "scrap"))), int(rv.get("quantity", 0))])
 			break
 	var h_items: Array[String] = []
 	for itv in snap.get("items", []):
 		if itv is Dictionary and int(itv.get("x", -999)) == hover_cell.x and int(itv.get("y", -999)) == hover_cell.y:
 			h_items.append("%s×%d" % [I18n.item_name(str(itv.get("item", ""))), int(itv.get("count", 1))])
 	if not h_items.is_empty():
-		parts.append("物品：" + "、".join(h_items))
+		parts.append(tr_key("ui.s0545") + "、".join(h_items))
 	for cv in snap.get("crops", []):
 		if cv is Dictionary and int(cv.get("x", -999)) == hover_cell.x and int(cv.get("y", -999)) == hover_cell.y:
-			parts.append("作物：%s (%d%%)" % [I18n.item_name(str(cv.get("crop", ""))), int(round(float(cv.get("growth", 0.0)) * 100.0))])
+			parts.append(tr_key("ui.s0546") % [I18n.item_name(str(cv.get("crop", ""))), int(round(float(cv.get("growth", 0.0)) * 100.0))])
 			break
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			var pnm := str(p.get("name", "?"))
-			parts.append(pnm if bool(p.get("alive", true)) else "%s（遺體・%s）" % [pnm, _pawn_death_short(p)])
+			parts.append(pnm if bool(p.get("alive", true)) else tr_key("ui.s0547") % [pnm, _pawn_death_short(p)])
 			break
 	for a in snap.get("animals", []):
 		if a is Dictionary and int(a.get("x", -99)) == hover_cell.x and int(a.get("y", -99)) == hover_cell.y:
 			var asp := str(a.get("species", ""))
-			var astate := "已馴養" if bool(a.get("tamed", false)) else "野生"
-			parts.append("%s（%s・點選可打獵/馴養）" % [str(ANIMAL_NAMES.get(asp, asp)), astate])
+			var astate := tr_key("ui.s0548") if bool(a.get("tamed", false)) else tr_key("ui.s0058")
+			parts.append(tr_key("ui.s0549") % [I18n.animal_name(asp), astate])
 			break
 	for hv in snap.get("hostiles", []):
 		if hv is Dictionary and int(hv.get("x", -99)) == hover_cell.x \
 				and int(hv.get("y", -99)) == hover_cell.y:
 			var hfrac := _hostile_hp_frac(hv)
-			parts.append("%s%s（點擊下令攻擊）" % [
+			parts.append(tr_key("ui.s0550") % [
 				_hostile_name_text(hv),
 				" HP %d%%" % int(round(hfrac * 100.0))
 				if hfrac >= 0.0 else ""])
@@ -10145,7 +10070,7 @@ func _refresh_pawn_inspector() -> void:
 		if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
 		if btn_clear_dir: btn_clear_dir.disabled = not live_connected
 		if btn_cancel_job: btn_cancel_job.disabled = not live_connected
-		inspector_panel.set_title("人物資訊")
+		inspector_panel.set_title(tr_key("ui.s0008"))
 		if insp_portrait:
 			insp_portrait.texture = null
 		lbl_sel_name.remove_theme_color_override("font_color")
@@ -10154,8 +10079,8 @@ func _refresh_pawn_inspector() -> void:
 		if lbl_sel_sub: lbl_sel_sub.text = ""
 		lbl_sel_meta.text = ""
 		lbl_sel_job.text = ""
-		if lbl_sel_next: lbl_sel_next.text = "接著：待命"
-		if btn_dir_chip: btn_dir_chip.text = "方針：無"
+		if lbl_sel_next: lbl_sel_next.text = tr_key("ui.s0010")
+		if btn_dir_chip: btn_dir_chip.text = tr_key("ui.s0011")
 		if bar_job_prog: bar_job_prog.visible = false
 		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 		lbl_sel_dir_meta.text = ""
@@ -10184,12 +10109,12 @@ func _refresh_pawn_inspector() -> void:
 	if sel_alive:
 		lbl_sel_name.remove_theme_color_override("font_color")
 		lbl_sel_job.remove_theme_color_override("font_color")
-		lbl_sel_name.text = ("[遠] " if sel_away else "") + pname
+		lbl_sel_name.text = (tr_key("ui.s0533") if sel_away else "") + pname
 		inspector_panel.set_title(pname + (" · " + sp_zh if sp_zh != "" else ""))
 	else:
-		lbl_sel_name.text = "✕ " + pname + "（已死亡）"
+		lbl_sel_name.text = "✕ " + pname + tr_key("ui.s0551")
 		lbl_sel_name.add_theme_color_override("font_color", COL_VERMILION)
-		inspector_panel.set_title("✕ " + pname + "（已死亡）")
+		inspector_panel.set_title("✕ " + pname + tr_key("ui.s0551"))
 	if lbl_sel_sub:
 		lbl_sel_sub.text = " · ".join(sub_parts)
 	if insp_portrait:
@@ -10204,22 +10129,22 @@ func _refresh_pawn_inspector() -> void:
 	var jraw := "" if (jv == null or str(jv) == "") else str(jv)
 	var jt = sel_p.get("job_target", null)
 	var is_drafted_now := sel_alive and _is_drafted(sel_p)
-	var st_lbl := "待機"
+	var st_lbl := tr_key("ui.s0096")
 	var st_bg := Color(0.84, 0.80, 0.74)
 	var st_fg := COL_INK
 	if not sel_alive:
-		st_lbl = "已死亡"; st_bg = COL_VERMILION; st_fg = COL_PAPER_TEXT
+		st_lbl = tr_key("ui.s0552"); st_bg = COL_VERMILION; st_fg = COL_PAPER_TEXT
 	elif sel_away:
-		st_lbl = "遠征"; st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
+		st_lbl = tr_key("ui.s0062"); st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
 	elif jraw in ["core:attack", "attack"] or is_drafted_now:
-		st_lbl = "戰鬥" if jraw in ["core:attack", "attack"] else "徵召"
+		st_lbl = tr_key("ui.s0098") if jraw in ["core:attack", "attack"] else tr_key("ui.s0553")
 		st_bg = COL_VERMILION; st_fg = COL_PAPER_TEXT
 	elif jraw in ["core:sleep", "core:relax"]:
-		st_lbl = "休息"; st_bg = Color(0.306, 0.337, 0.471); st_fg = COL_PAPER_TEXT
+		st_lbl = tr_key("ui.s0094"); st_bg = Color(0.306, 0.337, 0.471); st_fg = COL_PAPER_TEXT
 	elif jraw in ["core:goto", "core:haul", "core:deliver", "core:move_object"]:
-		st_lbl = "移動"; st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
+		st_lbl = tr_key("ui.s0020"); st_bg = Color(0.357, 0.498, 0.651); st_fg = COL_PAPER_TEXT
 	elif jraw != "":
-		st_lbl = "工作中"; st_bg = COL_MOSS; st_fg = COL_PAPER_TEXT
+		st_lbl = tr_key("ui.s0554"); st_bg = COL_MOSS; st_fg = COL_PAPER_TEXT
 	var new_st_sig := st_lbl + "|" + str(st_bg)
 	if insp_status_badge_box and new_st_sig != insp_status_sig:
 		insp_status_sig = new_st_sig
@@ -10229,12 +10154,12 @@ func _refresh_pawn_inspector() -> void:
 
 	if not sel_alive:
 		var dt_v = sel_p.get("death_tick", null)
-		var dt_suffix := ("（第 %d tick）" % int(dt_v)) if dt_v != null else ""
-		lbl_sel_job.text = "死因：%s%s — 無法執行任務或接受指令" % [_pawn_death_text(sel_p), dt_suffix]
+		var dt_suffix := (tr_key("ui.s0555") % int(dt_v)) if dt_v != null else ""
+		lbl_sel_job.text = tr_key("ui.s0556") % [_pawn_death_text(sel_p), dt_suffix]
 		lbl_sel_job.add_theme_color_override("font_color", COL_VERMILION)
 		if bar_job_prog: bar_job_prog.visible = false
 	elif sel_away:
-		lbl_sel_job.text = "遠征 #%s — 不在本圖" % str(sel_p.get("expedition_id", "?"))
+		lbl_sel_job.text = tr_key("ui.s0557") % str(sel_p.get("expedition_id", "?"))
 		if bar_job_prog: bar_job_prog.visible = false
 	else:
 		var job_txt := I18n.action_name(jraw)
@@ -10242,7 +10167,7 @@ func _refresh_pawn_inspector() -> void:
 			job_txt += " → (%d,%d)" % [int(jt.get("x", 0)), int(jt.get("y", 0))]
 		var assign_txt := _assignment_text(sel_p.get("leader_assignment", null))
 		if assign_txt != "":
-			job_txt += "（分工：" + assign_txt + "）"
+			job_txt += tr_key("ui.s0558") + assign_txt + "）"
 		lbl_sel_job.text = job_txt
 		if bar_job_prog:
 			var has_job := jraw != ""
@@ -10251,15 +10176,15 @@ func _refresh_pawn_inspector() -> void:
 				var ph := int(jt.get("phase", 0)) if jt is Dictionary else 0
 				bar_job_prog.max_value = 100.0
 				bar_job_prog.value = clampf(68.0 if ph > 0 else 36.0 + 18.0 * (0.5 + 0.5 * sin(elapsed_total * 2.4)), 10.0, 98.0)
-				_set_bar_fill(bar_job_prog, st_bg if st_lbl != "待機" else COL_MOSS, 3)
+				_set_bar_fill(bar_job_prog, st_bg if st_lbl != tr_key("ui.s0096") else COL_MOSS, 3)
 
 	# Next action / queue line
 	if lbl_sel_next:
 		if not sel_alive:
-			lbl_sel_next.text = "接著：—"
+			lbl_sel_next.text = tr_key("ui.s0559")
 		else:
 			var jq = sel_p.get("job_queue", [])
-			var nxt_txt := "待命"
+			var nxt_txt := tr_key("ui.s0231")
 			if jq is Array and not (jq as Array).is_empty():
 				var first_q = (jq as Array)[0]
 				var qid := str(first_q.get("action_id", first_q)) if first_q is Dictionary else str(first_q)
@@ -10269,33 +10194,33 @@ func _refresh_pawn_inspector() -> void:
 				var na := str(sel_p.get("next_action", ""))
 				if na not in ["", "<null>"]:
 					nxt_txt = I18n.action_name(na)
-			lbl_sel_next.text = "接著：" + nxt_txt
+			lbl_sel_next.text = tr_key("ui.s0560") + nxt_txt
 
 	# Direction chip in Status Banner + full detail in Bio tab
 	var dir_v = sel_p.get("direction", null)
 	if not sel_alive:
 		if btn_dir_chip:
-			btn_dir_chip.text = "方針：—"
+			btn_dir_chip.text = tr_key("ui.s0561")
 			btn_dir_chip.disabled = true
-		lbl_sel_dir.text = "—（已死亡）"
+		lbl_sel_dir.text = tr_key("ui.s0562")
 		lbl_sel_dir_meta.text = ""
 	elif dir_v is Dictionary:
 		var goal_s := str(dir_v.get("goal", ""))
 		var rat := I18n.ai_rationale_text(str(dir_v.get("rationale", "")))
-		var is_mock := rat == "離線備援規則" or rat.contains("mock direction") or rat.contains("fallback")
-		var src_label := "離線備援規則" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
+		var is_mock := rat == tr_key("ui.s0563") or rat.contains("mock direction") or rat.contains("fallback")
+		var src_label := tr_key("ui.s0563") if is_mock else I18n.source_name(str(dir_v.get("source", "")))
 		if btn_dir_chip:
 			btn_dir_chip.disabled = false
 			var short_goal := goal_s if goal_s.length() <= 10 else goal_s.left(9) + "…"
-			btn_dir_chip.text = "方針：" + short_goal
-			btn_dir_chip.tooltip_text = goal_s + "（點擊檢視／修改 AI 方向）"
+			btn_dir_chip.text = tr_key("ui.s0564") + short_goal
+			btn_dir_chip.tooltip_text = goal_s + tr_key("ui.s0565")
 		lbl_sel_dir.text = "◎ %s [%s]" % [goal_s, src_label]
 		var dm: Array[String] = []
 		var eff_v = sel_p.get("direction_effect", null)
 		if eff_v is Dictionary:
 			var raw_st := str(eff_v.get("status", "none"))
-			var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
-				else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
+			var st_zh := (tr_key("ui.s0566") if is_mock else tr_key("ui.s0199")) if raw_st == "active" \
+				else (tr_key("ui.s0065") if raw_st == "completed" else (tr_key("ui.s0177") if raw_st == "none" else raw_st))
 			dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
 		if rat != "" and rat != "<null>":
 			dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
@@ -10303,8 +10228,8 @@ func _refresh_pawn_inspector() -> void:
 	else:
 		if btn_dir_chip:
 			btn_dir_chip.disabled = false
-			btn_dir_chip.text = "方針：無"
-			btn_dir_chip.tooltip_text = "點擊設定 AI 方向"
+			btn_dir_chip.text = tr_key("ui.s0011")
+			btn_dir_chip.tooltip_text = tr_key("ui.s0567")
 		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 		lbl_sel_dir_meta.text = ""
 
@@ -10322,7 +10247,7 @@ func _refresh_pawn_inspector() -> void:
 		_set_bar_fill(b, ncol, 4)
 	if need_labels.has("hunger"):
 		var hl: Label = need_labels["hunger"]
-		hl.text = "電量" if is_bot else tr_key("ui.hud.need_hunger")
+		hl.text = tr_key("ui.s0568") if is_bot else tr_key("ui.hud.need_hunger")
 	var can_charge := (sp_raw == "Robot" or sp_raw == "Android" or sp_raw == "Uploaded")
 	for ab in action_buttons:
 		if ab is Button and ab.tooltip_text == "core:charge":
@@ -10343,7 +10268,7 @@ func _refresh_pawn_inspector() -> void:
 			if ms_arr.is_empty():
 				var ec := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
 				var el := Label.new()
-				el.text = "尚無額外心情影響"
+				el.text = tr_key("ui.s0569")
 				el.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				el.add_theme_color_override("font_color", COL_MUTED)
 				ec.add_child(el)
@@ -10377,16 +10302,16 @@ func _refresh_pawn_inspector() -> void:
 		if sel_alive:
 			var h_dict: Dictionary = sel_p.get("health", {}) if sel_p.get("health") is Dictionary else {}
 			if _pct(h_dict.get("bleeding", null)) > 0.5:
-				alerts.append("失血")
+				alerts.append(tr_key("ui.s0570"))
 			var cond_list = h_dict.get("conditions", [])
 			if cond_list is Array and not (cond_list as Array).is_empty():
-				alerts.append("傷病")
+				alerts.append(tr_key("ui.s0571"))
 			if float(sel_p.get("mood", 50.0)) < 25.0:
-				alerts.append("瀕崩")
+				alerts.append(tr_key("ui.s0572"))
 			if bool(sel_p.get("needs_rescue", false)):
-				alerts.append("需救")
+				alerts.append(tr_key("ui.s0573"))
 			if not is_bot and float(sel_p.get("hunger", 100.0)) < 20.0:
-				alerts.append("飢餓")
+				alerts.append(tr_key("ui.s0574"))
 		var asig := str(selected) + "|" + ",".join(alerts)
 		if asig != insp_alert_sig:
 			insp_alert_sig = asig
@@ -10406,7 +10331,7 @@ func _refresh_pawn_inspector() -> void:
 				ch.queue_free()
 			for t in tr_arr:
 				bio_chips_flow.add_child(_make_badge(I18n.trait_name(str(t)), Color(0.95, 0.91, 0.84), COL_WOOD, Color(0.80, 0.72, 0.60)))
-	lbl_sel_meta.text = ("性格：" + pers_raw) if (pers_raw != "" and pers_raw != "<null>") else ""
+	lbl_sel_meta.text = (tr_key("ui.s0575") + I18n.personality_text(pers_raw)) if (pers_raw != "" and pers_raw != "<null>") else ""
 
 	var sk_v = sel_p.get("skills", {})
 	var sk_dict: Dictionary = sk_v if sk_v is Dictionary else {}
@@ -10461,7 +10386,7 @@ func _fmt_num(v: Variant) -> String:
 # Markup may arrive as multiplier (1.5), fraction (0.5) or percent (50).
 func _markup_text(f: float) -> String:
 	if f <= 0.0:
-		return "無"
+		return tr_key("ui.s0177")
 	if f <= 1.0:
 		return "+%d%%" % int(round(f * 100.0))
 	if f <= 10.0:
@@ -10471,7 +10396,7 @@ func _markup_text(f: float) -> String:
 # Bonus may arrive as fraction (0.1) or percent (10).
 func _bonus_text(f: float) -> String:
 	if f == 0.0:
-		return "無"
+		return tr_key("ui.s0177")
 	if absf(f) <= 1.0:
 		return "+%d%%" % int(round(f * 100.0))
 	return "+%s%%" % _fmt_num(f)
@@ -10495,15 +10420,15 @@ func _value_name_text(v: Variant) -> String:
 			if str(v.get(k, "")) not in ["", "<null>"]:
 				nm = str(v.get(k, ""))
 				break
-		var out := I18n.item_name(nm) if nm != "" else "衣物"
+		var out := I18n.item_name(nm) if nm != "" else tr_key("ui.s0027")
 		var q = v.get("quality", null)
 		if q is String and str(q) not in ["", "<null>"]:
 			out += "（%s）" % str(q)
 		elif q != null:
-			out += "（品質 %d%%）" % int(round(_pct(q)))
+			out += tr_key("ui.s0576") % int(round(_pct(q)))
 		var cond = v.get("condition", null)
 		if cond != null and not (cond is String):
-			out += "（耐久 %d%%）" % int(round(_pct(cond)))
+			out += tr_key("ui.s0577") % int(round(_pct(cond)))
 		return out
 	if v is Array:
 		var names: Array[String] = []
@@ -10511,7 +10436,7 @@ func _value_name_text(v: Variant) -> String:
 			names.append(_value_name_text(e))
 		return "、".join(names) if not names.is_empty() else "—"
 	if v is bool:
-		return "有" if bool(v) else "—"
+		return tr_key("ui.s0578") if bool(v) else "—"
 	var txt := str(v)
 	if txt == "" or txt == "<null>":
 		return "—"
@@ -10524,9 +10449,9 @@ func _zone_moisture_text(cell: Vector2i) -> String:
 		return ""
 	var parts: Array[String] = []
 	if z.get("moisture", null) != null:
-		parts.append("土壤濕度 %d%%" % int(round(_pct(z.get("moisture")))))
+		parts.append(tr_key("ui.s0579") % int(round(_pct(z.get("moisture")))))
 	if z.get("irrigated", null) != null:
-		parts.append("已灌溉" if bool(z.get("irrigated", false)) else "未灌溉")
+		parts.append(tr_key("ui.s0580") if bool(z.get("irrigated", false)) else tr_key("ui.s0581"))
 	if parts.is_empty():
 		return ""
 	return "（" + "，".join(parts) + "）"
@@ -10559,10 +10484,10 @@ func _toggle_draft(pid: int) -> void:
 	drafted_override[pid] = target
 	if not _send_json_line({"type": "draft", "pawn_id": pid,
 			"drafted": target}):
-		_show_toast("未連線：徵召指令未送出", true)
+		_show_toast(tr_key("ui.s0582"), true)
 	else:
-		_show_toast("已徵召 %s" % str(p.get("name", "?")) if target
-			else "解除徵召 %s" % str(p.get("name", "?")))
+		_show_toast(tr_key("ui.s0583") % str(p.get("name", "?")) if target
+			else tr_key("ui.s0584") % str(p.get("name", "?")))
 	hud_dirty = true
 	queue_redraw()
 
@@ -10573,12 +10498,12 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	var is_alive := has_pawn and bool(sel_p.get("alive", true))
 	var drafted := _is_drafted(sel_p) if is_alive else false
 	btn_draft.disabled = (not is_alive) or (not live_connected)
-	btn_draft.text = "解除徵召 (R)" if drafted else "徵召 (R)"
+	btn_draft.text = tr_key("ui.s0585") if drafted else tr_key("ui.s0009")
 	if drafted:
 		btn_draft.add_theme_color_override("font_color", COL_VERMILION)
 	else:
 		btn_draft.remove_theme_color_override("font_color")
-	lbl_draft_state.text = "徵召中 — 直接指揮" if drafted else ""
+	lbl_draft_state.text = tr_key("ui.s0586") if drafted else ""
 	lbl_draft_state.visible = drafted
 	var health: Dictionary = sel_p.get("health", {}) \
 		if sel_p.get("health") is Dictionary else {}
@@ -10601,7 +10526,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	var bleed := _pct(health.get("bleeding", null))
 	if bleed > 0.5:
 		lbl_bleeding.visible = true
-		lbl_bleeding.text = "失血：%d%%" % int(round(bleed))
+		lbl_bleeding.text = tr_key("ui.s0587") % int(round(bleed))
 		lbl_bleeding.add_theme_color_override("font_color", COL_VERMILION)
 	else:
 		lbl_bleeding.visible = false
@@ -10627,9 +10552,9 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			var dv := VBoxContainer.new()
 			dv.add_theme_constant_override("separation", 2)
 			dead_card.add_child(dv)
-			var dt_txt := ("（第 %d tick）" % int(d_tick)) if d_tick != null else ""
+			var dt_txt := (tr_key("ui.s0555") % int(d_tick)) if d_tick != null else ""
 			var dlbl := Label.new()
-			dlbl.text = "✕ 已死亡 — 死因：%s%s" % [_pawn_death_text(sel_p), dt_txt]
+			dlbl.text = tr_key("ui.s0588") % [_pawn_death_text(sel_p), dt_txt]
 			dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			dlbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 			dlbl.add_theme_color_override("font_color", COL_VERMILION)
@@ -10640,8 +10565,8 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 				Color(0.89, 0.94, 0.87, 0.96) if not health.is_empty() else Color(0.955, 0.930, 0.890),
 				COL_MOSS if not health.is_empty() else Color(0.84, 0.79, 0.72), 8, 6)
 			var none_lbl := Label.new()
-			none_lbl.text = "狀況良好 — 無傷病與感染" if not health.is_empty() \
-				else "傷病：—（core 未提供健康資料）"
+			none_lbl.text = tr_key("ui.s0589") if not health.is_empty() \
+				else tr_key("ui.s0590")
 			none_lbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 			none_lbl.add_theme_color_override("font_color", Color(0.24, 0.44, 0.24) if not health.is_empty() else COL_MUTED)
 			good_card.add_child(none_lbl)
@@ -10657,17 +10582,20 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			cv.add_theme_constant_override("separation", 3)
 			ccard.add_child(cv)
 			var head := Label.new()
-			head.text = "%s%s%s%s" % [
-				str(CONDITION_NAMES.get(kind, kind)),
-				"（嚴重度 %d%%）" % int(round(sev)) if sev >= 0.0 else "",
-				" 已治療" if treated else " 未治療",
-				" 需臥床" if bool(health.get(
+			var c_part := str(c.get("body_part", ""))
+			var c_part_txt := (" · " + I18n.body_part_name(c_part)) if (c_part != "" and c_part != "<null>") else ""
+			head.text = "%s%s%s%s%s" % [
+				I18n.condition_name(kind),
+				c_part_txt,
+				tr_key("ui.s0591") % int(round(sev)) if sev >= 0.0 else "",
+				tr_key("ui.s0592") if treated else tr_key("ui.s0593"),
+				tr_key("ui.s0594") if bool(health.get(
 					"needs_bed_rest", false)) else ""]
 			head.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 			head.add_theme_color_override("font_color", COL_VERMILION)
 			cv.add_child(head)
-			for race in [["病程", _pct(c.get("progress", null)), COL_VERMILION],
-					["免疫", _pct(c.get("immunity", null)), COL_MOSS]]:
+			for race in [[tr_key("ui.s0595"), _pct(c.get("progress", null)), COL_VERMILION],
+					[tr_key("ui.s0596"), _pct(c.get("immunity", null)), COL_MOSS]]:
 				var rrow := HBoxContainer.new()
 				rrow.add_theme_constant_override("separation", 6)
 				var rl := Label.new()
@@ -10704,7 +10632,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	if rescue_row:
 		rescue_row.visible = needs_rescue
 		btn_rescue.disabled = not needs_rescue or not live_connected
-		lbl_rescue.text = "[救] 需救援（倒地/無法行動）"
+		lbl_rescue.text = tr_key("ui.s0597")
 	if lbl_gear_clothing:
 		lbl_gear_clothing.text = _clothing_text(sel_p, gear) if has_pawn else "—"
 	if icon_gear_clothing:
@@ -10725,7 +10653,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		icon_gear_weapon.texture = item_textures.get(cur_wid, null)
 		icon_gear_weapon.visible = icon_gear_weapon.texture != null
 	if lbl_gear_carry:
-		lbl_gear_carry.text = ("%s ×%d" % [I18n.item_name(carry_raw), carry_n]) if has_carry else "無"
+		lbl_gear_carry.text = ("%s ×%d" % [I18n.item_name(carry_raw), carry_n]) if has_carry else tr_key("ui.s0177")
 	if icon_gear_carry:
 		icon_gear_carry.texture = item_textures.get(carry_raw, null) if has_carry else null
 		icon_gear_carry.visible = icon_gear_carry.texture != null
@@ -10734,14 +10662,14 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	if load_kg >= 0.0 and cap_kg > 0.0:
 		bar_load.max_value = cap_kg
 		bar_load.value = load_kg
-		lbl_load.text = "負重 %.1f / %.1f kg" % [load_kg, cap_kg]
+		lbl_load.text = tr_key("ui.s0598") % [load_kg, cap_kg]
 		lbl_load.add_theme_color_override("font_color",
 			COL_VERMILION if load_kg > cap_kg else COL_INK)
 		_set_bar_fill(bar_load, COL_VERMILION if load_kg > cap_kg else Color(0.831, 0.604, 0.227), 4)
 	else:
 		bar_load.max_value = 1.0
 		bar_load.value = 0.0
-		lbl_load.text = "負重 —"
+		lbl_load.text = tr_key("ui.s0026")
 		lbl_load.remove_theme_color_override("font_color")
 	_refresh_prosthetics(sel_p)
 	_refresh_weapon_box(sel_p)
@@ -10765,13 +10693,13 @@ func _refresh_prosthetics(sel_p: Dictionary) -> void:
 	for ch in prosthetics_box.get_children():
 		ch.queue_free()
 	if sel_p.is_empty():
-		lbl_prosthetics.text = "義肢／植入體：—"
+		lbl_prosthetics.text = tr_key("ui.s0030")
 		return
 	var names: Array[String] = []
 	for it in installed:
 		names.append(I18n.item_name(it))
-	lbl_prosthetics.text = "義肢：%s" % \
-		("、".join(names) if not names.is_empty() else "無")
+	lbl_prosthetics.text = tr_key("ui.s0599") % \
+		("、".join(names) if not names.is_empty() else tr_key("ui.s0177"))
 	var any_stock := false
 	for item in ["prosthetic_arm", "prosthetic_leg", "neural_implant"]:
 		if int(stock.get(item, 0)) > 0:
@@ -10784,20 +10712,20 @@ func _refresh_prosthetics(sel_p: Dictionary) -> void:
 		if installed.has(item) or have <= 0:
 			continue
 		var b := Button.new()
-		b.text = "安裝%s（%d）" % [I18n.item_name(item), have]
+		b.text = tr_key("ui.s0600") % [I18n.item_name(item), have]
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		b.focus_mode = Control.FOCUS_NONE
 		b.disabled = away or not live_connected
-		b.tooltip_text = "遠征中不可安裝" if away else "安裝需醫療作業"
+		b.tooltip_text = tr_key("ui.s0601") if away else tr_key("ui.s0602")
 		var cap_item: String = item
 		var cap_pid := int(sel_p.get("id", selected))
 		b.pressed.connect(func() -> void:
 			if not _send_json_line({"type": "pawn",
 					"op": "install_prosthetic", "pawn_id": cap_pid,
 					"item": cap_item}):
-				_show_toast("未連線：安裝指令未送出", true)
+				_show_toast(tr_key("ui.s0603"), true)
 			else:
-				_show_toast("已下令安裝%s" % I18n.item_name(cap_item))
+				_show_toast(tr_key("ui.s0604") % I18n.item_name(cap_item))
 			prosthetics_sig = ""
 			hud_dirty = true)
 		prosthetics_box.add_child(b)
@@ -10818,7 +10746,7 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 	if current == "":
 		current = _weapon_id_of(gear.get("weapon", null))
 	var candidates: Dictionary = {}  # wid -> count (-1 unknown)
-	for wid in I18n.WEAPONS_ZH.keys():
+	for wid in I18n.WEAPON_IDS:
 		var have := int(stock.get(wid, 0))
 		if have > 0:
 			candidates[wid] = have
@@ -10857,7 +10785,7 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 	weapon_box.add_child(btn_flow)
 	if current == "bow":
 		var rb := Button.new()
-		rb.text = "補箭"
+		rb.text = tr_key("ui.s0605")
 		rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		rb.focus_mode = Control.FOCUS_NONE
 		rb.disabled = away or not live_connected
@@ -10865,15 +10793,15 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 		rb.pressed.connect(func() -> void:
 			if not _send_json_line({"type": "combat", "op": "reload",
 					"pawn_id": cap_rpid}):
-				_show_toast("未連線：補箭指令未送出", true)
+				_show_toast(tr_key("ui.s0606"), true)
 			else:
-				_show_toast("已下令補箭")
+				_show_toast(tr_key("ui.s0607"))
 			weapon_sig = ""
 			hud_dirty = true)
 		btn_flow.add_child(rb)
 	if current != "":
 		var ub := Button.new()
-		ub.text = "卸下%s" % I18n.weapon_name(current)
+		ub.text = tr_key("ui.s0608") % I18n.weapon_name(current)
 		ub.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		ub.focus_mode = Control.FOCUS_NONE
 		ub.disabled = away or not live_connected
@@ -10883,9 +10811,9 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 			if not _send_json_line({"type": "combat", "op": "unequip",
 					"pawn_id": cap_pid2, "weapon": cap_cur,
 					"item": cap_cur}):
-				_show_toast("未連線：卸下指令未送出", true)
+				_show_toast(tr_key("ui.s0609"), true)
 			else:
-				_show_toast("已下令卸下%s" % I18n.weapon_name(cap_cur))
+				_show_toast(tr_key("ui.s0610") % I18n.weapon_name(cap_cur))
 			weapon_sig = ""
 			hud_dirty = true)
 		btn_flow.add_child(ub)
@@ -10893,7 +10821,7 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 	wids.sort()
 	if wids.is_empty() and current == "":
 		var none_lbl := Label.new()
-		none_lbl.text = "庫存無可裝備武器（可徒手攻擊）"
+		none_lbl.text = tr_key("ui.s0611")
 		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		none_lbl.add_theme_color_override("font_color", COL_MUTED)
 		weapon_box.add_child(none_lbl)
@@ -10903,20 +10831,20 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 			continue
 		var have := int(candidates[wid_v])
 		var b := Button.new()
-		b.text = "裝備%s%s" % [I18n.weapon_name(wid), ("(%d)" % have) if have >= 0 else ""]
+		b.text = tr_key("ui.s0612") % [I18n.weapon_name(wid), ("(%d)" % have) if have >= 0 else ""]
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		b.focus_mode = Control.FOCUS_NONE
 		b.disabled = away or not live_connected or have == 0
-		b.tooltip_text = "遠征中不可換裝" if away else "命令此小人裝備"
+		b.tooltip_text = tr_key("ui.s0613") if away else tr_key("ui.s0614")
 		var cap_wid := wid
 		var cap_pid := int(sel_p.get("id", selected))
 		b.pressed.connect(func() -> void:
 			if not _send_json_line({"type": "combat", "op": "equip",
 					"pawn_id": cap_pid, "weapon": cap_wid,
 					"item": cap_wid}):
-				_show_toast("未連線：裝備指令未送出", true)
+				_show_toast(tr_key("ui.s0615"), true)
 			else:
-				_show_toast("已下令裝備%s" % I18n.weapon_name(cap_wid))
+				_show_toast(tr_key("ui.s0616") % I18n.weapon_name(cap_wid))
 			weapon_sig = ""
 			hud_dirty = true)
 		btn_flow.add_child(b)
@@ -10947,51 +10875,51 @@ func _refresh_cell_inspector() -> void:
 			var hunt_des := bool(a.get("hunt_designated", false))
 			var tame_des := bool(a.get("tame_designated", false))
 			var slaughter_des := bool(a.get("slaughter_designated", false))
-			lbl_cell_title.text = "%s #%d（%s）" % [str(ANIMAL_NAMES.get(sp, sp)), aid, "已馴養" if tamed else "野生"]
+			lbl_cell_title.text = "%s #%d（%s）" % [I18n.animal_name(sp), aid, tr_key("ui.s0548") if tamed else tr_key("ui.s0058")]
 			var alines: Array[String] = [
-				"座標：(%d, %d)" % [int(a.get("x", 0)), int(a.get("y", 0))],
-				"健康：%d%%" % int(round(float(a.get("health", 100.0)))),
-				"飢餓：%d%%" % int(round(float(a.get("hunger", 100.0)))),
+				tr_key("ui.s0617") % [int(a.get("x", 0)), int(a.get("y", 0))],
+				tr_key("ui.s0618") % int(round(float(a.get("health", 100.0)))),
+				tr_key("ui.s0619") % int(round(float(a.get("hunger", 100.0)))),
 			]
 			if tamed:
 				var owner = a.get("owner_id", null)
-				var owner_nm := str(_find_pawn(int(owner)).get("name", "#%d" % int(owner))) if owner != null else "無"
-				alines.append("類型：%s　主人：%s" % ["寵物" if bool(a.get("pet", false)) else "畜牧", owner_nm])
+				var owner_nm := str(_find_pawn(int(owner)).get("name", "#%d" % int(owner))) if owner != null else tr_key("ui.s0177")
+				alines.append(tr_key("ui.s0620") % [tr_key("ui.s0170") if bool(a.get("pet", false)) else tr_key("ui.s0171"), owner_nm])
 				if str(a.get("product", "")) != "":
-					alines.append("產出：%s" % I18n.item_name(str(a.get("product", ""))))
+					alines.append(tr_key("ui.s0621") % I18n.item_name(str(a.get("product", ""))))
 			else:
-				alines.append("馴養進度：%d%%" % int(round(float(a.get("tame_progress", 0.0)) * 100.0)))
+				alines.append(tr_key("ui.s0622") % int(round(float(a.get("tame_progress", 0.0)) * 100.0)))
 			var yparts: Array[String] = []
-			if a.get("meat_yield", null) != null: yparts.append("肉 ×" + _fmt_num(a.get("meat_yield")))
-			if a.get("leather_yield", null) != null: yparts.append("皮 ×" + _fmt_num(a.get("leather_yield")))
+			if a.get("meat_yield", null) != null: yparts.append(tr_key("ui.s0623") + _fmt_num(a.get("meat_yield")))
+			if a.get("leather_yield", null) != null: yparts.append(tr_key("ui.s0624") + _fmt_num(a.get("leather_yield")))
 			if not yparts.is_empty():
-				alines.append("產出：" + "、".join(yparts))
+				alines.append(tr_key("ui.s0625") + "、".join(yparts))
 			var tags: Array[String] = []
-			if hunt_des: tags.append("[獵殺指定]")
-			if tame_des: tags.append("[馴養指定]")
-			if slaughter_des: tags.append("[屠宰指定]")
+			if hunt_des: tags.append(tr_key("ui.s0626"))
+			if tame_des: tags.append(tr_key("ui.s0627"))
+			if slaughter_des: tags.append(tr_key("ui.s0173"))
 			if not tags.is_empty():
-				alines.append("狀態：" + " ".join(tags))
+				alines.append(tr_key("ui.s0628") + " ".join(tags))
 			lbl_cell_body.text = "\n".join(alines)
 			var mk_abtn := func(txt: String, op: String, msg: String) -> void:
 				add_cbtn.call(txt, func() -> void: _cmd_animal(aid, op, msg), not live_connected)
 			if tamed:
 				if slaughter_des:
-					mk_abtn.call("取消屠宰", "cancel_slaughter", "已取消屠宰指定")
+					mk_abtn.call(tr_key("ui.s0174"), "cancel_slaughter", tr_key("ui.s0629"))
 				else:
-					mk_abtn.call("指定屠宰", "designate_slaughter", "已指定屠宰 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
-				mk_abtn.call("放生", "release", "已放生 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+					mk_abtn.call(tr_key("ui.s0175"), "designate_slaughter", tr_key("ui.s0630") % [I18n.animal_name(sp), aid])
+				mk_abtn.call(tr_key("ui.s0176"), "release", tr_key("ui.s0631") % [I18n.animal_name(sp), aid])
 			else:
 				if hunt_des:
-					mk_abtn.call("取消打獵", "cancel_hunt", "已取消打獵指定")
+					mk_abtn.call(tr_key("ui.s0632"), "cancel_hunt", tr_key("ui.s0633"))
 				else:
-					mk_abtn.call("指定打獵", "designate_hunt", "已指定打獵 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+					mk_abtn.call(tr_key("ui.s0634"), "designate_hunt", tr_key("ui.s0635") % [I18n.animal_name(sp), aid])
 				if tame_des:
-					mk_abtn.call("取消馴養", "cancel_tame", "已取消馴養指定")
+					mk_abtn.call(tr_key("ui.s0182"), "cancel_tame", tr_key("ui.s0636"))
 				else:
-					mk_abtn.call("指定馴養", "designate_tame", "已指定馴養 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+					mk_abtn.call(tr_key("ui.s0637"), "designate_tame", tr_key("ui.s0638") % [I18n.animal_name(sp), aid])
 			if cell_inspector_panel:
-				cell_inspector_panel.set_title("%s (%d, %d)" % [str(ANIMAL_NAMES.get(sp, sp)), int(a.get("x", 0)), int(a.get("y", 0))])
+				cell_inspector_panel.set_title("%s (%d, %d)" % [I18n.animal_name(sp), int(a.get("x", 0)), int(a.get("y", 0))])
 			_position_cell_popover()
 			return
 	var w := int(snap.get("w", 0))
@@ -11013,11 +10941,11 @@ func _refresh_cell_inspector() -> void:
 		var bp_needs_chk = bp.get("needs", {})
 		var is_deploy_bag := (not is_move_bp and bp_needs_chk is Dictionary and (bp_needs_chk as Dictionary).has("sleeping_bag"))
 		if is_move_bp:
-			title_txt = "搬移：" + I18n.structure_name(st)
+			title_txt = tr_key("ui.s0639") + I18n.structure_name(st)
 		elif is_deploy_bag:
-			title_txt = "展開：睡袋"
+			title_txt = tr_key("ui.s0640")
 		else:
-			title_txt = "藍圖：" + I18n.structure_name(st)
+			title_txt = tr_key("ui.s0641") + I18n.structure_name(st)
 		var tot := float(bp.get("work_total", 1))
 		var left := float(bp.get("work_left", tot))
 		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
@@ -11028,7 +10956,7 @@ func _refresh_cell_inspector() -> void:
 		var bp_hdr := HBoxContainer.new()
 		bp_v.add_child(bp_hdr)
 		var bp_pl := Label.new()
-		bp_pl.text = "施工進度"
+		bp_pl.text = tr_key("ui.s0642")
 		bp_pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bp_pl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 		bp_hdr.add_child(bp_pl)
@@ -11077,11 +11005,11 @@ func _refresh_cell_inspector() -> void:
 				if bw is Dictionary and int(bw.get("x", -999)) == inspect_cell.x and int(bw.get("y", -999)) == inspect_cell.y:
 					var bpw := bool(bw.get("powered", true))
 					var bnet := int(bw.get("network_id", 0)) + 1
-					bp_v.add_child(_make_badge("下層電線 · 電網 %d · %s" % [bnet, "供電中" if bpw else "未供電"], COL_MOSS if bpw else COL_VERMILION, COL_PAPER_TEXT))
+					bp_v.add_child(_make_badge(tr_key("ui.s0643") % [bnet, tr_key("ui.s0083") if bpw else tr_key("ui.s0084")], COL_MOSS if bpw else COL_VERMILION, COL_PAPER_TEXT))
 					break
 		cell_actions_box.add_child(bp_card)
 		var b_cancel := Button.new()
-		b_cancel.text = "取消搬移" if is_move_bp else "取消藍圖（退材料）"
+		b_cancel.text = tr_key("ui.s0644") if is_move_bp else tr_key("ui.s0645")
 		b_cancel.focus_mode = Control.FOCUS_NONE
 		var cx := inspect_cell.x; var cy := inspect_cell.y
 		b_cancel.pressed.connect(func() -> void:
@@ -11098,94 +11026,94 @@ func _refresh_cell_inspector() -> void:
 		title_txt = _tree_name(o) if ok == 1 else I18n.object_name(ok)
 		if ok == 1:
 			if int(o.get("footprint", 1)) >= 2:
-				lines.append("佔地 2×2：不可通行，砍伐工時與產量加倍（木材 ×6）")
+				lines.append(tr_key("ui.s0646"))
 			elif str(o.get("species", "")) == "bamboo":
-				lines.append("竹叢：多格成叢，移動成本 ×2.0；砍伐先產木材 ×3")
+				lines.append(tr_key("ui.s0647"))
 			else:
-				lines.append("砍伐產量：木材 ×3（樹不產食物）")
+				lines.append(tr_key("ui.s0648"))
 		var mat := str(o.get("material", ""))
 		if mat != "" and mat != "<null>":
-			lines.append("材質：%s" % I18n.material_name(mat))
+			lines.append(tr_key("ui.s0649") % I18n.material_name(mat))
 		var dur = o.get("durability", null)
 		var mdur = o.get("max_durability", null)
 		var is_natural := (ok == 1 or ok == 17)
 		if not is_natural and dur != null and mdur != null:
-			lines.append("耐久：%d / %d" % [int(dur), int(mdur)])
+			lines.append(tr_key("ui.s0650") % [int(dur), int(mdur)])
 		var qty = o.get("quantity", null)
 		if qty != null and (is_natural or int(qty) > 1):
-			lines.append(("可採集數量：%d" if is_natural else "剩餘數量：%d") % int(qty))
+			lines.append((tr_key("ui.s0651") if is_natural else tr_key("ui.s0652")) % int(qty))
 		if ok == 25:
 			var sst := _sprinkler_state(o)
-			var sstate := "運作中（噴灌）" if bool(sst["active"]) else \
-				("損壞（待維修）" if bool(sst["broken"]) else \
-				("未通電" if not bool(sst["powered"]) else "待機"))
-			lines.append("狀態：%s" % sstate)
-			lines.append("損壞：%s" % ("是" if bool(sst["broken"]) else "否"))
-			lines.append("噴灌半徑：%s 格" % _fmt_num(sst["radius"]))
+			var sstate := tr_key("ui.s0653") if bool(sst["active"]) else \
+				(tr_key("ui.s0654") if bool(sst["broken"]) else \
+				(tr_key("ui.s0655") if not bool(sst["powered"]) else tr_key("ui.s0096")))
+			lines.append(tr_key("ui.s0656") % sstate)
+			lines.append(tr_key("ui.s0657") % (tr_key("ui.s0658") if bool(sst["broken"]) else tr_key("ui.s0659")))
+			lines.append(tr_key("ui.s0660") % _fmt_num(sst["radius"]))
 		elif o.get("broken", null) != null and bool(o.get("broken", false)):
-			lines.append("狀態：損壞（待維修）")
+			lines.append(tr_key("ui.s0661"))
 		if POWER_OBJ_KINDS.has(ok):
 			var net_txt := _object_network_text(o)
 			if net_txt != "":
 				lines.append(net_txt)
 		var regrow = o.get("regrow_in", null)
 		if regrow != null and int(regrow) > 0:
-			lines.append("再生倒數：%d tick" % int(regrow))
+			lines.append(tr_key("ui.s0662") % int(regrow))
 		var cx := inspect_cell.x; var cy := inspect_cell.y
 		if ok == 1:
-			add_cbtn.call("指定砍伐", func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
+			add_cbtn.call(tr_key("ui.s0663"), func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
 		elif ok == 17:
 			if int(o.get("quantity", 0)) > 0:
-				add_cbtn.call("指定採集", func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
+				add_cbtn.call(tr_key("ui.s0664"), func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
 			else:
-				lines.append("狀態：已採光，等待再生")
+				lines.append(tr_key("ui.s0665"))
 		elif ok == 18:
-			add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
+			add_cbtn.call(tr_key("ui.s0666"), func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
 		elif ok == 6 or ok == 14:
-			add_cbtn.call("開啟研究", func() -> void: _toggle_modal(research_win))
+			add_cbtn.call(tr_key("ui.s0667"), func() -> void: _toggle_modal(research_win))
 		if MOVABLE_OBJ_KINDS.has(ok):
 			if _has_pending_move_for(inspect_cell):
-				add_cbtn.call("取消搬移", func() -> void:
+				add_cbtn.call(tr_key("ui.s0644"), func() -> void:
 					_send_json_line({"type": "cancel_move_object", "x": cx, "y": cy})
-					_show_toast("已取消搬移：%s" % I18n.object_name(ok)))
+					_show_toast(tr_key("ui.s0668") % I18n.object_name(ok)))
 			else:
-				add_cbtn.call("搬移", func() -> void:
+				add_cbtn.call(tr_key("ui.s0669"), func() -> void:
 					tool_move_from = Vector2i(cx, cy)
 					tool_move_name = I18n.object_name(ok)
 					_enter_tool_mode("move", "", "", ""))
 		if ok == 19:
-			add_cbtn.call("打包睡袋", func() -> void:
+			add_cbtn.call(tr_key("ui.s0670"), func() -> void:
 				_send_json_line({"type": "pack_sleeping_bag", "x": cx, "y": cy})
-				_show_toast("已指定打包睡袋"))
+				_show_toast(tr_key("ui.s0671")))
 
 	var wires_v = snap.get("wires", [])
 	if wires_v is Array:
 		for wv in wires_v:
 			if wv is Dictionary and int(wv.get("x", -999)) == inspect_cell.x and int(wv.get("y", -999)) == inspect_cell.y:
 				var wire_nid_str := str(int(wv.get("network_id", 0)) + 1) if wv.get("network_id", null) != null else "—"
-				var wire_pw_str := "未供電" if not bool(wv.get("powered", true)) else "供電中"
+				var wire_pw_str := tr_key("ui.s0084") if not bool(wv.get("powered", true)) else tr_key("ui.s0083")
 				if not obj_map.has(inspect_cell):
-					title_txt = "電線"
-					lines.append("電線：電網 %s，%s" % [wire_nid_str, wire_pw_str])
+					title_txt = tr_key("ui.s0672")
+					lines.append(tr_key("ui.s0673") % [wire_nid_str, wire_pw_str])
 				elif not POWER_OBJ_KINDS.has(int((obj_map[inspect_cell] as Dictionary).get("kind", 0))):
-					lines.append("下層埋設電線：電網 %s（%s）" % [wire_nid_str, wire_pw_str])
+					lines.append(tr_key("ui.s0674") % [wire_nid_str, wire_pw_str])
 				break
 	if zone_map.has(inspect_cell):
 		var zk := int(zone_map[inspect_cell])
-		lines.append("區域：%s" % I18n.zone_name(zk))
+		lines.append(tr_key("ui.s0675") % I18n.zone_name(zk))
 		var moist_text := _zone_moisture_text(inspect_cell)
 		if moist_text != "":
-			lines.append("種植區濕度" + moist_text)
+			lines.append(tr_key("ui.s0676") + moist_text)
 		elif zk == 7:
-			lines.append("土壤濕度：—（core 未提供）")
+			lines.append(tr_key("ui.s0677"))
 		if zk == 5:
 			var stock: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
 			var sparts: Array[String] = []
 			for k in SURVIVAL_KEYS:
 				sparts.append("%s×%d" % [I18n.item_name(k), _stock_val(stock, k)])
-			lines.append("全體庫存：" + " ".join(sparts))
+			lines.append(tr_key("ui.s0678") + " ".join(sparts))
 		var z_cx := inspect_cell.x; var z_cy := inspect_cell.y
-		add_cbtn.call("刪除區域", func() -> void: _send_json_line({"type": "delete_zone", "x": z_cx, "y": z_cy}))
+		add_cbtn.call(tr_key("ui.s0679"), func() -> void: _send_json_line({"type": "delete_zone", "x": z_cx, "y": z_cy}))
 
 	# Resource nodes at cell
 	var res_arr = snap.get("resources", [])
@@ -11196,9 +11124,9 @@ func _refresh_cell_inspector() -> void:
 				var rkind := str(rv.get("kind", "scrap"))
 				if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell):
 					title_txt = I18n.item_name(rkind)
-				lines.append("礦點：%s（剩餘 %d）" % [I18n.item_name(rkind), int(rv.get("quantity", 0))])
+				lines.append(tr_key("ui.s0544") % [I18n.item_name(rkind), int(rv.get("quantity", 0))])
 				var rx_i := inspect_cell.x; var ry_i := inspect_cell.y
-				add_cbtn.call("指定開採", func() -> void: _send_json_line({"type": "designate", "kind": "mine", "x": rx_i, "y": ry_i}))
+				add_cbtn.call(tr_key("ui.s0680"), func() -> void: _send_json_line({"type": "designate", "kind": "mine", "x": rx_i, "y": ry_i}))
 
 	# Ground items at cell
 	var items_arr = snap.get("items", [])
@@ -11214,13 +11142,13 @@ func _refresh_cell_inspector() -> void:
 				cell_items.append("%s ×%d" % [I18n.item_name(iname_c), int(itv.get("count", 1))])
 		if not cell_items.is_empty():
 			if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell) and title_txt == I18n.terrain_name(tcode):
-				title_txt = "地面物品"
-			lines.append("物品：" + "、".join(cell_items))
+				title_txt = tr_key("ui.s0681")
+			lines.append(tr_key("ui.s0545") + "、".join(cell_items))
 			if has_packed_bag:
-				add_cbtn.call("展開睡袋", func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", ""))
+				add_cbtn.call(tr_key("ui.s0682"), func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", ""))
 			if not (zone_map.has(inspect_cell) and int(zone_map[inspect_cell]) == 5):
 				var hx_i := inspect_cell.x; var hy_i := inspect_cell.y
-				add_cbtn.call("指定搬運", func() -> void: _send_json_line({"type": "designate", "kind": "haul", "x": hx_i, "y": hy_i}))
+				add_cbtn.call(tr_key("ui.s0683"), func() -> void: _send_json_line({"type": "designate", "kind": "haul", "x": hx_i, "y": hy_i}))
 
 	# Crops at cell
 	var crops_arr = snap.get("crops", [])
@@ -11230,15 +11158,15 @@ func _refresh_cell_inspector() -> void:
 			if int(cv.get("x", -999)) == inspect_cell.x and int(cv.get("y", -999)) == inspect_cell.y:
 				var cname := str(cv.get("crop", ""))
 				var gpct := int(round(float(cv.get("growth", 0.0)) * 100.0))
-				lines.append("作物：%s（生長 %d%%）" % [I18n.item_name(cname), gpct])
+				lines.append(tr_key("ui.s0684") % [I18n.item_name(cname), gpct])
 				break
 
 	if tcode == 5 or tcode == 6:
 		var b_fw_cx := inspect_cell.x; var b_fw_cy := inspect_cell.y
-		add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": b_fw_cx, "y": b_fw_cy}))
+		add_cbtn.call(tr_key("ui.s0666"), func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": b_fw_cx, "y": b_fw_cy}))
 
 	if (not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell)) or lines.is_empty():
-		lines.push_front("地形：%s" % I18n.terrain_name(tcode))
+		lines.push_front(tr_key("ui.s0685") % I18n.terrain_name(tcode))
 
 	cell_inspector_panel.set_title("%s (%d, %d)" % [title_txt, inspect_cell.x, inspect_cell.y])
 	lbl_cell_title.text = title_txt
@@ -11487,7 +11415,7 @@ func _draw_pawn(p: Dictionary) -> void:
 			draw_texture_rect(ctex, Rect2(carry_pos - Vector2(9.0, 9.0), Vector2(18.0, 18.0)), false, Color.WHITE)
 	if alive:
 		var jv = p.get("job", null)
-		var jicon := "遠" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+		var jicon := tr_key("ui.s0686") if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
 		draw_string(ui_font, c + Vector2(10, -14), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 	else:
 		draw_string(ui_font, c + Vector2(10, -14), "✕", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, COL_VERMILION)
@@ -12088,7 +12016,7 @@ func _draw() -> void:
 				draw_rect(r, Color(0.36, 0.85, 0.42, 0.68), false, 1.0)
 				if bool(z.get("irrigated", false)) and cam.zoom.x >= 0.75:
 					draw_string(ui_font,
-						Vector2(zx * TILE + 3, zy * TILE + 13), "濕",
+						Vector2(zx * TILE + 3, zy * TILE + 13), tr_key("ui.s0687"),
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
 	# Layer 2b: Wires (under objects/blueprints)
@@ -12181,7 +12109,7 @@ func _draw() -> void:
 			if dk == "build": continue
 			var dx := int(d.get("x", 0)); var dy := int(d.get("y", 0))
 			if dx < x0 or dx > x1 or dy < y0 or dy > y1: continue
-			var sym := str(DESIGNATION_ICONS.get(dk, "•"))
+			var sym := I18n.designation_icon(dk)
 			var scol := Color(1.0, 0.36, 0.36) if dk == "demolish" else Color(1.0, 0.92, 0.44)
 			var br := Rect2(dx * TILE + 2, dy * TILE + 2, 18, 18)
 			draw_rect(br, Color(COL_CHARCOAL, 0.88))
@@ -12198,7 +12126,7 @@ func _draw() -> void:
 			var cy := float(rm.get("cy", rm.get("y", 0)))
 			var rk := str(rm.get("label_key", ""))
 			if rk != "":
-				draw_string(ui_font, Vector2(cx * TILE - 18, cy * TILE), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.70))
+				draw_string(ui_font, Vector2(cx * TILE - 18, cy * TILE), I18n.room_name(rk), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.70))
 
 	# Layer 3: Static objects/resources live in StaticObjectChunk (z -2).
 	# Here we draw only cheap mineral glints, dynamic objects, entities,
@@ -12375,8 +12303,9 @@ func _draw_speech_overlay() -> void:
 				if rk == "": continue
 				var rpos := _world_2d_to_screen(Vector2(float(rm.get("cx", rm.get("x", 0))), float(rm.get("cy", rm.get("y", 0)))) * TILE, 0.05)
 				if rpos.x < -80.0 or rpos.x > vp_size.x + 80.0 or rpos.y < -40.0 or rpos.y > vp_size.y + 40.0: continue
-				speech_overlay.draw_string_outline(ui_font, rpos + Vector2(-18, 0), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.14, 0.12, 0.10, 0.78))
-				speech_overlay.draw_string(ui_font, rpos + Vector2(-18, 0), rk.get_slice(".", 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.82))
+				var rlbl := I18n.room_name(rk)
+				speech_overlay.draw_string_outline(ui_font, rpos + Vector2(-18, 0), rlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.14, 0.12, 0.10, 0.78))
+				speech_overlay.draw_string(ui_font, rpos + Vector2(-18, 0), rlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.85, 0.82))
 
 		# Designations
 		var desigs = snap.get("designations", [])
@@ -12387,7 +12316,7 @@ func _draw_speech_overlay() -> void:
 				if dk == "build": continue
 				var dpos := _world_2d_to_screen(Vector2(float(d.get("x", 0)) + 0.5, float(d.get("y", 0)) + 0.5) * TILE, 0.78)
 				if dpos.x < -30.0 or dpos.x > vp_size.x + 30.0 or dpos.y < -30.0 or dpos.y > vp_size.y + 30.0: continue
-				var sym := str(DESIGNATION_ICONS.get(dk, "•"))
+				var sym := I18n.designation_icon(dk)
 				var scol := Color(1.0, 0.36, 0.36) if dk == "demolish" else Color(1.0, 0.92, 0.44)
 				var br := Rect2(dpos.x - 10.0, dpos.y - 10.0, 20.0, 20.0)
 				speech_overlay.draw_rect(br, Color(COL_CHARCOAL, 0.88))
@@ -12439,18 +12368,18 @@ func _draw_speech_overlay() -> void:
 				if sc_a.x < -80.0 or sc_a.x > vp_size.x + 80.0 or sc_a.y < -60.0 or sc_a.y > vp_size.y + 60.0: continue
 				var badge := ""
 				if bool(a.get("hunt_designated", false)):
-					badge += "獵"
+					badge += tr_key("ui.s0332")
 				elif bool(a.get("slaughter_designated", false)):
-					badge += "屠"
+					badge += tr_key("ui.s0333")
 				if bool(a.get("tame_designated", false)):
-					badge += "馴"
+					badge += tr_key("ui.s0331")
 				elif bool(a.get("tamed", false)):
-					badge += "寵" if bool(a.get("pet", false)) else "家"
+					badge += tr_key("ui.s0329") if bool(a.get("pet", false)) else tr_key("ui.s0330")
 				if badge != "":
 					var sc_top := _world_2d_to_screen(Vector2(apos_v.x + 0.5, apos_v.y + 0.88) * TILE, 1.05)
 					speech_overlay.draw_string(ui_font, sc_top + Vector2(-8, -2), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 				if cam.zoom.x >= 0.85 or aid == selected_animal_id:
-					var anm := str(ANIMAL_NAMES.get(asp, asp))
+					var anm := I18n.animal_name(asp)
 					var anm_w := ui_font.get_string_size(anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs).x
 					speech_overlay.draw_string_outline(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, 3, Color(0.16, 0.13, 0.10, 0.85))
 					speech_overlay.draw_string(ui_font, sc_a + Vector2(-anm_w * 0.5, 14), anm, HORIZONTAL_ALIGNMENT_LEFT, -1, afs, Color(1.0, 0.90, 0.58) if aid == selected_animal_id else COL_PAPER_TEXT)
@@ -12462,8 +12391,8 @@ func _draw_speech_overlay() -> void:
 			var cpos := _world_2d_to_screen(Vector2(float(cv.get("x", 0)) + 0.5, float(cv.get("y", 0)) + 0.65) * TILE, 1.55)
 			if cpos.x > -80.0 and cpos.x < vp_size.x + 80.0 and cpos.y > -60.0 and cpos.y < vp_size.y + 60.0:
 				var cfs := clampi(content_font_size - 2, 10, 22)
-				speech_overlay.draw_string_outline(ui_font, cpos + Vector2(-16, 0), "商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, 4, Color(0.16, 0.13, 0.10, 0.85))
-				speech_overlay.draw_string(ui_font, cpos + Vector2(-16, 0), "商隊", HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, COL_PAPER_TEXT)
+				speech_overlay.draw_string_outline(ui_font, cpos + Vector2(-16, 0), tr_key("ui.s0335"), HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, 4, Color(0.16, 0.13, 0.10, 0.85))
+				speech_overlay.draw_string(ui_font, cpos + Vector2(-16, 0), tr_key("ui.s0335"), HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, COL_PAPER_TEXT)
 
 		# Hostile labels & HP bars
 		if snap.get("hostiles") is Array:
@@ -12475,7 +12404,7 @@ func _draw_speech_overlay() -> void:
 				if htop.x < -100.0 or htop.x > vp_size.x + 100.0 or htop.y < -80.0 or htop.y > vp_size.y + 80.0: continue
 				var hnm := _hostile_name_text(hv)
 				var hcov := _cover_pct(hv.get("cover", null))
-				if hcov >= 0: hnm += " 防%d%%" % hcov
+				if hcov >= 0: hnm += tr_key("ui.s0337") % hcov
 				var hnm_w := ui_font.get_string_size(hnm, HORIZONTAL_ALIGNMENT_LEFT, -1, hfs).x
 				var hnm_p := htop + Vector2(-hnm_w * 0.5, -10.0)
 				speech_overlay.draw_string_outline(ui_font, hnm_p, hnm, HORIZONTAL_ALIGNMENT_LEFT, -1, hfs, 4, Color(0.16, 0.10, 0.08, 0.9))
@@ -12499,7 +12428,7 @@ func _draw_speech_overlay() -> void:
 				continue
 			if alive:
 				var jv = p.get("job", null)
-				var jicon := "遠" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+				var jicon := tr_key("ui.s0686") if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
 				speech_overlay.draw_string(ui_font, head_sc + Vector2(10, 8), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 			var nm := str(p.get("name", "?"))
 			var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
@@ -12539,15 +12468,15 @@ func _draw_speech_overlay() -> void:
 
 	if tool_drag_active:
 		var drect := _tool_drag_rect()
-		var lbl := "%d×%d（%d 格）" % [drect.size.x, drect.size.y, drect.size.x * drect.size.y]
+		var lbl := tr_key("ui.s0688") % [drect.size.x, drect.size.y, drect.size.x * drect.size.y]
 		if tool_mode == "designate":
 			var hits := _count_drag_targets(drect)
 			if tool_designate_kind == "gather":
 				var reg := _count_regrowing_berries(drect)
-				lbl = ("%d×%d · 可採 %d（%d 再生中）" % [drect.size.x, drect.size.y, hits, reg]) if reg > 0 \
-					else ("%d×%d · %d 處" % [drect.size.x, drect.size.y, hits])
+				lbl = (tr_key("ui.s0689") % [drect.size.x, drect.size.y, hits, reg]) if reg > 0 \
+					else (tr_key("ui.s0690") % [drect.size.x, drect.size.y, hits])
 			else:
-				lbl = "%d×%d · %d 處" % [drect.size.x, drect.size.y, hits]
+				lbl = tr_key("ui.s0690") % [drect.size.x, drect.size.y, hits]
 		var end_wc := Vector2(float(drect.position.x + drect.size.x), float(drect.position.y + drect.size.y)) * TILE
 		var sc_p := _world_2d_to_screen(end_wc, 0.1) if is_3d else (xform * end_wc)
 		var lsz := maxi(12, ui_font_size - 1)
@@ -12635,11 +12564,11 @@ func _sprinkler_state(obj: Dictionary) -> Dictionary:
 # Tree species names (Hu 2026-12-29): pine/cedar/bamboo/
 # broadleaf/dead from core snapshot; footprint 2 = big tree.
 func _tree_name(obj: Dictionary) -> String:
-	var names := {"pine": "松樹", "cedar": "杉木", "bamboo": "竹叢",
-		"broadleaf": "闊葉樹", "dead": "枯樹"}
-	var nm := str(names.get(str(obj.get("species", "")), "樹"))
+	var names := {"pine": tr_key("ui.s0691"), "cedar": tr_key("ui.s0692"), "bamboo": tr_key("ui.s0693"),
+		"broadleaf": tr_key("ui.s0694"), "dead": tr_key("ui.s0695")}
+	var nm := str(names.get(str(obj.get("species", "")), tr_key("ui.s0696")))
 	if int(obj.get("footprint", 1)) >= 2:
-		return "大" + nm + "（2×2）"
+		return tr_key("ui.s0697") + nm + "（2×2）"
 	return nm
 
 func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
@@ -12993,7 +12922,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				_draw_smoke_puffs(c.x + 5, r.position.y + 2, _tile_hash(ox, oy), 0.85, true)
 		23: # Battery
 			canvas.draw_rect(r.grow(-5.0), Color(0.30, 0.42, 0.34))
-			canvas.draw_string(ui_font, c + Vector2(-4, 5), "電", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_WARM_LIGHT)
+			canvas.draw_string(ui_font, c + Vector2(-4, 5), tr_key("ui.s0698"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_WARM_LIGHT)
 		24: # Relay
 			canvas.draw_line(c + Vector2(0, 10), c + Vector2(0, -8), Color(0.45, 0.40, 0.34), 2.0)
 			canvas.draw_arc(c + Vector2(0, -8), 6.0, -2.4, -0.7, 10, COL_VERMILION, 1.6)
@@ -13029,7 +12958,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				canvas.draw_string(ui_font, c + Vector2(6, -8), "!",
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_VERMILION)
 			elif not bool(st["powered"]):
-				canvas.draw_string(ui_font, c + Vector2(6, -8), "斷",
+				canvas.draw_string(ui_font, c + Vector2(6, -8), tr_key("ui.s0699"),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 		26: # Campfire: stone ring, crossed logs, warm glowing flames + smoke
 			for si in range(8):
@@ -13119,16 +13048,16 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	var gy := cell.y
 	var sel_p := _find_pawn(selected)
 	var has_active_pawn := (not sel_p.is_empty()) and bool(sel_p.get("alive", true)) and (not bool(sel_p.get("away", false)))
-	var who := "（%s%s）" % [str(sel_p.get("name", "")).get_slice("（", 0), "・佇列" if queue else ""] if has_active_pawn else ""
+	var who := "（%s%s）" % [str(sel_p.get("name", "")).get_slice("（", 0), tr_key("ui.s0700") if queue else ""] if has_active_pawn else ""
 	var send_goto := func() -> void:
 		if not has_active_pawn:
 			return
 		if queue:
 			_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": "goto", "x": ground_gx, "y": ground_gy, "queue": true})
-			_show_toast("已加入佇列：移動至 (%d, %d)" % [ground_gx, ground_gy])
+			_show_toast(tr_key("ui.s0701") % [ground_gx, ground_gy])
 		else:
 			_send_json_line({"type": "goto", "pawn_id": selected, "x": ground_gx, "y": ground_gy})
-			_show_toast("移動至 (%d, %d)" % [ground_gx, ground_gy])
+			_show_toast(tr_key("ui.s0702") % [ground_gx, ground_gy])
 	var send_prio := func(kind: String, action_id: String = "") -> void:
 		_send_json_line({"type": "prioritize", "pawn_id": selected, "kind": kind, "action_id": action_id, "x": gx, "y": gy, "queue": queue})
 	var send_desig := func(kind: String) -> void:
@@ -13150,11 +13079,11 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		if hid >= 0 and has_active_pawn:
 			targeted_hostile_id = hid
 			_send_json_line({"type": "combat", "op": "attack", "pawn_id": selected, "hostile_id": hid, "target_id": hid, "x": int(best_hostile.get("x", gx)), "y": int(best_hostile.get("y", gy))})
-			_show_toast("%s 攻擊 %s" % [str(sel_p.get("name", "?")), _hostile_name_text(best_hostile)])
+			_show_toast(tr_key("ui.s0703") % [str(sel_p.get("name", "?")), _hostile_name_text(best_hostile)])
 		else:
 			_show_ctx_menu("%s (%d,%d)" % [_hostile_name_text(best_hostile), gx, gy], [
-				{"label": "攻擊（先選一名小人）", "disabled": true},
-				{"label": "查看此格資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+				{"label": tr_key("ui.s0704"), "disabled": true},
+				{"label": tr_key("ui.s0705"), "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
 			], screen_pos)
 		return
 
@@ -13173,10 +13102,10 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		var has_job := hit_pawn.get("job", null) != null and str(hit_pawn.get("job", "")) != ""
 		var has_dir := hit_pawn.get("direction", null) is Dictionary
 		_show_ctx_menu(str(hit_pawn.get("name", "?")), [
-			{"label": "選取／查看人物資訊", "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
-			{"label": "跟隨", "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
-			{"label": "取消目前命令", "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
-			{"label": "清除方向", "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
+			{"label": tr_key("ui.s0706"), "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0707"), "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0708"), "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
+			{"label": tr_key("ui.s0709"), "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
 		], screen_pos)
 		return
 
@@ -13185,52 +13114,52 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	if not hit_animal.is_empty():
 		var aid := int(hit_animal.get("id", -1))
 		var asp := str(hit_animal.get("species", ""))
-		var anm := "%s #%d" % [str(ANIMAL_NAMES.get(asp, asp)), aid]
+		var anm := "%s #%d" % [I18n.animal_name(asp), aid]
 		var tamed := bool(hit_animal.get("tamed", false))
 		var hunt_des := bool(hit_animal.get("hunt_designated", false))
 		var tame_des := bool(hit_animal.get("tame_designated", false))
 		var slaughter_des := bool(hit_animal.get("slaughter_designated", false))
 		var aitems: Array = [
-			{"label": "查看動物資訊", "fn": func() -> void: selected_animal_id = aid; selected = -1; follow_selected = false; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0710"), "fn": func() -> void: selected_animal_id = aid; selected = -1; follow_selected = false; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
 		]
 		if tamed:
 			if has_active_pawn and not slaughter_des:
-				aitems.append({"label": "派%s立即屠宰" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", "已派%s屠宰 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:slaughter")})
+				aitems.append({"label": tr_key("ui.s0711") % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", tr_key("ui.s0712") % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:slaughter")})
 			if slaughter_des:
-				aitems.append({"label": "取消屠宰", "fn": func() -> void: _cmd_animal(aid, "cancel_slaughter", "已取消屠宰指定")})
+				aitems.append({"label": tr_key("ui.s0174"), "fn": func() -> void: _cmd_animal(aid, "cancel_slaughter", tr_key("ui.s0629"))})
 			else:
-				aitems.append({"label": "指定屠宰", "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", "已指定屠宰 " + anm)})
-			aitems.append({"label": "放生", "fn": func() -> void: _cmd_animal(aid, "release", "已放生 " + anm)})
+				aitems.append({"label": tr_key("ui.s0175"), "fn": func() -> void: _cmd_animal(aid, "designate_slaughter", tr_key("ui.s0713") + anm)})
+			aitems.append({"label": tr_key("ui.s0176"), "fn": func() -> void: _cmd_animal(aid, "release", tr_key("ui.s0714") + anm)})
 		else:
 			if has_active_pawn and not hunt_des:
-				aitems.append({"label": "派%s立即打獵" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_hunt", "已派%s打獵 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:hunt")})
+				aitems.append({"label": tr_key("ui.s0715") % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_hunt", tr_key("ui.s0716") % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:hunt")})
 			if hunt_des:
-				aitems.append({"label": "取消打獵", "fn": func() -> void: _cmd_animal(aid, "cancel_hunt", "已取消打獵指定")})
+				aitems.append({"label": tr_key("ui.s0632"), "fn": func() -> void: _cmd_animal(aid, "cancel_hunt", tr_key("ui.s0633"))})
 			else:
-				aitems.append({"label": "指定打獵（全體）", "fn": func() -> void: _cmd_animal(aid, "designate_hunt", "已指定打獵 " + anm)})
+				aitems.append({"label": tr_key("ui.s0717"), "fn": func() -> void: _cmd_animal(aid, "designate_hunt", tr_key("ui.s0718") + anm)})
 			if has_active_pawn and not tame_des:
-				aitems.append({"label": "派%s立即馴養" % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_tame", "已派%s馴養 %s" % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:tame")})
+				aitems.append({"label": tr_key("ui.s0719") % str(sel_p.get("name", "")).get_slice("（", 0), "fn": func() -> void: _cmd_animal(aid, "designate_tame", tr_key("ui.s0720") % [str(sel_p.get("name", "")).get_slice("（", 0), anm], "core:tame")})
 			if tame_des:
-				aitems.append({"label": "取消馴養", "fn": func() -> void: _cmd_animal(aid, "cancel_tame", "已取消馴養指定")})
+				aitems.append({"label": tr_key("ui.s0182"), "fn": func() -> void: _cmd_animal(aid, "cancel_tame", tr_key("ui.s0636"))})
 			else:
-				aitems.append({"label": "指定馴養（耗食物）", "fn": func() -> void: _cmd_animal(aid, "designate_tame", "已指定馴養 " + anm)})
+				aitems.append({"label": tr_key("ui.s0183"), "fn": func() -> void: _cmd_animal(aid, "designate_tame", tr_key("ui.s0721") + anm)})
 		if has_active_pawn:
-			aitems.append({"label": "移動到此處" + who, "fn": send_goto})
-		_show_ctx_menu("%s（%s）" % [anm, "已馴養" if tamed else "野生"], aitems, screen_pos)
+			aitems.append({"label": tr_key("ui.s0722") + who, "fn": send_goto})
+		_show_ctx_menu("%s（%s）" % [anm, tr_key("ui.s0548") if tamed else tr_key("ui.s0058")], aitems, screen_pos)
 		return
 
 	# 3. Pending blueprint
 	if bp_map.has(cell):
 		var bp: Dictionary = bp_map[cell]
 		var bitems: Array = [
-			{"label": "查看藍圖資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0723"), "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
 		]
 		if has_active_pawn:
-			bitems.append({"label": "優先施工" + who, "fn": func() -> void: send_prio.call("build")})
-		bitems.append({"label": "取消藍圖（退材料）", "fn": func() -> void: _send_json_line({"type": "cancel_blueprint", "x": gx, "y": gy})})
+			bitems.append({"label": tr_key("ui.s0724") + who, "fn": func() -> void: send_prio.call("build")})
+		bitems.append({"label": tr_key("ui.s0645"), "fn": func() -> void: _send_json_line({"type": "cancel_blueprint", "x": gx, "y": gy})})
 		if has_active_pawn:
-			bitems.append({"label": "移動到此處" + who, "fn": send_goto})
-		_show_ctx_menu("藍圖：%s (%d,%d)" % [I18n.structure_name(str(bp.get("structure", ""))), gx, gy], bitems, screen_pos)
+			bitems.append({"label": tr_key("ui.s0722") + who, "fn": send_goto})
+		_show_ctx_menu(tr_key("ui.s0725") % [I18n.structure_name(str(bp.get("structure", ""))), gx, gy], bitems, screen_pos)
 		return
 
 	# 4. Resource node
@@ -13244,14 +13173,14 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	if not res_hit.is_empty():
 		var rkind := str(res_hit.get("kind", "scrap"))
 		var ritems: Array = [
-			{"label": "查看礦石資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0726"), "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
 		]
 		if has_active_pawn:
-			ritems.append({"label": "優先開採" + who, "fn": func() -> void: send_prio.call("mine")})
+			ritems.append({"label": tr_key("ui.s0727") + who, "fn": func() -> void: send_prio.call("mine")})
 		else:
-			ritems.append({"label": "指定開採（全體）", "fn": func() -> void: send_desig.call("mine")})
+			ritems.append({"label": tr_key("ui.s0728"), "fn": func() -> void: send_desig.call("mine")})
 		if has_active_pawn:
-			ritems.append({"label": "移動到此處" + who, "fn": send_goto})
+			ritems.append({"label": tr_key("ui.s0722") + who, "fn": send_goto})
 		_show_ctx_menu("%s (%d,%d)" % [I18n.item_name(rkind), gx, gy], ritems, screen_pos)
 		return
 
@@ -13260,58 +13189,58 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		var o: Dictionary = obj_map[cell]
 		var ok := int(o.get("kind", 0))
 		var oitems: Array = [
-			{"label": "查看物件資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
+			{"label": tr_key("ui.s0729"), "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()},
 		]
 		if bool(o.get("burning", false)) and has_active_pawn:
-			oitems.append({"label": "[火] 優先滅火" + who, "fn": func() -> void: send_prio.call("", "core:extinguish")})
+			oitems.append({"label": tr_key("ui.s0730") + who, "fn": func() -> void: send_prio.call("", "core:extinguish")})
 		if bool(o.get("broken", false)) and has_active_pawn:
-			oitems.append({"label": "[修] 優先維修" + who, "fn": func() -> void: send_prio.call("", "core:repair_object")})
+			oitems.append({"label": tr_key("ui.s0731") + who, "fn": func() -> void: send_prio.call("", "core:repair_object")})
 		if ok == 1:
-			oitems.append({"label": ("優先砍樹" + who) if has_active_pawn else "指定砍樹（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("chop") else: send_desig.call("chop")})
+			oitems.append({"label": (tr_key("ui.s0732") + who) if has_active_pawn else tr_key("ui.s0733"), "fn": func() -> void: if has_active_pawn: send_prio.call("chop") else: send_desig.call("chop")})
 		elif ok == 17:
 			if int(o.get("quantity", 0)) > 0:
-				oitems.append({"label": ("優先採集" + who) if has_active_pawn else "指定採集（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("gather") else: send_desig.call("gather")})
+				oitems.append({"label": (tr_key("ui.s0734") + who) if has_active_pawn else tr_key("ui.s0735"), "fn": func() -> void: if has_active_pawn: send_prio.call("gather") else: send_desig.call("gather")})
 		elif ok == 18:
-			oitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
+			oitems.append({"label": (tr_key("ui.s0736") + who) if has_active_pawn else tr_key("ui.s0737"), "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
 		elif ok == 3 or ok == 19:
 			if has_active_pawn:
-				oitems.append({"label": "優先睡覺" + who, "fn": func() -> void: send_prio.call("", "core:sleep")})
+				oitems.append({"label": tr_key("ui.s0738") + who, "fn": func() -> void: send_prio.call("", "core:sleep")})
 		elif ok == 26 or ok == 27 or ok == 9:
 			if has_active_pawn:
-				oitems.append({"label": "放鬆／娛樂" + who, "fn": func() -> void: send_prio.call("", "core:relax")})
+				oitems.append({"label": tr_key("ui.s0739") + who, "fn": func() -> void: send_prio.call("", "core:relax")})
 		elif ok == 20 or ok == 21 or ok == 22 or ok == 23:
 			var sel_sp := str(sel_p.get("species", "")) if sel_p is Dictionary else ""
 			if has_active_pawn and (sel_sp == "Robot" or sel_sp == "Android" or sel_sp == "Uploaded"):
-				oitems.append({"label": "電力 充電" + who, "fn": func() -> void: send_prio.call("", "core:charge")})
+				oitems.append({"label": tr_key("ui.s0740") + who, "fn": func() -> void: send_prio.call("", "core:charge")})
 		elif ok == 14:
 			if has_active_pawn:
-				oitems.append({"label": "優先研究" + who, "fn": func() -> void: send_prio.call("", "core:research")})
-			oitems.append({"label": "開啟研究視窗", "fn": func() -> void: _toggle_modal(research_win)})
+				oitems.append({"label": tr_key("ui.s0741") + who, "fn": func() -> void: send_prio.call("", "core:research")})
+			oitems.append({"label": tr_key("ui.s0742"), "fn": func() -> void: _toggle_modal(research_win)})
 		elif ok == 6:
-			oitems.append({"label": "開啟研究視窗", "fn": func() -> void: _toggle_modal(research_win)})
+			oitems.append({"label": tr_key("ui.s0742"), "fn": func() -> void: _toggle_modal(research_win)})
 		elif ok == 4 or ok == 15 or ok == 16:
-			oitems.append({"label": "開啟生產視窗", "fn": func() -> void: _open_systems("production")})
+			oitems.append({"label": tr_key("ui.s0743"), "fn": func() -> void: _open_systems("production")})
 		if MOVABLE_OBJ_KINDS.has(ok):
 			if _has_pending_move_for(cell):
-				oitems.append({"label": "取消搬移", "fn": func() -> void:
+				oitems.append({"label": tr_key("ui.s0644"), "fn": func() -> void:
 					_send_json_line({"type": "cancel_move_object", "x": gx, "y": gy})
-					_show_toast("已取消搬移：%s" % I18n.object_name(ok))})
+					_show_toast(tr_key("ui.s0668") % I18n.object_name(ok))})
 			else:
-				oitems.append({"label": "搬移此物件...", "fn": func() -> void:
+				oitems.append({"label": tr_key("ui.s0744"), "fn": func() -> void:
 					tool_move_from = cell
 					tool_move_name = I18n.object_name(ok)
 					_enter_tool_mode("move", "", "", "")})
 		if ok == 19:
-			oitems.append({"label": ("優先打包睡袋" + who) if has_active_pawn else "指定打包睡袋（全體）", "fn": func() -> void:
+			oitems.append({"label": (tr_key("ui.s0745") + who) if has_active_pawn else tr_key("ui.s0746"), "fn": func() -> void:
 				if has_active_pawn:
 					send_prio.call("pack")
 				else:
 					_send_json_line({"type": "pack_sleeping_bag", "x": gx, "y": gy})
-					_show_toast("已指定打包睡袋")})
+					_show_toast(tr_key("ui.s0671"))})
 		if ok != 1 and ok != 17:
-			oitems.append({"label": ("優先拆除" + who) if has_active_pawn else "指定拆除（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("demolish") else: send_desig.call("demolish")})
+			oitems.append({"label": (tr_key("ui.s0747") + who) if has_active_pawn else tr_key("ui.s0748"), "fn": func() -> void: if has_active_pawn: send_prio.call("demolish") else: send_desig.call("demolish")})
 		if has_active_pawn:
-			oitems.append({"label": "移動到此處" + who, "fn": send_goto})
+			oitems.append({"label": tr_key("ui.s0722") + who, "fn": send_goto})
 		var otitle := _tree_name(o) if ok == 1 else I18n.object_name(ok)
 		_show_ctx_menu("%s (%d,%d)" % [otitle, gx, gy], oitems, screen_pos)
 		return
@@ -13337,16 +13266,16 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		return
 	var gitems: Array = []
 	if has_active_pawn:
-		gitems.append({"label": "移動到此處" + who, "fn": send_goto})
+		gitems.append({"label": tr_key("ui.s0722") + who, "fn": send_goto})
 	if is_water:
-		gitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
+		gitems.append({"label": (tr_key("ui.s0736") + who) if has_active_pawn else tr_key("ui.s0737"), "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
 	if has_packed_bag_ctx:
-		gitems.append({"label": "展開睡袋...", "fn": func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", "")})
+		gitems.append({"label": tr_key("ui.s0749"), "fn": func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", "")})
 	if has_loose:
-		gitems.append({"label": ("優先搬運" + who) if has_active_pawn else "指定搬運（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("haul") else: send_desig.call("haul")})
-	gitems.append({"label": "查看此格資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()})
+		gitems.append({"label": (tr_key("ui.s0750") + who) if has_active_pawn else tr_key("ui.s0751"), "fn": func() -> void: if has_active_pawn: send_prio.call("haul") else: send_desig.call("haul")})
+	gitems.append({"label": tr_key("ui.s0705"), "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()})
 	if has_zone:
-		gitems.append({"label": "刪除區域（保留地面物品）", "fn": func() -> void: _send_json_line({"type": "delete_zone", "x": gx, "y": gy})})
+		gitems.append({"label": tr_key("ui.s0752"), "fn": func() -> void: _send_json_line({"type": "delete_zone", "x": gx, "y": gy})})
 	var gtitle := ("%s／" % I18n.zone_name(int(zone_map[cell])) if has_zone else "") + I18n.terrain_name(tcode)
 	_show_ctx_menu("%s (%d,%d)" % [gtitle, gx, gy], gitems, screen_pos)
 
@@ -13490,12 +13419,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": origin.x, "y": origin.y, "rotation": tool_prefab_rot})
 					"move":
 						_send_json_line({"type": "move_object", "fx": tool_move_from.x, "fy": tool_move_from.y, "tx": gx, "ty": gy})
-						_show_toast("已指定搬移：%s → (%d, %d)" % [tool_move_name, gx, gy])
+						_show_toast(tr_key("ui.s0753") % [tool_move_name, gx, gy])
 						_clear_tool_mode()
 						hud_dirty = true
 					"deploy_sleeping_bag":
 						_send_json_line({"type": "deploy_sleeping_bag", "x": gx, "y": gy})
-						_show_toast("已指定展開睡袋 → (%d, %d)" % [gx, gy])
+						_show_toast(tr_key("ui.s0754") % [gx, gy])
 						_clear_tool_mode()
 						hud_dirty = true
 				return
@@ -13524,11 +13453,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				if atk_pawn.is_empty() \
 						or not bool(atk_pawn.get("alive", true)) \
 						or bool(atk_pawn.get("away", false)):
-					_show_toast("先選一名在本圖的小人再攻擊", true)
+					_show_toast(tr_key("ui.s0755"), true)
 				else:
 					var hid := int(best_hostile.get("id", -1))
 					if hid < 0:
-						_show_toast("找不到目標敵人 ID", true)
+						_show_toast(tr_key("ui.s0756"), true)
 						return
 					targeted_hostile_id = hid
 					inspect_cell = Vector2i(-1, -1)
@@ -13537,9 +13466,9 @@ func _unhandled_input(event: InputEvent) -> void:
 							"hostile_id": hid, "target_id": hid,
 							"x": int(best_hostile.get("x", gx)),
 							"y": int(best_hostile.get("y", gy))}):
-						_show_toast("未連線：攻擊指令未送出", true)
+						_show_toast(tr_key("ui.s0757"), true)
 					else:
-						_show_toast("%s 攻擊 %s" % [
+						_show_toast(tr_key("ui.s0703") % [
 							str(atk_pawn.get("name", "?")),
 							_hostile_name_text(best_hostile)])
 				hud_dirty = true

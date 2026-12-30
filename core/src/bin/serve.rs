@@ -144,13 +144,25 @@ fn latest_slot(mode: &str) -> Option<String> {
         m["tick"].as_u64().unwrap_or(0)))
         .and_then(|m| m["slot"].as_str().map(|x| x.to_string()))
 }
+fn apply_sim_locale(sim: &mut Sim, lang: &str) {
+    let is_en = lang.starts_with("en");
+    let tag = if is_en { "en" } else { "zh-Hant" };
+    sim.locale = Locale::new(tag);
+    if is_en {
+        let _ = sim.locale.load(include_str!("../../locales/en.json"));
+        let _ = sim.locale.load(include_str!("../../../mods/characters/locales/en.json"));
+        let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/en.json"));
+    } else {
+        let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
+        let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
+        let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
+    }
+    let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
+}
+
 fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
     let mut sim = Sim::new(seed);
-    sim.locale = Locale::new("zh-Hant");
-    let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
-    let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
-    let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
-    let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
+    apply_sim_locale(&mut sim, keep.map(|s| s.locale.lang.as_str()).unwrap_or("zh-Hant"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
     sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
     for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
@@ -581,6 +593,12 @@ fn main() {
                             let r = sim_r.lock().unwrap().apply_bill_cmd(&v).map(|_| ());
                             notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "bill", r);
+                        }
+                        "set_locale" => {
+                            let lang = v["lang"].as_str().unwrap_or("zh-Hant");
+                            apply_sim_locale(&mut sim_r.lock().unwrap(), lang);
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "set_locale", Ok(()));
                         }
                         "ai_config" => {
                             let cmd = serde_json::json!({

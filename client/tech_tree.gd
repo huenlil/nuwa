@@ -5,14 +5,6 @@ extends Control
 
 signal tech_chosen(tech_id: String)
 
-const ERA_NAMES := {
-	1: "1 生存",
-	2: "2 基礎設施",
-	3: "3 舊世界復原",
-	4: "4 自動化與強化",
-	5: "5 新文明",
-}
-
 var font_size: int = 15
 var node_w: float = 224.0
 var node_h: float = 98.0
@@ -142,7 +134,7 @@ func _draw() -> void:
 	for tier in tiers.keys():
 		var x := 16.0 + float(int(tier) - 1) * (node_w + col_gap)
 		draw_string(font, Vector2(x, top_y - roundf(12.0 * sc)),
-			str(ERA_NAMES.get(int(tier), "第 %d 階" % int(tier))),
+			NuwaI18n.era_name(int(tier)),
 			HORIZONTAL_ALIGNMENT_LEFT, node_w + col_gap * 0.5, era_sz, Color(0.353, 0.290, 0.227))
 
 	# Bezier links first (under nodes)
@@ -223,10 +215,10 @@ func _draw() -> void:
 		var cost := int(d.get("cost", 0))
 		var sub := ""
 		match state:
-			"unlocked": sub = "已完成"
-			"current": sub = "研究中 %.0f / %d" % [points, cost]
-			"available": sub = "可研究 · %d 點" % cost
-			_: sub = "未解鎖 · %d 點" % cost
+			"unlocked": sub = NuwaI18n.t("ui.research.completed")
+			"current": sub = NuwaI18n.t("ui.research.researching_fmt", {"points": "%.0f" % points, "cost": cost})
+			"available": sub = NuwaI18n.t("ui.research.available_fmt", {"cost": cost})
+			_: sub = NuwaI18n.t("ui.research.locked_fmt", {"cost": cost})
 		var sub_y := title_y + roundf(sub_sz * 1.35 + 3.0 * sc)
 		draw_string(font, Vector2(r.position.x + pad_x, sub_y), sub,
 			HORIZONTAL_ALIGNMENT_LEFT, node_w - pad_x * 2.0, sub_sz, ink.lightened(0.18))
@@ -236,7 +228,7 @@ func _draw() -> void:
 			var names: Array[String] = []
 			for u in unlocks:
 				names.append(_unlock_label(str(u)))
-			var u_lines := _wrap_lines(font, "解鎖：" + "、".join(names), unlock_sz, node_w - pad_x * 2.0, 2)
+			var u_lines := _wrap_lines(font, NuwaI18n.t("ui.research.unlocks_prefix") + NuwaI18n.t("ui.research.list_sep").join(names), unlock_sz, node_w - pad_x * 2.0, 2)
 			var u_step := roundf(unlock_sz * 1.25)
 			var u_y := sub_y + roundf(unlock_sz * 1.25 + 2.0 * sc)
 			for li in range(u_lines.size()):
@@ -247,11 +239,12 @@ func _draw() -> void:
 			# Vermilion 完 stamp
 			var c := Vector2(r.end.x - pad_x - stamp_r * 0.75, r.position.y + pad_x + stamp_r * 0.75)
 			draw_circle(c, stamp_r, Color(0.784, 0.353, 0.267, 0.92))
-			var g_sz := font.get_string_size("完", HORIZONTAL_ALIGNMENT_LEFT, -1, stamp_sz)
+			var stamp_txt := NuwaI18n.t("ui.research.done_stamp")
+			var g_sz := font.get_string_size(stamp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, stamp_sz)
 			var ascent := font.get_ascent(stamp_sz)
 			var descent := font.get_descent(stamp_sz)
 			var glyph_pos := Vector2(c.x - g_sz.x * 0.5, c.y + (ascent - descent) * 0.5)
-			draw_string(font, glyph_pos, "完",
+			draw_string(font, glyph_pos, stamp_txt,
 				HORIZONTAL_ALIGNMENT_LEFT, -1, stamp_sz, Color(0.98, 0.95, 0.90))
 
 		if state == "current":
@@ -292,13 +285,13 @@ func _gui_input(event: InputEvent) -> void:
 					var names: Array[String] = []
 					for p in pre:
 						names.append(_tech_label({"id": str(p)}))
-					parts.append("前置：" + "、".join(names))
+					parts.append(NuwaI18n.t("ui.research.prereq_prefix") + NuwaI18n.t("ui.research.list_sep").join(names))
 				var unlocks = d.get("unlocks", [])
 				if unlocks is Array and not unlocks.is_empty():
 					var unames: Array[String] = []
 					for u in unlocks:
 						unames.append(_unlock_label(str(u)))
-					parts.append("解鎖：" + "、".join(unames))
+					parts.append(NuwaI18n.t("ui.research.unlocks_prefix") + NuwaI18n.t("ui.research.list_sep").join(unames))
 				tip = "\n".join(parts)
 				break
 		tooltip_text = tip

@@ -538,5 +538,12 @@
   "ui.power_network": "電網",
   "ui.expedition_party": "遠征隊員",
   "ui.expedition_loot": "遠征戰利品",
-  "ui.expedition_log": "遠征日誌"
+  "ui.expedition_log": "遠征日誌",
+  "room.cabin": "小木屋",
+  "prefab.cabin2": "雙人小木屋",
+  "expedition.unknown_site": "未知遺跡",
+  "caravan.name.0": "河岸商隊",
+  "caravan.name.1": "舊世界行商",
+  "caravan.name.2": "北境駝隊",
+  "caravan.name.3": "電池商會"
 }
