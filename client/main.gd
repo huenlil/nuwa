@@ -5716,8 +5716,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				"refused": tr_key("ui.s0309"), "expired": tr_key("ui.s0311")}.get(status, status))
 			var d_col := Color(0.72, 0.24, 0.16) if status in ["expired", "refused"] else (Color(0.24, 0.50, 0.28) if status in ["met", "fulfilled"] else Color(0.68, 0.44, 0.14))
 			var detail_txt := tr_key("ui.s0325") % int(d.get("deadline_tick", 0))
-			if str(d.get("detail", "")) not in ["", "<null>"]:
-				detail_txt += "｜" + str(d.get("detail", ""))
+			var tgt_cnt := int(d.get("target_count", 0))
+			if tgt_cnt > 0:
+				detail_txt += "｜%s %d/%d" % [I18n.demand_name(str(d.get("kind", ""))),
+					int(d.get("current_count", 0)), tgt_cnt]
 			var buttons: Array = []
 			if status == "pending":
 				buttons = [
