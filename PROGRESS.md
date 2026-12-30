@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（UI Spec v3 **58/58 ✅** 全部完成，尚未 push）
+> **最後更新**：2026-12-30（UI Spec v3 **58/58 ✅** ＋ 實測 UI 修正完成，尚未 push）
 
 ---
 
@@ -64,7 +64,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(client): add work/schedule table & warehouse/blueprint cards` — 完成工作優先級／24h 日程表（`T-UI-06`）、倉庫分類卡／建築預製卡／藍圖詳情卡（`T-UI-07`），**UI Spec v3 矩陣 58/58 ✅ 達成**
+- `[x]`（本次）`fix(client): scale fonts, close tutorial & clean speech bubbles` — 移除 Inspector／動態卡片硬編碼小字級並跟隨 `A-/A+` 即時縮放、教學視窗加 `✕`／關閉鈕、移除 `[對話]` 前綴並新增「對話泡泡顯示說話者名稱」（預設關）、修正小人列誤標 `遠` 與補齊 `mood.*` 中文化
+- `[x]` `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards` — 完成工作優先級／24h 日程表（`T-UI-06`）、倉庫分類卡／建築預製卡／藍圖詳情卡（`T-UI-07`），**UI Spec v3 矩陣 58/58 ✅ 達成**
 - `[x]` `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅
 - `[x]` `cbf454c` `feat(client): monochrome icons, badges & production bars` — 清除全部 OS 彩色 Emoji（`T-UI-02`）、新增 `_get_lock_icon()`、升級 `_add_grid_row` 支援進度條／雙邊物資圖示／Badge／`0.55` 鎖定態（`T-UI-05`），同步 UI 矩陣至 42/58 ✅
 - `[x]` `9a05241` `feat(client): add charcoal window headers & clean HUD` — 統一 `#2E2924` 視窗標題列（`T-UI-01`）、資源條去 `#0.0` 編號與警報過濾（`T-UI-03`）、新增 `_make_badge()`、同步 UI 矩陣至 34/58 ✅

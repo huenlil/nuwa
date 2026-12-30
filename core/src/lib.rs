@@ -12580,6 +12580,16 @@ mod tests {
         assert!(sim.place_blueprint("relay", 60, 50).is_ok());
     }
 
+    #[test]
+    fn choose_tech_unlocks_immediately_when_points_sufficient() {
+        let mut sim = Sim::new(7);
+        sim.research_points = 75.0;
+        sim.choose_tech("basic_agriculture").unwrap();
+        assert!(sim.unlocked_tech.contains("basic_agriculture"));
+        assert_eq!(sim.current_tech, None);
+        assert!((sim.research_points - 25.0).abs() < 1e-6);
+    }
+
 
     #[test]
     fn commander_mission_house_social_reward_and_jealousy() {
@@ -23910,6 +23920,7 @@ impl Sim {
         }
         let _ = t;
         self.current_tech = Some(id.into());
+        self.check_tech_unlock();
         Ok(())
     }
     fn check_tech_unlock(&mut self) {

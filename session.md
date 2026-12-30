@@ -3,8 +3,8 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前進度**：**UI Spec v3 矩陣 58/58 ✅ 全部完成！** 本批完成 `T-UI-06`（工作優先級矩陣＋24h 日程表拖曳刷塗）與 `T-UI-07`（倉庫分類卡片＋建築／預製卡片＋地塊藍圖詳情卡＋核對 `S-03`）。
-- **主要目標**：UI Spec v3 全套已重新匯出至 `dist/nuwa-client.exe`，供實機驗收；接著轉往 **P2（美術素材補齊 `T-ART-01`/`T-ART-02`、效能實測 `T-PERF-01`、飲食等級 `T-CORE-01`）**。
+- **目前進度**：UI Spec v3 **58/58 ✅** ＋ 實測修正完成（字體縮放、教學視窗關閉、對話泡泡去 `[對話]` ＋說話者選項預設關、小人列誤標 `遠`、補齊 `mood.*` 中文化）。
+- **主要目標**：待使用者關閉執行中遊戲後覆蓋匯出 `dist/nuwa-client.exe` 驗收修正，接著轉往 **P2**。
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 
 ---
@@ -25,7 +25,8 @@
 - `9a05241` `feat(client): add charcoal window headers & clean HUD`
 - `cbf454c` `feat(client): monochrome icons, badges & production bars`
 - `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout`
-- （本次）`feat(client): add work/schedule table & warehouse/blueprint cards`（含 `main.gd`, `docs/ui-spec-progress-matrix.md`, `PROGRESS.md`, `session.md`）
+- `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards`
+- （本次）`fix(client): scale fonts, close tutorial & clean speech bubbles`（含 `main.gd`, `PROGRESS.md`, `session.md`）
 
 ---
 
@@ -36,13 +37,13 @@
 | `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **121 passed; 0 failed**（Core 本批未修改） |
 | `godot.cmd --headless --check-only`（`i18n_data.gd`、`main.gd`） | exit 0；彩色 Emoji 掃描 `0` 筆 |
 | `dist/nuwa-core-serve.exe` | 已安裝（`4,356,608` bytes，`2026/12/30 11:57:54`） |
-| `dist/nuwa-client.exe` | 已重新匯出（`107,764,248` bytes，`2026/12/30 12:16:32`，無鎖定） |
+| `dist/nuwa-client.exe` | `savepack` 已打包至 `dist/nuwa-client.tmp`，因使用者遊戲執行中鎖住 `nuwa-client.exe` 未覆蓋（未強制關閉） |
 
 ---
 
 ## 3. 目前阻塞點
 
-- 無。兩份 release 執行檔皆已更新且無鎖定。
+- `dist/nuwa-client.tmp` 已完成打包，待使用者關閉遊戲後重新匯出覆蓋即可生效。
 
 ---
 

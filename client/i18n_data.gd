@@ -385,7 +385,7 @@ const MENU_DEFS := [
 	{"id": "prefab", "label": "藍圖", "impl": true},
 	{"id": "work", "label": "工作", "impl": true},
 	{"id": "production", "label": "生產", "impl": true},
-	{"id": "schedule", "label": "作息", "impl": false},
+	{"id": "schedule", "label": "作息", "impl": true},
 	{"id": "assign", "label": "指派", "impl": false},
 	{"id": "animals", "label": "動物", "impl": true},
 	{"id": "wildlife", "label": "野生", "impl": true},

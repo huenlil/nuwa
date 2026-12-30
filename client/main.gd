@@ -531,7 +531,7 @@ var sched_toolbar: HBoxContainer
 var work_built_sig := ""
 var lbl_res_points: Label
 var lbl_res_current: Label
-var res_list_box: VBoxContainer
+var res_scroll: ScrollContainer
 var tech_tree_ctrl: Control
 var opt_dbg_pawn: OptionButton
 var opt_dbg_src: OptionButton
@@ -588,6 +588,7 @@ var lbl_tutorial_progress: Label
 var btn_tutorial_skip: Button
 var btn_tutorial_reset: Button
 var tutorial_local_state := ""  # "" | "skipped" (optimistic, until core agrees)
+var tutorial_dismissed := false
 var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
 var warehouse_win: PanelContainer
 var warehouse_box: VBoxContainer
@@ -1007,8 +1008,8 @@ func _apply_font_size(sz: int) -> void:
 	var bottom_h := bottom_bar_h + 12.0  # reserved incl. capsule margins
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
-	var insp_w := clampf(roundf(360.0 * sc), 340.0, 460.0)
-	var insp_h := clampf(roundf(440.0 * sc), 400.0, 560.0)  # v3 compact 4-tab layout (Godot_spec.md 6.2.1)
+	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
+	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)  # v3 compact 4-tab layout (Godot_spec.md 6.2.1)
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -1123,6 +1124,8 @@ func _apply_font_size(sz: int) -> void:
 		var b: ProgressBar = need_bars[k]
 		b.custom_minimum_size = Vector2(0.0, bar_h)
 
+	if tech_tree_ctrl and tech_tree_ctrl.has_method("set_font_size"):
+		tech_tree_ctrl.set_font_size(sz)
 	var centered_modals := [
 		[warehouse_win, Vector2(clampf(roundf(560.0 * sc), 520.0, 760.0), 0.0)],
 		[menu_win, Vector2(clampf(roundf(640.0 * sc), 600.0, 860.0), clampf(roundf(520.0 * sc), 480.0, 680.0))],
@@ -1141,6 +1144,7 @@ func _apply_font_size(sz: int) -> void:
 			mw.offset_top = 0.0
 			mw.offset_bottom = 0.0
 			mw.custom_minimum_size = entry[1]
+	_sync_research_scroll_size()
 	if debug_win and not _win_has_custom(debug_win):
 		var dbg_w := clampf(roundf(660.0 * sc), 600.0, 960.0)
 		var dbg_h := clampf(roundf(360.0 * sc), 320.0, 520.0)
@@ -1163,6 +1167,16 @@ func _apply_font_size(sz: int) -> void:
 	_filling_settings = true
 	if slider_font_size: slider_font_size.value = sz
 	if spin_font_size: spin_font_size.value = sz
+	# Force dynamic card/badge rebuilds so font scaling applies immediately
+	mood_sources_sig = ""
+	conditions_sig = ""
+	insp_status_sig = ""
+	insp_alert_sig = ""
+	bio_chips_sig = ""
+	warehouse_sig = ""
+	sys_built_sig = ""
+	work_built_sig = ""
+	hud_dirty = true
 	_filling_settings = prev_fill
 	_syncing_font_controls = false
 
@@ -2075,6 +2089,17 @@ func _mood_source_label(key: String) -> String:
 		"mood.exhausted": "極度疲憊",
 		"mood.pain": "疼痛不適",
 		"mood.wet": "身體濕冷",
+		"mood.weather": "天氣影響",
+		"mood.power_outage": "基地停電",
+		"mood.low_power": "電力不足",
+		"mood.water_shortage": "嚴重缺水",
+		"mood.water_low": "飲水偏低",
+		"mood.food_shortage": "嚴重缺糧",
+		"mood.food_low": "食物偏低",
+		"mood.resource_crisis": "物資危機",
+		"mood.social_status": "社群地位",
+		"mood.jealousy": "嫉妒情緒",
+		"mood.fire_nearby": "附近起火",
 	}
 	if MOOD_ZH.has(key):
 		return str(MOOD_ZH[key])
@@ -2118,7 +2143,7 @@ func _make_badge(text: String, bg_col: Color, text_col: Color = COL_INK,
 	lbl.text = text
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_color_override("font_color", text_col)
-	lbl.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 2))
+	lbl.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 1))
 	pc.add_child(lbl)
 	return pc
 
@@ -2471,7 +2496,6 @@ func _setup_hud() -> void:
 	lbl_sel_sub.text = ""
 	lbl_sel_sub.clip_text = true
 	lbl_sel_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	lbl_sel_sub.add_theme_font_size_override("font_size", 11)
 	lbl_sel_sub.add_theme_color_override("font_color", COL_MUTED)
 	hdr_info.add_child(lbl_sel_sub)
 
@@ -2510,7 +2534,6 @@ func _setup_hud() -> void:
 	now_row.add_child(now_mid)
 	lbl_sel_job = Label.new()
 	lbl_sel_job.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_job.add_theme_font_size_override("font_size", 13)
 	now_mid.add_child(lbl_sel_job)
 	bar_job_prog = _make_bar(COL_MOSS)
 	bar_job_prog.custom_minimum_size = Vector2(0, 6)
@@ -2534,13 +2557,11 @@ func _setup_hud() -> void:
 	lbl_sel_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_sel_next.clip_text = true
 	lbl_sel_next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	lbl_sel_next.add_theme_font_size_override("font_size", 11)
 	lbl_sel_next.add_theme_color_override("font_color", COL_MUTED)
 	next_row.add_child(lbl_sel_next)
 	btn_dir_chip = Button.new()
 	btn_dir_chip.text = "方針：無"
 	btn_dir_chip.focus_mode = Control.FOCUS_NONE
-	btn_dir_chip.add_theme_font_size_override("font_size", 11)
 	btn_dir_chip.pressed.connect(func() -> void:
 		_switch_insp_tab("bio")
 		ai_orders_open = true
@@ -2550,7 +2571,6 @@ func _setup_hud() -> void:
 	lbl_draft_state = Label.new()
 	lbl_draft_state.text = ""
 	lbl_draft_state.visible = false
-	lbl_draft_state.add_theme_font_size_override("font_size", 11)
 	lbl_draft_state.add_theme_color_override("font_color", COL_VERMILION)
 	status_v.add_child(lbl_draft_state)
 
@@ -2560,7 +2580,6 @@ func _setup_hud() -> void:
 	status_v.add_child(rescue_row)
 	lbl_rescue = Label.new()
 	lbl_rescue.text = "[救] 需救援"
-	lbl_rescue.add_theme_font_size_override("font_size", 11)
 	lbl_rescue.add_theme_color_override("font_color", COL_VERMILION)
 	rescue_row.add_child(lbl_rescue)
 	btn_rescue = Button.new()
@@ -2586,7 +2605,6 @@ func _setup_hud() -> void:
 		tb.text = td[1]
 		tb.focus_mode = Control.FOCUS_NONE
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.add_theme_font_size_override("font_size", 12)
 		tb.pressed.connect(func() -> void: _switch_insp_tab(tid))
 		insp_tab_row.add_child(tb)
 		insp_tab_btns[tid] = tb
@@ -2622,11 +2640,9 @@ func _setup_hud() -> void:
 	var mood_lbl := Label.new()
 	mood_lbl.text = tr_key("ui.hud.need_mood")
 	mood_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mood_lbl.add_theme_font_size_override("font_size", 12)
 	mood_hdr.add_child(mood_lbl)
 	var mood_val := Label.new()
 	mood_val.text = "—"
-	mood_val.add_theme_font_size_override("font_size", 12)
 	mood_hdr.add_child(mood_val)
 	var mood_bar := _make_bar(COL_MOSS)
 	mood_bar.custom_minimum_size = Vector2(0, 9)
@@ -2660,11 +2676,9 @@ func _setup_hud() -> void:
 		var nl := Label.new()
 		nl.text = tr_key(nd[1])
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nl.add_theme_font_size_override("font_size", 11)
 		nh.add_child(nl)
 		var nvl := Label.new()
 		nvl.text = "—"
-		nvl.add_theme_font_size_override("font_size", 11)
 		nvl.add_theme_color_override("font_color", COL_MUTED)
 		nh.add_child(nvl)
 		var nb := _make_bar(nd[2])
@@ -2677,7 +2691,6 @@ func _setup_hud() -> void:
 
 	var ms_hdr := Label.new()
 	ms_hdr.text = "心情修飾詞"
-	ms_hdr.add_theme_font_size_override("font_size", 12)
 	ms_hdr.add_theme_color_override("font_color", COL_WOOD)
 	page_needs.add_child(ms_hdr)
 	mood_sources_box = VBoxContainer.new()
@@ -2708,11 +2721,9 @@ func _setup_hud() -> void:
 		var hl := Label.new()
 		hl.text = hd[1]
 		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hl.add_theme_font_size_override("font_size", 12)
 		hh.add_child(hl)
 		var hv := Label.new()
 		hv.text = "—"
-		hv.add_theme_font_size_override("font_size", 12)
 		hh.add_child(hv)
 		var hb := _make_bar(COL_MOSS)
 		hb.custom_minimum_size = Vector2(0, 7)
@@ -2723,7 +2734,6 @@ func _setup_hud() -> void:
 
 	lbl_bleeding = Label.new()
 	lbl_bleeding.text = "失血：—"
-	lbl_bleeding.add_theme_font_size_override("font_size", 12)
 	page_health.add_child(lbl_bleeding)
 
 	conditions_box = VBoxContainer.new()
@@ -2738,7 +2748,6 @@ func _setup_hud() -> void:
 	var med_lbl := Label.new()
 	med_lbl.text = "醫療政策"
 	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	med_lbl.add_theme_font_size_override("font_size", 12)
 	med_row.add_child(med_lbl)
 	opt_medical = OptionButton.new()
 	for pn in MEDICAL_POLICY_NAMES:
@@ -2767,7 +2776,6 @@ func _setup_hud() -> void:
 	load_card.add_child(load_v)
 	lbl_load = Label.new()
 	lbl_load.text = "負重 —"
-	lbl_load.add_theme_font_size_override("font_size", 12)
 	load_v.add_child(lbl_load)
 	bar_load = _make_bar(Color(0.831, 0.604, 0.227))
 	bar_load.custom_minimum_size = Vector2(0, 8)
@@ -2793,13 +2801,11 @@ func _setup_hud() -> void:
 		row.add_child(col_v)
 		var t := Label.new()
 		t.text = title_t
-		t.add_theme_font_size_override("font_size", 11)
 		t.add_theme_color_override("font_color", COL_MUTED)
 		col_v.add_child(t)
 		var val := Label.new()
 		val.text = "—"
 		val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		val.add_theme_font_size_override("font_size", 12)
 		col_v.add_child(val)
 		page_gear.add_child(gc)
 		return [ic, val, gv]
@@ -2825,7 +2831,6 @@ func _setup_hud() -> void:
 	lbl_prosthetics = Label.new()
 	lbl_prosthetics.text = "義肢／植入體：—"
 	lbl_prosthetics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_prosthetics.add_theme_font_size_override("font_size", 12)
 	pros_v.add_child(lbl_prosthetics)
 	prosthetics_box = VBoxContainer.new()
 	prosthetics_box.add_theme_constant_override("separation", 4)
@@ -2845,7 +2850,6 @@ func _setup_hud() -> void:
 
 	lbl_sel_meta = Label.new()
 	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sel_meta.add_theme_font_size_override("font_size", 11)
 	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
 	page_bio.add_child(lbl_sel_meta)
 
@@ -2868,16 +2872,13 @@ func _setup_hud() -> void:
 		var sn := Label.new()
 		sn.text = I18n.skill_name(sk_id)
 		sn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sn.add_theme_font_size_override("font_size", 11)
 		sh.add_child(sn)
 		var sp_l := Label.new()
 		sp_l.text = ""
-		sp_l.add_theme_font_size_override("font_size", 11)
 		sp_l.add_theme_color_override("font_color", COL_VERMILION)
 		sh.add_child(sp_l)
 		var slv := Label.new()
 		slv.text = "0"
-		slv.add_theme_font_size_override("font_size", 11)
 		slv.add_theme_color_override("font_color", COL_INK)
 		sh.add_child(slv)
 		var sbar := _make_bar(Color(0.357, 0.498, 0.651))
@@ -3151,7 +3152,9 @@ func _setup_hud() -> void:
 	tutorial_panel.custom_minimum_size = Vector2(300, 0)
 	root.add_child(tutorial_panel)
 	var tut_v: VBoxContainer = tutorial_panel.setup_chrome(
-		"教學", false, 8, Callable(),
+		"教學", true, 8, func() -> void:
+			tutorial_dismissed = true
+			tutorial_panel.visible = false,
 		Color(0.98, 0.93, 0.80, 0.96), Color(0.85, 0.62, 0.20), true)
 	tut_v.add_theme_constant_override("separation", 5)
 	lbl_tutorial_title = tutorial_panel.title_label
@@ -3169,11 +3172,17 @@ func _setup_hud() -> void:
 	btn_tutorial_skip.focus_mode = Control.FOCUS_NONE
 	btn_tutorial_skip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_tutorial_skip.pressed.connect(func() -> void:
+		if btn_tutorial_skip.text == "關閉":
+			tutorial_dismissed = true
+			tutorial_panel.visible = false
+			return
 		if not _send_json_line({"type": "tutorial", "op": "skip"}):
 			_show_toast("未連線：跳過教學指令未送出", true)
 		else:
 			tutorial_local_state = "skipped"
-			_show_toast("已跳過教學（可在教學面板重置）")
+			tutorial_dismissed = true
+			tutorial_panel.visible = false
+			_show_toast("已跳過教學（可在設定或重置教學再查看）")
 		hud_dirty = true)
 	tut_btns.add_child(btn_tutorial_skip)
 	btn_tutorial_reset = Button.new()
@@ -3185,6 +3194,7 @@ func _setup_hud() -> void:
 			_show_toast("未連線：重置教學指令未送出", true)
 		else:
 			tutorial_local_state = ""
+			tutorial_dismissed = false
 			_show_toast("教學已重置")
 		hud_dirty = true)
 	tut_btns.add_child(btn_tutorial_reset)
@@ -3209,7 +3219,23 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 		"prefab":
 			build_category = "prefab"
 			_set_build_bar_visible(true)
-		"work": _toggle_modal(work_win)
+		"work":
+			if work_win.visible and work_mode_tab != "priorities":
+				work_mode_tab = "priorities"
+				work_built_sig = ""
+				_rebuild_work_window()
+				work_win.move_to_front()
+			else:
+				work_mode_tab = "priorities"
+				work_built_sig = ""
+				_toggle_modal(work_win)
+		"schedule":
+			if work_win.visible and work_mode_tab == "schedule":
+				_hide_modal(work_win)
+			else:
+				work_mode_tab = "schedule"
+				work_built_sig = ""
+				_show_modal(work_win)
 		"animals": _open_systems("animals")
 		"wildlife": _open_systems("wildlife")
 		"world": _open_systems("trade")
@@ -3932,6 +3958,9 @@ func _refresh_seed_section() -> void:
 func _refresh_tutorial() -> void:
 	if not tutorial_panel:
 		return
+	if tutorial_dismissed:
+		tutorial_panel.visible = false
+		return
 	var tut = snap.get("tutorial", null)
 	if not (tut is Dictionary) or (tut as Dictionary).is_empty() \
 			or (main_menu_overlay and main_menu_overlay.visible):
@@ -3978,7 +4007,12 @@ func _refresh_tutorial() -> void:
 		else:
 			lbl_tutorial_progress.text = ""
 	if btn_tutorial_skip:
-		btn_tutorial_skip.disabled = done or not live_connected
+		if done:
+			btn_tutorial_skip.text = "關閉"
+			btn_tutorial_skip.disabled = false
+		else:
+			btn_tutorial_skip.text = "跳過教學"
+			btn_tutorial_skip.disabled = not live_connected
 	if btn_tutorial_reset:
 		btn_tutorial_reset.disabled = not live_connected
 
@@ -5880,7 +5914,7 @@ func _rebuild_warehouse_window() -> void:
 		hh.add_child(cat_lbl)
 		var cnt_lbl := Label.new()
 		cnt_lbl.text = "%d 項" % citems.size()
-		cnt_lbl.add_theme_font_size_override("font_size", 11)
+		cnt_lbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 		cnt_lbl.add_theme_color_override("font_color", COL_MUTED)
 		hh.add_child(cnt_lbl)
 		cvbox.add_child(hdr_panel)
@@ -5938,7 +5972,7 @@ func _rebuild_warehouse_window() -> void:
 			if d == 999999:
 				var tl := Label.new()
 				tl.text = "· 尚無歷史"
-				tl.add_theme_font_size_override("font_size", 11)
+				tl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				tl.add_theme_color_override("font_color", COL_MUTED)
 				trend_wrap.add_child(tl)
 			elif d > 0:
@@ -5948,7 +5982,7 @@ func _rebuild_warehouse_window() -> void:
 			else:
 				var tl2 := Label.new()
 				tl2.text = "─ 持平"
-				tl2.add_theme_font_size_override("font_size", 11)
+				tl2.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				tl2.add_theme_color_override("font_color", COL_MUTED)
 				trend_wrap.add_child(tl2)
 			row.add_child(trend_wrap)
@@ -6141,7 +6175,7 @@ func _rebuild_prefab_window() -> void:
 					mh.add_child(mit)
 				var ml := Label.new()
 				ml.text = "%s×%d" % [I18n.item_name(kid), int(tn[k])]
-				ml.add_theme_font_size_override("font_size", 11)
+				ml.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				ml.add_theme_color_override("font_color", COL_MUTED)
 				mh.add_child(ml)
 				mats_flow.add_child(mh)
@@ -6185,7 +6219,7 @@ func _style_sched_btn(b: Button, kind: String) -> void:
 	b.add_theme_stylebox_override("pressed", sbh)
 	b.add_theme_color_override("font_color", COL_PAPER_TEXT)
 	b.add_theme_color_override("font_hover_color", COL_PAPER_TEXT)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 4))
 
 func _style_work_prio_btn(b: Button, cur: int, check_mode: bool) -> void:
 	var sb := StyleBoxFlat.new()
@@ -6285,7 +6319,7 @@ func _setup_work_window(root: Control) -> void:
 	v.add_child(sched_toolbar)
 	var blbl := Label.new()
 	blbl.text = "畫筆："
-	blbl.add_theme_font_size_override("font_size", 12)
+	blbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 	sched_toolbar.add_child(blbl)
 	sched_brush_btns.clear()
 	for sk in ["work", "sleep", "recreation", "anything"]:
@@ -6301,7 +6335,7 @@ func _setup_work_window(root: Control) -> void:
 		sched_brush_btns[sk] = bb
 	var bhint := Label.new()
 	bhint.text = "　點選或拖曳格子刷塗時段"
-	bhint.add_theme_font_size_override("font_size", 11)
+	bhint.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 	bhint.add_theme_color_override("font_color", COL_MUTED)
 	sched_toolbar.add_child(bhint)
 
@@ -6316,7 +6350,7 @@ func _setup_work_window(root: Control) -> void:
 	sc.add_child(work_table_box)
 	var hint := Label.new()
 	hint.text = tr_key("ui.work.hint")
-	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 	hint.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(hint)
 	var foot := HBoxContainer.new()
@@ -6416,7 +6450,7 @@ func _rebuild_work_window() -> void:
 		pl.clip_text = true
 		pl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pl.add_theme_font_size_override("font_size", 12)
+		pl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 		pc.add_child(pl)
 		rh.add_child(pc)
 
@@ -6463,7 +6497,7 @@ func _rebuild_work_window() -> void:
 		var sch_nm := Label.new()
 		sch_nm.text = "殖民者"
 		sch_nm.custom_minimum_size = Vector2(126, 0)
-		sch_nm.add_theme_font_size_override("font_size", 11)
+		sch_nm.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 		sch_nm.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
 		shdr.add_child(sch_nm)
 		for hr in range(24):
@@ -6478,7 +6512,7 @@ func _rebuild_work_window() -> void:
 		pr_h.text = "預設"
 		pr_h.custom_minimum_size = Vector2(72, 0)
 		pr_h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		pr_h.add_theme_font_size_override("font_size", 11)
+		pr_h.add_theme_font_size_override("font_size", maxi(12, ui_font_size - 2))
 		shdr.add_child(pr_h)
 		for ri in range(pawns.size()):
 			var p: Dictionary = pawns[ri]
@@ -6528,7 +6562,7 @@ func _rebuild_work_window() -> void:
 				pb.text = pdef[0]
 				pb.tooltip_text = "套用" + ("日班預設" if pdef[1] == "default" else "夜貓子預設")
 				pb.focus_mode = Control.FOCUS_NONE
-				pb.add_theme_font_size_override("font_size", 10)
+				pb.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 3))
 				var cap_pid2 := pid
 				var cap_pre: String = pdef[1]
 				pb.pressed.connect(func() -> void:
@@ -6544,13 +6578,21 @@ func _setup_research_window(root: Control) -> void:
 	root.add_child(research_win)
 	var v: VBoxContainer = research_win.setup_chrome(
 		tr_key("ui.research.title"), true, 12, func() -> void: _hide_modal(research_win))
-	v.add_theme_constant_override("separation", 6)
+	v.add_theme_constant_override("separation", 8)
+	var top_info := HBoxContainer.new()
+	top_info.add_theme_constant_override("separation", 16)
+	v.add_child(top_info)
 	lbl_res_points = Label.new()
-	v.add_child(lbl_res_points)
+	lbl_res_points.add_theme_color_override("font_color", Color(0.55, 0.36, 0.12))
+	top_info.add_child(lbl_res_points)
 	lbl_res_current = Label.new()
-	v.add_child(lbl_res_current)
-	var res_scroll := ScrollContainer.new()
-	res_scroll.custom_minimum_size = Vector2(720, 380)
+	lbl_res_current.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_res_current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	top_info.add_child(lbl_res_current)
+	res_scroll = ScrollContainer.new()
+	res_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	res_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	res_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	v.add_child(res_scroll)
 	tech_tree_ctrl = TechTreeScript.new()
@@ -6560,19 +6602,27 @@ func _setup_research_window(root: Control) -> void:
 		var n := I18n.structure_name(u)
 		return n if n != u else I18n.item_name(u)
 	tech_tree_ctrl.tech_chosen.connect(func(tid: String) -> void:
-		_send_json_line({"type": "tech", "id": tid}))
+		_send_json_line({"type": "tech", "id": tid})
+		hud_dirty = true
+		_show_toast("已選擇研究：%s" % I18n.tech_name(tid)))
+	if tech_tree_ctrl.has_method("set_font_size"):
+		tech_tree_ctrl.set_font_size(ui_font_size)
 	res_scroll.add_child(tech_tree_ctrl)
-	res_list_box = VBoxContainer.new()
-	res_list_box.visible = false
-	v.add_child(res_list_box)
-	var foot := HBoxContainer.new()
-	foot.alignment = BoxContainer.ALIGNMENT_END
-	v.add_child(foot)
-	var bc := Button.new()
-	bc.text = tr_key("ui.research.close")
-	bc.focus_mode = Control.FOCUS_NONE
-	bc.pressed.connect(func() -> void: _hide_modal(research_win))
-	foot.add_child(bc)
+	_sync_research_scroll_size()
+
+func _sync_research_scroll_size() -> void:
+	if not res_scroll or not tech_tree_ctrl:
+		return
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(1280.0, 720.0)
+	var sc := clampf(float(ui_font_size) / 15.0, 0.85, 1.65)
+	var tree_sz := tech_tree_ctrl.custom_minimum_size
+	var target_w := clampf(tree_sz.x + 28.0, roundf(680.0 * sc), vp.x * 0.84)
+	var target_h := clampf(tree_sz.y + 16.0, roundf(420.0 * sc), vp.y * 0.64)
+	res_scroll.custom_minimum_size = Vector2(target_w, target_h)
+	if research_win and not _win_has_custom(research_win):
+		research_win.custom_minimum_size = Vector2(target_w + 32.0, 0.0)
 
 func _rebuild_research_window() -> void:
 	if not tech_tree_ctrl:
@@ -6598,6 +6648,7 @@ func _rebuild_research_window() -> void:
 		"tech": tr_key("ui.research.none") if cur == "" else I18n.tech_name(cur)
 	}) + "　（點「可研究」節點選擇）"
 	tech_tree_ctrl.set_data(defs, pts)
+	_sync_research_scroll_size()
 
 # ---- Debug Console Modal ----
 func _setup_debug_window(root: Control) -> void:
@@ -6823,6 +6874,7 @@ func _settings_defaults() -> Dictionary:
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
 		"autosave": "daily", "pan_speed": 1.0, "edge_scroll": false, "edge_scroll_speed": 1.0,
+		"speech_show_speaker": false,
 		"language": "system",
 	}
 
@@ -7241,6 +7293,7 @@ func _setup_menu_window(root: Control) -> void:
 		["每日", "半日", "事件", "關閉"], ["daily", "half_daily", "event", "off"])
 	_add_set_option(gameplay, "language", "語言 Language",
 		["系統 System", "繁體中文", "English"], ["system", "zh-Hant", "en"])
+	_add_set_check(gameplay, "speech_show_speaker", "對話泡泡顯示說話者名稱")
 	gameplay.add_child(HSeparator.new())
 	# World seed share/import (snapshot.share_code / world_seed).
 	var seed_hdr := Label.new()
@@ -9504,7 +9557,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			var jzh := I18n.action_name(jraw)
 			var jicon := I18n.action_icon(jraw)
 			var p_away := bool(p.get("away", false))
-			lname.text = ("救" if bool(p.get("needs_rescue", false)) else "") + ("遠" if has_dir or p_away else "") + pname
+			lname.text = ("[救] " if bool(p.get("needs_rescue", false)) else "") + ("[遠] " if p_away else "") + pname
 			lname.remove_theme_color_override("font_color")
 			ljob.text = "[遠] 遠征中" if p_away else "%s %s" % [jicon, jzh]
 			ljob.add_theme_color_override("font_color", COL_MUTED)
@@ -9793,7 +9846,7 @@ func _refresh_pawn_inspector() -> void:
 				var ec := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
 				var el := Label.new()
 				el.text = "尚無額外心情影響"
-				el.add_theme_font_size_override("font_size", 11)
+				el.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				el.add_theme_color_override("font_color", COL_MUTED)
 				ec.add_child(el)
 				mood_sources_box.add_child(ec)
@@ -9809,11 +9862,11 @@ func _refresh_pawn_inspector() -> void:
 					var ml := Label.new()
 					ml.text = _mood_source_label(mk)
 					ml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					ml.add_theme_font_size_override("font_size", 11)
+					ml.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 					mh.add_child(ml)
 					var mval_l := Label.new()
 					mval_l.text = "%+d" % int(round(mv))
-					mval_l.add_theme_font_size_override("font_size", 11)
+					mval_l.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 					mval_l.add_theme_color_override("font_color", COL_MOSS if mv > 0.0 else (COL_VERMILION if mv < 0.0 else COL_MUTED))
 					mh.add_child(mval_l)
 					mood_sources_box.add_child(mcard)
@@ -10083,7 +10136,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			var none_lbl := Label.new()
 			none_lbl.text = "狀況良好 — 無傷病與感染" if not health.is_empty() \
 				else "傷病：—（core 未提供健康資料）"
-			none_lbl.add_theme_font_size_override("font_size", 12)
+			none_lbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 			none_lbl.add_theme_color_override("font_color", Color(0.24, 0.44, 0.24) if not health.is_empty() else COL_MUTED)
 			good_card.add_child(none_lbl)
 			conditions_box.add_child(good_card)
@@ -10104,7 +10157,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 				" 已治療" if treated else " 未治療",
 				" 需臥床" if bool(health.get(
 					"needs_bed_rest", false)) else ""]
-			head.add_theme_font_size_override("font_size", 12)
+			head.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
 			head.add_theme_color_override("font_color", COL_VERMILION)
 			cv.add_child(head)
 			for race in [["病程", _pct(c.get("progress", null)), COL_VERMILION],
@@ -10113,7 +10166,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 				rrow.add_theme_constant_override("separation", 6)
 				var rl := Label.new()
 				rl.text = race[0]
-				rl.add_theme_font_size_override("font_size", 11)
+				rl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				rrow.add_child(rl)
 				var rb := _make_bar(race[2])
 				rb.custom_minimum_size = Vector2(0, 8)
@@ -10123,7 +10176,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 				var rv := Label.new()
 				rv.text = "%d%%" % int(round(float(race[1]))) \
 					if float(race[1]) >= 0.0 else "—"
-				rv.add_theme_font_size_override("font_size", 11)
+				rv.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				rrow.add_child(rv)
 				cv.add_child(rrow)
 			conditions_box.add_child(ccard)
@@ -10444,11 +10497,11 @@ func _refresh_cell_inspector() -> void:
 		var bp_pl := Label.new()
 		bp_pl.text = "施工進度"
 		bp_pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bp_pl.add_theme_font_size_override("font_size", 11)
+		bp_pl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 		bp_hdr.add_child(bp_pl)
 		var bp_pv := Label.new()
 		bp_pv.text = "%d%%" % pct
-		bp_pv.add_theme_font_size_override("font_size", 11)
+		bp_pv.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 		bp_hdr.add_child(bp_pv)
 		var bp_bar := _make_bar(COL_MOSS if pct >= 100 else Color(0.357, 0.498, 0.651))
 		bp_bar.max_value = 100.0
@@ -10475,7 +10528,7 @@ func _refresh_cell_inspector() -> void:
 					mrow.add_child(mit)
 				var ml := Label.new()
 				ml.text = "%s %d/%d" % [I18n.item_name(nid), del_n, need_n]
-				ml.add_theme_font_size_override("font_size", 11)
+				ml.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
 				ml.custom_minimum_size = Vector2(84, 0)
 				mrow.add_child(ml)
 				var mbar := _make_bar(COL_MOSS if del_n >= need_n else Color(0.831, 0.604, 0.227))
@@ -11903,8 +11956,8 @@ func _draw_speech_overlay() -> void:
 		_draw_speech_bubble_overlay(speech_overlay, str(p.get("name", "")), sp_text, str(sp_v.get("source", "")), tail_tip, font_sz)
 
 func _draw_speech_bubble_overlay(canvas: Control, speaker: String, text: String, source: String, tail_tip: Vector2, font_sz: int) -> void:
-	var prefix := "[AI] " if source == "ai" else "[對話] "
-	var full := prefix + (speaker + "：" if speaker != "" else "") + text
+	var show_speaker := bool(settings.get("speech_show_speaker", false))
+	var full := (speaker + "：" if (show_speaker and speaker != "") else "") + text
 	var max_text_w := clampf(float(font_sz) * 14.5, 190.0, 320.0)
 	var lines: Array[String] = []
 	var cur := ""
