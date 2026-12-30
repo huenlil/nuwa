@@ -17,7 +17,7 @@
 | **礦物節點（Resources）** | 7 種 | ✅ 6 / 7（缺 `stone`） | 1（`stone` 程式畫） | ⏳ `[DEFERRED / 最後製作]` |
 | **農作物（Crops）** | 3 種 | ❌ 0 / 3 | 3（全部程式畫） | ⏳ `[DEFERRED / 最後製作]` |
 | **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ❌ 0 / 25（`web/assets/` 僅有 4 張舊圖未接） | 25（2D 向量 + 2.5D 3D 方塊／圓柱） | ⏳ `[DEFERRED / 最後製作]` |
-| **可搬移資源／地面物品（Items）** | 39 種實作物品鍵 | ❌ 0 / 39 | 39（2D 色塊 + 2.5D 單一 `BoxMesh` 色塊） | ⏳ `[DEFERRED / 最後製作]` |
+| **可搬移資源／地面物品（Items）** | 39 種實作物品鍵 | ✅ 39 / 39（`client/assets/item_<id>.png`，2D + 2.5D 地面 & 搬運顯示） | 0（僅未知物品 fallback 色塊） | ⏳ `[DEFERRED / 最後製作]` |
 | **UI / 環境音 / BGM** | — | — | —（僅有 `Ambient` / `BGM` / `UI` bus 音量滑桿） | ⏳ `[DEFERRED / 最後製作]` |
 
 ---
@@ -89,17 +89,17 @@
 
 ## 4. 可搬移資源（Movable Items）素材檢核（全 39 種實作物品鍵）
 
-> 目前 39 種物品皆無獨立 PNG 圖示（2D 顯示色塊＋數量；2.5D 共用 `MM_Items` 單一 `BoxMesh` 色塊），音效統一標記為 `[DEFERRED / 最後製作]`。
+> 39 種物品已全數補齊 `128×128` 透明去背 PNG（`client/assets/item_<id>.png`），並已接線至 2D（[main.gd](file:///D:/AILab/nuwa/client/main.gd)）與 2.5D（[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)）的**地面堆疊**與**小人搬運**顯示；音效統一標記為 `[DEFERRED / 最後製作]`。
 
 | 群組 | 可搬移物品 ID（中文名） | 產生來源 | 圖像 PNG | 音效 `[DEFERRED / 最後製作]` |
 |---|---|---|:---:|---|
-| **基礎原物料 (9)** | `wood` 木材、`plank` 木板、`stone` 石材、`stone_block` 石磚、`iron_ore` 鐵礦石、`steel` 鋼材、`gold_ore` 金礦石、`coal` 煤礦、`scrap_metal` 廢金屬 | 砍樹、開採、加工台、爐灶 | ❌ 0/9 | ⏳ `sfx.item_pick`, `sfx.item_drop` |
-| **零件與工具 (5)** | `parts` 零件、`standard_battery` 標準電池、`saw` 鋸子、`pot` 鍋具、`wrench` 扳手 | 開局、開採殘骸、加工台、貿易、襲擊者掉落 | ❌ 0/5 | ⏳ `sfx.item_pick_metal`, `sfx.power_charge` |
-| **水資源 (2)** | `raw_water` 生水、`clean_water` 淨水 | 河岸／水井取水、爐灶淨水 | ❌ 0/2 | ⏳ `sfx.water_fetch`, `sfx.drink` |
-| **食物與農畜產 (9)** | `food` 漿果/食物、`preserved_food` 保存食物、`potato` 馬鈴薯、`rice` 稻米、`egg` 蛋、`milk` 牛奶、`meat` 肉、`meal` 熟食、`cheese` 起司 | 漿果叢、農耕、牧畜、打獵、爐灶烹飪 | ❌ 0/9 | ⏳ `sfx.eat`, `sfx.item_pick` |
-| **紡織與衣物 (5)** | `wool` 羊毛、`leather` 皮革、`cloth` 布料、`clothing` 衣物、`leather_clothing` 皮衣 | 牧畜、打獵、加工台裁縫 | ❌ 0/5 | ⏳ `sfx.cloth_rustle`, `sfx.equip_cloth` |
-| **醫療與義體 (6)** | `herb` 藥草、`medicine` 藥品、`advanced_medicine` 進階藥品、`prosthetic_arm` 義肢手、`prosthetic_leg` 義肢腿、`neural_implant` 神經植入體 | 農耕、加工台 | ❌ 0/6 | ⏳ `sfx.medical_treat`, `sfx.implant_install` |
-| **武器與彈藥 (3)** | `club` 棍棒、`bow` 弓、`arrow` 箭矢 | 加工台、襲擊者掉落、卸裝 | ❌ 0/3 | ⏳ `sfx.equip_weapon`, `sfx.club_swing`, `sfx.bow_twang`, `sfx.arrow_hit` |
+| **基礎原物料 (9)** | `wood` 木材、`plank` 木板、`stone` 石材、`stone_block` 石磚、`iron_ore` 鐵礦石、`steel` 鋼材、`gold_ore` 金礦石、`coal` 煤礦、`scrap_metal` 廢金屬 | 砍樹、開採、加工台、爐灶 | ✅ 9/9 (`item_<id>.png`) | ⏳ `sfx.item_pick`, `sfx.item_drop` |
+| **零件與工具 (5)** | `parts` 零件、`standard_battery` 標準電池、`saw` 鋸子、`pot` 鍋具、`wrench` 扳手 | 開局、開採殘骸、加工台、貿易、襲擊者掉落 | ✅ 5/5 (`item_<id>.png`) | ⏳ `sfx.item_pick_metal`, `sfx.power_charge` |
+| **水資源 (2)** | `raw_water` 生水、`clean_water` 淨水 | 河岸／水井取水、爐灶淨水 | ✅ 2/2 (`item_<id>.png`) | ⏳ `sfx.water_fetch`, `sfx.drink` |
+| **食物與農畜產 (9)** | `food` 漿果/食物、`preserved_food` 保存食物、`potato` 馬鈴薯、`rice` 稻米、`egg` 蛋、`milk` 牛奶、`meat` 肉、`meal` 熟食、`cheese` 起司 | 漿果叢、農耕、牧畜、打獵、爐灶烹飪 | ✅ 9/9 (`item_<id>.png`) | ⏳ `sfx.eat`, `sfx.item_pick` |
+| **紡織與衣物 (5)** | `wool` 羊毛、`leather` 皮革、`cloth` 布料、`clothing` 衣物、`leather_clothing` 皮衣 | 牧畜、打獵、加工台裁縫 | ✅ 5/5 (`item_<id>.png`) | ⏳ `sfx.cloth_rustle`, `sfx.equip_cloth` |
+| **醫療與義體 (6)** | `herb` 藥草、`medicine` 藥品、`advanced_medicine` 進階藥品、`prosthetic_arm` 義肢手、`prosthetic_leg` 義肢腿、`neural_implant` 神經植入體 | 農耕、加工台 | ✅ 6/6 (`item_<id>.png`) | ⏳ `sfx.medical_treat`, `sfx.implant_install` |
+| **武器與彈藥 (3)** | `club` 棍棒、`bow` 弓、`arrow` 箭矢 | 加工台、襲擊者掉落、卸裝 | ✅ 3/3 (`item_<id>.png`) | ⏳ `sfx.equip_weapon`, `sfx.club_swing`, `sfx.bow_twang`, `sfx.arrow_hit` |
 
 *(註：`i18n_data.gd` 另外預留了槍械／刀劍／`beer` 等未來武器與飲品譯名，目前 core 尚未實作產生來源，不計入 39 項。)*
 

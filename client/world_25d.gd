@@ -80,6 +80,8 @@ var mm_cyl_props: MultiMeshInstance3D
 var mm_static_shadows: MultiMeshInstance3D
 var mm_crops: MultiMeshInstance3D
 var mm_items: MultiMeshInstance3D
+var mm_item_sprites: MultiMeshInstance3D
+var mm_item_shadows: MultiMeshInstance3D
 var mm_blueprints: MultiMeshInstance3D
 var mm_warm_lights: MultiMeshInstance3D
 var mm_dyn_shadows: MultiMeshInstance3D
@@ -87,6 +89,7 @@ var mm_dyn_shadows: MultiMeshInstance3D
 # Dynamic pools
 var dyn_sprites_root: Node3D
 var pawn_sprites: Dictionary = {}     # int pid -> Sprite3D
+var pawn_carry_sprites: Dictionary = {} # int pid -> Sprite3D (static_atlas)
 var animal_sprites: Dictionary = {}   # String key -> Sprite3D
 var hostile_sprites: Dictionary = {}  # String key -> Sprite3D
 var caravan_sprite: Sprite3D
@@ -174,6 +177,8 @@ func _build_atlases() -> void:
 			static_entries["tree_" + str(k)] = host.tree_textures[k]
 		for k in host.res_textures.keys():
 			static_entries["res_" + str(k)] = host.res_textures[k]
+		for k in host.item_textures.keys():
+			static_entries["item_" + str(k)] = host.item_textures[k]
 	if not static_entries.has("tree_cedar"):
 		static_entries["tree_cedar"] = AtlasBuilder.make_cedar_image()
 	if not static_entries.has("tree_bamboo"):
@@ -307,6 +312,8 @@ func _build_multimeshes() -> void:
 	var item_box := BoxMesh.new()
 	item_box.size = Vector3(0.40, 0.28, 0.40)
 	mm_items = _make_mm("MM_Items", item_box, prop_mat, false)
+	mm_item_sprites = _make_mm("MM_ItemSprites", unit_quad, billboard_mat, true)
+	mm_item_shadows = _make_mm("MM_ItemShadows", plane_q, shadow_mat, false)
 
 	var bp_box := BoxMesh.new()
 	bp_box.size = Vector3(0.92, 0.55, 0.92)
@@ -894,28 +901,65 @@ func _rebuild_semi_dynamic_layers(snap: Dictionary) -> void:
 		mm_cr.set_instance_transform(i, crop_xforms[i])
 		mm_cr.set_instance_color(i, crop_cols[i])
 
-	# Ground items
+	# Ground items (billboard sprites from static_atlas; fallback box for unknown items)
 	var item_xforms: Array[Transform3D] = []
 	var item_cols: Array[Color] = []
+	var item_sprite_entries: Array[Dictionary] = []
+	var ish_xforms: Array[Transform3D] = []
+	var ish_cols: Array[Color] = []
+	var s_uvs: Dictionary = static_atlas.get("uvs", {})
+	var s_sizes: Dictionary = static_atlas.get("sizes", {})
 	var items = snap.get("items", [])
 	if items is Array:
 		for it in items:
 			if not (it is Dictionary):
 				continue
-			var ix := float(it.get("x", 0)) + 0.5
-			var iz := float(it.get("y", 0)) + 0.5
+			var ix_i := int(it.get("x", 0))
+			var ix := float(ix_i) + 0.5
+			var iz := float(it.get("y", 0)) + 0.62 + float(posmod(ix_i, 16)) * 0.002
 			var iname := str(it.get("item", ""))
-			var icol := Color(0.86, 0.66, 0.36)
-			if iname == "food" or iname == "preserved_food":
-				icol = Color(0.86, 0.42, 0.36)
-			elif iname == "wood":
-				icol = Color(0.60, 0.40, 0.22)
-			elif iname == "plank":
-				icol = Color(0.76, 0.56, 0.32)
-			elif iname.contains("water"):
-				icol = Color(0.36, 0.68, 0.92)
-			item_xforms.append(Transform3D(Basis.IDENTITY, Vector3(ix, 0.14, iz)))
-			item_cols.append(icol)
+			var ikey := "item_" + iname
+			if s_uvs.has(ikey):
+				var iuv: Rect2 = s_uvs[ikey]
+				var isz: Vector2i = s_sizes.get(ikey, Vector2i(128, 128))
+				var iar := float(isz.x) / maxf(1.0, float(isz.y))
+				var iw := 0.68
+				var ih := iw / iar
+				if ih > 0.68:
+					ih = 0.68
+					iw = ih * iar
+				item_sprite_entries.append({
+					"xform": Transform3D(Basis.from_scale(Vector3(iw, ih, 1.0)), Vector3(ix, 0.0, iz)),
+					"col": Color(1.0, 1.0, 1.0, 0.0), # sway weight = 0 for ground items
+					"custom": Color(iuv.position.x, iuv.position.y, iuv.size.x, iuv.size.y),
+					"z": iz,
+				})
+				ish_xforms.append(Transform3D(Basis.from_scale(Vector3(0.58, 1.0, 0.36)), Vector3(ix, 0.014, iz)))
+				ish_cols.append(Color(1, 1, 1, 0.30))
+			else:
+				var icol := Color(0.86, 0.66, 0.36)
+				if iname == "food" or iname == "preserved_food":
+					icol = Color(0.86, 0.42, 0.36)
+				elif iname == "wood":
+					icol = Color(0.60, 0.40, 0.22)
+				elif iname == "plank":
+					icol = Color(0.76, 0.56, 0.32)
+				elif iname.contains("water"):
+					icol = Color(0.36, 0.68, 0.92)
+				item_xforms.append(Transform3D(Basis.IDENTITY, Vector3(ix, 0.14, float(it.get("y", 0)) + 0.5)))
+				item_cols.append(icol)
+	item_sprite_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["z"]) < float(b["z"]))
+	var mm_is := _ensure_mm_capacity(mm_item_sprites, item_sprite_entries.size())
+	for i in range(item_sprite_entries.size()):
+		var ise: Dictionary = item_sprite_entries[i]
+		mm_is.set_instance_transform(i, ise["xform"])
+		mm_is.set_instance_color(i, ise["col"])
+		mm_is.set_instance_custom_data(i, ise["custom"])
+	var mm_ish := _ensure_mm_capacity(mm_item_shadows, ish_xforms.size())
+	for i in range(ish_xforms.size()):
+		mm_ish.set_instance_transform(i, ish_xforms[i])
+		mm_ish.set_instance_color(i, ish_cols[i])
 	var mm_it := _ensure_mm_capacity(mm_items, item_xforms.size())
 	for i in range(item_xforms.size()):
 		mm_it.set_instance_transform(i, item_xforms[i])
@@ -1045,6 +1089,20 @@ func _create_entity_sprite() -> Sprite3D:
 	return sp
 
 
+func _create_static_item_sprite() -> Sprite3D:
+	var sp := Sprite3D.new()
+	sp.texture = static_atlas.get("texture", null)
+	sp.region_enabled = true
+	sp.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sp.shaded = false
+	sp.double_sided = true
+	sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dyn_sprites_root.add_child(sp)
+	return sp
+
+
 func _get_or_create_sprite(dict: Dictionary, key: Variant) -> Sprite3D:
 	var sp: Sprite3D = dict.get(key, null)
 	if not is_instance_valid(sp):
@@ -1095,9 +1153,12 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 	var dsh_cols: Array[Color] = []
 
 	var seen_pawns: Dictionary = {}
+	var seen_carry: Dictionary = {}
 	var seen_animals: Dictionary = {}
 	var seen_hostiles: Dictionary = {}
 	var seen_caravan := false
+	var s_rects: Dictionary = static_atlas.get("rects", {})
+	var s_sizes: Dictionary = static_atlas.get("sizes", {})
 
 	# 1. Pawns (stable Sprite3D per pid + debounced moving state + Z micro-bias)
 	var pawns: Array = cached_snap.get("pawns", []) if cached_snap.get("pawns") is Array else []
@@ -1157,6 +1218,23 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 			sp.position = Vector3(tx, 0.02 + bob, tz + 0.22 + z_bias)
 			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.82, 1.0, 0.44)), Vector3(tx, 0.02, tz + 0.22)))
 			dsh_cols.append(Color(1, 1, 1, 0.12 if away else 0.40))
+			if alive and not away:
+				var carry_id: String = host._pawn_carrying_item(p)
+				var ckey := "item_" + carry_id
+				if carry_id != "" and s_rects.has(ckey):
+					seen_carry[pid] = true
+					var csp: Sprite3D = pawn_carry_sprites.get(pid, null)
+					if not is_instance_valid(csp):
+						csp = _create_static_item_sprite()
+						pawn_carry_sprites[pid] = csp
+					csp.visible = true
+					var cr_rect: Rect2i = s_rects[ckey]
+					var csz_v: Vector2i = s_sizes.get(ckey, Vector2i(128, 128))
+					_apply_sprite_frame(csp, ckey, cr_rect, csz_v, 0.56, false, false, 0.0)
+					csp.modulate = cur_day_tint
+					var face_dir := -1.0 if flip else 1.0
+					csp.position = Vector3(tx + face_dir * 0.28, 0.34 + bob, tz + 0.27 + z_bias)
+					csp.sorting_offset = sp.sorting_offset + 0.02
 
 	# 2. Animals
 	var animals: Array = cached_snap.get("animals", []) if cached_snap.get("animals") is Array else []
@@ -1256,6 +1334,10 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		if not seen_pawns.has(pk):
 			var sp_p: Sprite3D = pawn_sprites[pk]
 			if is_instance_valid(sp_p): sp_p.visible = false
+	for ck in pawn_carry_sprites.keys():
+		if not seen_carry.has(ck):
+			var sp_c: Sprite3D = pawn_carry_sprites[ck]
+			if is_instance_valid(sp_c): sp_c.visible = false
 	for ak in animal_sprites.keys():
 		if not seen_animals.has(ak):
 			var sp_a: Sprite3D = animal_sprites[ak]
@@ -1276,6 +1358,9 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 			if not live_pids.has(pk):
 				if is_instance_valid(pawn_sprites[pk]): (pawn_sprites[pk] as Node).queue_free()
 				pawn_sprites.erase(pk)
+				if pawn_carry_sprites.has(pk):
+					if is_instance_valid(pawn_carry_sprites[pk]): (pawn_carry_sprites[pk] as Node).queue_free()
+					pawn_carry_sprites.erase(pk)
 				pawn_prev_pos.erase(pk)
 				pawn_last_move.erase(pk)
 	if animal_sprites.size() > animals.size() + 24:

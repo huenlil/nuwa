@@ -586,6 +586,13 @@ const ANIMAL_FRAME_NAMES: Array[String] = ["idle", "walk1", "walk2",
 var animal_frames: Dictionary = {}  # species -> {frame: Texture2D}
 var tree_textures: Dictionary = {}  # "pine"|"oak"|"birch"|"dead"|"berry" -> Texture2D
 var res_textures: Dictionary = {}   # "iron"|"gold"|"coal"|"scrap"|"wreck"|"parts" -> Texture2D
+const ITEM_SPRITE_IDS: Array[String] = [
+	"wood", "plank", "stone", "stone_block", "iron_ore", "steel", "gold_ore", "coal", "scrap_metal",
+	"raw_water", "clean_water", "food", "preserved_food", "potato", "rice", "egg", "milk", "meat", "meal", "cheese", "herb",
+	"parts", "standard_battery", "saw", "pot", "wrench", "medicine", "advanced_medicine", "prosthetic_arm", "prosthetic_leg",
+	"neural_implant", "wool", "leather", "cloth", "clothing", "leather_clothing", "club", "bow", "arrow",
+]
+var item_textures: Dictionary = {}  # item_id -> Texture2D
 var animal_visual: Dictionary = {}  # id -> {pos:Vector2,face,last_move}
 var door_open: Dictionary = {}      # "x,y" -> openness 0..1
 const ANIMAL_COLORS := {"rabbit": Color(0.92, 0.88, 0.82),
@@ -1701,6 +1708,12 @@ func _load_world_sprites() -> void:
 			var tex = load(fpath)
 			if tex is Texture2D:
 				res_textures[k] = tex
+	for k in ITEM_SPRITE_IDS:
+		var fpath := "res://assets/item_%s.png" % k
+		if ResourceLoader.exists(fpath):
+			var tex = load(fpath)
+			if tex is Texture2D:
+				item_textures[k] = tex
 
 func _animal_frame_name(a: Dictionary, moving: bool) -> String:
 	var aid := int(a.get("id", 0))
@@ -8753,6 +8766,23 @@ func _pawn_sprite_id(pid: int, sp: String) -> int:
 		return pick
 	return absi(pid) % 8
 
+func _pawn_carrying_item(p: Dictionary) -> String:
+	var jt = p.get("job_target", null)
+	if jt is Dictionary:
+		var jcarry = jt.get("carrying", null)
+		if jcarry is Dictionary and int(jcarry.get("count", 1)) > 0:
+			var jid := str(jcarry.get("item", ""))
+			if jid != "" and jid != "<null>":
+				return jid
+	var gv = p.get("gear", null)
+	if gv is Dictionary and int(gv.get("carrying_count", 0)) > 0:
+		var gc = gv.get("carrying", null)
+		if gc != null:
+			var gid := str(gc)
+			if gid != "" and gid != "<null>":
+				return gid
+	return ""
+
 func _draw_pawn(p: Dictionary) -> void:
 	var pid := int(p.get("id", -1))
 	var alive := bool(p.get("alive", true))
@@ -8857,6 +8887,13 @@ func _draw_pawn(p: Dictionary) -> void:
 	else:
 		draw_circle(c, 8.5, Color(pcol, 0.32) if away else pcol)
 		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.23, 0.20, 0.16, 0.4 if away else 1.0), 1.5)
+	if alive and not away and frame_name != "sleep":
+		var carry_id := _pawn_carrying_item(p)
+		if carry_id != "" and item_textures.has(carry_id):
+			var ctex: Texture2D = item_textures[carry_id]
+			var facing_c := float(pawn_facing.get(pid, 1.0))
+			var carry_pos := c + Vector2(facing_c * 9.0, 2.0)
+			draw_texture_rect(ctex, Rect2(carry_pos - Vector2(9.0, 9.0), Vector2(18.0, 18.0)), false, Color.WHITE)
 	var jv = p.get("job", null)
 	var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
 	draw_string(ui_font, c + Vector2(10, -14), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
@@ -9478,15 +9515,25 @@ func _draw() -> void:
 			var c := Vector2(ix + 0.5, iy + 0.5) * TILE
 			var iname := str(it.get("item", ""))
 			var icnt := int(it.get("count", 1))
-			var icol := Color(0.86, 0.66, 0.36)
-			if iname == "food" or iname == "preserved_food": icol = Color(0.86, 0.42, 0.36)
-			elif iname == "wood": icol = Color(0.60, 0.40, 0.22)
-			elif iname == "plank": icol = Color(0.76, 0.56, 0.32)
-			elif iname.contains("water"): icol = Color(0.36, 0.68, 0.92)
-			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), icol)
-			draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), Color(0.1, 0.1, 0.1, 0.7), false, 1.0)
-			if cam.zoom.x >= 0.75:
-				draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color.WHITE)
+			var itex: Texture2D = item_textures.get(iname, null)
+			if itex != null:
+				_draw_ellipse_shadow(c + Vector2(0, 8.0), 9.5, 0.28)
+				draw_texture_rect(itex, Rect2(c - Vector2(12, 12), Vector2(24, 24)), false)
+				if cam.zoom.x >= 0.75:
+					var ic_fs := clampi(content_font_size - 3, 9, 22)
+					var ic_txt := str(icnt)
+					draw_string_outline(ui_font, c + Vector2(3, 10), ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.85))
+					draw_string(ui_font, c + Vector2(3, 10), ic_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
+			else:
+				var icol := Color(0.86, 0.66, 0.36)
+				if iname == "food" or iname == "preserved_food": icol = Color(0.86, 0.42, 0.36)
+				elif iname == "wood": icol = Color(0.60, 0.40, 0.22)
+				elif iname == "plank": icol = Color(0.76, 0.56, 0.32)
+				elif iname.contains("water"): icol = Color(0.36, 0.68, 0.92)
+				draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), icol)
+				draw_rect(Rect2(c - Vector2(6, 6), Vector2(12, 12)), Color(0.1, 0.1, 0.1, 0.7), false, 1.0)
+				if cam.zoom.x >= 0.75:
+					draw_string(ui_font, c + Vector2(-4, 4), str(icnt), HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(content_font_size - 3, 9, 22), Color.WHITE)
 
 	# Layer 4c: Designations
 	var desigs = snap.get("designations", [])
@@ -9699,8 +9746,8 @@ func _draw_speech_overlay() -> void:
 				var ipos := _world_2d_to_screen(Vector2(float(it.get("x", 0)) + 0.5, float(it.get("y", 0)) + 0.5) * TILE, 0.25)
 				if ipos.x < -30.0 or ipos.x > vp_size.x + 30.0 or ipos.y < -30.0 or ipos.y > vp_size.y + 30.0: continue
 				var itxt := str(int(it.get("count", 1)))
-				speech_overlay.draw_string_outline(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
-				speech_overlay.draw_string(ui_font, ipos + Vector2(-4, 4), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
+				speech_overlay.draw_string_outline(ui_font, ipos + Vector2(4, 9), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, 3, Color(0.14, 0.12, 0.10, 0.82))
+				speech_overlay.draw_string(ui_font, ipos + Vector2(4, 9), itxt, HORIZONTAL_ALIGNMENT_LEFT, -1, ic_fs, Color.WHITE)
 
 		# Animal designation badges (always visible) & species names (micro LOD / selected)
 		if snap.get("animals") is Array:
