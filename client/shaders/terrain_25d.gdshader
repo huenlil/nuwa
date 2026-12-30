@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_back;
 
 uniform sampler2D terrain_map : filter_nearest, repeat_disable;
+uniform sampler2D water_field_map : filter_linear, repeat_disable;
 uniform sampler2D zone_map : filter_nearest, repeat_disable;
 uniform vec2 map_size = vec2(100.0, 100.0);
 uniform vec3 day_tint = vec3(1.0, 0.965, 0.91);
@@ -78,87 +79,87 @@ void fragment() {
 		// Keep man-made wood floors crisp & aligned with 3D walls.
 		col = terrain_base_color(2, world_xz);
 	} else {
-		// Organic 2-octave domain warp + 4-tap bilinear field for curving shorelines.
-		vec2 warp = vec2(
-			vnoise(world_xz * 0.65 + vec2(3.1, 7.4)) - 0.5,
-			vnoise(world_xz * 0.65 + vec2(19.7, 2.3)) - 0.5
-		) * 0.52 + vec2(
-			vnoise(world_xz * 1.9 + vec2(11.3, 5.1)) - 0.5,
-			vnoise(world_xz * 1.9 + vec2(4.7, 23.9)) - 0.5
-		) * 0.18;
+		// Soft domain warp on precomputed smooth water_field_map:
+		// melts 90-degree riverbank staircases and keeps thin diagonal creeks connected.
+		vec2 river_warp = vec2(
+			vnoise(world_xz * 0.42 + vec2(3.1, 7.4)) - 0.5,
+			vnoise(world_xz * 0.42 + vec2(19.7, 2.3)) - 0.5
+		) * 0.28 + vec2(
+			vnoise(world_xz * 1.15 + vec2(11.3, 5.1)) - 0.5,
+			vnoise(world_xz * 1.15 + vec2(4.7, 23.9)) - 0.5
+		) * 0.10;
 
-		vec2 g = world_xz + warp - vec2(0.5);
-		vec2 b0 = floor(g);
-		vec2 bf = fract(g);
-		vec2 bu = bf * bf * (3.0 - 2.0 * bf);
+		vec2 wuv = clamp((world_xz + river_warp) / map_size, vec2(0.001), vec2(0.999));
+		vec4 wf = texture(water_field_map, wuv);
+		float water_val = wf.r;
+		float deep_val = wf.g;
+		float ford_val = wf.b;
+		float sand_val = wf.a;
 
-		float k00 = (1.0 - bu.x) * (1.0 - bu.y);
-		float k10 = bu.x * (1.0 - bu.y);
-		float k01 = (1.0 - bu.x) * bu.y;
-		float k11 = bu.x * bu.y;
-
-		int c00 = terrain_code_at(b0);
-		int c10 = terrain_code_at(b0 + vec2(1.0, 0.0));
-		int c01 = terrain_code_at(b0 + vec2(0.0, 1.0));
-		int c11 = terrain_code_at(b0 + vec2(1.0, 1.0));
-
-		float water_val = 0.0;
-		float deep_val = 0.0;
-		float land_w = 0.0;
-		vec3 land_acc = vec3(0.0);
-
-		if (c00 >= 5) {
-			water_val += k00;
-			if (c00 == 6) deep_val += k00;
-		} else if (c00 != 2) {
-			land_acc += terrain_base_color(c00, world_xz) * k00;
-			land_w += k00;
-		}
-		if (c10 >= 5) {
-			water_val += k10;
-			if (c10 == 6) deep_val += k10;
-		} else if (c10 != 2) {
-			land_acc += terrain_base_color(c10, world_xz) * k10;
-			land_w += k10;
-		}
-		if (c01 >= 5) {
-			water_val += k01;
-			if (c01 == 6) deep_val += k01;
-		} else if (c01 != 2) {
-			land_acc += terrain_base_color(c01, world_xz) * k01;
-			land_w += k01;
-		}
-		if (c11 >= 5) {
-			water_val += k11;
-			if (c11 == 6) deep_val += k11;
-		} else if (c11 != 2) {
-			land_acc += terrain_base_color(c11, world_xz) * k11;
-			land_w += k11;
+		// Smooth local shoreline gradient -> local downstream tangent vector.
+		vec2 eps = vec2(0.65) / map_size;
+		float wx_p = texture(water_field_map, clamp(wuv + vec2(eps.x, 0.0), vec2(0.001), vec2(0.999))).r;
+		float wx_m = texture(water_field_map, clamp(wuv - vec2(eps.x, 0.0), vec2(0.001), vec2(0.999))).r;
+		float wy_p = texture(water_field_map, clamp(wuv + vec2(0.0, eps.y), vec2(0.001), vec2(0.999))).r;
+		float wy_m = texture(water_field_map, clamp(wuv - vec2(0.0, eps.y), vec2(0.001), vec2(0.999))).r;
+		vec2 grad = vec2(wx_p - wx_m, wy_p - wy_m);
+		float g_len = length(grad);
+		vec2 flow_dir = vec2(0.0, 1.0);
+		if (g_len > 0.015) {
+			vec2 tang = vec2(-grad.y, grad.x) / g_len;
+			if (tang.y < 0.0) tang = -tang;
+			flow_dir = normalize(mix(vec2(0.0, 1.0), tang, clamp(g_len * 2.2, 0.0, 0.72)));
 		}
 
-		vec3 land_col = land_w > 0.001 ? (land_acc / land_w) : terrain_base_color(4, world_xz);
-		float wet = smoothstep(0.24, 0.50, water_val);
-		land_col = mix(land_col, vec3(0.46, 0.40, 0.29), wet * 0.42);
+		// Base land color (never borrow square water/sand tiles directly on land edges).
+		int land_code = (c_exact >= 4) ? 0 : c_exact;
+		vec3 land_col = terrain_base_color(land_code, world_xz);
+		float bank_sand = max(sand_val * 0.85, smoothstep(0.14, 0.38, water_val));
+		vec3 sand_col = terrain_base_color(4, world_xz);
+		land_col = mix(land_col, sand_col, clamp(bank_sand * 0.88, 0.0, 0.92));
+		float wet = smoothstep(0.24, 0.39, water_val);
+		land_col = mix(land_col, vec3(0.42, 0.36, 0.25), wet * 0.48);
 
-		// Flowing shallow -> deep river gradient with organic downstream wave crests.
-		float n_w = vnoise(world_xz * 0.42 + vec2(0.0, -TIME * 0.18));
-		float deep_ratio = smoothstep(0.12, 0.78, deep_val / max(water_val, 0.001));
-		vec3 shallow_c = vec3(0.24, 0.49, 0.65);
-		vec3 deep_c = vec3(0.10, 0.23, 0.40);
-		vec3 water_col = mix(shallow_c, deep_c, deep_ratio);
-		float flow = sin(world_xz.x * 1.9 + n_w * 4.5 + world_xz.y * 0.4 - TIME * 1.2) * 0.5 + 0.5;
-		float wave_arg = world_xz.y * 2.5 - TIME * 1.6 + vnoise(world_xz * 1.15) * 4.2;
-		float crest = smoothstep(0.80, 0.97, sin(wave_arg + sin(world_xz.x * 1.7) * 1.1));
-		water_col = mix(water_col, mix(vec3(0.40, 0.65, 0.80), vec3(0.19, 0.37, 0.56), deep_ratio), flow * 0.22);
-		water_col += mix(vec3(0.30, 0.42, 0.48), vec3(0.24, 0.40, 0.58), deep_ratio) * crest * 0.26;
+		// Smooth shallow -> deep gradient (no blocky blotches or horizontal ford bars).
+		float depth = smoothstep(0.42, 0.84, water_val) * mix(0.25, 1.0, smoothstep(0.08, 0.62, deep_val));
+		depth *= (1.0 - ford_val * 0.55);
+		vec3 shallow_c = vec3(0.25, 0.52, 0.67);
+		vec3 ford_c = vec3(0.32, 0.56, 0.62);
+		vec3 deep_c = vec3(0.09, 0.22, 0.39);
+		vec3 water_col = mix(shallow_c, deep_c, depth);
+		water_col = mix(water_col, ford_c, clamp(ford_val * 0.65, 0.0, 0.65));
 
-		is_water = smoothstep(0.45, 0.54, water_val);
+		// Flow-aligned longitudinal current shimmer & organic caustics.
+		vec2 cross_dir = vec2(-flow_dir.y, flow_dir.x);
+		float along = dot(world_xz, flow_dir);
+		float across = dot(world_xz, cross_dir);
+		float warp_f = vnoise(world_xz * 0.55 - flow_dir * TIME * 0.25) - 0.5;
+		float streak1 = vnoise(vec2(across * 2.1 + warp_f * 1.4, along * 0.65 - TIME * 0.55));
+		float streak2 = vnoise(vec2(across * 3.4 - warp_f * 1.1, along * 0.92 - TIME * 0.82 + 7.3));
+		float shimmer = smoothstep(0.56, 0.88, streak1 * 0.62 + streak2 * 0.38);
+		vec3 crest_c = mix(vec3(0.46, 0.71, 0.85), vec3(0.21, 0.40, 0.60), depth);
+		water_col = mix(water_col, crest_c, shimmer * 0.30);
+
+		// Visible stepping stones & pale gravel bed across walkable river fords.
+		is_water = smoothstep(0.35, 0.43, water_val);
+		if (ford_val > 0.22 && is_water > 0.25) {
+			vec2 cell_p = floor(world_xz * 1.9);
+			vec2 local_p = fract(world_xz * 1.9) - 0.5;
+			float h_s = hash21(cell_p + vec2(3.7, 9.1));
+			vec2 stone_off = vec2(hash21(cell_p + vec2(1.3, 4.7)) - 0.5, hash21(cell_p + vec2(8.2, 2.1)) - 0.5) * 0.36;
+			float stone_d = length((local_p - stone_off) * vec2(1.0, 1.25));
+			float stone_mask = step(0.56, h_s) * (1.0 - smoothstep(0.14, 0.24, stone_d));
+			water_col = mix(water_col, vec3(0.44, 0.50, 0.44), ford_val * 0.24);
+			water_col = mix(water_col, vec3(0.62, 0.60, 0.52), stone_mask * clamp(ford_val * 1.35, 0.0, 0.90));
+		}
+
 		col = mix(land_col, water_col, is_water);
 
-		// Animated lapping shoreline foam right inside the curved water edge.
-		float shore_band = smoothstep(0.48, 0.54, water_val) * (1.0 - smoothstep(0.55, 0.68, water_val));
-		float foam_wave = 0.55 + 0.45 * sin(world_xz.y * 3.0 - TIME * 1.8 + vnoise(world_xz * 2.5) * 5.0);
-		col = mix(col, vec3(0.78, 0.89, 0.96), shore_band * foam_wave * 0.45);
+		// Broken organic shoreline foam right inside the curved water edge.
+		float shore_band = smoothstep(0.38, 0.43, water_val) * (1.0 - smoothstep(0.44, 0.52, water_val));
+		float foam_n = vnoise(vec2(across * 2.4, along * 1.6 - TIME * 0.65));
+		float foam_mask = smoothstep(0.32, 0.72, foam_n) * (1.0 - ford_val * 0.5);
+		col = mix(col, vec3(0.80, 0.90, 0.96), shore_band * foam_mask * 0.48);
 	}
 
 	// Subtle washi grain (eliminates flat digital look).

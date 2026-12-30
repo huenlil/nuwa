@@ -17,7 +17,7 @@ const COL_VERMILION := Color(0.784, 0.353, 0.267, 1.0)
 const COL_MOSS := Color(0.420, 0.557, 0.388, 1.0)
 const COL_WARM_GOLD := Color(0.96, 0.80, 0.36, 1.0)
 const COL_WOOD := Color(0.353, 0.290, 0.227, 1.0)
-const COL_WARM_LIGHT := Color(1.0, 0.816, 0.541, 1.0)
+const COL_WARM_LIGHT := Color(1.0, 0.878, 0.659, 1.0) # #FFE0A8 amber warm white
 
 const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}
 const ANIMAL_SCALE := {
@@ -65,6 +65,8 @@ var terrain_root: Node3D
 var terrain_chunks: Array[MeshInstance3D] = []
 var terrain_img: Image
 var terrain_tex: ImageTexture
+var water_field_img: Image
+var water_field_tex: ImageTexture
 var zone_img: Image
 var zone_tex: ImageTexture
 var terrain_dirty := true
@@ -436,11 +438,16 @@ func _rebuild_terrain_chunks(w: int, h: int) -> void:
 	terrain_img.fill(Color(0, 0, 0, 1))
 	terrain_tex = ImageTexture.create_from_image(terrain_img)
 
+	water_field_img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	water_field_img.fill(Color(0, 0, 0, 0))
+	water_field_tex = ImageTexture.create_from_image(water_field_img)
+
 	zone_img = Image.create(w, h, false, Image.FORMAT_RGBA8)
 	zone_img.fill(Color(0, 0, 0, 0))
 	zone_tex = ImageTexture.create_from_image(zone_img)
 
 	terrain_mat.set_shader_parameter("terrain_map", terrain_tex)
+	terrain_mat.set_shader_parameter("water_field_map", water_field_tex)
 	terrain_mat.set_shader_parameter("zone_map", zone_tex)
 	terrain_mat.set_shader_parameter("map_size", Vector2(float(w), float(h)))
 
@@ -476,6 +483,117 @@ func _upload_terrain(snap: Dictionary, w: int, h: int) -> void:
 			data[i] = clampi(int(terrain[i]), 0, 255)
 	terrain_img.set_data(w, h, false, Image.FORMAT_R8, data)
 	terrain_tex.update(terrain_img)
+	_upload_water_field(data, w, h)
+
+
+func _blur_field_3tap(src: PackedFloat32Array, w: int, h: int, a: float, b: float) -> PackedFloat32Array:
+	var tmp := PackedFloat32Array()
+	tmp.resize(w * h)
+	for y in range(h):
+		var row := y * w
+		for x in range(w):
+			var xm := maxi(0, x - 1)
+			var xp := mini(w - 1, x + 1)
+			tmp[row + x] = a * src[row + xm] + b * src[row + x] + a * src[row + xp]
+	var out := PackedFloat32Array()
+	out.resize(w * h)
+	for y in range(h):
+		var ym := maxi(0, y - 1) * w
+		var yc := y * w
+		var yp := mini(h - 1, y + 1) * w
+		for x in range(w):
+			out[yc + x] = a * tmp[ym + x] + b * tmp[yc + x] + a * tmp[yp + x]
+	return out
+
+
+func _upload_water_field(data: PackedByteArray, w: int, h: int) -> void:
+	if not water_field_img or not water_field_tex:
+		return
+	var n := w * h
+	var water_f := PackedFloat32Array()
+	var deep_f := PackedFloat32Array()
+	var ford_f := PackedFloat32Array()
+	var sand_f := PackedFloat32Array()
+	water_f.resize(n)
+	deep_f.resize(n)
+	ford_f.resize(n)
+	sand_f.resize(n)
+
+	for i in range(n):
+		var c := int(data[i])
+		if c >= 5:
+			water_f[i] = 1.0
+		if c == 6:
+			deep_f[i] = 1.0
+		if c == 4:
+			sand_f[i] = 1.0
+
+	# Diagonal creek bridge pre-pass: prevents 1-tile diagonal streams from pinching into teardrops.
+	for y in range(1, h - 1):
+		var row := y * w
+		for x in range(1, w - 1):
+			var i := row + x
+			var c := int(data[i])
+			if c >= 5 or c == 2:
+				continue
+			var wn := int(data[i - w]) >= 5
+			var ws := int(data[i + w]) >= 5
+			var ww := int(data[i - 1]) >= 5
+			var we := int(data[i + 1]) >= 5
+			var wne := int(data[i - w + 1]) >= 5
+			var wse := int(data[i + w + 1]) >= 5
+			var wsw := int(data[i + w - 1]) >= 5
+			var wnw := int(data[i - w - 1]) >= 5
+			if (wn and we and not wne) or (we and ws and not wse) or (ws and ww and not wsw) or (ww and wn and not wnw):
+				water_f[i] = 0.55
+
+	# Detect river ford cells (ShallowWater bridging water on opposite sides near DeepWater).
+	for y in range(1, h - 1):
+		var row := y * w
+		for x in range(1, w - 1):
+			var i := row + x
+			if int(data[i]) != 5:
+				continue
+			var opp_ew := int(data[i - 1]) >= 5 and int(data[i + 1]) >= 5
+			var opp_ns := int(data[i - w]) >= 5 and int(data[i + w]) >= 5
+			if not (opp_ew or opp_ns):
+				continue
+			var near_deep := false
+			for dy in range(-2, 3):
+				var ny := y + dy
+				if ny < 0 or ny >= h:
+					continue
+				var lim_dx := 2 - absi(dy)
+				for dx in range(-lim_dx, lim_dx + 1):
+					var nx := x + dx
+					if nx < 0 or nx >= w:
+						continue
+					if int(data[ny * w + nx]) == 6:
+						near_deep = true
+						break
+				if near_deep:
+					break
+			if near_deep:
+				ford_f[i] = 1.0
+
+	water_f = _blur_field_3tap(water_f, w, h, 0.22, 0.56)
+	water_f = _blur_field_3tap(water_f, w, h, 0.22, 0.56)
+	deep_f = _blur_field_3tap(deep_f, w, h, 0.22, 0.56)
+	deep_f = _blur_field_3tap(deep_f, w, h, 0.22, 0.56)
+	ford_f = _blur_field_3tap(ford_f, w, h, 0.22, 0.56)
+	sand_f = _blur_field_3tap(sand_f, w, h, 0.22, 0.56)
+	sand_f = _blur_field_3tap(sand_f, w, h, 0.22, 0.56)
+
+	var rgba := PackedByteArray()
+	rgba.resize(n * 4)
+	for i in range(n):
+		var o := i * 4
+		rgba[o] = clampi(int(round(water_f[i] * 255.0)), 0, 255)
+		rgba[o + 1] = clampi(int(round(deep_f[i] * 255.0)), 0, 255)
+		rgba[o + 2] = clampi(int(round(ford_f[i] * 255.0)), 0, 255)
+		rgba[o + 3] = clampi(int(round(sand_f[i] * 255.0)), 0, 255)
+	water_field_img.set_data(w, h, false, Image.FORMAT_RGBA8, rgba)
+	water_field_tex.update(water_field_img)
 
 
 func _upload_zones(snap: Dictionary, w: int, h: int) -> void:
@@ -1015,6 +1133,7 @@ func update_frame(delta: float, elapsed: float, day_tint: Color, darkness: float
 	billboard_mat.set_shader_parameter("day_tint", tint_v)
 	billboard_mat.set_shader_parameter("wind_strength", 0.042 * maxf(0.2, wind_amt))
 	prop_mat.set_shader_parameter("day_tint", tint_v)
+	bp_mat.albedo_color = Color(day_tint.r * 0.92, day_tint.g * 0.94, day_tint.b * 0.98, lerpf(1.0, 0.56, clampf(darkness, 0.0, 1.0)))
 	env_res.background_color = Color(0.11, 0.14, 0.12) * day_tint
 
 	# Dynamic LOD: hide shadows in macro overview
@@ -1050,18 +1169,34 @@ func update_frame(delta: float, elapsed: float, day_tint: Color, darkness: float
 		mi.position = Vector3(float(cell.x) + 0.5 - amt * 0.42, 0.36, float(cell.y) + 0.5)
 		mi.scale = Vector3(1.0 - amt * 0.65, 1.0, 1.0)
 
-	# Warm lights (additive quads, zero fragment shader loops)
-	var l_xforms: Array[Transform3D] = []
-	var l_cols: Array[Color] = []
-	var base_e := lerpf(0.18, 1.15, clampf(darkness, 0.0, 1.0))
+	# Warm lights (soft Gaussian additive quads with overlap attenuation so lamps never blow out)
+	var vis_lights: Array[Dictionary] = []
 	for ls in light_sources:
 		var lpos: Vector3 = ls["pos"]
 		var rad: float = ls["radius"]
 		if lpos.x + rad < vx0 or lpos.x - rad > vx1 or lpos.z + rad < vz0 or lpos.z - rad > vz1:
 			continue
-		var flick := 1.0 + 0.07 * sin(elapsed * 7.0 + float(ls["phase"]))
-		var col := Color(1.0, 0.58, 0.25, base_e * flick) if bool(ls["burning"]) else Color(COL_WARM_LIGHT, base_e * flick * 0.85)
-		l_xforms.append(Transform3D(Basis.from_scale(Vector3(rad * 2.0, 1.0, rad * 2.0)), lpos))
+		vis_lights.append(ls)
+	var l_xforms: Array[Transform3D] = []
+	var l_cols: Array[Color] = []
+	var base_e := lerpf(0.05, 0.44, clampf(darkness, 0.0, 1.0))
+	for i in range(vis_lights.size()):
+		var ls: Dictionary = vis_lights[i]
+		var lpos: Vector3 = ls["pos"]
+		var rad: float = ls["radius"]
+		var overlap_cnt := 0.0
+		var thresh_sq := (rad * 1.4) * (rad * 1.4)
+		for j in range(vis_lights.size()):
+			if i == j:
+				continue
+			var opos: Vector3 = vis_lights[j]["pos"]
+			if lpos.distance_squared_to(opos) < thresh_sq:
+				overlap_cnt += 1.0
+		var damp := 1.0 / sqrt(1.0 + overlap_cnt * 0.85)
+		var flick := 1.0 + 0.06 * sin(elapsed * 7.0 + float(ls["phase"]))
+		var e := clampf(base_e * flick * damp, 0.0, 0.52)
+		var col := Color(1.0, 0.72, 0.42, e) if bool(ls["burning"]) else Color(COL_WARM_LIGHT.r, COL_WARM_LIGHT.g, COL_WARM_LIGHT.b, e * 0.88)
+		l_xforms.append(Transform3D(Basis.from_scale(Vector3(rad * 2.15, 1.0, rad * 2.15)), lpos))
 		l_cols.append(col)
 	var mm_li := _ensure_mm_capacity(mm_warm_lights, l_xforms.size())
 	for i in range(l_xforms.size()):
@@ -1201,7 +1336,8 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		var z_bias := float(z_slot) * 0.0025
 		sp.sorting_offset = float(z_slot) * 0.01
 		var mod := Color(1, 1, 1, 0.35) if away else (Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
-		sp.modulate = mod * cur_day_tint
+		var entity_tint := cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.22, 0.0, 0.16))
+		sp.modulate = mod * entity_tint
 		if frame_name == "sleep":
 			var cell := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 			var obj_v = host.obj_map.get(cell, null)
@@ -1231,7 +1367,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 					var cr_rect: Rect2i = s_rects[ckey]
 					var csz_v: Vector2i = s_sizes.get(ckey, Vector2i(128, 128))
 					_apply_sprite_frame(csp, ckey, cr_rect, csz_v, 0.56, false, false, 0.0)
-					csp.modulate = cur_day_tint
+					csp.modulate = cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.20, 0.0, 0.14))
 					var face_dir := -1.0 if flip else 1.0
 					csp.position = Vector3(tx + face_dir * 0.28, 0.34 + bob, tz + 0.27 + z_bias)
 					csp.sorting_offset = sp.sorting_offset + 0.02
@@ -1270,7 +1406,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		sp.sorting_offset = float(a_slot) * 0.01 + 0.005
 		_apply_sprite_frame(sp, akey, ar_rect, asz, target_h, float(vs["face"]) < 0.0, false, 0.0)
 		sp.position = Vector3(tx, 0.02, tz + a_bias)
-		sp.modulate = cur_day_tint
+		sp.modulate = cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.20, 0.0, 0.14))
 		dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.75 * target_w, 1.0, 0.40 * target_w)), Vector3(tx, 0.02, tz)))
 		dsh_cols.append(Color(1, 1, 1, 0.30))
 
@@ -1305,7 +1441,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		sp.sorting_offset = float(h_slot) * 0.01 + 0.002
 		_apply_sprite_frame(sp, hkey, hr, hsz, target_hh, false, false, 0.0)
 		sp.position = Vector3(hx, 0.02, hz + h_bias)
-		sp.modulate = (Color.WHITE if alive else Color(0.50, 0.45, 0.45, 0.55)) * cur_day_tint
+		sp.modulate = (Color.WHITE if alive else Color(0.50, 0.45, 0.45, 0.55)) * cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.20, 0.0, 0.14))
 		dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.78, 1.0, 0.42)), Vector3(hx, 0.02, hz)))
 		dsh_cols.append(Color(1, 1, 1, 0.36 if alive else 0.16))
 
@@ -1325,7 +1461,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 			vis_count += 1
 			_apply_sprite_frame(caravan_sprite, "caravan", cr, csz, 1.45, false, false, 0.0)
 			caravan_sprite.position = Vector3(cx, 0.02, cz)
-			caravan_sprite.modulate = cur_day_tint
+			caravan_sprite.modulate = cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.18, 0.0, 0.12))
 			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(1.1, 1.0, 0.52)), Vector3(cx, 0.02, cz)))
 			dsh_cols.append(Color(1, 1, 1, 0.38))
 
@@ -1494,14 +1630,20 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 				_draw_dashed_line_3d(p1, p2, Color(0.48, 0.92, 1.0, 0.85))
 				_draw_ring(p2.x, p2.z, 0.24, 0.24, 0.08, Color(0.48, 0.92, 1.0, 0.85), 12)
 
-	# 4. Drafted rings for all drafted alive pawns
+	# 4. Drafted rings for all drafted alive pawns (+ subtle night readability ring)
 	var pulse := 0.72 + 0.28 * sin(cur_elapsed * 3.2)
 	for p in (cached_snap.get("pawns", []) if cached_snap.get("pawns") is Array else []):
-		if not (p is Dictionary) or not bool(p.get("alive", true)) or not host._is_drafted(p):
+		if not (p is Dictionary) or not bool(p.get("alive", true)):
 			continue
 		var wp: Vector2 = host._pawn_world_pos(p)
-		_draw_ring(wp.x / tile_px, wp.y / tile_px + 0.22, 0.68, 0.68, 0.06, Color(COL_VERMILION, 0.92 * pulse), 28)
-		_draw_ring(wp.x / tile_px, wp.y / tile_px + 0.22, 0.52, 0.52, 0.06, Color(COL_WARM_GOLD, 0.86 * pulse), 24)
+		var ptx := wp.x / tile_px
+		var ptz := wp.y / tile_px
+		if host._is_drafted(p):
+			_draw_ring(ptx, ptz + 0.22, 0.68, 0.68, 0.06, Color(COL_VERMILION, 0.92 * pulse), 28)
+			_draw_ring(ptx, ptz + 0.22, 0.52, 0.52, 0.06, Color(COL_WARM_GOLD, 0.86 * pulse), 24)
+		elif cur_darkness > 0.20 and not bool(p.get("away", false)) and str(p.get("job", "")) != "core:sleep":
+			if ptx >= vx0 and ptx <= vx1 and ptz >= vz0 and ptz <= vz1:
+				_draw_ring(ptx, ptz + 0.22, 0.46, 0.46, 0.055, Color(0.84, 0.90, 0.98, clampf(cur_darkness * 0.38, 0.0, 0.26)), 20)
 
 	# 5. Targeted hostile ring
 	if host.targeted_hostile_id != null:

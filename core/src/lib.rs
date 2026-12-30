@@ -246,6 +246,10 @@ pub struct Pawn {
     /// outdoors) and species move_speed scale how often a cell
     /// step actually happens. 1.0 = one cell this tick.
     #[serde(default)] pub move_acc: f32,
+    /// Transient recent step trail (tick, x, y) for smooth client
+    /// interpolation across 3x/6x ticks without teleporting across water.
+    /// Excluded from save/hash so replay determinism is unchanged.
+    #[serde(skip)] pub recent_steps: Vec<(u64, i32, i32)>,
     /// Real injury/illness conditions (medical system): severity,
     /// bleeding, immunity/recovery and last treatment quality.
     /// Empty = healthy; starvation/exhaustion remain derived
@@ -1253,28 +1257,58 @@ impl Sim {
             };
             blob(&mut terrain, &mut tr, Terrain::Dirt, scale_count(26));
             blob(&mut terrain, &mut tr, Terrain::Sand, scale_count(7));
-            blob(&mut terrain, &mut tr, Terrain::ShallowWater, scale_count(6));
+            // Cohesive ponds (4-way orthogonal walk with rounded 2x2 cores)
+            // so pools never break into disconnected diagonal 1-tile puddles.
+            for _ in 0..scale_count(6) {
+                let (mut x, mut y) = (tr.below(w as u64) as i32, tr.below(h as u64) as i32);
+                let steps = 5 + tr.below(8);
+                for _ in 0..steps {
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let (px, py) = (x + dx, y + dy);
+                        if px >= 0 && px < w && py >= 0 && py < h
+                            && (px - camp_x).abs() + (py - camp_y).abs() > 6
+                            && (dx == 0 && dy == 0 || tr.below(5) != 0)
+                        {
+                            terrain[(py * w + px) as usize] = Terrain::ShallowWater;
+                        }
+                    }
+                    let (sx, sy) = match tr.below(4) {
+                        0 => (1, 0),
+                        1 => (-1, 0),
+                        2 => (0, 1),
+                        _ => (0, -1),
+                    };
+                    x = (x + sx).clamp(0, w - 1);
+                    y = (y + sy).clamp(0, h - 1);
+                }
+            }
         }
         // River (Hu 2026-12-29): a meandering north-south band west
         // of camp -- deep centre (impassable), shallow banks
-        // (wadeable, fetchable), sand shore. Centre stays x camp_x-14..camp_x-10
-        // so the east bank is always ~8-12 tiles from the stockpile
-        // (camp_x,camp_y) and never floods camp, beds, stations or the
-        // guaranteed stone/berry ring. Shallow FORDS break the deep
-        // centre every ~16 rows (plus one by camp) so the river is
-        // crossable and never splits the map -- shallow banks alone
-        // do not connect across a continuous deep band.
+        // (wadeable, fetchable), sand shore. Two-harmonic meander +
+        // gentle width variation for organic curves while keeping
+        // east bank ~8-12 tiles from stockpile and camp dry.
+        // Shallow FORDS break the deep centre every ~16 rows (plus
+        // one by camp) so the river is crossable and never splits the map.
         {
             let phase = (seed % 628) as f32 / 100.0;
             for y in 0..h {
-                let cx = (camp_x - 12) + (2.5 * ((y as f32) * 0.11 + phase).sin())
-                    .round() as i32;
+                let yf = y as f32;
+                let cx_f = (camp_x - 12) as f32
+                    + 2.0 * (yf * 0.085 + phase).sin()
+                    + 0.9 * (yf * 0.19 + phase * 1.7).cos();
+                let cx = cx_f.round() as i32;
+                let extra_w: i32 = if (yf * 0.14 + phase * 0.6).sin() > 0.45 { 1 } else { 0 };
                 let ford = ((camp_y - 2)..=camp_y).contains(&y)
                     || (y + (seed % 16) as i32) % 16 < 2;
-                for (dx, kind) in [(-2, Terrain::Sand), (-1, Terrain::ShallowWater),
-                                   (0, if ford { Terrain::ShallowWater }
-                                       else { Terrain::DeepWater }),
-                                   (1, Terrain::ShallowWater), (2, Terrain::Sand)] {
+                for dx in -2..=(2 + extra_w) {
+                    let kind = if dx == -2 || dx == 2 + extra_w {
+                        Terrain::Sand
+                    } else if ford || dx == -1 || dx == 1 + extra_w {
+                        Terrain::ShallowWater
+                    } else {
+                        Terrain::DeepWater
+                    };
                     let x = cx + dx;
                     if x >= 0 && x < w {
                         terrain[(y * w + x) as usize] = kind;
@@ -1458,7 +1492,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1517,6 +1551,22 @@ impl Sim {
         }
     }
     pub fn walkable_at(&self, x: i32, y: i32) -> bool { self.move_cost_at(x, y).is_some() }
+    /// Move pawn to a new tile and record transient step history so the
+    /// client can animate every stepped tile instead of snapping across rivers.
+    fn move_pawn_to(&mut self, pi: usize, nx: i32, ny: i32) {
+        if self.pawns[pi].x == nx && self.pawns[pi].y == ny {
+            return;
+        }
+        self.pawns[pi].x = nx;
+        self.pawns[pi].y = ny;
+        let t = self.tick;
+        let trail = &mut self.pawns[pi].recent_steps;
+        trail.push((t, nx, ny));
+        if trail.len() > 12 {
+            let drop = trail.len() - 12;
+            trail.drain(0..drop);
+        }
+    }
     /// Nearest walkable cell to (x, y) excluding the cell itself
     /// (BFS rings, deterministic). Used to push pawns out of a cell a
     /// blocking object is about to occupy.
@@ -5108,7 +5158,7 @@ impl Sim {
             if !self.walkable_at(self.pawns[i].x, self.pawns[i].y) {
                 if let Some((nx, ny)) = self.nearest_walkable(
                     self.pawns[i].x, self.pawns[i].y) {
-                    self.pawns[i].x = nx; self.pawns[i].y = ny;
+                    self.move_pawn_to(i, nx, ny);
                 }
             }
             let (px, py) = (self.pawns[i].x, self.pawns[i].y);
@@ -5136,7 +5186,13 @@ impl Sim {
                                 Some(ObjKind::Bed)
                                 | Some(ObjKind::SleepingBag))))));
             if needs_move {
+                let terrain_factor = match self.terrain_at(px, py) {
+                    Terrain::ShallowWater => (1.0 / self.params.terrain.shallow_water.max(1.0)).min(0.45),
+                    Terrain::Sand => 0.90,
+                    _ => 1.0,
+                };
                 let speed = self.weather_move_factor_at(px, py)
+                    * terrain_factor
                     * self.pawns[i].attr.as_ref()
                         .map(|a| a.move_speed).unwrap_or(1.0)
                     * if Self::has_prosthetic(&self.pawns[i],
@@ -5147,7 +5203,7 @@ impl Sim {
                         &self.pawns[i]) * 0.5);
                 self.pawns[i].move_acc += speed.max(0.05);
                 if self.pawns[i].move_acc < 1.0 {
-                    continue; // weather-slowed: no step this tick
+                    continue; // weather/terrain-slowed: no step this tick
                 }
                 self.pawns[i].move_acc =
                     (self.pawns[i].move_acc - 1.0).min(0.99);
@@ -5161,11 +5217,11 @@ impl Sim {
                             Some(ObjKind::Bed)
                             | Some(ObjKind::SleepingBag))));
             if onto_target {
-                self.pawns[i].x = job.tx; self.pawns[i].y = job.ty;
+                self.move_pawn_to(i, job.tx, job.ty);
             } else if dist > 1 && !at_tree {
                 if let Some((nx, ny)) = self.next_step(px, py, job.tx, job.ty)
                     .filter(|&(nx, ny)| self.walkable_at(nx, ny)) {
-                    self.pawns[i].x = nx; self.pawns[i].y = ny;
+                    self.move_pawn_to(i, nx, ny);
                 } else {
                     // unreachable: drop job, L2 will re-decide next tick
                     self.pawns[i].job = None;
@@ -5185,7 +5241,7 @@ impl Sim {
                     .find(|&(nx, ny)| self.walkable_at(nx, ny)
                         && self.object_at(nx, ny)
                             != Some(ObjKind::Wall)) {
-                    self.pawns[i].x = nx; self.pawns[i].y = ny;
+                    self.move_pawn_to(i, nx, ny);
                 } else {
                     self.pawns[i].job = None; // boxed in; re-decide
                 }
@@ -5282,7 +5338,7 @@ impl Sim {
                         if nx >= 0 && ny >= 0 && nx < self.w as i32 && ny < self.h as i32
                             && self.walkable_at(nx, ny)
                             && !self.pawns.iter().any(|q| q.alive && q.x == nx && q.y == ny) {
-                            self.pawns[j].x = nx; self.pawns[j].y = ny; break;
+                            self.move_pawn_to(j, nx, ny); break;
                         }
                     }
                 }
@@ -8483,6 +8539,7 @@ impl Sim {
     fn pawn_hot_json(&self, p: &Pawn) -> serde_json::Value {
         serde_json::json!({
             "id": p.id, "x": p.x, "y": p.y,
+            "trail": p.recent_steps,
             "hunger": p.hunger, "sleep": p.sleep,
             "belonging": p.belonging, "entertainment": p.entertainment,
             "hygiene": p.hygiene, "safety": p.safety,
@@ -11081,6 +11138,69 @@ mod tests {
             let snap = sim.snapshot();
             assert!(snap["water"]["river_cells"].as_u64().unwrap() > 200);
         }
+    }
+
+    #[test]
+    fn river_crossing_wades_slowly_and_never_jumps_deep_water() {
+        let mut sim = Sim::new(42);
+        // Pick a row with DeepWater flanked by walkable land east & west.
+        let (dx, dy) = (1..99)
+            .flat_map(|y| (20..48).map(move |x| (x, y)))
+            .find(|&(x, y)| sim.terrain_at(x, y) == Terrain::DeepWater)
+            .expect("deep water row");
+        let east = ((dx + 1)..49)
+            .find(|&x| sim.walkable_at(x, dy)
+                && sim.terrain_at(x, dy) != Terrain::ShallowWater)
+            .expect("east bank");
+        let west = (1..dx)
+            .rev()
+            .find(|&x| sim.walkable_at(x, dy)
+                && sim.terrain_at(x, dy) != Terrain::ShallowWater)
+            .expect("west bank");
+        sim.pawns[0].x = east;
+        sim.pawns[0].y = dy;
+        sim.pawns[0].hunger = 95.0;
+        sim.pawns[0].sleep = 95.0;
+        sim.pawns[0].safety = 95.0;
+        sim.pawns[0].drafted = true;
+        sim.pawns[0].move_acc = 0.0;
+        sim.pawns[0].recent_steps.clear();
+        sim.order_goto(sim.pawns[0].id, west, dy).unwrap();
+
+        let (mut prev_x, mut prev_y) = (east, dy);
+        let mut water_ticks = 0usize;
+        let mut water_steps = 0usize;
+        let mut land_ticks = 0usize;
+        let mut land_steps = 0usize;
+        for _ in 0..200 {
+            let start_t = sim.terrain_at(prev_x, prev_y);
+            sim.step();
+            let (nx, ny) = (sim.pawns[0].x, sim.pawns[0].y);
+            assert_ne!(sim.terrain_at(nx, ny), Terrain::DeepWater,
+                "pawn never enters DeepWater at ({nx},{ny})");
+            let md = (nx - prev_x).abs() + (ny - prev_y).abs();
+            assert!(md <= 1, "single-tile step invariant violated: ({prev_x},{prev_y}) -> ({nx},{ny})");
+            if start_t == Terrain::ShallowWater {
+                water_ticks += 1;
+                if md == 1 { water_steps += 1; }
+            } else {
+                land_ticks += 1;
+                if md == 1 { land_steps += 1; }
+            }
+            prev_x = nx;
+            prev_y = ny;
+            if (nx, ny) == (west, dy) { break; }
+        }
+        assert_eq!((prev_x, prev_y), (west, dy), "pawn reached west bank via ford");
+        assert!(water_steps >= 2, "crossed shallow ford tiles: {water_steps}");
+        let water_rate = water_ticks as f32 / water_steps as f32;
+        let land_rate = land_ticks as f32 / land_steps.max(1) as f32;
+        assert!(water_rate > land_rate * 1.5,
+            "wading slows movement: water_rate={water_rate:.2}, land_rate={land_rate:.2}");
+        assert!(!sim.pawns[0].recent_steps.is_empty(), "step trail populated");
+        let snap = sim.snapshot();
+        assert!(snap["pawns"][0]["trail"].as_array().map_or(false, |a| !a.is_empty()),
+            "snapshot exposes trail for smooth client interpolation");
     }
 
     #[test]
@@ -14420,7 +14540,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -18787,7 +18907,7 @@ impl Sim {
                     defiance: 0.0, faction: None,
                     mission_thought: None, charge_thought: None, drafted: false,
                     medical_policy: default_medical_policy(),
-                    move_acc: 0.0, conditions: vec![],
+                    move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![],
                     clothing: None, prosthetics: vec![],
                     away: false, expedition_id: None,
                     leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0 });
@@ -21059,8 +21179,7 @@ impl Sim {
                                 self.next_step(px, py, sx, sy)
                                 .filter(|&(nx, ny)|
                                     self.walkable_at(nx, ny)) {
-                            self.pawns[pi].x = nx;
-                            self.pawns[pi].y = ny;
+                            self.move_pawn_to(pi, nx, ny);
                         }
                         continue;
                     }
@@ -21097,8 +21216,7 @@ impl Sim {
                         self.next_step(px, py, h.x, h.y)
                             .filter(|&(nx, ny)|
                                 self.walkable_at(nx, ny)) {
-                        self.pawns[pi].x = nx;
-                        self.pawns[pi].y = ny;
+                        self.move_pawn_to(pi, nx, ny);
                     }
                 }
                 continue;
@@ -21226,8 +21344,7 @@ impl Sim {
                                 )
                             });
                         if let Some((nx, ny)) = best_step {
-                            self.pawns[pi].x = nx;
-                            self.pawns[pi].y = ny;
+                            self.move_pawn_to(pi, nx, ny);
                         }
                         let recently_fled = self.events.iter().rev().take(40).any(|e| {
                             e.kind == "combat_flee"

@@ -400,8 +400,11 @@ static func make_warm_light_image() -> Image:
 		for x in range(sz):
 			var dx := (float(x) - center) / center
 			var d := clampf(sqrt(dx * dx + dy * dy), 0.0, 1.0)
-			var falloff := pow(1.0 - d, 1.85)
-			var col := Color(1.0, lerpf(0.72, 0.92, 1.0 - d), lerpf(0.32, 0.62, 1.0 - d), falloff)
+			# Smooth Gaussian falloff fading softly to zero (no hard yellow discs).
+			var g := exp(-d * d * 4.6)
+			var edge_fade := 1.0 - smoothstep(0.76, 1.0, d)
+			var falloff := clampf(g * edge_fade, 0.0, 1.0)
+			var col := Color(1.0, 0.94, 0.84, falloff)
 			img.set_pixel(x, y, col)
 	return img
 

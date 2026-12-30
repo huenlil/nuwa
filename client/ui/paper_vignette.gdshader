@@ -3,8 +3,8 @@ shader_type canvas_item;
 // Static washi-fibre noise at low alpha plus soft edge darkening.
 // Rendered on a CanvasLayer above the world, below the HUD.
 
-uniform float noise_alpha : hint_range(0.0, 0.2) = 0.08;
-uniform float vignette_strength : hint_range(0.0, 0.4) = 0.18;
+uniform float noise_alpha : hint_range(0.0, 0.2) = 0.06;
+uniform float vignette_strength : hint_range(0.0, 0.4) = 0.12;
 uniform vec4 paper_tint : source_color = vec4(0.953, 0.925, 0.882, 1.0);
 uniform vec4 shade_tint : source_color = vec4(0.180, 0.161, 0.141, 1.0);
 
@@ -26,7 +26,7 @@ void fragment() {
 	vec2 centered = UV - vec2(0.5);
 	centered.x *= 1.25;
 	float dist = length(centered) * 1.4142;
-	float vignette = smoothstep(0.55, 1.15, dist) * vignette_strength;
+	float vignette = smoothstep(0.70, 1.22, dist) * vignette_strength;
 
 	vec3 col = mix(shade_tint.rgb, paper_tint.rgb, grain);
 	float alpha = noise_alpha * (0.45 + 0.55 * abs(grain - 0.5) * 2.0) + vignette;

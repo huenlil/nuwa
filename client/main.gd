@@ -55,7 +55,7 @@ const COL_VERMILION := Color(0.784, 0.353, 0.267, 1.0)    # #C85A44
 const COL_MOSS := Color(0.420, 0.557, 0.388, 1.0)         # #6B8E63
 const COL_INK := Color(0.231, 0.196, 0.165, 1.0)          # #3B322A
 const COL_PAPER_TEXT := Color(0.941, 0.910, 0.863, 1.0)   # #F0E8DC
-const COL_WARM_LIGHT := Color(1.0, 0.816, 0.541, 1.0)     # #FFD08A
+const COL_WARM_LIGHT := Color(1.0, 0.878, 0.659, 1.0)     # #FFE0A8 amber warm white
 const COL_MUTED := Color(0.45, 0.40, 0.35, 1.0)
 const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}  # kind -> radius in tiles
 
@@ -255,17 +255,17 @@ const DESIGNATION_ICONS := {
 	"harvest": "🌾",
 }
 
-# CanvasModulate day/night keyframes (Godot_spec.md 2.3): dawn #B8C8DC,
-# day #FFF6E8, dusk #E8A67A, night #3A4668 (readable, never pure black).
+# CanvasModulate day/night keyframes (Godot_spec.md 4.2): dawn #B8C8DC,
+# day #FFF6E8, dusk #E8A67A, night #637193 (within #5B698C-#6A789B floor).
 const TINT_KEYS := [
-	[0.0, Color(0.227, 0.275, 0.408)],
-	[4.5, Color(0.227, 0.275, 0.408)],
-	[5.5, Color(0.722, 0.784, 0.863)],
+	[0.0, Color(0.388, 0.443, 0.576)],
+	[4.5, Color(0.388, 0.443, 0.576)],
+	[5.8, Color(0.722, 0.784, 0.863)],
 	[8.0, Color(1.0, 0.965, 0.910)],
 	[16.0, Color(1.0, 0.965, 0.910)],
 	[18.0, Color(0.910, 0.651, 0.478)],
-	[19.5, Color(0.227, 0.275, 0.408)],
-	[24.0, Color(0.227, 0.275, 0.408)],
+	[19.5, Color(0.388, 0.443, 0.576)],
+	[24.0, Color(0.388, 0.443, 0.576)],
 ]
 
 var core_port := 17777
@@ -577,6 +577,11 @@ var sys_box: VBoxContainer
 var sys_title: Label
 var sys_mode := "animals"
 var sys_built_sig := ""
+var sys_tab_btns: Dictionary = {}
+var prod_station_filter := "all"
+var prod_cat_filter := "all"
+var animal_species_filter := "all"
+var trade_cat_filter := "all"
 const ANIMAL_NAMES := {"rabbit": "兔子", "chicken": "雞",
 	"fox": "狐狸", "deer": "鹿", "goat": "山羊", "wolf": "狼"}
 const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
@@ -686,6 +691,8 @@ var particle_timer := 99.0
 var pawn_vis_from: Dictionary = {}
 var pawn_vis_to: Dictionary = {}
 var pawn_vis_t: Dictionary = {}
+var pawn_vis_path: Dictionary = {}       # int pid -> PackedVector2Array (step-by-step waypoints)
+var pawn_last_trail_tick: Dictionary = {} # int pid -> int last consumed trail tick
 
 var hud_dirty := true
 var last_hud_tick := -1
@@ -1242,9 +1249,13 @@ func _setup_daynight() -> void:
 	lights_root.z_index = 40
 	add_child(lights_root)
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.50, 0.75, 1.0])
 	grad.colors = PackedColorArray([
-		Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0)])
+		Color(1, 1, 1, 1.0),
+		Color(1, 1, 1, 0.68),
+		Color(1, 1, 1, 0.30),
+		Color(1, 1, 1, 0.08),
+		Color(1, 1, 1, 0.0)])
 	light_texture = GradientTexture2D.new()
 	light_texture.gradient = grad
 	light_texture.fill = GradientTexture2D.FILL_RADIAL
@@ -1350,7 +1361,7 @@ func _update_daynight_and_lights() -> void:
 		canvas_modulate.color = tint
 	var lum := 0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b
 	var darkness := clampf(1.0 - lum, 0.0, 1.0)
-	var base_energy := lerpf(0.18, 1.55, darkness)
+	var base_energy := lerpf(0.08, 0.72, darkness)
 	for key in light_pool.keys():
 		var li: PointLight2D = light_pool[key]
 		var flicker := 1.0 + 0.07 * sin(elapsed_total * 7.0 + float(li.get_meta("phase", 0.0)))
@@ -1466,12 +1477,12 @@ func _streak_texture() -> ImageTexture:
 		var a := sin(PI * float(y) / 35.0)
 		for x in range(6):
 			var core := 1.0 - absf(float(x) - 2.5) / 2.5
-			img.set_pixel(x, y, Color(0.82, 0.90, 1.0, a * core * 0.85))
+			img.set_pixel(x, y, Color(0.722, 0.784, 0.863, a * core * 0.26))
 	return ImageTexture.create_from_image(img)
 
 func _make_rain_particles() -> GPUParticles2D:
 	var gp := GPUParticles2D.new()
-	gp.amount = 1100
+	gp.amount = 420
 	gp.lifetime = 0.85
 	gp.preprocess = 0.85
 	gp.local_coords = false
@@ -3035,7 +3046,9 @@ func _setup_systems_window(root: Control) -> void:
 	b_close.pressed.connect(func() -> void: _hide_modal(sys_win))
 	hdr.add_child(b_close)
 	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
 	v.add_child(tabs)
+	sys_tab_btns.clear()
 	for tab in [["animals", "動物"], ["wildlife", "野生"],
 			["production", "生產"], ["trade", "貿易"],
 			["factions", "派系訴求"], ["expedition", "遠征"]]:
@@ -3045,6 +3058,7 @@ func _setup_systems_window(root: Control) -> void:
 		var mode: String = tab[0]
 		tb.pressed.connect(func() -> void: _open_systems(mode))
 		tabs.add_child(tb)
+		sys_tab_btns[mode] = tb
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, 440)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3143,11 +3157,18 @@ func _assignment_text(v: Variant) -> String:
 		return ""
 	if v is Dictionary:
 		var parts: Array[String] = []
-		for k in ["task", "assignment", "group", "role", "kind", "name"]:
-			if str(v.get(k, "")) not in ["", "<null>"]:
-				parts.append(I18n.work_group_name(str(v.get(k, ""))))
-				break
-		if str(v.get("detail", "")) not in ["", "<null>"]:
+		var aid := str(v.get("action_id", ""))
+		if aid not in ["", "<null>"]:
+			parts.append(I18n.action_name(aid))
+		else:
+			for k in ["task", "assignment", "group", "role", "kind"]:
+				if str(v.get(k, "")) not in ["", "<null>"]:
+					parts.append(I18n.work_group_name(str(v.get(k, ""))))
+					break
+		var reason := str(v.get("reason", ""))
+		if reason not in ["", "<null>"]:
+			parts.append(reason)
+		elif str(v.get("detail", "")) not in ["", "<null>"]:
 			parts.append(str(v.get("detail", "")))
 		return " ".join(parts)
 	var txt := str(v)
@@ -3812,10 +3833,259 @@ func _add_map_preview_row(preview: Variant, label: String, exp: Dictionary = {})
 	row.add_child(lbl)
 	sys_box.add_child(row)
 
+func _item_category_id(item_id: String) -> String:
+	if item_id in ["raw_water", "clean_water", "food", "preserved_food", "potato", "rice", "egg", "milk", "meat", "meal", "cheese", "beer"]:
+		return "food"
+	if item_id in ["wool", "leather", "cloth", "clothing", "leather_clothing"]:
+		return "textile"
+	if item_id in ["herb", "medicine", "advanced_medicine", "prosthetic_arm", "prosthetic_leg", "neural_implant"]:
+		return "medical"
+	if item_id in ["club", "bow", "arrow"]:
+		return "combat"
+	return "material"
+
+func _item_category_label(cat: String) -> String:
+	return str({
+		"all": "全部分類",
+		"food": "食物／飲水",
+		"material": "建材／工具",
+		"textile": "紡織／衣物",
+		"medical": "醫療／義體",
+		"combat": "武器／彈藥",
+	}.get(cat, cat))
+
+func _make_info_banner() -> Array:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.93, 0.90, 0.84, 0.95)
+	fsb.border_color = Color(0.65, 0.58, 0.48, 0.80)
+	fsb.set_border_width_all(1)
+	fsb.set_corner_radius_all(4)
+	fsb.content_margin_left = 10
+	fsb.content_margin_right = 10
+	fsb.content_margin_top = 6
+	fsb.content_margin_bottom = 6
+	panel.add_theme_stylebox_override("panel", fsb)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 5)
+	panel.add_child(vbox)
+	return [panel, vbox]
+
+func _sys_section_title(text: String) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.add_theme_color_override("font_color", COL_VERMILION)
+	lbl.add_theme_font_size_override("font_size", clampi(content_font_size + 1, 13, 22))
+	sys_box.add_child(lbl)
+
+func _recipe_category(r: Dictionary) -> String:
+	var rid := str(r.get("id", ""))
+	if rid in ["purify_water", "preserve_food", "cook_meal", "make_cheese", "cook_potato_meal", "cook_rice_meal"]:
+		return "food"
+	if rid in ["weave_cloth", "tailor_clothing", "make_leather_clothing"]:
+		return "textile"
+	if rid in ["make_medicine", "make_advanced_medicine", "make_prosthetic_arm", "make_prosthetic_leg", "make_neural_implant"]:
+		return "medical"
+	if rid in ["make_club", "make_bow", "make_arrows"]:
+		return "combat"
+	var prods = r.get("produces", {})
+	if prods is Dictionary:
+		for pk in prods.keys():
+			var ks := str(pk)
+			if ks in ["clean_water", "food", "preserved_food", "meal", "cheese"]:
+				return "food"
+			if ks in ["cloth", "clothing", "leather_clothing"]:
+				return "textile"
+			if ks in ["medicine", "advanced_medicine", "prosthetic_arm", "prosthetic_leg", "neural_implant"]:
+				return "medical"
+			if ks in ["club", "bow", "arrow"]:
+				return "combat"
+	return "material"
+
+func _recipe_icon_tex(r: Dictionary) -> Texture2D:
+	var prods = r.get("produces", {})
+	if prods is Dictionary:
+		for pk in prods.keys():
+			var ks := str(pk)
+			if item_textures.has(ks):
+				return item_textures[ks]
+	var tname := str(r.get("tool", ""))
+	if tname not in ["", "<null>"] and item_textures.has(tname):
+		return item_textures[tname]
+	var cons = r.get("consumes", {})
+	if cons is Dictionary:
+		for ck in cons.keys():
+			var cks := str(ck)
+			if item_textures.has(cks):
+				return item_textures[cks]
+	return null
+
+func _make_table_panel() -> Array:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.97, 0.95, 0.90, 0.98)
+	sb.border_color = Color(0.55, 0.48, 0.39, 0.90)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	panel.add_theme_stylebox_override("panel", sb)
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 0)
+	panel.add_child(vbox)
+	return [panel, vbox]
+
+func _style_filter_btn(b: Button, active: bool) -> void:
+	var sb := StyleBoxFlat.new()
+	if active:
+		sb.bg_color = Color(0.72, 0.34, 0.24, 0.95)
+		sb.border_color = Color(0.46, 0.19, 0.12, 1.0)
+		b.add_theme_color_override("font_color", Color(0.99, 0.97, 0.92))
+		b.add_theme_color_override("font_hover_color", Color(0.99, 0.97, 0.92))
+		b.add_theme_color_override("font_pressed_color", Color(0.99, 0.97, 0.92))
+	else:
+		sb.bg_color = Color(0.94, 0.91, 0.84, 0.95)
+		sb.border_color = Color(0.62, 0.54, 0.44, 0.85)
+		b.add_theme_color_override("font_color", COL_INK)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	b.add_theme_stylebox_override("normal", sb)
+	if not active:
+		var sbh := sb.duplicate() as StyleBoxFlat
+		sbh.bg_color = Color(0.90, 0.85, 0.76, 1.0)
+		b.add_theme_stylebox_override("hover", sbh)
+	else:
+		b.add_theme_stylebox_override("hover", sb)
+
+func _add_grid_row(parent: VBoxContainer, cells: Array, is_header: bool, row_idx: int, dimmed: bool = false) -> void:
+	var row_panel := PanelContainer.new()
+	row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var rsb := StyleBoxFlat.new()
+	if is_header:
+		rsb.bg_color = Color(0.86, 0.81, 0.72, 0.96)
+		rsb.border_color = Color(0.55, 0.48, 0.39, 0.95)
+		rsb.border_width_bottom = 2
+	else:
+		rsb.bg_color = Color(0.97, 0.95, 0.90, 0.96) if row_idx % 2 == 0 else Color(0.92, 0.89, 0.82, 0.96)
+		rsb.border_color = Color(0.76, 0.70, 0.60, 0.85)
+		rsb.border_width_bottom = 1
+	rsb.content_margin_left = 2
+	rsb.content_margin_right = 2
+	rsb.content_margin_top = 0
+	rsb.content_margin_bottom = 0
+	row_panel.add_theme_stylebox_override("panel", rsb)
+
+	var hbox := HBoxContainer.new()
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_theme_constant_override("separation", 0)
+	row_panel.add_child(hbox)
+
+	var text_col_default := Color(0.28, 0.22, 0.16) if is_header else (Color(0.45, 0.42, 0.38, 0.88) if dimmed else COL_INK)
+	for ci in range(cells.size()):
+		if ci > 0:
+			var div := ColorRect.new()
+			div.color = Color(0.70, 0.63, 0.53, 0.75) if is_header else Color(0.74, 0.68, 0.58, 0.70)
+			div.custom_minimum_size = Vector2(1, 0)
+			div.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			hbox.add_child(div)
+		var spec: Dictionary = cells[ci]
+		var margin := MarginContainer.new()
+		margin.add_theme_constant_override("margin_left", 7)
+		margin.add_theme_constant_override("margin_right", 7)
+		margin.add_theme_constant_override("margin_top", 5 if is_header else 4)
+		margin.add_theme_constant_override("margin_bottom", 5 if is_header else 4)
+		var min_w := float(spec.get("min_w", 64))
+		if min_w > 0.0:
+			margin.custom_minimum_size = Vector2(min_w, 0)
+		if bool(spec.get("expand", false)):
+			margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			margin.size_flags_stretch_ratio = float(spec.get("ratio", 1.0))
+
+		if spec.has("buttons"):
+			var bh := HBoxContainer.new()
+			bh.add_theme_constant_override("separation", 4)
+			bh.alignment = BoxContainer.ALIGNMENT_CENTER
+			bh.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			var btns: Array = spec["buttons"]
+			for bspec in btns:
+				var b := Button.new()
+				b.text = str(bspec[0])
+				b.focus_mode = Control.FOCUS_NONE
+				b.add_theme_font_size_override("font_size", clampi(content_font_size - 1, 11, 20))
+				if bspec.size() >= 3 and bool(bspec[2]):
+					b.disabled = true
+				if bspec.size() >= 4 and str(bspec[3]) != "":
+					b.tooltip_text = str(bspec[3])
+				var action = bspec[1]
+				if action is Callable:
+					var cb_fn: Callable = action
+					b.pressed.connect(func() -> void:
+						cb_fn.call()
+						sys_built_sig = "")
+				else:
+					var payload: Dictionary = action
+					b.pressed.connect(func() -> void:
+						_sys_cmd(payload))
+				bh.add_child(b)
+			margin.add_child(bh)
+		else:
+			var icon_tex: Texture2D = spec.get("icon", null)
+			if icon_tex != null:
+				var ih := HBoxContainer.new()
+				ih.add_theme_constant_override("separation", 6)
+				ih.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				var tr := TextureRect.new()
+				tr.texture = icon_tex
+				tr.custom_minimum_size = Vector2(20, 20)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				if dimmed:
+					tr.modulate = Color(0.85, 0.85, 0.85, 0.65)
+				ih.add_child(tr)
+				var lbl := Label.new()
+				lbl.text = str(spec.get("text", ""))
+				lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				lbl.add_theme_font_size_override("font_size", clampi(content_font_size - (1 if not is_header else 1), 11, 20))
+				var tcol_v = spec.get("color", null)
+				lbl.add_theme_color_override("font_color", tcol_v if tcol_v is Color else text_col_default)
+				ih.add_child(lbl)
+				margin.add_child(ih)
+			else:
+				var lbl := Label.new()
+				lbl.text = str(spec.get("text", ""))
+				lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				if bool(spec.get("center", false)):
+					lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				lbl.add_theme_font_size_override("font_size", clampi(content_font_size - (1 if not is_header else 1), 11, 20))
+				var tcol_v = spec.get("color", null)
+				lbl.add_theme_color_override("font_color", tcol_v if tcol_v is Color else text_col_default)
+				margin.add_child(lbl)
+		hbox.add_child(margin)
+	parent.add_child(row_panel)
+
 func _rebuild_systems_window(force: bool = false) -> void:
 	if not sys_box:
 		return
-	var sig := sys_mode + "|" + str(int(snap.get("tick", 0)) / 30)
+	for tk in sys_tab_btns.keys():
+		var tbtn: Button = sys_tab_btns[tk]
+		if is_instance_valid(tbtn):
+			_style_filter_btn(tbtn, str(tk) == sys_mode)
+	var extra_sig := ""
+	if sys_mode == "production":
+		extra_sig = "|" + prod_station_filter + "|" + prod_cat_filter
+	elif sys_mode == "animals" or sys_mode == "wildlife":
+		extra_sig = "|" + animal_species_filter
+	elif sys_mode == "trade":
+		extra_sig = "|" + trade_cat_filter
+	var sig := sys_mode + "|" + str(int(snap.get("tick", 0)) / 30) + extra_sig
 	if not force and sig == sys_built_sig:
 		return
 	sys_built_sig = sig
@@ -3831,157 +4101,470 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		return str(q.get("name", "#" + str(pid))) \
 			if not q.is_empty() else "#" + str(pid)
 	if sys_mode == "animals" or sys_mode == "wildlife":
-		var any := false
+		var want_tamed := sys_mode == "animals"
+		var matched: Array = []
+		var sp_counts: Dictionary = {}
+		var sp_order: Array[String] = []
+		for pref in ["rabbit", "chicken", "goat", "fox", "deer", "wolf"]:
+			sp_order.append(pref)
+			sp_counts[pref] = 0
 		for a in snap.get("animals", []):
 			if not (a is Dictionary):
 				continue
-			var tamed := bool(a.get("tamed", false))
-			if (sys_mode == "animals") != tamed:
+			if bool(a.get("tamed", false)) != want_tamed:
 				continue
-			any = true
-			var aid := int(a.get("id", -1))
-			var sp := str(a.get("species", ""))
-			var head := "%s #%d（%d,%d）" % [
-				str(ANIMAL_NAMES.get(sp, sp)), aid,
-				int(a.get("x", 0)), int(a.get("y", 0))]
-			# Yield / designation fields may not exist yet (defensive).
-			var yield_parts: Array[String] = []
-			if a.get("meat_yield", null) != null:
-				yield_parts.append("肉×" + _fmt_num(a.get("meat_yield")))
-			if a.get("leather_yield", null) != null:
-				yield_parts.append("皮×" + _fmt_num(a.get("leather_yield")))
-			var yield_text := ("　屠宰產出 " + " ".join(yield_parts)) \
-				if not yield_parts.is_empty() else ""
-			var hunt_des := bool(a.get("hunt_designated", false))
-			var slaughter_des := bool(a.get("slaughter_designated", false))
-			var des_text := ""
-			if hunt_des:
-				des_text += "【獵殺指定】"
-			if slaughter_des:
-				des_text += "【屠宰指定】"
-			if tamed:
-				var owner = a.get("owner_id", null)
-				var extra := "寵物" if bool(a.get("pet", false)) \
-					else "畜牧"
-				if str(a.get("product", "")) != "":
-					extra += " 產出 " + I18n.item_name(
-						str(a.get("product", "")))
-				var tbuttons: Array = []
-				if slaughter_des:
-					tbuttons.append(["取消屠宰", {"type": "animal",
-						"op": "cancel_slaughter", "animal_id": aid}])
+			matched.append(a)
+			var asp := str(a.get("species", ""))
+			if not sp_counts.has(asp):
+				sp_counts[asp] = 0
+				sp_order.append(asp)
+			sp_counts[asp] = int(sp_counts[asp]) + 1
+		if animal_species_filter != "all" and int(sp_counts.get(animal_species_filter, 0)) <= 0:
+			animal_species_filter = "all"
+
+		var af_banner := _make_info_banner()
+		var af_row := HFlowContainer.new()
+		af_row.add_theme_constant_override("h_separation", 6)
+		af_row.add_theme_constant_override("v_separation", 4)
+		var af_lbl := Label.new()
+		af_lbl.text = "物種："
+		af_lbl.custom_minimum_size = Vector2(48, 0)
+		af_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		af_lbl.add_theme_color_override("font_color", COL_WOOD)
+		af_row.add_child(af_lbl)
+		var all_sp_btn := Button.new()
+		all_sp_btn.text = "全部 (%d)" % matched.size()
+		all_sp_btn.focus_mode = Control.FOCUS_NONE
+		_style_filter_btn(all_sp_btn, animal_species_filter == "all")
+		all_sp_btn.pressed.connect(func() -> void:
+			animal_species_filter = "all"
+			sys_built_sig = ""
+			_rebuild_systems_window(true))
+		af_row.add_child(all_sp_btn)
+		for sp_k in sp_order:
+			var sc := int(sp_counts.get(sp_k, 0))
+			if sc <= 0:
+				continue
+			var cap_sp: String = sp_k
+			var spb := Button.new()
+			spb.text = "%s (%d)" % [str(ANIMAL_NAMES.get(sp_k, sp_k)), sc]
+			spb.focus_mode = Control.FOCUS_NONE
+			_style_filter_btn(spb, animal_species_filter == sp_k)
+			spb.pressed.connect(func() -> void:
+				animal_species_filter = cap_sp
+				sys_built_sig = ""
+				_rebuild_systems_window(true))
+			af_row.add_child(spb)
+		(af_banner[1] as VBoxContainer).add_child(af_row)
+		sys_box.add_child(af_banner[0])
+
+		var filtered_a: Array = []
+		for a in matched:
+			if animal_species_filter != "all" and str(a.get("species", "")) != animal_species_filter:
+				continue
+			filtered_a.append(a)
+
+		_sys_section_title("%s（顯示 %d / 總計 %d 隻）" % [
+			"已馴養動物" if want_tamed else "野生動物", filtered_a.size(), matched.size()])
+		var atbl := _make_table_panel()
+		var avbox: VBoxContainer = atbl[1]
+		if want_tamed:
+			_add_grid_row(avbox, [
+				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
+				{"text": "座標", "min_w": 78, "center": true},
+				{"text": "類型／產出", "min_w": 125, "expand": true, "ratio": 0.9},
+				{"text": "主人", "min_w": 108},
+				{"text": "屠宰產出", "min_w": 115, "center": true},
+				{"text": "操作", "min_w": 170, "center": true},
+			], true, 0)
+		else:
+			_add_grid_row(avbox, [
+				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
+				{"text": "座標", "min_w": 78, "center": true},
+				{"text": "馴養進度", "min_w": 92, "center": true},
+				{"text": "屠宰產出", "min_w": 115, "center": true},
+				{"text": "指定狀態", "min_w": 96, "center": true},
+				{"text": "操作", "min_w": 225, "center": true},
+			], true, 0)
+		if filtered_a.is_empty():
+			_add_grid_row(avbox, [
+				{"text": "（目前無符合動物）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		else:
+			for ai in range(filtered_a.size()):
+				var a: Dictionary = filtered_a[ai]
+				var aid := int(a.get("id", -1))
+				var sp := str(a.get("species", ""))
+				var a_frames: Dictionary = animal_frames.get(sp, {})
+				var a_icon: Texture2D = a_frames.get("idle", null)
+				var name_txt := "%s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid]
+				var pos_txt := "(%d, %d)" % [int(a.get("x", 0)), int(a.get("y", 0))]
+				var yield_parts: Array[String] = []
+				if a.get("meat_yield", null) != null:
+					yield_parts.append("肉×" + _fmt_num(a.get("meat_yield")))
+				if a.get("leather_yield", null) != null:
+					yield_parts.append("皮×" + _fmt_num(a.get("leather_yield")))
+				var yield_txt := " ".join(yield_parts) if not yield_parts.is_empty() else "—"
+				var hunt_des := bool(a.get("hunt_designated", false))
+				var slaughter_des := bool(a.get("slaughter_designated", false))
+				var tame_des := bool(a.get("tame_designated", false))
+				if want_tamed:
+					var owner = a.get("owner_id", null)
+					var extra := "寵物" if bool(a.get("pet", false)) else "畜牧"
+					if str(a.get("product", "")) != "":
+						extra += "・產出 " + I18n.item_name(str(a.get("product", "")))
+					if slaughter_des:
+						extra += "【屠宰指定】"
+					var tbuttons: Array = []
+					if slaughter_des:
+						tbuttons.append(["取消屠宰", {"type": "animal", "op": "cancel_slaughter", "animal_id": aid}])
+					else:
+						tbuttons.append(["指定屠宰", {"type": "animal", "op": "designate_slaughter", "animal_id": aid}])
+					tbuttons.append(["放生", {"type": "animal", "op": "release", "animal_id": aid}])
+					_add_grid_row(avbox, [
+						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
+						{"text": pos_txt, "min_w": 78, "center": true},
+						{"text": extra, "min_w": 125, "expand": true, "ratio": 0.9},
+						{"text": pawn_name.call(int(owner)) if owner != null else "無", "min_w": 108},
+						{"text": yield_txt, "min_w": 115, "center": true},
+						{"min_w": 170, "buttons": tbuttons},
+					], false, ai)
 				else:
-					tbuttons.append(["指定屠宰", {"type": "animal",
-						"op": "designate_slaughter", "animal_id": aid}])
-				tbuttons.append(["放生", {"type": "animal",
-					"op": "release", "animal_id": aid}])
-				_sys_row(head + " " + extra + " 主人：" + (
-					pawn_name.call(int(owner))
-					if owner != null else "無") + yield_text + des_text,
-					tbuttons)
-			else:
-				var wbuttons: Array = []
-				if hunt_des:
-					wbuttons.append(["取消獵殺", {"type": "animal",
-						"op": "cancel_hunt", "animal_id": aid}])
-				else:
-					wbuttons.append(["指定獵殺", {"type": "animal",
-						"op": "designate_hunt", "animal_id": aid}])
-				var tame_text := ""
-				if bool(a.get("tame_designated", false)):
-					tame_text = " 馴養進度 %d%%（已指定）" % int(
-						round(float(a.get("tame_progress", 0.0))
-							* 100.0))
-					wbuttons.append(["取消馴養", {"type": "animal",
-						"op": "cancel_tame", "animal_id": aid}])
-				else:
-					tame_text = " 馴養進度 %d%%" % int(round(
-						float(a.get("tame_progress", 0.0)) * 100.0))
-					wbuttons.append(["指定馴養（耗食物）",
-						{"type": "animal", "op": "designate_tame",
-						"animal_id": aid}])
-				_sys_row(head + tame_text + yield_text + des_text,
-					wbuttons)
-		if not any:
-			_sys_row("（無）", [])
-		_sys_row("雞產蛋、山羊產奶、兔子產羊毛；兔/狐為寵物跟隨主人。野生可指定獵殺，已馴養可指定屠宰（產出肉/皮）。", [])
+					var prog_txt := "%d%%" % int(round(float(a.get("tame_progress", 0.0)) * 100.0))
+					var st_parts: Array[String] = []
+					var st_col := Color(0.48, 0.44, 0.38)
+					if hunt_des:
+						st_parts.append("🏹 獵殺")
+						st_col = Color(0.72, 0.24, 0.18)
+					if tame_des:
+						st_parts.append("🧺 馴養")
+						if not hunt_des:
+							st_col = Color(0.20, 0.48, 0.30)
+					var wbuttons: Array = []
+					if hunt_des:
+						wbuttons.append(["取消獵殺", {"type": "animal", "op": "cancel_hunt", "animal_id": aid}])
+					else:
+						wbuttons.append(["指定獵殺", {"type": "animal", "op": "designate_hunt", "animal_id": aid}])
+					if tame_des:
+						wbuttons.append(["取消馴養", {"type": "animal", "op": "cancel_tame", "animal_id": aid}])
+					else:
+						wbuttons.append(["指定馴養（耗食物）", {"type": "animal", "op": "designate_tame", "animal_id": aid}])
+					_add_grid_row(avbox, [
+						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
+						{"text": pos_txt, "min_w": 78, "center": true},
+						{"text": prog_txt, "min_w": 92, "center": true},
+						{"text": yield_txt, "min_w": 115, "center": true},
+						{"text": " ".join(st_parts) if not st_parts.is_empty() else "—", "min_w": 96, "center": true, "color": st_col},
+						{"min_w": 225, "buttons": wbuttons},
+					], false, ai)
+		sys_box.add_child(atbl[0])
+		var atip := Label.new()
+		atip.text = "雞產蛋、山羊產奶、兔子產羊毛；兔／狐為寵物跟隨主人。野生可指定獵殺，已馴養可指定屠宰（產出肉／皮）。"
+		atip.add_theme_color_override("font_color", Color(0.45, 0.40, 0.34))
+		atip.add_theme_font_size_override("font_size", clampi(content_font_size - 2, 11, 18))
+		atip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sys_box.add_child(atip)
 		return
 	if sys_mode == "production":
-		# Recipes (snap.recipes) + bill queue (snap.bills). New recipes
-		# cook_potato_meal / cook_rice_meal / make_prosthetic_* /
-		# make_neural_implant arrive through the same list; names via i18n.
 		var stock_p: Dictionary = snap.get("stock", {}) \
 			if snap.get("stock") is Dictionary else {}
-		_sys_row("— 訂單佇列 —", [])
+		var recipes: Array = snap.get("recipes", []) \
+			if snap.get("recipes") is Array else []
 		var bills: Array = snap.get("bills", []) \
 			if snap.get("bills") is Array else []
-		if bills.is_empty():
-			_sys_row("（無訂單）從下方配方下單。", [])
+
+		var recipe_by_id: Dictionary = {}
+		var station_counts: Dictionary = {}
+		var station_order: Array[String] = []
+		for pref in ["crafting_bench", "stove"]:
+			station_order.append(pref)
+			station_counts[pref] = 0
+		for rv in recipes:
+			if not (rv is Dictionary):
+				continue
+			var rid_m := str(rv.get("id", ""))
+			if rid_m == "":
+				continue
+			recipe_by_id[rid_m] = rv
+			var st := str(rv.get("station", ""))
+			if not station_counts.has(st):
+				station_counts[st] = 0
+				station_order.append(st)
+			station_counts[st] = int(station_counts[st]) + 1
+		if prod_station_filter != "all" and not station_counts.has(prod_station_filter):
+			prod_station_filter = "all"
+
+		# Category counts under the currently selected station filter.
+		var cat_order := [
+			["all", "全部分類"],
+			["food", "食物／飲水"],
+			["material", "建材／工具"],
+			["textile", "紡織／衣物"],
+			["medical", "醫療／義體"],
+			["combat", "武器／彈藥"],
+		]
+		var cat_counts: Dictionary = {"all": 0, "food": 0, "material": 0, "textile": 0, "medical": 0, "combat": 0}
+		for rv in recipes:
+			if not (rv is Dictionary) or str(rv.get("id", "")) == "":
+				continue
+			if prod_station_filter != "all" and str(rv.get("station", "")) != prod_station_filter:
+				continue
+			var ckey := _recipe_category(rv)
+			cat_counts["all"] = int(cat_counts["all"]) + 1
+			cat_counts[ckey] = int(cat_counts.get(ckey, 0)) + 1
+
+		# Filter bar panel (Station + Category)
+		var filter_wrap := PanelContainer.new()
+		filter_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var fsb := StyleBoxFlat.new()
+		fsb.bg_color = Color(0.93, 0.90, 0.84, 0.95)
+		fsb.border_color = Color(0.65, 0.58, 0.48, 0.80)
+		fsb.set_border_width_all(1)
+		fsb.set_corner_radius_all(4)
+		fsb.content_margin_left = 8
+		fsb.content_margin_right = 8
+		fsb.content_margin_top = 6
+		fsb.content_margin_bottom = 6
+		filter_wrap.add_theme_stylebox_override("panel", fsb)
+		var filter_v := VBoxContainer.new()
+		filter_v.add_theme_constant_override("separation", 5)
+		filter_wrap.add_child(filter_v)
+
+		var st_row := HFlowContainer.new()
+		st_row.add_theme_constant_override("h_separation", 6)
+		st_row.add_theme_constant_override("v_separation", 4)
+		var st_lbl := Label.new()
+		st_lbl.text = "裝置："
+		st_lbl.custom_minimum_size = Vector2(48, 0)
+		st_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		st_lbl.add_theme_color_override("font_color", COL_WOOD)
+		st_row.add_child(st_lbl)
+		var all_st_btn := Button.new()
+		all_st_btn.text = "全部裝置 (%d)" % recipes.size()
+		all_st_btn.focus_mode = Control.FOCUS_NONE
+		_style_filter_btn(all_st_btn, prod_station_filter == "all")
+		all_st_btn.pressed.connect(func() -> void:
+			prod_station_filter = "all"
+			sys_built_sig = ""
+			_rebuild_systems_window(true))
+		st_row.add_child(all_st_btn)
+		for st_k in station_order:
+			var scnt := int(station_counts.get(st_k, 0))
+			if scnt <= 0:
+				continue
+			var cap_st: String = st_k
+			var sb_btn := Button.new()
+			sb_btn.text = "%s (%d)" % [I18n.structure_name(st_k), scnt]
+			sb_btn.focus_mode = Control.FOCUS_NONE
+			_style_filter_btn(sb_btn, prod_station_filter == st_k)
+			sb_btn.pressed.connect(func() -> void:
+				prod_station_filter = cap_st
+				sys_built_sig = ""
+				_rebuild_systems_window(true))
+			st_row.add_child(sb_btn)
+		filter_v.add_child(st_row)
+
+		var cat_row := HFlowContainer.new()
+		cat_row.add_theme_constant_override("h_separation", 6)
+		cat_row.add_theme_constant_override("v_separation", 4)
+		var cat_lbl := Label.new()
+		cat_lbl.text = "分類："
+		cat_lbl.custom_minimum_size = Vector2(48, 0)
+		cat_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		cat_lbl.add_theme_color_override("font_color", COL_WOOD)
+		cat_row.add_child(cat_lbl)
+		for pair in cat_order:
+			var ck: String = pair[0]
+			var cname: String = pair[1]
+			var ccnt := int(cat_counts.get(ck, 0))
+			var cap_ck: String = ck
+			var cb := Button.new()
+			cb.text = "%s (%d)" % [cname, ccnt]
+			cb.focus_mode = Control.FOCUS_NONE
+			_style_filter_btn(cb, prod_cat_filter == ck)
+			cb.pressed.connect(func() -> void:
+				prod_cat_filter = cap_ck
+				sys_built_sig = ""
+				_rebuild_systems_window(true))
+			cat_row.add_child(cb)
+		filter_v.add_child(cat_row)
+		sys_box.add_child(filter_wrap)
+
+		# Section 1: Bills queue table (filtered by station when selected)
+		var filtered_bills: Array = []
 		for b in bills:
 			if not (b is Dictionary):
 				continue
-			var bid := int(b.get("id", -1))
-			var mode_zh := str({"count": "做 N 個", "until": "做到庫存",
-				"forever": "持續生產"}.get(str(b.get("mode", "")), str(b.get("mode", ""))))
-			var btxt := "#%d %s（%s %s）完成 %d" % [bid,
-				I18n.recipe_name(str(b.get("recipe_id", ""))), mode_zh,
-				_fmt_num(b.get("amount", null)),
-				int(b.get("done_count", 0))]
-			if str(b.get("mode", "")) == "count":
-				btxt += "　剩 %d" % int(b.get("remaining", 0))
-			if bool(b.get("auto", false)):
-				btxt += "【自動】"
-			var blocked := _blocked_text(b.get("blocked", null))
-			btxt += "　▶ 執行中" if bool(b.get("active", false)) \
-				else ("　⚠ " + blocked if blocked != "" else "　等待")
-			_sys_row(btxt,
-				[["↑", {"type": "bill", "op": "up", "id": bid}],
-				 ["↓", {"type": "bill", "op": "down", "id": bid}],
-				 ["繼續" if bool(b.get("suspended", false)) else "暫停",
-					{"type": "bill", "id": bid,
-						"op": "resume" if bool(b.get("suspended", false)) else "suspend"}],
-				 ["刪除", {"type": "bill", "op": "delete", "id": bid}]])
-		_sys_row("— 配方 —（工作站／材料→產出）", [])
-		var recipes: Array = snap.get("recipes", []) \
-			if snap.get("recipes") is Array else []
-		if recipes.is_empty():
-			_sys_row("（core 未提供配方清單）", [])
+			var b_rid := str(b.get("recipe_id", ""))
+			var b_rec: Dictionary = recipe_by_id.get(b_rid, {})
+			var b_st := str(b_rec.get("station", ""))
+			if prod_station_filter != "all" and b_st != prod_station_filter:
+				continue
+			filtered_bills.append(b)
+
+		var bill_head := Label.new()
+		bill_head.text = "訂單佇列（%d 筆）" % filtered_bills.size() \
+			+ ("" if prod_station_filter == "all" else "　・篩選裝置：%s" % I18n.structure_name(prod_station_filter))
+		bill_head.add_theme_color_override("font_color", COL_VERMILION)
+		bill_head.add_theme_font_size_override("font_size", clampi(content_font_size + 1, 13, 22))
+		sys_box.add_child(bill_head)
+
+		var bill_tbl := _make_table_panel()
+		var bill_vbox: VBoxContainer = bill_tbl[1]
+		_add_grid_row(bill_vbox, [
+			{"text": "項目", "min_w": 170, "expand": true, "ratio": 1.3},
+			{"text": "裝置", "min_w": 70, "center": true},
+			{"text": "模式／進度", "min_w": 165, "expand": true, "ratio": 1.0},
+			{"text": "狀態", "min_w": 108, "center": true},
+			{"text": "操作", "min_w": 176, "center": true},
+		], true, 0)
+		if filtered_bills.is_empty():
+			_add_grid_row(bill_vbox, [
+				{"text": "（目前無訂單，請從下方配方下單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		else:
+			for bi in range(filtered_bills.size()):
+				var b: Dictionary = filtered_bills[bi]
+				var bid := int(b.get("id", -1))
+				var b_rid := str(b.get("recipe_id", ""))
+				var b_rec: Dictionary = recipe_by_id.get(b_rid, {})
+				var st_text := I18n.structure_name(str(b_rec.get("station", ""))) if not b_rec.is_empty() else "—"
+				var mode_zh := str({"count": "做 N 個", "until": "做到庫存",
+					"forever": "持續生產"}.get(str(b.get("mode", "")), str(b.get("mode", ""))))
+				var title_txt := "#%d %s%s" % [bid, I18n.recipe_name(b_rid), "【自動】" if bool(b.get("auto", false)) else ""]
+				var prog_txt := "%s %s｜完成 %d" % [mode_zh, _fmt_num(b.get("amount", null)), int(b.get("done_count", 0))]
+				if str(b.get("mode", "")) == "count":
+					prog_txt += "・剩 %d" % int(b.get("remaining", 0))
+				var suspended := bool(b.get("suspended", false))
+				var blocked := _blocked_text(b.get("blocked", null))
+				var status_txt := "等待"
+				var status_col := Color(0.40, 0.37, 0.32)
+				if bool(b.get("active", false)):
+					status_txt = "▶ 執行中"
+					status_col = Color(0.18, 0.46, 0.68)
+				elif suspended:
+					status_txt = "⏸ 暫停"
+					status_col = Color(0.50, 0.46, 0.40)
+				elif blocked != "":
+					status_txt = "⚠ " + blocked
+					status_col = Color(0.72, 0.34, 0.14)
+				_add_grid_row(bill_vbox, [
+					{"text": title_txt, "min_w": 170, "expand": true, "ratio": 1.3, "icon": _recipe_icon_tex(b_rec)},
+					{"text": st_text, "min_w": 70, "center": true},
+					{"text": prog_txt, "min_w": 165, "expand": true, "ratio": 1.0},
+					{"text": status_txt, "min_w": 108, "center": true, "color": status_col},
+					{"min_w": 176, "buttons": [
+						["↑", {"type": "bill", "op": "up", "id": bid}],
+						["↓", {"type": "bill", "op": "down", "id": bid}],
+						["繼續" if suspended else "暫停",
+							{"type": "bill", "id": bid, "op": "resume" if suspended else "suspend"}],
+						["刪除", {"type": "bill", "op": "delete", "id": bid}],
+					]},
+				], false, bi)
+		sys_box.add_child(bill_tbl[0])
+
+		# Section 2: Recipes table (grouped by station -> category when unfiltered)
+		var filtered_recipes: Array = []
 		for r in recipes:
-			if not (r is Dictionary):
+			if not (r is Dictionary) or str(r.get("id", "")) == "":
 				continue
-			var rid := str(r.get("id", ""))
-			if rid == "":
+			if prod_station_filter != "all" and str(r.get("station", "")) != prod_station_filter:
 				continue
-			var unlocked := bool(r.get("unlocked", true))
-			var rtxt := "%s　[%s] %s → %s" % [I18n.recipe_name(rid),
-				I18n.structure_name(str(r.get("station", ""))),
-				_item_map_text(r.get("consumes", {})),
-				_item_map_text(r.get("produces", {}))]
-			if str(r.get("tool", "")) not in ["", "<null>"]:
-				rtxt += "　工具 %s（庫存 %d）" % [
-					I18n.item_name(str(r.get("tool", ""))),
-					int(stock_p.get(str(r.get("tool", "")), 0))]
-			if not unlocked:
-				rtxt += "　🔒 需研究「%s」" % I18n.tech_name(
-					str(r.get("required_tech", "")))
-			_sys_row(rtxt,
-				[["做1", {"type": "bill", "op": "add", "recipe_id": rid,
-					"mode": "count", "amount": 1}, not unlocked, "尚未解鎖"],
-				 ["做5", {"type": "bill", "op": "add", "recipe_id": rid,
-					"mode": "count", "amount": 5}, not unlocked, "尚未解鎖"],
-				 ["持續", {"type": "bill", "op": "add", "recipe_id": rid,
-					"mode": "forever", "amount": 0}, not unlocked, "尚未解鎖"]])
-		_sys_row("義肢／神經植入體製作後，在小人資訊卡按「安裝」；馬鈴薯／米飯餐在爐灶烹煮。", [])
+			if prod_cat_filter != "all" and _recipe_category(r) != prod_cat_filter:
+				continue
+			filtered_recipes.append(r)
+
+		var cat_rank := {"food": 0, "material": 1, "textile": 2, "medical": 3, "combat": 4}
+		filtered_recipes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var sa := station_order.find(str(a.get("station", "")))
+			var sb := station_order.find(str(b.get("station", "")))
+			if sa != sb:
+				return sa < sb
+			var ca := int(cat_rank.get(_recipe_category(a), 9))
+			var cb := int(cat_rank.get(_recipe_category(b), 9))
+			if ca != cb:
+				return ca < cb
+			return I18n.recipe_name(str(a.get("id", ""))) < I18n.recipe_name(str(b.get("id", ""))))
+
+		var rec_head := Label.new()
+		rec_head.text = "配方列表（顯示 %d / 總計 %d 項）" % [filtered_recipes.size(), recipes.size()]
+		rec_head.add_theme_color_override("font_color", COL_VERMILION)
+		rec_head.add_theme_font_size_override("font_size", clampi(content_font_size + 1, 13, 22))
+		sys_box.add_child(rec_head)
+
+		var rec_tbl := _make_table_panel()
+		var rec_vbox: VBoxContainer = rec_tbl[1]
+		_add_grid_row(rec_vbox, [
+			{"text": "配方", "min_w": 155, "expand": true, "ratio": 1.0},
+			{"text": "裝置", "min_w": 70, "center": true},
+			{"text": "材料 → 產出", "min_w": 210, "expand": true, "ratio": 1.45},
+			{"text": "工具／解鎖條件", "min_w": 145, "expand": true, "ratio": 0.95},
+			{"text": "下單", "min_w": 154, "center": true},
+		], true, 0)
+		if recipes.is_empty():
+			_add_grid_row(rec_vbox, [
+				{"text": "（core 未提供配方清單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		elif filtered_recipes.is_empty():
+			_add_grid_row(rec_vbox, [
+				{"text": "（此篩選條件下無符合配方）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		else:
+			for ri in range(filtered_recipes.size()):
+				var r: Dictionary = filtered_recipes[ri]
+				var rid := str(r.get("id", ""))
+				var unlocked := bool(r.get("unlocked", true))
+				var io_txt := "%s → %s" % [
+					_item_map_text(r.get("consumes", {})),
+					_item_map_text(r.get("produces", {}))]
+				var cond_parts: Array[String] = []
+				var tool_id := str(r.get("tool", ""))
+				if tool_id not in ["", "<null>"]:
+					cond_parts.append("%s (庫存 %d)" % [I18n.item_name(tool_id), int(stock_p.get(tool_id, 0))])
+				if not unlocked:
+					cond_parts.append("🔒 需研究「%s」" % I18n.tech_name(str(r.get("required_tech", ""))))
+				var cond_txt := "｜".join(cond_parts) if not cond_parts.is_empty() else "—"
+				var cond_col := Color(0.68, 0.42, 0.16) if not unlocked else (COL_INK if not cond_parts.is_empty() else Color(0.55, 0.50, 0.44))
+				_add_grid_row(rec_vbox, [
+					{"text": I18n.recipe_name(rid), "min_w": 155, "expand": true, "ratio": 1.0, "icon": _recipe_icon_tex(r)},
+					{"text": I18n.structure_name(str(r.get("station", ""))), "min_w": 70, "center": true},
+					{"text": io_txt, "min_w": 210, "expand": true, "ratio": 1.45},
+					{"text": cond_txt, "min_w": 145, "expand": true, "ratio": 0.95, "color": cond_col},
+					{"min_w": 154, "buttons": [
+						["做1", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1}, not unlocked, "尚未解鎖"],
+						["做5", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5}, not unlocked, "尚未解鎖"],
+						["持續", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0}, not unlocked, "尚未解鎖"],
+					]},
+				], false, ri, not unlocked)
+		sys_box.add_child(rec_tbl[0])
+
+		var tip := Label.new()
+		tip.text = "義肢／神經植入體製作後，在小人資訊卡按「安裝」；馬鈴薯／米飯餐在爐灶烹煮。"
+		tip.add_theme_color_override("font_color", Color(0.45, 0.40, 0.34))
+		tip.add_theme_font_size_override("font_size", clampi(content_font_size - 2, 11, 18))
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sys_box.add_child(tip)
 		return
 	if sys_mode == "expedition":
-		# snap.expeditions / snap.maps; pawn.away marks members off-map.
 		var maps: Array = snap.get("maps", []) \
 			if snap.get("maps") is Array else []
 		var exps: Array = snap.get("expeditions", []) \
 			if snap.get("expeditions") is Array else []
-		_sys_row("— 目的地地圖 —（點選）", [])
+		_sys_section_title("目的地地圖（%d 張）" % maps.size())
+		var mtbl := _make_table_panel()
+		var mvbox: VBoxContainer = mtbl[1]
+		_add_grid_row(mvbox, [
+			{"text": "地圖", "min_w": 165, "expand": true, "ratio": 1.1},
+			{"text": "類型／距離", "min_w": 125, "center": true},
+			{"text": "種子／詳情", "min_w": 180, "expand": true, "ratio": 1.2},
+			{"text": "操作", "min_w": 92, "center": true},
+		], true, 0)
 		if maps.is_empty():
-			_sys_row("（core 未提供地圖清單）", [])
+			_add_grid_row(mvbox, [
+				{"text": "（core 未提供地圖清單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		var m_idx := 0
+		var map_previews: Array = []
 		for m in maps:
 			if not (m is Dictionary):
 				continue
@@ -3991,88 +4574,114 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var mname := str(m.get("name", ""))
 			if mname in ["", "<null>"]:
 				mname = "地圖 #%s" % str(mid)
-			var mtxt := "%s%s" % ["▶ " if str(exp_selected_map_id) == str(mid) else "　", mname]
+			var is_sel := str(exp_selected_map_id) == str(mid)
 			var mkind := str(m.get("kind", m.get("type", "")))
+			var type_parts: Array[String] = []
 			if mkind not in ["", "<null>", "home", "main"]:
-				mtxt += "（%s）" % mkind
+				type_parts.append(mkind)
 			if m.get("distance", null) != null:
-				mtxt += "　距離 %s" % _fmt_num(m.get("distance"))
+				type_parts.append("距離 " + _fmt_num(m.get("distance")))
+			var info_parts: Array[String] = []
 			if m.get("seed", null) != null:
-				mtxt += "　種子 %s" % str(m.get("seed"))
+				info_parts.append("種子 " + str(m.get("seed")))
 			if str(m.get("detail", "")) not in ["", "<null>"]:
-				mtxt += "　" + str(m.get("detail", ""))
+				info_parts.append(str(m.get("detail", "")))
 			var cap_mid = mid
-			var mrow := HBoxContainer.new()
-			mrow.add_theme_constant_override("separation", 6)
-			var mlbl := Label.new()
-			mlbl.text = mtxt
-			mlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			mrow.add_child(mlbl)
-			var mb := Button.new()
-			mb.text = "已選" if str(exp_selected_map_id) == str(mid) else "選擇"
-			mb.focus_mode = Control.FOCUS_NONE
-			mb.disabled = str(exp_selected_map_id) == str(mid)
-			mb.pressed.connect(func() -> void:
-				exp_selected_map_id = cap_mid
-				sys_built_sig = "")
-			mrow.add_child(mb)
-			sys_box.add_child(mrow)
+			_add_grid_row(mvbox, [
+				{"text": ("▶ " if is_sel else "") + mname, "min_w": 165, "expand": true, "ratio": 1.1, "color": COL_VERMILION if is_sel else COL_INK},
+				{"text": "｜".join(type_parts) if not type_parts.is_empty() else "—", "min_w": 125, "center": true},
+				{"text": "｜".join(info_parts) if not info_parts.is_empty() else "—", "min_w": 180, "expand": true, "ratio": 1.2},
+				{"min_w": 92, "buttons": [
+					["已選" if is_sel else "選擇", func() -> void: exp_selected_map_id = cap_mid, is_sel],
+				]},
+			], false, m_idx)
+			m_idx += 1
 			if m.get("map_preview", null) != null:
-				_add_map_preview_row(m.get("map_preview"),
-					"🗺 %s 預覽" % mname)
-		_sys_row("— 選成員 —（遠征中／死亡者不可選）", [])
-		var any_member := false
+				map_previews.append([m.get("map_preview"), "🗺 %s 預覽" % mname])
+		sys_box.add_child(mtbl[0])
+		for mp in map_previews:
+			_add_map_preview_row(mp[0], mp[1])
+
+		_sys_section_title("選成員（遠征中／死亡者不可選）")
+		var ptbl := _make_table_panel()
+		var pvbox: VBoxContainer = ptbl[1]
+		_add_grid_row(pvbox, [
+			{"text": "選取", "min_w": 56, "center": true},
+			{"text": "成員", "min_w": 170, "expand": true, "ratio": 1.0},
+			{"text": "狀態", "min_w": 150, "expand": true, "ratio": 0.9},
+			{"text": "操作", "min_w": 96, "center": true},
+		], true, 0)
+		var p_idx := 0
+		var member_ids: Array = []
 		for p in snap.get("pawns", []):
 			if not (p is Dictionary) or not bool(p.get("alive", true)):
 				continue
-			any_member = true
 			var pid := int(p.get("id", -1))
 			var away := bool(p.get("away", false))
 			var picked := bool(exp_selected_members.get(pid, false)) and not away
-			var ptxt := "%s %s" % ["☑" if picked else "☐",
-				str(p.get("name", "?"))]
-			if away:
-				ptxt += "　🧭 遠征中（#%s）" % str(p.get("expedition_id", "?"))
+			if picked:
+				member_ids.append(pid)
 			var cap_pid := pid
-			var prow := HBoxContainer.new()
-			prow.add_theme_constant_override("separation", 6)
-			var plbl := Label.new()
-			plbl.text = ptxt
-			plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			prow.add_child(plbl)
-			var pb := Button.new()
-			pb.text = "取消" if picked else "加入"
-			pb.focus_mode = Control.FOCUS_NONE
-			pb.disabled = away
-			pb.pressed.connect(func() -> void:
-				if bool(exp_selected_members.get(cap_pid, false)):
-					exp_selected_members.erase(cap_pid)
-				else:
-					exp_selected_members[cap_pid] = true
-				sys_built_sig = "")
-			prow.add_child(pb)
-			sys_box.add_child(prow)
-		if not any_member:
-			_sys_row("（無可選成員）", [])
-		var member_ids: Array = []
-		for p in snap.get("pawns", []):
-			if p is Dictionary and bool(p.get("alive", true)) \
-					and not bool(p.get("away", false)) \
-					and bool(exp_selected_members.get(int(p.get("id", -1)), false)):
-				member_ids.append(int(p.get("id", -1)))
+			_add_grid_row(pvbox, [
+				{"text": "☑" if picked else "☐", "min_w": 56, "center": true, "color": Color(0.20, 0.50, 0.30) if picked else Color(0.45, 0.42, 0.38)},
+				{"text": str(p.get("name", "?")), "min_w": 170, "expand": true, "ratio": 1.0},
+				{"text": "🧭 遠征中（#%s）" % str(p.get("expedition_id", "?")) if away else "待命", "min_w": 150, "expand": true, "ratio": 0.9, "color": Color(0.62, 0.44, 0.16) if away else Color(0.24, 0.48, 0.28)},
+				{"min_w": 96, "buttons": [
+					["取消" if picked else "加入", func() -> void:
+						if bool(exp_selected_members.get(cap_pid, false)):
+							exp_selected_members.erase(cap_pid)
+						else:
+							exp_selected_members[cap_pid] = true, away],
+				]},
+			], false, p_idx, away)
+			p_idx += 1
+		if p_idx == 0:
+			_add_grid_row(pvbox, [
+				{"text": "（無可選成員）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		sys_box.add_child(ptbl[0])
+
 		var can_launch := exp_selected_map_id != null and not member_ids.is_empty()
-		_sys_row("已選 %d 人 → %s" % [member_ids.size(),
-			"地圖 #%s" % str(exp_selected_map_id) if exp_selected_map_id != null else "（未選地圖）"],
-			[["🧭 發射遠征", {"type": "expedition", "op": "launch",
+		var launch_bar := _make_info_banner()
+		var lrow := HBoxContainer.new()
+		lrow.add_theme_constant_override("separation", 8)
+		var llbl := Label.new()
+		llbl.text = "已選 %d 人 → %s" % [member_ids.size(),
+			"地圖 #%s" % str(exp_selected_map_id) if exp_selected_map_id != null else "（未選地圖）"]
+		llbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		llbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lrow.add_child(llbl)
+		var lb := Button.new()
+		lb.text = "🧭 發射遠征"
+		lb.focus_mode = Control.FOCUS_NONE
+		lb.disabled = not can_launch
+		lb.tooltip_text = "先選地圖與成員"
+		lb.pressed.connect(func() -> void:
+			_sys_cmd({"type": "expedition", "op": "launch",
 				"map_id": exp_selected_map_id,
 				"destination": exp_selected_map_id,
-				"members": member_ids, "pawn_ids": member_ids},
-				not can_launch, "先選地圖與成員"]])
-		_sys_row("— 進行中遠征 —", [])
+				"members": member_ids, "pawn_ids": member_ids}))
+		lrow.add_child(lb)
+		(launch_bar[1] as VBoxContainer).add_child(lrow)
+		sys_box.add_child(launch_bar[0])
+
+		_sys_section_title("進行中遠征（%d 支）" % exps.size())
+		var etbl := _make_table_panel()
+		var evbox: VBoxContainer = etbl[1]
+		_add_grid_row(evbox, [
+			{"text": "編號", "min_w": 72, "center": true},
+			{"text": "狀態", "min_w": 96, "center": true},
+			{"text": "成員", "min_w": 175, "expand": true, "ratio": 1.1},
+			{"text": "目的地／預計抵達", "min_w": 200, "expand": true, "ratio": 1.2},
+			{"text": "操作", "min_w": 84, "center": true},
+		], true, 0)
 		if exps.is_empty():
-			_sys_row("（無）", [])
-		for e in exps:
+			_add_grid_row(evbox, [
+				{"text": "（目前無進行中遠征）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		var exp_extras: Array = []
+		for ei in range(exps.size()):
+			var e = exps[ei]
 			if not (e is Dictionary):
 				continue
 			var eid = e.get("id", e.get("expedition_id", -1))
@@ -4085,31 +4694,35 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var names: Array[String] = []
 			for pm in _exp_party_members(e):
 				if pm is Dictionary:
-					names.append(str(pm.get("name",
-						"#" + str(pm.get("pawn_id", "?")))))
-			var emembers = e.get("members",
-				e.get("member_ids", e.get("pawn_ids", [])))
+					names.append(str(pm.get("name", "#" + str(pm.get("pawn_id", "?")))))
+			var emembers = e.get("members", e.get("member_ids", e.get("pawn_ids", [])))
 			if emembers is Array and names.is_empty():
 				for mid2 in emembers:
-					names.append(pawn_name.call(int(mid2)) \
-						if mid2 is int or mid2 is float else str(mid2))
-			var etxt := "遠征 #%s　%s　成員：%s" % [str(eid),
-				_exp_phase_zh(e) if str(e.get("phase", "")) != "" else estatus_zh,
-				"、".join(names) if not names.is_empty() else "—"]
+					names.append(pawn_name.call(int(mid2)) if mid2 is int or mid2 is float else str(mid2))
+			var d_parts: Array[String] = []
 			var emap = e.get("map_id", e.get("destination", null))
 			if emap != null:
-				etxt += "　目的地 #%s" % str(emap)
+				d_parts.append("目的地 #%s" % str(emap))
 			var eta = e.get("eta_tick", e.get("return_tick", null))
 			if eta != null:
-				etxt += "　預計 tick %s（剩 %d）" % [str(eta),
-					maxi(0, int(eta) - int(snap.get("tick", 0)))]
+				d_parts.append("tick %s（剩 %d）" % [str(eta), maxi(0, int(eta) - int(snap.get("tick", 0)))])
 			if str(e.get("detail", "")) not in ["", "<null>"]:
-				etxt += "　" + str(e.get("detail", ""))
+				d_parts.append(str(e.get("detail", "")))
 			var ebuttons: Array = []
 			if estatus not in ["completed", "done", "recalled"]:
-				ebuttons.append(["召回", {"type": "expedition",
-					"op": "recall", "expedition_id": eid, "id": eid}])
-			_sys_row(etxt, ebuttons)
+				ebuttons.append(["召回", {"type": "expedition", "op": "recall", "expedition_id": eid, "id": eid}])
+			_add_grid_row(evbox, [
+				{"text": "#" + str(eid), "min_w": 72, "center": true},
+				{"text": _exp_phase_zh(e) if str(e.get("phase", "")) != "" else estatus_zh, "min_w": 96, "center": true},
+				{"text": "、".join(names) if not names.is_empty() else "—", "min_w": 175, "expand": true, "ratio": 1.1},
+				{"text": "｜".join(d_parts) if not d_parts.is_empty() else "—", "min_w": 200, "expand": true, "ratio": 1.2},
+				{"min_w": 84, "buttons": ebuttons},
+			], false, ei)
+			exp_extras.append([e, eid])
+		sys_box.add_child(etbl[0])
+		for pair in exp_extras:
+			var e: Dictionary = pair[0]
+			var eid = pair[1]
 			for dline in _exp_detail_lines(e):
 				_sys_row(dline, [])
 			if e.get("map_preview", null) != null:
@@ -4122,117 +4735,248 @@ func _rebuild_systems_window(force: bool = false) -> void:
 	if sys_mode == "trade":
 		var trade: Dictionary = snap.get("trade", {}) \
 			if snap.get("trade") is Dictionary else {}
+		var stock: Dictionary = snap.get("stock", {}) \
+			if snap.get("stock") is Dictionary else {}
 		var caravan = trade.get("caravan", null)
 		var batteries := int(trade.get("batteries", 0))
-		_sys_row("— 商隊 —", [])
-		if not (caravan is Dictionary):
-			_sys_row("商隊未到。下次抵達約 tick %d（目前 %d）。持有標準電池：%d" % [
-				int(trade.get("next_arrival_tick", 0)),
-				int(snap.get("tick", 0)), batteries], [])
-		else:
-			_sys_row("商隊停留至 tick %d（目前 %d）　持有標準電池：%d" % [
-				int(caravan.get("leaves_tick", 0)),
-				int(snap.get("tick", 0)), batteries], [])
-			var prices: Dictionary = caravan.get("prices", {}) \
-				if caravan.get("prices") is Dictionary else {}
-			var cstock: Dictionary = caravan.get("stock", {}) \
-				if caravan.get("stock") is Dictionary else {}
-			var stock: Dictionary = snap.get("stock", {}) \
-				if snap.get("stock") is Dictionary else {}
-			var items := prices.keys()
-			items.sort()
-			for item in items:
-				var pr: Dictionary = prices[item] \
-					if prices[item] is Dictionary else {}
-				_sys_row("%s　商隊 %d　買價 %d　賣價 %d　我方 %d" % [
-					I18n.item_name(str(item)),
-					int(cstock.get(item, 0)), int(pr.get("buy", 0)),
-					int(pr.get("sell", 0)), int(stock.get(item, 0))],
-					[["買1", {"type": "trade", "op": "buy",
-						"item": str(item), "amount": 1}],
-					 ["買5", {"type": "trade", "op": "buy",
-						"item": str(item), "amount": 5}],
-					 ["賣1", {"type": "trade", "op": "sell",
-						"item": str(item), "amount": 1}],
-					 ["賣5", {"type": "trade", "op": "sell",
-						"item": str(item), "amount": 5}]])
-		# Remote ordering: shown with or without a caravan. All fields
-		# defensive — comm_* / remote_* may not exist in older cores.
-		_sys_row("— 遠端訂購 —", [])
 		var comm_avail := bool(trade.get("comm_available", false))
 		var comm_kind := str(trade.get("comm_kind", ""))
-		var comm_name := str({"terminal": "通訊終端機",
-			"relay": "中繼站", "none": "無", "": "無"}.get(
-			comm_kind, comm_kind))
-		if comm_avail:
-			_sys_row("通訊可用（%s）：可遠端訂購，貨到付款/扣電池。" % comm_name, [])
-		else:
-			_sys_row("遠端訂購需通訊：先研究「通訊終端」並建造終端機，或建造中繼站（中繼網路）後即可訂購。", [])
-		var rmeta: Array[String] = []
-		if trade.get("remote_markup", null) != null:
-			rmeta.append("遠端加價 " + _markup_text(
-				float(trade.get("remote_markup", 0.0))))
-		if trade.get("remote_delivery_ticks", null) != null:
-			rmeta.append("配送約 %d tick" % int(
-				trade.get("remote_delivery_ticks", 0)))
-		if trade.get("remote_fee", null) != null:
-			rmeta.append("每筆運費 %s 電池" % _fmt_num(
-				trade.get("remote_fee")))
-		rmeta.append("持有標準電池：%d" % batteries)
-		_sys_row("　".join(rmeta), [])
+		var comm_name := str({"terminal": "通訊終端機", "relay": "中繼站", "none": "無", "": "無"}.get(comm_kind, comm_kind))
 		var catalogue: Array = trade.get("remote_catalogue", []) \
 			if trade.get("remote_catalogue") is Array else []
-		if catalogue.is_empty():
-			_sys_row("遠端目錄：（尚無/core 未提供）", [])
+		var orders: Array = trade.get("remote_orders", []) \
+			if trade.get("remote_orders") is Array else []
+
+		# Status banner
+		var tb := _make_info_banner()
+		var tv: VBoxContainer = tb[1]
+		var top_line := HBoxContainer.new()
+		top_line.add_theme_constant_override("separation", 8)
+		if item_textures.has("standard_battery"):
+			var bico := TextureRect.new()
+			bico.texture = item_textures["standard_battery"]
+			bico.custom_minimum_size = Vector2(20, 20)
+			bico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			bico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			top_line.add_child(bico)
+		var tl := Label.new()
+		var c_state := "商隊停留至 tick %d（目前 %d）" % [int(caravan.get("leaves_tick", 0)), int(snap.get("tick", 0))] \
+			if caravan is Dictionary \
+			else "商隊未到・下次抵達約 tick %d（目前 %d）" % [int(trade.get("next_arrival_tick", 0)), int(snap.get("tick", 0))]
+		tl.text = "持有標準電池：%d　｜　%s" % [batteries, c_state]
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_line.add_child(tl)
+		tv.add_child(top_line)
+
+		var rmeta: Array[String] = []
+		if comm_avail:
+			rmeta.append("通訊可用（%s）" % comm_name)
+		else:
+			rmeta.append("遠端訂購需先研究「通訊終端」並建終端機／中繼站")
+		if trade.get("remote_markup", null) != null:
+			rmeta.append("加價 " + _markup_text(float(trade.get("remote_markup", 0.0))))
+		if trade.get("remote_delivery_ticks", null) != null:
+			rmeta.append("配送約 %d tick" % int(trade.get("remote_delivery_ticks", 0)))
+		if trade.get("remote_fee", null) != null:
+			rmeta.append("運費 %s 電池/筆" % _fmt_num(trade.get("remote_fee")))
+		var ml := Label.new()
+		ml.text = "｜".join(rmeta)
+		ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ml.add_theme_color_override("font_color", Color(0.24, 0.46, 0.28) if comm_avail else Color(0.62, 0.40, 0.20))
+		ml.add_theme_font_size_override("font_size", clampi(content_font_size - 1, 11, 19))
+		tv.add_child(ml)
+
+		# Category filter counts across caravan + remote catalogue
+		var t_cats := ["all", "food", "material", "textile", "medical", "combat"]
+		var t_counts: Dictionary = {"all": 0, "food": 0, "material": 0, "textile": 0, "medical": 0, "combat": 0}
+		var seen_items: Dictionary = {}
+		if caravan is Dictionary and caravan.get("prices") is Dictionary:
+			for it_k in (caravan["prices"] as Dictionary).keys():
+				var ks := str(it_k)
+				seen_items[ks] = true
+				t_counts["all"] = int(t_counts["all"]) + 1
+				var ck := _item_category_id(ks)
+				t_counts[ck] = int(t_counts.get(ck, 0)) + 1
+		for entry in catalogue:
+			if entry is Dictionary:
+				var ks := str(entry.get("item", ""))
+				if ks != "" and not seen_items.has(ks):
+					seen_items[ks] = true
+					t_counts["all"] = int(t_counts["all"]) + 1
+					var ck := _item_category_id(ks)
+					t_counts[ck] = int(t_counts.get(ck, 0)) + 1
+		var tcat_row := HFlowContainer.new()
+		tcat_row.add_theme_constant_override("h_separation", 6)
+		tcat_row.add_theme_constant_override("v_separation", 4)
+		var tc_lbl := Label.new()
+		tc_lbl.text = "分類："
+		tc_lbl.custom_minimum_size = Vector2(48, 0)
+		tc_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tc_lbl.add_theme_color_override("font_color", COL_WOOD)
+		tcat_row.add_child(tc_lbl)
+		for ck in t_cats:
+			var cap_ck: String = ck
+			var tcb := Button.new()
+			tcb.text = "%s (%d)" % [_item_category_label(ck), int(t_counts.get(ck, 0))]
+			tcb.focus_mode = Control.FOCUS_NONE
+			_style_filter_btn(tcb, trade_cat_filter == ck)
+			tcb.pressed.connect(func() -> void:
+				trade_cat_filter = cap_ck
+				sys_built_sig = ""
+				_rebuild_systems_window(true))
+			tcat_row.add_child(tcb)
+		tv.add_child(tcat_row)
+		sys_box.add_child(tb[0])
+
+		var cat_rank_t := {"food": 0, "material": 1, "textile": 2, "medical": 3, "combat": 4}
+
+		# Caravan trade table (when caravan is present)
+		if caravan is Dictionary:
+			var prices: Dictionary = caravan.get("prices", {}) if caravan.get("prices") is Dictionary else {}
+			var cstock: Dictionary = caravan.get("stock", {}) if caravan.get("stock") is Dictionary else {}
+			var c_items: Array = []
+			for it_k in prices.keys():
+				var ks := str(it_k)
+				if trade_cat_filter != "all" and _item_category_id(ks) != trade_cat_filter:
+					continue
+				c_items.append(ks)
+			c_items.sort_custom(func(a: String, b: String) -> bool:
+				var ra := int(cat_rank_t.get(_item_category_id(a), 9))
+				var rb := int(cat_rank_t.get(_item_category_id(b), 9))
+				return ra < rb if ra != rb else I18n.item_name(a) < I18n.item_name(b))
+			_sys_section_title("商隊交易（%d 項）" % c_items.size())
+			var ctbl := _make_table_panel()
+			var cvbox: VBoxContainer = ctbl[1]
+			_add_grid_row(cvbox, [
+				{"text": "物資", "min_w": 150, "expand": true, "ratio": 1.2},
+				{"text": "商隊庫存", "min_w": 78, "center": true},
+				{"text": "買價", "min_w": 64, "center": true},
+				{"text": "賣價", "min_w": 64, "center": true},
+				{"text": "我方庫存", "min_w": 78, "center": true},
+				{"text": "操作", "min_w": 200, "center": true},
+			], true, 0)
+			if c_items.is_empty():
+				_add_grid_row(cvbox, [
+					{"text": "（此分類商隊無可交易物資）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+				], false, 0)
+			for ci in range(c_items.size()):
+				var item: String = c_items[ci]
+				var pr: Dictionary = prices[item] if prices[item] is Dictionary else {}
+				_add_grid_row(cvbox, [
+					{"text": I18n.item_name(item), "min_w": 150, "expand": true, "ratio": 1.2, "icon": item_textures.get(item, null)},
+					{"text": str(int(cstock.get(item, 0))), "min_w": 78, "center": true},
+					{"text": str(int(pr.get("buy", 0))), "min_w": 64, "center": true},
+					{"text": str(int(pr.get("sell", 0))), "min_w": 64, "center": true},
+					{"text": str(int(stock.get(item, 0))), "min_w": 78, "center": true},
+					{"min_w": 200, "buttons": [
+						["買1", {"type": "trade", "op": "buy", "item": item, "amount": 1}],
+						["買5", {"type": "trade", "op": "buy", "item": item, "amount": 5}],
+						["賣1", {"type": "trade", "op": "sell", "item": item, "amount": 1}],
+						["賣5", {"type": "trade", "op": "sell", "item": item, "amount": 5}],
+					]},
+				], false, ci)
+			sys_box.add_child(ctbl[0])
+
+		# Remote catalogue table
+		var f_cat: Array = []
 		for entry in catalogue:
 			if not (entry is Dictionary):
 				continue
 			var ritem := str(entry.get("item", ""))
 			if ritem == "":
 				continue
-			var rprice := _fmt_num(entry.get("price", null))
-			_sys_row("%s　遠端價 %s 電池" % [
-				I18n.item_name(ritem), rprice],
-				[["訂購1", {"type": "trade", "op": "order",
-					"item": ritem, "amount": 1, "count": 1},
-					not comm_avail, "需終端機/中繼站"],
-				 ["訂購5", {"type": "trade", "op": "order",
-					"item": ritem, "amount": 5, "count": 5},
-					not comm_avail, "需終端機/中繼站"]])
-		var orders: Array = trade.get("remote_orders", []) \
-			if trade.get("remote_orders") is Array else []
-		_sys_row("進行中訂單：%d 筆" % orders.size(), [])
-		for o in orders:
-			if not (o is Dictionary):
+			if trade_cat_filter != "all" and _item_category_id(ritem) != trade_cat_filter:
 				continue
-			var oid := int(o.get("id", -1))
-			var ostatus := str(o.get("status", ""))
-			var ostatus_zh := str({"pending": "待處理",
-				"ordered": "已下單", "in_transit": "配送中",
-				"shipping": "配送中", "delivered": "已送達",
-				"arrived": "已送達", "completed": "已完成",
-				"cancelled": "已取消", "canceled": "已取消",
-				"failed": "失敗"}.get(ostatus, ostatus))
-			var eta := int(o.get("eta_tick", 0))
-			var eta_text := "預計 tick %d（剩 %d）" % [eta,
-				maxi(0, eta - int(snap.get("tick", 0)))] \
-				if eta > 0 else "預計 tick —"
-			var obuttons: Array = []
-			if ostatus not in ["delivered", "arrived", "completed",
-					"cancelled", "canceled", "failed"]:
-				obuttons.append(["取消訂單", {"type": "trade",
-					"op": "cancel_order", "order_id": oid}])
-			_sys_row("#%d %s ×%d　費用 %s 電池　%s　%s" % [
-				oid, I18n.item_name(str(o.get("item", ""))),
-				int(o.get("count", 0)), _fmt_num(o.get("cost", null)),
-				ostatus_zh, eta_text], obuttons)
+			f_cat.append(entry)
+		f_cat.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ia := str(a.get("item", ""))
+			var ib := str(b.get("item", ""))
+			var ra := int(cat_rank_t.get(_item_category_id(ia), 9))
+			var rb := int(cat_rank_t.get(_item_category_id(ib), 9))
+			return ra < rb if ra != rb else I18n.item_name(ia) < I18n.item_name(ib))
+		_sys_section_title("遠端訂購目錄（顯示 %d / 總計 %d 項）" % [f_cat.size(), catalogue.size()])
+		var rtbl := _make_table_panel()
+		var rvbox: VBoxContainer = rtbl[1]
+		_add_grid_row(rvbox, [
+			{"text": "物資", "min_w": 165, "expand": true, "ratio": 1.3},
+			{"text": "分類", "min_w": 100, "center": true},
+			{"text": "遠端價（電池）", "min_w": 115, "center": true},
+			{"text": "我方庫存", "min_w": 82, "center": true},
+			{"text": "下單", "min_w": 145, "center": true},
+		], true, 0)
+		if catalogue.is_empty():
+			_add_grid_row(rvbox, [
+				{"text": "（尚無／core 未提供遠端目錄）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		elif f_cat.is_empty():
+			_add_grid_row(rvbox, [
+				{"text": "（此分類無符合商品）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		else:
+			for ri in range(f_cat.size()):
+				var entry: Dictionary = f_cat[ri]
+				var ritem := str(entry.get("item", ""))
+				_add_grid_row(rvbox, [
+					{"text": I18n.item_name(ritem), "min_w": 165, "expand": true, "ratio": 1.3, "icon": item_textures.get(ritem, null)},
+					{"text": _item_category_label(_item_category_id(ritem)), "min_w": 100, "center": true},
+					{"text": _fmt_num(entry.get("price", null)) + " 電池", "min_w": 115, "center": true},
+					{"text": str(int(stock.get(ritem, 0))), "min_w": 82, "center": true},
+					{"min_w": 145, "buttons": [
+						["訂購1", {"type": "trade", "op": "order", "item": ritem, "amount": 1, "count": 1}, not comm_avail, "需終端機／中繼站"],
+						["訂購5", {"type": "trade", "op": "order", "item": ritem, "amount": 5, "count": 5}, not comm_avail, "需終端機／中繼站"],
+					]},
+				], false, ri, not comm_avail)
+		sys_box.add_child(rtbl[0])
+
+		# Remote orders table
+		_sys_section_title("進行中遠端訂單（%d 筆）" % orders.size())
+		var otbl := _make_table_panel()
+		var ovbox: VBoxContainer = otbl[1]
+		_add_grid_row(ovbox, [
+			{"text": "項目", "min_w": 165, "expand": true, "ratio": 1.2},
+			{"text": "數量", "min_w": 64, "center": true},
+			{"text": "費用", "min_w": 88, "center": true},
+			{"text": "狀態", "min_w": 88, "center": true},
+			{"text": "預計抵達", "min_w": 145, "center": true},
+			{"text": "操作", "min_w": 96, "center": true},
+		], true, 0)
+		if orders.is_empty():
+			_add_grid_row(ovbox, [
+				{"text": "（目前無進行中遠端訂單）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+			], false, 0)
+		else:
+			for oi in range(orders.size()):
+				var o = orders[oi]
+				if not (o is Dictionary):
+					continue
+				var oid := int(o.get("id", -1))
+				var oitem := str(o.get("item", ""))
+				var ostatus := str(o.get("status", ""))
+				var ostatus_zh := str({"pending": "待處理", "ordered": "已下單", "in_transit": "配送中",
+					"shipping": "配送中", "delivered": "已送達", "arrived": "已送達",
+					"completed": "已完成", "cancelled": "已取消", "canceled": "已取消",
+					"failed": "失敗"}.get(ostatus, ostatus))
+				var eta := int(o.get("eta_tick", 0))
+				var eta_text := "tick %d（剩 %d）" % [eta, maxi(0, eta - int(snap.get("tick", 0)))] if eta > 0 else "—"
+				var obuttons: Array = []
+				if ostatus not in ["delivered", "arrived", "completed", "cancelled", "canceled", "failed"]:
+					obuttons.append(["取消訂單", {"type": "trade", "op": "cancel_order", "order_id": oid}])
+				_add_grid_row(ovbox, [
+					{"text": "#%d %s" % [oid, I18n.item_name(oitem)], "min_w": 165, "expand": true, "ratio": 1.2, "icon": item_textures.get(oitem, null)},
+					{"text": "×%d" % int(o.get("count", 0)), "min_w": 64, "center": true},
+					{"text": _fmt_num(o.get("cost", null)) + " 電池", "min_w": 88, "center": true},
+					{"text": ostatus_zh, "min_w": 88, "center": true},
+					{"text": eta_text, "min_w": 145, "center": true},
+					{"min_w": 96, "buttons": obuttons},
+				], false, oi)
+		sys_box.add_child(otbl[0])
 		return
-	# Colony leader (snap.leader) — defensive: may be absent/null.
-	_sys_row("— 組長 —", [])
+	# Factions & Leader tab
+	_sys_section_title("組長與推選")
 	var leader: Dictionary = snap.get("leader", {}) \
 		if snap.get("leader") is Dictionary else {}
-	var leader_id := int(leader.get("id", -1)) \
-		if leader.get("id", null) != null else -1
+	var leader_id := int(leader.get("id", -1)) if leader.get("id", null) != null else -1
 	var leader_name := str(leader.get("name", ""))
 	if leader_name == "" or leader_name == "<null>":
 		leader_name = pawn_name.call(leader_id) if leader_id >= 0 else "（尚無）"
@@ -4241,113 +4985,223 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		"manual": "指定", "elected": "推選", "election": "推選",
 		"vote": "推選", "voting": "推選", "none": "尚未產生",
 		"": "尚未產生"}.get(leader_mode, leader_mode))
-	var appointed_id := int(leader.get("appointed_id", -1)) \
-		if leader.get("appointed_id", null) != null else -1
-	var leader_line := "組長：%s　模式：%s" % [leader_name, leader_mode_zh]
+	var appointed_id := int(leader.get("appointed_id", -1)) if leader.get("appointed_id", null) != null else -1
+	var leader_line := "組長：%s　｜　模式：%s" % [leader_name, leader_mode_zh]
 	if appointed_id >= 0:
-		leader_line += "　指定對象：" + pawn_name.call(appointed_id)
+		leader_line += "（指定對象：%s）" % pawn_name.call(appointed_id)
 	if leader.get("work_bonus", null) != null:
-		leader_line += "　工作加成 " + _bonus_text(
-			float(leader.get("work_bonus", 0.0)))
+		leader_line += "　｜　工作加成 " + _bonus_text(float(leader.get("work_bonus", 0.0)))
 	if leader.is_empty():
 		leader_line += "（core 未提供組長資料）"
-	_sys_row(leader_line,
-		[["恢復推選", {"type": "leader", "op": "clear_appointment"},
-			appointed_id < 0 and leader_mode != "appointed",
-			"目前非指定模式"],
-		 ["立即推選", {"type": "leader", "op": "elect"}]])
-	var votes: Array = leader.get("votes", []) \
-		if leader.get("votes") is Array else []
+	var lbanner := _make_info_banner()
+	var lh := HBoxContainer.new()
+	lh.add_theme_constant_override("separation", 6)
+	var ltxt := Label.new()
+	ltxt.text = leader_line
+	ltxt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ltxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ltxt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lh.add_child(ltxt)
+	var b_clear := Button.new()
+	b_clear.text = "恢復推選"
+	b_clear.focus_mode = Control.FOCUS_NONE
+	b_clear.disabled = appointed_id < 0 and leader_mode != "appointed"
+	b_clear.tooltip_text = "目前非指定模式"
+	b_clear.pressed.connect(func() -> void: _sys_cmd({"type": "leader", "op": "clear_appointment"}))
+	lh.add_child(b_clear)
+	var b_elect := Button.new()
+	b_elect.text = "立即推選"
+	b_elect.focus_mode = Control.FOCUS_NONE
+	b_elect.pressed.connect(func() -> void: _sys_cmd({"type": "leader", "op": "elect"}))
+	lh.add_child(b_elect)
+	(lbanner[1] as VBoxContainer).add_child(lh)
+	sys_box.add_child(lbanner[0])
+
+	var votes: Array = leader.get("votes", []) if leader.get("votes") is Array else []
+	var vtbl := _make_table_panel()
+	var vvbox: VBoxContainer = vtbl[1]
+	_add_grid_row(vvbox, [
+		{"text": "成員", "min_w": 180, "expand": true, "ratio": 1.3},
+		{"text": "得票", "min_w": 80, "center": true},
+		{"text": "評分", "min_w": 90, "center": true},
+		{"text": "操作", "min_w": 120, "center": true},
+	], true, 0)
 	if votes.is_empty():
-		_sys_row("得票：（尚無推選紀錄）", [])
-	for v in votes:
-		if not (v is Dictionary):
-			continue
-		var vpid := int(v.get("pawn_id", -1))
-		var vname := str(v.get("name", ""))
-		if vname == "" or vname == "<null>":
-			vname = pawn_name.call(vpid)
-		var vmark := "★ " if vpid >= 0 and vpid == leader_id else ""
-		var vline := "%s%s　得票 %s" % [vmark, vname,
-			_fmt_num(v.get("votes", null))]
-		if v.get("score", null) != null:
-			vline += "（分數 %s）" % _fmt_num(v.get("score"))
-		_sys_row(vline,
-			[["指定為組長", {"type": "leader", "op": "appoint",
-				"pawn_id": vpid}, vpid < 0 or vpid == appointed_id,
-				"已指定" if vpid == appointed_id else ""]])
-	# Leader work assignments (leader.assignments): dict pawn_id->task
-	# or array of {pawn_id, task/group/role}; pawn.leader_assignment is
-	# the per-pawn mirror shown in the inspector.
-	_sys_row("— 組長分工表 —", [])
+		_add_grid_row(vvbox, [
+			{"text": "（尚無推選紀錄）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+		], false, 0)
+	else:
+		for vi in range(votes.size()):
+			var v = votes[vi]
+			if not (v is Dictionary):
+				continue
+			var vpid := int(v.get("pawn_id", -1))
+			var vname := str(v.get("name", ""))
+			if vname == "" or vname == "<null>":
+				vname = pawn_name.call(vpid)
+			var is_ldr := vpid >= 0 and vpid == leader_id
+			_add_grid_row(vvbox, [
+				{"text": ("★ " if is_ldr else "") + vname, "min_w": 180, "expand": true, "ratio": 1.3, "color": COL_VERMILION if is_ldr else COL_INK},
+				{"text": _fmt_num(v.get("votes", null)), "min_w": 80, "center": true},
+				{"text": _fmt_num(v.get("score", null)) if v.get("score", null) != null else "—", "min_w": 90, "center": true},
+				{"min_w": 120, "buttons": [
+					["指定為組長", {"type": "leader", "op": "appoint", "pawn_id": vpid}, vpid < 0 or vpid == appointed_id, "已指定" if vpid == appointed_id else ""],
+				]},
+			], false, vi)
+	sys_box.add_child(vtbl[0])
+
+	# Leader work assignments (reads action_id, reason, status — never pawn name!)
+	_sys_section_title("組長分工表")
 	var assignments = leader.get("assignments", null)
-	var assign_rows: Array = []  # [pawn_id, text]
+	var assign_rows: Array = []  # [pawn_id, task_text, reason_text, status_text]
+	var status_map := {"active": "執行中", "accepted": "已接受", "refused": "已拒絕",
+		"pending": "待回應", "done": "已完成", "expired": "已逾期"}
 	if assignments is Dictionary:
 		for k in assignments.keys():
-			assign_rows.append([int(k), _assignment_text(assignments[k])])
+			var av = assignments[k]
+			var task_t := ""
+			var rsn_t := "—"
+			var st_t := "—"
+			if av is Dictionary:
+				task_t = _assignment_text({"action_id": av.get("action_id", ""), "task": av.get("task", ""), "group": av.get("group", ""), "role": av.get("role", ""), "kind": av.get("kind", "")})
+				if str(av.get("reason", "")) not in ["", "<null>"]:
+					rsn_t = str(av.get("reason", ""))
+				elif str(av.get("detail", "")) not in ["", "<null>"]:
+					rsn_t = str(av.get("detail", ""))
+				var raw_st := str(av.get("status", ""))
+				if raw_st not in ["", "<null>"]:
+					st_t = str(status_map.get(raw_st, raw_st))
+			else:
+				task_t = _assignment_text(av)
+			assign_rows.append([int(k), task_t, rsn_t, st_t])
 	elif assignments is Array:
 		for a in assignments:
 			if a is Dictionary:
-				assign_rows.append([int(a.get("pawn_id", a.get("id", -1))),
-					_assignment_text(a)])
+				var task_t := _assignment_text({"action_id": a.get("action_id", ""), "task": a.get("task", ""), "group": a.get("group", ""), "role": a.get("role", ""), "kind": a.get("kind", "")})
+				var rsn_t := str(a.get("reason", a.get("detail", "")))
+				if rsn_t in ["", "<null>"]:
+					rsn_t = "—"
+				var raw_st := str(a.get("status", ""))
+				var st_t := str(status_map.get(raw_st, raw_st)) if raw_st not in ["", "<null>"] else "—"
+				assign_rows.append([int(a.get("pawn_id", a.get("id", -1))), task_t, rsn_t, st_t])
 	if assign_rows.is_empty():
-		# Fall back to per-pawn leader_assignment fields.
 		for p in snap.get("pawns", []):
-			if p is Dictionary:
-				var at := _assignment_text(p.get("leader_assignment", null))
-				if at != "":
-					assign_rows.append([int(p.get("id", -1)), at])
-	if assign_rows.is_empty():
-		_sys_row("（尚無分工：組長產生後會依專長分派工作）", [])
+			if p is Dictionary and p.get("leader_assignment", null) is Dictionary:
+				var la: Dictionary = p["leader_assignment"]
+				var task_t := _assignment_text({"action_id": la.get("action_id", ""), "task": la.get("task", ""), "group": la.get("group", ""), "role": la.get("role", ""), "kind": la.get("kind", "")})
+				var rsn_t := str(la.get("reason", la.get("detail", "")))
+				if rsn_t in ["", "<null>"]:
+					rsn_t = "—"
+				var raw_st := str(la.get("status", ""))
+				var st_t := str(status_map.get(raw_st, raw_st)) if raw_st not in ["", "<null>"] else "—"
+				if task_t != "" or rsn_t != "—":
+					assign_rows.append([int(p.get("id", -1)), task_t, rsn_t, st_t])
 	assign_rows.sort_custom(func(a: Array, b: Array) -> bool:
 		return int(a[0]) < int(b[0]))
-	for ar in assign_rows:
-		var apid := int(ar[0])
-		var ap := _find_pawn(apid)
-		var amark := "★ " if apid >= 0 and apid == leader_id else ""
-		var aaway := "　🧭 遠征中" if bool(ap.get("away", false)) else ""
-		_sys_row("%s%s → %s%s" % [amark, pawn_name.call(apid),
-			str(ar[1]) if str(ar[1]) != "" else "—", aaway], [])
-	_sys_row("— 派系 —", [])
-	var factions: Dictionary = snap.get("factions", {}) \
-		if snap.get("factions") is Dictionary else {}
-	for g in factions.get("groups", []):
-		if not (g is Dictionary):
-			continue
-		var names: Array[String] = []
-		for mid in g.get("members", []):
-			names.append(pawn_name.call(int(mid)))
-		_sys_row("%s 成員 %s　不滿 %d" % [
-			str(FACTION_NAMES.get(str(g.get("faction", "")),
-				str(g.get("faction", "")))),
-			"、".join(names),
-			int(round(float(g.get("grievance", 0.0))))], [])
-	var demands: Array = factions.get("demands", []) \
-		if factions.get("demands") is Array else []
+	var astbl := _make_table_panel()
+	var asvbox: VBoxContainer = astbl[1]
+	_add_grid_row(asvbox, [
+		{"text": "成員", "min_w": 150, "expand": true, "ratio": 0.9},
+		{"text": "指派工作", "min_w": 140, "expand": true, "ratio": 0.9},
+		{"text": "原因", "min_w": 180, "expand": true, "ratio": 1.3},
+		{"text": "狀態", "min_w": 84, "center": true},
+	], true, 0)
+	if assign_rows.is_empty():
+		_add_grid_row(asvbox, [
+			{"text": "（尚無分工：組長產生後會依專長分派工作）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+		], false, 0)
+	else:
+		for ai in range(assign_rows.size()):
+			var ar: Array = assign_rows[ai]
+			var apid := int(ar[0])
+			var ap := _find_pawn(apid)
+			var amark := "★ " if apid >= 0 and apid == leader_id else ""
+			var aaway := " 🧭" if bool(ap.get("away", false)) else ""
+			var task_disp := str(ar[1]) if str(ar[1]) != "" else "—"
+			_add_grid_row(asvbox, [
+				{"text": amark + pawn_name.call(apid) + aaway, "min_w": 150, "expand": true, "ratio": 0.9},
+				{"text": task_disp, "min_w": 140, "expand": true, "ratio": 0.9},
+				{"text": str(ar[2]), "min_w": 180, "expand": true, "ratio": 1.3},
+				{"text": str(ar[3]), "min_w": 84, "center": true},
+			], false, ai)
+	sys_box.add_child(astbl[0])
+
+	# Factions & grievances table
+	_sys_section_title("派系成員與不滿度")
+	var factions: Dictionary = snap.get("factions", {}) if snap.get("factions") is Dictionary else {}
+	var groups: Array = factions.get("groups", []) if factions.get("groups") is Array else []
+	var ftbl := _make_table_panel()
+	var fvbox: VBoxContainer = ftbl[1]
+	_add_grid_row(fvbox, [
+		{"text": "派系", "min_w": 115},
+		{"text": "成員", "min_w": 280, "expand": true, "ratio": 1.8},
+		{"text": "不滿度", "min_w": 90, "center": true},
+	], true, 0)
+	if groups.is_empty():
+		_add_grid_row(fvbox, [
+			{"text": "（目前無派系資料）", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+		], false, 0)
+	else:
+		for gi in range(groups.size()):
+			var g = groups[gi]
+			if not (g is Dictionary):
+				continue
+			var names: Array[String] = []
+			for mid in g.get("members", []):
+				names.append(pawn_name.call(int(mid)))
+			var gr := int(round(float(g.get("grievance", 0.0))))
+			var gr_col := Color(0.72, 0.22, 0.16) if gr >= 60 else (Color(0.72, 0.44, 0.14) if gr >= 30 else Color(0.24, 0.50, 0.28))
+			_add_grid_row(fvbox, [
+				{"text": str(FACTION_NAMES.get(str(g.get("faction", "")), str(g.get("faction", "")))), "min_w": 115},
+				{"text": "、".join(names) if not names.is_empty() else "—", "min_w": 280, "expand": true, "ratio": 1.8},
+				{"text": str(gr), "min_w": 90, "center": true, "color": gr_col},
+			], false, gi)
+	sys_box.add_child(ftbl[0])
+
+	# Faction demands table
+	var demands: Array = factions.get("demands", []) if factions.get("demands") is Array else []
+	_sys_section_title("派系訴求（%d 筆）" % demands.size())
+	var dtbl := _make_table_panel()
+	var dvbox: VBoxContainer = dtbl[1]
+	_add_grid_row(dvbox, [
+		{"text": "派系", "min_w": 110},
+		{"text": "訴求", "min_w": 115},
+		{"text": "狀態", "min_w": 80, "center": true},
+		{"text": "期限／詳情", "min_w": 220, "expand": true, "ratio": 1.5},
+		{"text": "操作", "min_w": 118, "center": true},
+	], true, 0)
 	if demands.is_empty():
-		_sys_row("目前沒有派系訴求。傷病未治/缺水缺糧/疲勞/被忽視累積不滿時派系會提出訴求。", [])
-	for d in demands:
-		if not (d is Dictionary):
-			continue
-		var did := int(d.get("id", -1))
-		var status := str(d.get("status", ""))
-		var buttons: Array = []
-		if status == "pending":
-			buttons = [["接受", {"type": "faction", "op": "accept",
-					"demand_id": did}],
-				["拒絕", {"type": "faction", "op": "refuse",
-					"demand_id": did}]]
-		_sys_row("%s：%s（%s，期限 tick %d）%s" % [
-			str(FACTION_NAMES.get(str(d.get("faction", "")),
-				str(d.get("faction", "")))),
-			str(DEMAND_NAMES.get(str(d.get("kind", "")),
-				str(d.get("kind", "")))),
-			{"pending": "待回應", "accepted": "已接受",
+		_add_grid_row(dvbox, [
+			{"text": "目前沒有派系訴求。傷病未治／缺水缺糧／疲勞／被忽視累積不滿時派系會提出訴求。", "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
+		], false, 0)
+	else:
+		for di in range(demands.size()):
+			var d = demands[di]
+			if not (d is Dictionary):
+				continue
+			var did := int(d.get("id", -1))
+			var status := str(d.get("status", ""))
+			var st_zh := str({"pending": "待回應", "accepted": "已接受",
 				"met": "已滿足", "fulfilled": "已滿足",
-				"refused": "已拒絕",
-				"expired": "已逾期"}.get(status, status),
-			int(d.get("deadline_tick", 0)),
-			str(d.get("detail", ""))], buttons)
+				"refused": "已拒絕", "expired": "已逾期"}.get(status, status))
+			var d_col := Color(0.72, 0.24, 0.16) if status in ["expired", "refused"] else (Color(0.24, 0.50, 0.28) if status in ["met", "fulfilled"] else Color(0.68, 0.44, 0.14))
+			var detail_txt := "期限 tick %d" % int(d.get("deadline_tick", 0))
+			if str(d.get("detail", "")) not in ["", "<null>"]:
+				detail_txt += "｜" + str(d.get("detail", ""))
+			var buttons: Array = []
+			if status == "pending":
+				buttons = [
+					["接受", {"type": "faction", "op": "accept", "demand_id": did}],
+					["拒絕", {"type": "faction", "op": "refuse", "demand_id": did}],
+				]
+			_add_grid_row(dvbox, [
+				{"text": str(FACTION_NAMES.get(str(d.get("faction", "")), str(d.get("faction", "")))), "min_w": 110},
+				{"text": str(DEMAND_NAMES.get(str(d.get("kind", "")), str(d.get("kind", "")))), "min_w": 115},
+				{"text": st_zh, "min_w": 80, "center": true, "color": d_col},
+				{"text": detail_txt, "min_w": 220, "expand": true, "ratio": 1.5},
+				{"min_w": 118, "buttons": buttons},
+			], false, di)
+	sys_box.add_child(dtbl[0])
 
 func _draw_animal(a: Dictionary) -> void:
 	var sp := str(a.get("species", ""))
@@ -6762,18 +7616,48 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 			var pid := int(p.get("id", -1))
 			alive_ids[pid] = true
 			var tile_c := Vector2(float(p.get("x", 0)) + 0.5, float(p.get("y", 0)) + 0.5) * TILE
-			if (not pawn_vis_pos.has(pid)) or screenshot_requested or (pawn_vis_pos[pid] as Vector2).distance_to(tile_c) > TILE * 4.0:
+			var trail_v = p.get("trail", null)
+			var last_tt := int(pawn_last_trail_tick.get(pid, -1))
+			var max_tt := last_tt
+			if (not pawn_vis_pos.has(pid)) or screenshot_requested or (pawn_vis_pos[pid] as Vector2).distance_to(tile_c) > TILE * 16.0:
 				pawn_vis_pos[pid] = tile_c
 				pawn_vis_from[pid] = tile_c
 				pawn_vis_to[pid] = tile_c
+				pawn_vis_path[pid] = PackedVector2Array([tile_c])
 				pawn_vis_t[pid] = 1.0
+				if trail_v is Array:
+					for ent in trail_v:
+						if ent is Array and ent.size() >= 3:
+							max_tt = maxi(max_tt, int(ent[0]))
+				pawn_last_trail_tick[pid] = max_tt
 			elif pawn_vis_to.get(pid, tile_c) != tile_c:
-				pawn_vis_from[pid] = pawn_vis_pos[pid]
+				var cur_p: Vector2 = pawn_vis_pos[pid]
+				var pts := PackedVector2Array([cur_p])
+				if trail_v is Array:
+					for ent in trail_v:
+						if ent is Array and ent.size() >= 3:
+							var et := int(ent[0])
+							if et > last_tt:
+								if et > max_tt:
+									max_tt = et
+								var wp := Vector2(float(ent[1]) + 0.5, float(ent[2]) + 0.5) * TILE
+								if pts[pts.size() - 1].distance_squared_to(wp) > 0.25:
+									pts.append(wp)
+				if pts[pts.size() - 1].distance_squared_to(tile_c) > 0.25:
+					pts.append(tile_c)
+				pawn_last_trail_tick[pid] = max_tt
+				pawn_vis_path[pid] = pts
+				pawn_vis_from[pid] = cur_p
 				pawn_vis_to[pid] = tile_c
 				pawn_vis_t[pid] = 0.0
 	for old_id in pawn_vis_pos.keys():
 		if not alive_ids.has(old_id):
 			pawn_vis_pos.erase(old_id)
+			pawn_vis_from.erase(old_id)
+			pawn_vis_to.erase(old_id)
+			pawn_vis_path.erase(old_id)
+			pawn_vis_t.erase(old_id)
+			pawn_last_trail_tick.erase(old_id)
 	if force_drafted and selected < 0 and not pawns.is_empty():
 		selected = int(pawns[0].get("id", -1))
 	elif selected >= 0:
@@ -7087,11 +7971,32 @@ func _process(delta: float) -> void:
 			continue
 		t = minf(1.0, t + delta / 0.2)
 		pawn_vis_t[pid] = t
-		var from_p: Vector2 = pawn_vis_from.get(pid, pawn_vis_to[pid])
-		var to_p: Vector2 = pawn_vis_to[pid]
-		pawn_vis_pos[pid] = from_p.lerp(to_p, t)
-		if absf(to_p.x - from_p.x) > 1.5:
-			pawn_facing[pid] = 1.0 if to_p.x > from_p.x else -1.0
+		var prev_pos: Vector2 = pawn_vis_pos.get(pid, pawn_vis_to[pid])
+		var next_pos: Vector2 = pawn_vis_to[pid]
+		var pts: PackedVector2Array = pawn_vis_path.get(pid, PackedVector2Array())
+		if pts.size() >= 2:
+			var total_len := 0.0
+			for si in range(pts.size() - 1):
+				total_len += pts[si].distance_to(pts[si + 1])
+			if total_len > 0.001:
+				var target_d := total_len * t
+				var acc := 0.0
+				for si in range(pts.size() - 1):
+					var seg_l := pts[si].distance_to(pts[si + 1])
+					if acc + seg_l >= target_d or si == pts.size() - 2:
+						var frac := clampf((target_d - acc) / maxf(seg_l, 0.001), 0.0, 1.0)
+						next_pos = pts[si].lerp(pts[si + 1], frac)
+						break
+					acc += seg_l
+			else:
+				next_pos = pts[pts.size() - 1]
+		else:
+			var from_p: Vector2 = pawn_vis_from.get(pid, pawn_vis_to[pid])
+			var to_p: Vector2 = pawn_vis_to[pid]
+			next_pos = from_p.lerp(to_p, t)
+		pawn_vis_pos[pid] = next_pos
+		if absf(next_pos.x - prev_pos.x) > 0.4:
+			pawn_facing[pid] = 1.0 if next_pos.x > prev_pos.x else -1.0
 		any_pawn_moved = true
 	if any_pawn_moved:
 		queue_redraw()
@@ -8806,6 +9711,17 @@ func _draw_pawn(p: Dictionary) -> void:
 			draw_polyline(pts, ring[1], float(ring[2]), true)
 	if pid == selected:
 		draw_arc(c + Vector2(0, 2), 15.0, 0.0, TAU, 24, COL_VERMILION, 2.5)
+	elif alive and not away:
+		var dt_2d := _sample_daynight_tint(_visual_hour())
+		var dk_2d := clampf(1.0 - (0.2126 * dt_2d.r + 0.7152 * dt_2d.g + 0.0722 * dt_2d.b), 0.0, 1.0)
+		if dk_2d > 0.20 and not _is_drafted(p):
+			var nr_a := clampf(dk_2d * 0.36, 0.0, 0.26)
+			var npts := PackedVector2Array()
+			for i in range(20):
+				var na := TAU * float(i) / 20.0
+				npts.append(c + Vector2(cos(na) * 11.5, 11.0 + sin(na) * 11.5 * 0.36))
+			npts.append(npts[0])
+			draw_polyline(npts, Color(0.84, 0.90, 0.98, nr_a), 1.4, true)
 	var jv_pre = p.get("job", null)
 	var job_pre := "" if (jv_pre == null or str(jv_pre) == "") else str(jv_pre)
 	var moving_pre := c.distance_to(Vector2(float(p.get("x", 0)) + 0.5,
@@ -9125,7 +10041,7 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							d_line.call(rect.position + Vector2(sx, wy),
 								rect.position + Vector2(sx + 8.0, wy - 1.5),
 								Color(0.42, 0.62, 0.84, 0.55), 1.2)
-				5:  # ShallowWater flow shimmer drifting downstream
+				5:  # ShallowWater flow shimmer drifting downstream + ford stepping stones
 					var so := sin(0.0 * 2.0 + float(x + y * 2)) * 1.2
 					var soff := fmod(0.0 * 5.5 + dh * 16.0, 16.0)
 					for seg in range(-1, 2):
@@ -9133,6 +10049,19 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 						d_line.call(rect.position + Vector2(sx2, 14.0 + so),
 							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
 							Color(0.72, 0.86, 0.96, 0.5), 1.1)
+					if has_terrain:
+						var w_w := _terrain_at(terrain, w, h, x - 1, y, 0) >= 5
+						var w_e := _terrain_at(terrain, w, h, x + 1, y, 0) >= 5
+						var w_n := _terrain_at(terrain, w, h, x, y - 1, 0) >= 5
+						var w_s := _terrain_at(terrain, w, h, x, y + 1, 0) >= 5
+						var near_deep := (_terrain_at(terrain, w, h, x, y - 1, 0) == 6
+							or _terrain_at(terrain, w, h, x, y + 1, 0) == 6
+							or _terrain_at(terrain, w, h, x - 1, y, 0) == 6
+							or _terrain_at(terrain, w, h, x + 1, y, 0) == 6)
+						if (w_w and w_e or w_n and w_s) and near_deep:
+							d_circle.call(rect.position + Vector2(TILE * 0.30, TILE * 0.42), 2.8, Color(0.62, 0.60, 0.52, 0.82))
+							d_circle.call(rect.position + Vector2(TILE * 0.66, TILE * 0.58), 3.1, Color(0.58, 0.56, 0.48, 0.80))
+							d_circle.call(rect.position + Vector2(TILE * 0.48, TILE * 0.25), 2.2, Color(0.66, 0.64, 0.56, 0.72))
 	# Pass 2: edge / corner blending, shoreline, road arms.
 	if has_terrain:
 		var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
@@ -9496,8 +10425,10 @@ func _draw() -> void:
 			var bx := int(bp.get("x", 0)); var by := int(bp.get("y", 0))
 			if bx < x0 - 1 or bx > x1 + 1 or by < y0 - 1 or by > y1 + 1: continue
 			var r := Rect2(bx * TILE + 2.0, by * TILE + 2.0, TILE - 4.0, TILE - 4.0)
-			draw_rect(r, Color(0.95, 0.90, 0.80, 0.35))
-			draw_rect(r, COL_WOOD, false, 1.5)
+			var bp_tint := _sample_daynight_tint(_visual_hour())
+			var bp_dk := clampf(1.0 - (0.2126 * bp_tint.r + 0.7152 * bp_tint.g + 0.0722 * bp_tint.b), 0.0, 1.0)
+			draw_rect(r, Color(0.95, 0.90, 0.80, lerpf(0.35, 0.20, bp_dk)) * bp_tint.lerp(Color.WHITE, 0.25))
+			draw_rect(r, COL_WOOD.lerp(Color(0.55, 0.60, 0.70), bp_dk * 0.5), false, 1.5)
 			var total := float(bp.get("work_total", 0))
 			var left := float(bp.get("work_left", 0))
 			if total > 0.0:
