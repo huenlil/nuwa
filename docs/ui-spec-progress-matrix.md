@@ -10,14 +10,14 @@
 
 | 類別 | 對應章節 | 項目數 | ✅ 已完成 | 🟡 部分 | ❌ 待實作 | 主要實作檔 |
 |---|---|:---:|:---:|:---:|:---:|---|
-| **全域主題與 Design Tokens** | §4 | 10 | 9 | 1 | 0 | [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
-| **防陽春五條鐵律** | §4.1 | 5 | 4 | 1 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
+| **全域主題與 Design Tokens** | §4 | 10 | 10 | 0 | 0 | [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
+| **防陽春五條鐵律** | §4.1 | 5 | 5 | 0 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **HUD 五大區塊** | §5 | 6 | 6 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) |
 | **基礎浮動視窗 (`NuwaWindow`)** | §6.1 | 6 | 6 | 0 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd) |
-| **核心管理面板** | §6.2 | 21 | 17 | 2 | 2 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
-| **系統選單** | §7 | 5 | 4 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
+| **核心管理面板** | §6.2 | 21 | 21 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
+| **系統選單** | §7 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
-| **合計** | — | **58** | **51** | **5** | **2** | — |
+| **合計** | — | **58** | **58** | **0** | **0** | — |
 
 ---
 
@@ -26,7 +26,7 @@
 | ID | 規格項目 | 目標 Token / 數值 | 狀態 | 現況與待辦說明 |
 |---|---|---|:---:|---|
 | T-01 | 和紙淺底（視窗內容區） | `#F3ECE1`（92%–95%） | ✅ | 已於 [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres) 定義 |
-| T-02 | 卡片微深底／隔行底色 | `#EFE6D8`（邊框 `#D5C8B5` 1px） | 🟡 | 系統視窗 6 分頁已套用暖紙斑馬紋並匯出；倉庫／工作矩陣／藍圖尚未套用 |
+| T-02 | 卡片微深底／隔行底色 | `#EFE6D8`（邊框 `#D5C8B5` 1px） | ✅ | 已全面套用至系統視窗 6 分頁、Pawn Inspector v3、倉庫分類卡、工作優先級與日程表、建築與預製藍圖卡 |
 | T-03 | 暖炭深底（視窗標題列／小地圖外框） | `#2E2924`（禁純黑） | ✅ | 已於 `NuwaWindow.setup_chrome()` 統一實作 `#2E2924` 獨立頂部標題列，套用至全部 9 個 Modal 與 5 個浮動 HUD 視窗 |
 | T-04 | 深木邊框 | `#5A4A3A`（`2px`） | ✅ | 已於 `StyleBoxFlat_panel` / `btn` 套用 |
 | T-05 | 朱紅印章強調色 | `#C85A44` | ✅ | 已用於 Hover、選中態、危急與倍速高亮 |
@@ -42,7 +42,7 @@
 
 | ID | 鐵律 | 狀態 | 現況與落差 |
 |---|---|:---:|---|
-| R-01 | 禁止「純文字列表＋遠端按鈕」；獨立 Card／格線且中段空白 `≤ 15%` | 🟡 | 系統視窗 6 分頁已改為格線表格＋圖示並匯出；**倉庫、工作矩陣、藍圖／預製**仍是扁平純文字／無底框列 |
+| R-01 | 禁止「純文字列表＋遠端按鈕」；獨立 Card／格線且中段空白 `≤ 15%` | ✅ | 系統視窗 6 分頁、倉庫分類卡、工作優先級／日程表、建築分類卡、預製卡與藍圖詳情卡全數 Card 化／格線化 |
 | R-02 | 強制獨立 `#2E2924` 標題列與明確 Tab 選中態 | ✅ | 全遊戲浮動視窗已統一套用 `#2E2924` 深炭木標題列（僅頂部圓角、`#F0E8DC` 淺字、關閉鈕）；系統視窗 Tab 選中態已修正 |
 | R-03 | 嚴禁系統彩色 Emoji，統一改用單色向量／SVG 或和風圖示 | ✅ | `main.gd`、`i18n_data.gd`、`locales/*.json` 全數清除彩色 Emoji（驗證 0 筆），改用單色漢字印記、幾何符號與 ADR-11 `||/1x/3x/6x` |
 | R-04 | 進度類必用 **ProgressBar**；分類／狀態禁用文字括號改用 **Badge / Chip** | ✅ | 共用 `_make_badge()` 已套用至生產（工作站、自動、狀態）、野生動物（獵殺／馴養）、遠征（遠征中／待命）；生產訂單改用 `ProgressBar`；配方改雙邊 `item_*.png` 圖示流 |
@@ -105,14 +105,14 @@
 | ID | 面板 | 規格重點 | 狀態 | 現況與落差 |
 |---|---|---|:---:|---|
 | M-01 | **科技樹（ADR-15）** | 5 階橫向卷軸、貝茲曲線、已完成印章／研究中進度條 | ✅ | [tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) 已完整實作 |
-| M-02 | **工作優先級矩陣** | `#EFE6D8` 隔行底色、頭像＋情緒點、`1–4`/`X` 視覺層級區分 | ❌ | `_rebuild_work_window` 目前為無底色扁平 `GridContainer` |
-| M-03 | **日程表（Schedule）** | 24h 色帶格子（深木／靛藍／暖橘／苔綠）＋拖曳刷塗 | 🟡 | 已有基礎排程編輯，待核對拖曳刷塗與色帶視覺 |
+| M-02 | **工作優先級矩陣** | `#EFE6D8` 隔行底色、頭像＋情緒點、`1–4`/`X` 視覺層級區分 | ✅ | 已重構為 `#EFE6D8` 隔行表、角色小頭像＋情緒色點、`1–4`/`✕` 層級樣式與勾選模式切換 |
+| M-03 | **日程表（Schedule）** | 24h 色帶格子（深木／靛藍／暖橘／苔綠）＋拖曳刷塗 | ✅ | 已整合於工作視窗「日程表 (24h)」分頁，含 4 色畫筆、點擊／拖曳刷塗與日班／夜貓子預設鈕 |
 | M-04 | **動物與野生（Animals / Wildlife）** | Def/Mod 多物種、物種篩選、圖示＋格線／Card＋指令切換 | ✅ | 已改格線＋物種篩選＋`20×20` 圖示＋獵殺／馴養 Badge，並清除彩色 Emoji |
 | M-05 | **貿易（Trade）** | 電池狀態列、分類篩選、商隊／遠端目錄／訂單格線＋圖示 | ✅ | 已改格線＋分類篩選＋`20×20` 圖示並匯出 |
 | M-06 | **派系／組長（Factions & Leader）** | 組長卡、推選表、修正後分工表（`action_id`/`reason`/`status`）、派系與訴求表 | ✅ | 已修正分工表 `pawn → pawn` bug 並改格線匯出 |
 | M-07 | **遠征（Expedition）** | 目的地地圖表、選成員表、發射列、進行中表＋預覽 | ✅ | 已改格線＋遠征中／待命 Badge，並清除彩色 Emoji |
-| M-08 | **倉庫與產銷平衡（Warehouse）** | 三大分類卡片＋庫存條＋每分鐘趨勢（`+2/m`、`-1/m`）＋物資圖示 | ❌ | 目前為無外框扁平列，缺分類卡片／格線與 `item_*.png` 圖示 |
-| M-09 | **建造藍圖詳情（Blueprint Card）** | 材料進度條、道路連接加成、電網 `network_id` 與供電狀態 | 🟡 | 待核對是否符合 Card 化與 ProgressBar |
+| M-08 | **倉庫與產銷平衡（Warehouse）** | 三大分類卡片＋庫存條＋每分鐘趨勢（`+2/m`、`-1/m`）＋物資圖示 | ✅ | 已重構為分類外框卡片、`20×20` `item_*.png` 圖示、庫存條與每小時趨勢 Badge |
+| M-09 | **建造藍圖詳情（Blueprint Card）** | 材料進度條、道路連接加成、電網 `network_id` 與供電狀態 | ✅ | 已於地塊資訊視窗加入專屬 `#EFE6D8` 藍圖詳情卡（施工進度條、逐項材料交付進度條與電網供電 Badge） |
 
 ---
 
@@ -122,7 +122,7 @@
 |---|---|:---:|---|
 | S-01 | 啟動主選單（動態背景、垂直排列、Hover 印章點） | ✅ | 已實作 |
 | S-02 | 暫停選單（`ESC`、無即時全螢幕高斯模糊、離開存檔確認框） | ✅ | 已實作 |
-| S-03 | 設定選單四分頁（畫面／音效／操作／遊戲性＋獨立 AI 分頁） | 🟡 | 已實作；待核對是否補齊渲染倍率 `0.75x / 1.0x / 1.25x` 與粒子密度滑桿 |
+| S-03 | 設定選單四分頁（畫面／音效／操作／遊戲性＋獨立 AI 分頁） | ✅ | 已實作並核對確認包含 `render_scale`（`0.75×/1.0×/1.25×`）與 `particle_density` 滑桿 |
 | S-04 | 存檔／讀檔雙欄（左列表＋右截圖預覽） | ✅ | 已實作 |
 | S-05 | 鍵盤操作與淡入淡出轉場 | ✅ | 已實作 |
 

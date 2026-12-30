@@ -519,7 +519,15 @@ var arch_content: VBoxContainer
 var arch_built_sig := ""
 var prefab_content: VBoxContainer
 var prefab_built_sig := ""
-var work_grid: GridContainer
+var work_table_box: VBoxContainer
+var work_mode_tab := "priorities"
+var work_check_mode := false
+var work_tab_btns: Dictionary = {}
+var work_mode_btn: Button
+var sched_brush := "work"
+var sched_painting := false
+var sched_brush_btns: Dictionary = {}
+var sched_toolbar: HBoxContainer
 var work_built_sig := ""
 var lbl_res_points: Label
 var lbl_res_current: Label
@@ -5841,53 +5849,111 @@ func _rebuild_warehouse_window() -> void:
 	var max_val := 1
 	for r in rows:
 		max_val = maxi(max_val, int(r["value"]))
-	var cur_cat := ""
+	var cat_order: Array[String] = []
+	var grouped: Dictionary = {}
 	for r in rows:
-		if str(r["cat"]) != cur_cat:
-			cur_cat = str(r["cat"])
-			var cat_lbl := Label.new()
-			cat_lbl.text = "— %s —" % cur_cat
-			cat_lbl.add_theme_color_override("font_color",
-				Color(0.62, 0.28, 0.20))
-			warehouse_box.add_child(cat_lbl)
-		var val := int(r["value"])
-		var d := _trend_delta(str(r["key"]), val)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var name_lbl := Label.new()
-		name_lbl.text = str(r["label"])
-		name_lbl.custom_minimum_size = Vector2(96, 0)
-		if val == 0:
-			name_lbl.add_theme_color_override("font_color", COL_MUTED)
-		row.add_child(name_lbl)
-		var bar := _make_bar(COL_MOSS if d == 999999 or d >= 0
-			else COL_VERMILION)
-		bar.max_value = float(max_val)
-		bar.value = float(val)
-		bar.custom_minimum_size = Vector2(150, 12)
-		row.add_child(bar)
-		var val_lbl := Label.new()
-		val_lbl.text = str(val)
-		val_lbl.custom_minimum_size = Vector2(52, 0)
-		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(val_lbl)
-		var trend_lbl := Label.new()
-		if d == 999999:
-			trend_lbl.text = "· 尚無歷史"
-			trend_lbl.add_theme_color_override("font_color", COL_MUTED)
-		elif d > 0:
-			trend_lbl.text = "▲ +%d /時" % d
-			trend_lbl.add_theme_color_override("font_color",
-				Color(0.30, 0.48, 0.28))
-		elif d < 0:
-			trend_lbl.text = "▼ %d /時" % d
-			trend_lbl.add_theme_color_override("font_color", COL_VERMILION)
-		else:
-			trend_lbl.text = "─ 持平"
-			trend_lbl.add_theme_color_override("font_color", COL_MUTED)
-		trend_lbl.custom_minimum_size = Vector2(110, 0)
-		row.add_child(trend_lbl)
-		warehouse_box.add_child(row)
+		var cname := str(r["cat"])
+		if not grouped.has(cname):
+			grouped[cname] = []
+			cat_order.append(cname)
+		(grouped[cname] as Array).append(r)
+	for cname in cat_order:
+		var citems: Array = grouped[cname]
+		var tbl := _make_table_panel()
+		var cvbox: VBoxContainer = tbl[1]
+		var hdr_panel := PanelContainer.new()
+		var hsb := StyleBoxFlat.new()
+		hsb.bg_color = Color(0.86, 0.81, 0.72, 0.96)
+		hsb.border_color = Color(0.55, 0.48, 0.39, 0.95)
+		hsb.border_width_bottom = 2
+		hsb.content_margin_left = 10
+		hsb.content_margin_right = 10
+		hsb.content_margin_top = 5
+		hsb.content_margin_bottom = 5
+		hdr_panel.add_theme_stylebox_override("panel", hsb)
+		var hh := HBoxContainer.new()
+		hdr_panel.add_child(hh)
+		var cat_lbl := Label.new()
+		cat_lbl.text = cname
+		cat_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cat_lbl.add_theme_color_override("font_color", Color(0.32, 0.24, 0.18))
+		hh.add_child(cat_lbl)
+		var cnt_lbl := Label.new()
+		cnt_lbl.text = "%d 項" % citems.size()
+		cnt_lbl.add_theme_font_size_override("font_size", 11)
+		cnt_lbl.add_theme_color_override("font_color", COL_MUTED)
+		hh.add_child(cnt_lbl)
+		cvbox.add_child(hdr_panel)
+		for ri in range(citems.size()):
+			var r: Dictionary = citems[ri]
+			var k := str(r["key"])
+			var val := int(r["value"])
+			var d := _trend_delta(k, val)
+			var rpanel := PanelContainer.new()
+			var rsb := StyleBoxFlat.new()
+			rsb.bg_color = Color(0.953, 0.925, 0.882, 0.96) if ri % 2 == 0 else Color(0.937, 0.902, 0.847, 0.96)
+			rsb.border_color = Color(0.835, 0.784, 0.710, 0.90)
+			rsb.border_width_bottom = 1
+			rsb.content_margin_left = 10
+			rsb.content_margin_right = 10
+			rsb.content_margin_top = 5
+			rsb.content_margin_bottom = 5
+			rpanel.add_theme_stylebox_override("panel", rsb)
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			rpanel.add_child(row)
+			var itex: Texture2D = item_textures.get(k, item_textures.get("raw_water", null) if k == "dirty_water" else null)
+			var itr := TextureRect.new()
+			itr.custom_minimum_size = Vector2(20, 20)
+			itr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			itr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			itr.texture = itex
+			if val == 0:
+				itr.modulate.a = 0.45
+			row.add_child(itr)
+			var name_lbl := Label.new()
+			name_lbl.text = str(r["label"])
+			name_lbl.custom_minimum_size = Vector2(92, 0)
+			if val == 0:
+				name_lbl.add_theme_color_override("font_color", COL_MUTED)
+			row.add_child(name_lbl)
+			var bar := _make_bar(COL_MOSS if d == 999999 or d >= 0 else COL_VERMILION)
+			bar.max_value = float(max_val)
+			bar.value = float(val)
+			bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bar.custom_minimum_size = Vector2(100, 10)
+			var bbg := StyleBoxFlat.new()
+			bbg.bg_color = Color(0.84, 0.80, 0.74)
+			bbg.set_corner_radius_all(4)
+			bar.add_theme_stylebox_override("background", bbg)
+			row.add_child(bar)
+			var val_lbl := Label.new()
+			val_lbl.text = str(val)
+			val_lbl.custom_minimum_size = Vector2(46, 0)
+			val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			row.add_child(val_lbl)
+			var trend_wrap := HBoxContainer.new()
+			trend_wrap.custom_minimum_size = Vector2(94, 0)
+			trend_wrap.alignment = BoxContainer.ALIGNMENT_END
+			if d == 999999:
+				var tl := Label.new()
+				tl.text = "· 尚無歷史"
+				tl.add_theme_font_size_override("font_size", 11)
+				tl.add_theme_color_override("font_color", COL_MUTED)
+				trend_wrap.add_child(tl)
+			elif d > 0:
+				trend_wrap.add_child(_make_badge("▲ +%d /時" % d, Color(0.86, 0.92, 0.84), Color(0.24, 0.44, 0.24), COL_MOSS))
+			elif d < 0:
+				trend_wrap.add_child(_make_badge("▼ %d /時" % d, Color(0.96, 0.87, 0.84), COL_VERMILION, COL_VERMILION))
+			else:
+				var tl2 := Label.new()
+				tl2.text = "─ 持平"
+				tl2.add_theme_font_size_override("font_size", 11)
+				tl2.add_theme_color_override("font_color", COL_MUTED)
+				trend_wrap.add_child(tl2)
+			row.add_child(trend_wrap)
+			cvbox.add_child(rpanel)
+		warehouse_box.add_child(tbl[0])
 
 func _setup_architect_window(root: Control) -> void:
 	arch_win = _make_modal("arch", 460.0)
@@ -5959,17 +6025,22 @@ func _rebuild_architect_window() -> void:
 	var cats: Array = by_cat.keys()
 	cats.sort()
 	for cat in cats:
+		var card := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 6)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+		card.add_child(cv)
 		var chdr := Label.new()
 		chdr.text = I18n.category_name(str(cat))
 		chdr.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
-		arch_content.add_child(chdr)
+		cv.add_child(chdr)
 		var g := GridContainer.new()
 		g.columns = 2
 		g.add_theme_constant_override("h_separation", 6)
 		g.add_theme_constant_override("v_separation", 4)
-		arch_content.add_child(g)
+		cv.add_child(g)
 		for d in by_cat[cat]:
 			var st := str(d.get("structure", ""))
+			var locked := not bool(d.get("unlocked", true))
 			var cost_parts: Array[String] = []
 			var needs = d.get("needs", {})
 			if needs is Dictionary:
@@ -5984,12 +6055,16 @@ func _rebuild_architect_window() -> void:
 			btn.text = label
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.focus_mode = Control.FOCUS_NONE
+			if locked:
+				btn.icon = _get_lock_icon()
+				btn.modulate.a = 0.55
 			var st_cap := st
 			btn.pressed.connect(func() -> void:
 				_enter_tool_mode("blueprint", st_cap, "", "")
 				_hide_modal(arch_win)
 			)
 			g.add_child(btn)
+		arch_content.add_child(card)
 
 # ---- Prefab Modal ----
 func _setup_prefab_window(root: Control) -> void:
@@ -6031,22 +6106,50 @@ func _rebuild_prefab_window() -> void:
 		var pid := str(pf.get("id", ""))
 		var w := int(pf.get("w", 1))
 		var h := int(pf.get("h", 1))
-		var total_parts: Array[String] = []
-		var tn = pf.get("total_needs", {})
-		if tn is Dictionary:
-			for k in tn.keys():
-				total_parts.append("%s×%d" % [I18n.item_name(str(k)), int(tn[k])])
+		var pcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 10, 7)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		prefab_content.add_child(row)
-		var l := Label.new()
-		l.text = "%s (%dx%d) — %s" % [I18n.structure_name(pid), w, h, " ".join(total_parts)]
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_child(l)
+		pcard.add_child(row)
+		var info_v := VBoxContainer.new()
+		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_v.add_theme_constant_override("separation", 4)
+		row.add_child(info_v)
+		var top_r := HBoxContainer.new()
+		top_r.add_theme_constant_override("separation", 6)
+		info_v.add_child(top_r)
+		var nm_l := Label.new()
+		nm_l.text = I18n.structure_name(pid)
+		top_r.add_child(nm_l)
+		top_r.add_child(_make_badge("%d×%d" % [w, h], Color(0.88, 0.83, 0.75), COL_WOOD, Color(0.76, 0.70, 0.60)))
+		var mats_flow := HFlowContainer.new()
+		mats_flow.add_theme_constant_override("h_separation", 8)
+		mats_flow.add_theme_constant_override("v_separation", 2)
+		var tn = pf.get("total_needs", {})
+		if tn is Dictionary:
+			var tks: Array = (tn as Dictionary).keys()
+			tks.sort()
+			for k in tks:
+				var kid := str(k)
+				var mh := HBoxContainer.new()
+				mh.add_theme_constant_override("separation", 3)
+				if item_textures.has(kid):
+					var mit := TextureRect.new()
+					mit.texture = item_textures[kid]
+					mit.custom_minimum_size = Vector2(18, 18)
+					mit.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					mit.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+					mh.add_child(mit)
+				var ml := Label.new()
+				ml.text = "%s×%d" % [I18n.item_name(kid), int(tn[k])]
+				ml.add_theme_font_size_override("font_size", 11)
+				ml.add_theme_color_override("font_color", COL_MUTED)
+				mh.add_child(ml)
+				mats_flow.add_child(mh)
+		info_v.add_child(mats_flow)
 		var b := Button.new()
 		b.text = tr_key("ui.prefab.place")
 		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var pid_cap := pid
 		b.pressed.connect(func() -> void:
 			tool_prefab_rot = 0
@@ -6054,25 +6157,166 @@ func _rebuild_prefab_window() -> void:
 			_hide_modal(prefab_win)
 		)
 		row.add_child(b)
+		prefab_content.add_child(pcard)
 
-# ---- Work Priority Modal ----
+# ---- Work Priority & 24h Schedule Modal ----
+const SCHED_DEFS := {
+	"work": ["工", "工作", Color(0.353, 0.290, 0.227)],
+	"sleep": ["睡", "睡眠", Color(0.306, 0.337, 0.471)],
+	"recreation": ["憩", "娛樂", Color(0.831, 0.545, 0.247)],
+	"anything": ["自", "自由", Color(0.420, 0.557, 0.388)],
+}
+
+func _style_sched_btn(b: Button, kind: String) -> void:
+	var def: Array = SCHED_DEFS.get(kind, SCHED_DEFS["anything"])
+	b.text = str(def[0])
+	b.tooltip_text = str(def[1])
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = def[2]
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 1
+	sb.content_margin_right = 1
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	b.add_theme_stylebox_override("normal", sb)
+	var sbh := sb.duplicate() as StyleBoxFlat
+	sbh.bg_color = (def[2] as Color).lightened(0.12)
+	b.add_theme_stylebox_override("hover", sbh)
+	b.add_theme_stylebox_override("pressed", sbh)
+	b.add_theme_color_override("font_color", COL_PAPER_TEXT)
+	b.add_theme_color_override("font_hover_color", COL_PAPER_TEXT)
+	b.add_theme_font_size_override("font_size", 10)
+
+func _style_work_prio_btn(b: Button, cur: int, check_mode: bool) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	if check_mode:
+		if cur > 0:
+			b.text = "☑"
+			sb.bg_color = COL_MOSS
+			sb.border_color = Color(0.30, 0.44, 0.28)
+			sb.set_border_width_all(1)
+			b.add_theme_color_override("font_color", COL_PAPER_TEXT)
+			b.add_theme_color_override("font_hover_color", COL_PAPER_TEXT)
+		else:
+			b.text = "☐"
+			sb.bg_color = Color(0.95, 0.92, 0.87, 0.55)
+			sb.border_color = Color(0.76, 0.70, 0.60, 0.55)
+			sb.set_border_width_all(1)
+			b.add_theme_color_override("font_color", Color(0.55, 0.50, 0.45, 0.55))
+	else:
+		match cur:
+			1:
+				b.text = "1"
+				sb.bg_color = COL_MOSS
+				sb.border_color = Color(0.28, 0.42, 0.26)
+				sb.set_border_width_all(1)
+				b.add_theme_color_override("font_color", COL_PAPER_TEXT)
+				b.add_theme_color_override("font_hover_color", COL_PAPER_TEXT)
+			2:
+				b.text = "2"
+				sb.bg_color = Color(0.937, 0.902, 0.847)
+				sb.border_color = COL_WOOD
+				sb.set_border_width_all(1)
+				b.add_theme_color_override("font_color", COL_INK)
+			3:
+				b.text = "3"
+				sb.bg_color = Color(0.965, 0.945, 0.905)
+				sb.border_color = Color(0.784, 0.737, 0.667)
+				sb.set_border_width_all(1)
+				b.add_theme_color_override("font_color", COL_MUTED)
+			4:
+				b.text = "4"
+				sb.bg_color = Color(0.965, 0.945, 0.905, 0.75)
+				sb.border_color = Color(0.82, 0.78, 0.72, 0.55)
+				sb.set_border_width_all(1)
+				b.add_theme_color_override("font_color", Color(0.55, 0.50, 0.45, 0.65))
+			_:
+				b.text = "✕"
+				sb.bg_color = Color(0.95, 0.92, 0.87, 0.35)
+				sb.border_color = Color(0.80, 0.75, 0.68, 0.35)
+				sb.set_border_width_all(1)
+				b.add_theme_color_override("font_color", Color(0.55, 0.50, 0.45, 0.45))
+	b.add_theme_stylebox_override("normal", sb)
+	var sbh := sb.duplicate() as StyleBoxFlat
+	sbh.border_color = COL_VERMILION
+	sbh.set_border_width_all(1)
+	b.add_theme_stylebox_override("hover", sbh)
+
 func _setup_work_window(root: Control) -> void:
-	work_win = _make_modal("work", 580.0)
+	work_win = _make_modal("work", 720.0)
 	root.add_child(work_win)
 	var v: VBoxContainer = work_win.setup_chrome(
 		tr_key("ui.work.title"), true, 12, func() -> void: _hide_modal(work_win))
 	v.add_theme_constant_override("separation", 6)
+
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 6)
+	v.add_child(top_bar)
+	work_tab_btns.clear()
+	for td in [["priorities", "工作優先級"], ["schedule", "日程表 (24h)"]]:
+		var tid: String = td[0]
+		var tb := Button.new()
+		tb.text = td[1]
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.pressed.connect(func() -> void:
+			work_mode_tab = tid
+			_rebuild_work_window())
+		top_bar.add_child(tb)
+		work_tab_btns[tid] = tb
+	var spc := Control.new()
+	spc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(spc)
+	work_mode_btn = Button.new()
+	work_mode_btn.text = "模式：數字 1–4"
+	work_mode_btn.focus_mode = Control.FOCUS_NONE
+	work_mode_btn.pressed.connect(func() -> void:
+		work_check_mode = not work_check_mode
+		_rebuild_work_window())
+	top_bar.add_child(work_mode_btn)
+
+	sched_toolbar = HBoxContainer.new()
+	sched_toolbar.add_theme_constant_override("separation", 6)
+	sched_toolbar.visible = false
+	v.add_child(sched_toolbar)
+	var blbl := Label.new()
+	blbl.text = "畫筆："
+	blbl.add_theme_font_size_override("font_size", 12)
+	sched_toolbar.add_child(blbl)
+	sched_brush_btns.clear()
+	for sk in ["work", "sleep", "recreation", "anything"]:
+		var sdef: Array = SCHED_DEFS[sk]
+		var bb := Button.new()
+		bb.text = "%s %s" % [sdef[0], sdef[1]]
+		bb.focus_mode = Control.FOCUS_NONE
+		var sk_cap: String = sk
+		bb.pressed.connect(func() -> void:
+			sched_brush = sk_cap
+			_rebuild_work_window())
+		sched_toolbar.add_child(bb)
+		sched_brush_btns[sk] = bb
+	var bhint := Label.new()
+	bhint.text = "　點選或拖曳格子刷塗時段"
+	bhint.add_theme_font_size_override("font_size", 11)
+	bhint.add_theme_color_override("font_color", COL_MUTED)
+	sched_toolbar.add_child(bhint)
+
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sc.custom_minimum_size = Vector2(0, 260)
+	sc.custom_minimum_size = Vector2(0, 300)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(sc)
-	work_grid = GridContainer.new()
-	work_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	work_grid.add_theme_constant_override("h_separation", 6)
-	work_grid.add_theme_constant_override("v_separation", 4)
-	sc.add_child(work_grid)
+	work_table_box = VBoxContainer.new()
+	work_table_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	work_table_box.add_theme_constant_override("separation", 0)
+	sc.add_child(work_table_box)
 	var hint := Label.new()
 	hint.text = tr_key("ui.work.hint")
+	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(hint)
 	var foot := HBoxContainer.new()
@@ -6085,60 +6329,214 @@ func _setup_work_window(root: Control) -> void:
 	foot.add_child(bc)
 
 func _rebuild_work_window() -> void:
-	if not work_grid:
+	if not work_table_box:
 		return
+	for tk in work_tab_btns.keys():
+		_style_filter_btn(work_tab_btns[tk], str(tk) == work_mode_tab)
+	if work_mode_btn:
+		work_mode_btn.visible = (work_mode_tab == "priorities")
+		work_mode_btn.text = "模式：勾選 ☑/☐" if work_check_mode else "模式：數字 1–4"
+	if sched_toolbar:
+		sched_toolbar.visible = (work_mode_tab == "schedule")
+	for sk in sched_brush_btns.keys():
+		var sb_b: Button = sched_brush_btns[sk]
+		var sdef: Array = SCHED_DEFS[sk]
+		var bsb := StyleBoxFlat.new()
+		bsb.bg_color = sdef[2]
+		bsb.border_color = COL_VERMILION if str(sk) == sched_brush else Color(0.24, 0.20, 0.16)
+		bsb.set_border_width_all(2 if str(sk) == sched_brush else 1)
+		bsb.set_corner_radius_all(4)
+		bsb.content_margin_left = 8; bsb.content_margin_right = 8
+		bsb.content_margin_top = 3; bsb.content_margin_bottom = 3
+		sb_b.add_theme_stylebox_override("normal", bsb)
+		sb_b.add_theme_stylebox_override("hover", bsb)
+		sb_b.add_theme_color_override("font_color", COL_PAPER_TEXT)
+
 	var groups_v = snap.get("work_groups", ["construction", "hauling", "gathering", "production", "research", "social"])
 	var groups: Array = groups_v if groups_v is Array else []
-	var pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
-	# Always render into work_grid; track signature for live snapshot refreshes
-	var wsig_build := ""
-	for wp_p in pawns:
-		if wp_p is Dictionary: wsig_build += str(wp_p.get("id", "")) + ","
+	var all_pawns: Array = snap.get("pawns", []) if snap.get("pawns") is Array else []
+	var pawns: Array = []
+	var wsig_build := work_mode_tab + "|"
+	for wp_p in all_pawns:
+		if wp_p is Dictionary and bool(wp_p.get("alive", true)):
+			pawns.append(wp_p)
+			wsig_build += str(wp_p.get("id", "")) + ","
 	work_built_sig = wsig_build
-	for ch in work_grid.get_children():
+	for ch in work_table_box.get_children():
 		ch.queue_free()
-	work_grid.columns = groups.size() + 1
-	var corner := Label.new(); corner.text = ""; work_grid.add_child(corner)
-	for g in groups:
-		var gh := Label.new()
-		gh.text = I18n.work_group_name(str(g))
-		gh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		gh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		gh.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
-		work_grid.add_child(gh)
-	for p in pawns:
-		if not (p is Dictionary): continue
-		var pid := int(p.get("id", 0))
+
+	var tbl := _make_table_panel()
+	var tvbox: VBoxContainer = tbl[1]
+	var make_row_panel := func(is_hdr: bool, ridx: int) -> HBoxContainer:
+		var rp := PanelContainer.new()
+		var rsb := StyleBoxFlat.new()
+		if is_hdr:
+			rsb.bg_color = Color(0.86, 0.81, 0.72, 0.96)
+			rsb.border_color = Color(0.55, 0.48, 0.39, 0.95)
+			rsb.border_width_bottom = 2
+		else:
+			rsb.bg_color = Color(0.953, 0.925, 0.882, 0.96) if ridx % 2 == 0 else Color(0.937, 0.902, 0.847, 0.96)
+			rsb.border_color = Color(0.835, 0.784, 0.710, 0.90)
+			rsb.border_width_bottom = 1
+		rsb.content_margin_left = 8; rsb.content_margin_right = 8
+		rsb.content_margin_top = 5 if is_hdr else 4
+		rsb.content_margin_bottom = 5 if is_hdr else 4
+		rp.add_theme_stylebox_override("panel", rsb)
+		var rh := HBoxContainer.new()
+		rh.add_theme_constant_override("separation", 4 if work_mode_tab == "priorities" else 2)
+		rp.add_child(rh)
+		tvbox.add_child(rp)
+		return rh
+	var add_pawn_cell := func(rh: HBoxContainer, p: Dictionary, cell_w: float) -> void:
+		var pc := HBoxContainer.new()
+		pc.custom_minimum_size = Vector2(cell_w, 0)
+		pc.add_theme_constant_override("separation", 5)
+		pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var pid_c := int(p.get("id", 0))
+		var sp_pid := _pawn_sprite_id(pid_c, str(p.get("species", "")))
+		var pframes: Dictionary = pawn_frames.get(sp_pid, {})
+		var ptex: Texture2D = pframes.get("idle", pawn_textures.get(sp_pid, null))
+		var pic := TextureRect.new()
+		pic.custom_minimum_size = Vector2(20, 20)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.texture = ptex
+		pc.add_child(pic)
+		var mood := float(p.get("mood", 50.0))
+		var dot := PanelContainer.new()
+		var dsb := StyleBoxFlat.new()
+		dsb.bg_color = COL_MOSS if mood >= 55.0 else (Color(0.831, 0.604, 0.227) if mood >= 30.0 else COL_VERMILION)
+		dsb.set_corner_radius_all(4)
+		dot.add_theme_stylebox_override("panel", dsb)
+		dot.custom_minimum_size = Vector2(8, 8)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pc.add_child(dot)
 		var pl := Label.new()
 		pl.text = str(p.get("name", "?"))
-		work_grid.add_child(pl)
-		var wp: Dictionary = p.get("work_priorities", {}) if p.get("work_priorities") is Dictionary else {}
+		pl.clip_text = true
+		pl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pl.add_theme_font_size_override("font_size", 12)
+		pc.add_child(pl)
+		rh.add_child(pc)
+
+	if work_mode_tab == "priorities":
+		var hdr: HBoxContainer = make_row_panel.call(true, 0)
+		var ch_nm := Label.new()
+		ch_nm.text = "殖民者"
+		ch_nm.custom_minimum_size = Vector2(150, 0)
+		ch_nm.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
+		hdr.add_child(ch_nm)
 		for g in groups:
-			var gstr := str(g)
-			var cur := int(wp.get(gstr, 3))
-			var b := Button.new()
-			b.text = "✕" if cur == 0 else str(cur)
-			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			b.focus_mode = Control.FOCUS_NONE
-			var col := COL_MUTED
-			if cur == 1: col = Color(0.25, 0.50, 0.28)
-			elif cur == 2: col = Color(0.45, 0.52, 0.16)
-			elif cur == 3: col = Color(0.66, 0.46, 0.12)
-			elif cur == 4: col = Color(0.70, 0.38, 0.20)
-			elif cur == 0: col = Color(0.72, 0.26, 0.20)
-			b.add_theme_color_override("font_color", col)
-			var next_val := (cur + 1) if cur < 4 else 0
-			var cap_pid := pid
-			var cap_g := gstr
-			var cap_next := next_val
-			b.pressed.connect(func() -> void:
-				_send_json_line({"type": "work", "pawn_id": cap_pid, "group": cap_g, "priority": cap_next})
-				# optimistic visual update until next snapshot
-				if p.has("work_priorities") and p["work_priorities"] is Dictionary:
-					p["work_priorities"][cap_g] = cap_next
-				_rebuild_work_window()
-			)
-			work_grid.add_child(b)
+			var gh := Label.new()
+			gh.text = I18n.work_group_name(str(g))
+			gh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			gh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gh.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
+			hdr.add_child(gh)
+		for ri in range(pawns.size()):
+			var p: Dictionary = pawns[ri]
+			var pid := int(p.get("id", 0))
+			var rh: HBoxContainer = make_row_panel.call(false, ri)
+			add_pawn_cell.call(rh, p, 150.0)
+			var wp: Dictionary = p.get("work_priorities", {}) if p.get("work_priorities") is Dictionary else {}
+			for g in groups:
+				var gstr := str(g)
+				var cur := int(wp.get(gstr, 3))
+				var b := Button.new()
+				b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				b.custom_minimum_size = Vector2(36, 26)
+				b.focus_mode = Control.FOCUS_NONE
+				_style_work_prio_btn(b, cur, work_check_mode)
+				var next_val := (0 if cur > 0 else 2) if work_check_mode else ((cur + 1) if cur < 4 else 0)
+				var cap_pid := pid
+				var cap_g := gstr
+				var cap_next := next_val
+				b.pressed.connect(func() -> void:
+					_send_json_line({"type": "work", "pawn_id": cap_pid, "group": cap_g, "priority": cap_next})
+					if p.has("work_priorities") and p["work_priorities"] is Dictionary:
+						p["work_priorities"][cap_g] = cap_next
+					_rebuild_work_window())
+				rh.add_child(b)
+	else:
+		var shdr: HBoxContainer = make_row_panel.call(true, 0)
+		var sch_nm := Label.new()
+		sch_nm.text = "殖民者"
+		sch_nm.custom_minimum_size = Vector2(126, 0)
+		sch_nm.add_theme_font_size_override("font_size", 11)
+		sch_nm.add_theme_color_override("font_color", Color(0.28, 0.22, 0.16))
+		shdr.add_child(sch_nm)
+		for hr in range(24):
+			var hl := Label.new()
+			hl.text = "%02d" % hr
+			hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hl.add_theme_font_size_override("font_size", 9)
+			hl.add_theme_color_override("font_color", Color(0.32, 0.26, 0.20))
+			shdr.add_child(hl)
+		var pr_h := Label.new()
+		pr_h.text = "預設"
+		pr_h.custom_minimum_size = Vector2(72, 0)
+		pr_h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pr_h.add_theme_font_size_override("font_size", 11)
+		shdr.add_child(pr_h)
+		for ri in range(pawns.size()):
+			var p: Dictionary = pawns[ri]
+			var pid := int(p.get("id", 0))
+			var rh: HBoxContainer = make_row_panel.call(false, ri)
+			add_pawn_cell.call(rh, p, 126.0)
+			var sched_v = p.get("schedule", [])
+			var sched: Array = sched_v if (sched_v is Array and (sched_v as Array).size() == 24) else []
+			for hr in range(24):
+				var cur_k := str(sched[hr]) if hr < sched.size() else "anything"
+				var sb := Button.new()
+				sb.custom_minimum_size = Vector2(18, 24)
+				sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				sb.focus_mode = Control.FOCUS_NONE
+				_style_sched_btn(sb, cur_k)
+				var cap_pid := pid
+				var cap_hr := hr
+				var cap_p := p
+				var paint_fn := func() -> void:
+					_send_json_line({"type": "schedule", "pawn_id": cap_pid, "hour": cap_hr, "kind": sched_brush})
+					if not (cap_p.get("schedule") is Array) or (cap_p["schedule"] as Array).size() != 24:
+						var def_s: Array = []
+						for _i in range(24): def_s.append("anything")
+						cap_p["schedule"] = def_s
+					cap_p["schedule"][cap_hr] = sched_brush
+					_style_sched_btn(sb, sched_brush)
+				sb.gui_input.connect(func(ev: InputEvent) -> void:
+					if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+						if ev.pressed:
+							sched_painting = true
+							paint_fn.call()
+						else:
+							sched_painting = false)
+				sb.mouse_entered.connect(func() -> void:
+					if sched_painting:
+						if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+							paint_fn.call()
+						else:
+							sched_painting = false)
+				rh.add_child(sb)
+			var pre_box := HBoxContainer.new()
+			pre_box.custom_minimum_size = Vector2(72, 0)
+			pre_box.alignment = BoxContainer.ALIGNMENT_CENTER
+			pre_box.add_theme_constant_override("separation", 3)
+			for pdef in [["日", "default"], ["夜", "night_owl"]]:
+				var pb := Button.new()
+				pb.text = pdef[0]
+				pb.tooltip_text = "套用" + ("日班預設" if pdef[1] == "default" else "夜貓子預設")
+				pb.focus_mode = Control.FOCUS_NONE
+				pb.add_theme_font_size_override("font_size", 10)
+				var cap_pid2 := pid
+				var cap_pre: String = pdef[1]
+				pb.pressed.connect(func() -> void:
+					_send_json_line({"type": "schedule", "pawn_id": cap_pid2, "preset": cap_pre})
+					hud_dirty = true)
+				pre_box.add_child(pb)
+			rh.add_child(pre_box)
+	work_table_box.add_child(tbl[0])
 
 # ---- Research Modal ----
 func _setup_research_window(root: Control) -> void:
@@ -10037,7 +10435,65 @@ func _refresh_cell_inspector() -> void:
 		var tot := float(bp.get("work_total", 1))
 		var left := float(bp.get("work_left", tot))
 		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
-		lines.append("施工進度：%d%%" % pct)
+		var bp_card := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 6)
+		var bp_v := VBoxContainer.new()
+		bp_v.add_theme_constant_override("separation", 4)
+		bp_card.add_child(bp_v)
+		var bp_hdr := HBoxContainer.new()
+		bp_v.add_child(bp_hdr)
+		var bp_pl := Label.new()
+		bp_pl.text = "施工進度"
+		bp_pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bp_pl.add_theme_font_size_override("font_size", 11)
+		bp_hdr.add_child(bp_pl)
+		var bp_pv := Label.new()
+		bp_pv.text = "%d%%" % pct
+		bp_pv.add_theme_font_size_override("font_size", 11)
+		bp_hdr.add_child(bp_pv)
+		var bp_bar := _make_bar(COL_MOSS if pct >= 100 else Color(0.357, 0.498, 0.651))
+		bp_bar.max_value = 100.0
+		bp_bar.value = float(pct)
+		bp_bar.custom_minimum_size = Vector2(0, 7)
+		bp_v.add_child(bp_bar)
+		var bp_needs = bp.get("needs", {})
+		var bp_deliv = bp.get("delivered", {})
+		if bp_needs is Dictionary and not (bp_needs as Dictionary).is_empty():
+			var nks: Array = (bp_needs as Dictionary).keys()
+			nks.sort()
+			for nk in nks:
+				var nid := str(nk)
+				var need_n := int(bp_needs[nk])
+				var del_n := int(bp_deliv.get(nid, 0)) if bp_deliv is Dictionary else 0
+				var mrow := HBoxContainer.new()
+				mrow.add_theme_constant_override("separation", 4)
+				if item_textures.has(nid):
+					var mit := TextureRect.new()
+					mit.texture = item_textures[nid]
+					mit.custom_minimum_size = Vector2(16, 16)
+					mit.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					mit.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+					mrow.add_child(mit)
+				var ml := Label.new()
+				ml.text = "%s %d/%d" % [I18n.item_name(nid), del_n, need_n]
+				ml.add_theme_font_size_override("font_size", 11)
+				ml.custom_minimum_size = Vector2(84, 0)
+				mrow.add_child(ml)
+				var mbar := _make_bar(COL_MOSS if del_n >= need_n else Color(0.831, 0.604, 0.227))
+				mbar.max_value = float(maxi(need_n, 1))
+				mbar.value = float(mini(del_n, maxi(need_n, 1)))
+				mbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				mbar.custom_minimum_size = Vector2(0, 6)
+				mrow.add_child(mbar)
+				bp_v.add_child(mrow)
+		var bp_wires = snap.get("wires", [])
+		if bp_wires is Array:
+			for bw in bp_wires:
+				if bw is Dictionary and int(bw.get("x", -999)) == inspect_cell.x and int(bw.get("y", -999)) == inspect_cell.y:
+					var bpw := bool(bw.get("powered", true))
+					var bnet := int(bw.get("network_id", 0)) + 1
+					bp_v.add_child(_make_badge("電網 %d · %s" % [bnet, "供電中" if bpw else "未供電"], COL_MOSS if bpw else COL_VERMILION, COL_PAPER_TEXT))
+					break
+		cell_actions_box.add_child(bp_card)
 		var b_cancel := Button.new()
 		b_cancel.text = "取消藍圖（退材料）"
 		b_cancel.focus_mode = Control.FOCUS_NONE

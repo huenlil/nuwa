@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（`T-UI-04` 完成，尚未 push）
+> **最後更新**：2026-12-30（UI Spec v3 **58/58 ✅** 全部完成，尚未 push）
 
 ---
 
@@ -11,8 +11,9 @@
 - **Git 分支**：`master`（本地超前 origin，尚未 push）
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 - **本批已完成**：
-  - `T-UI-04`（`P-01`–`P-07`, `T-08`, `H-06`）：**Pawn Inspector v3 完整重構** — `360×440`、固定頭像 Header、置頂 Status Banner（Badge＋行動進度條＋危急膠囊＋`接著`＋方針鈕）、4 分頁（需求/心情 2×3＋Thought Log｜健康 2×2＋病程／免疫雙條｜裝備獨立卡＋圖示｜技能 2×6＋Chip＋預設收折 AI）。
-  - 同步 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)（合計 **51 ✅ / 5 🟡 / 2 ❌**）。
+  - `T-UI-06`（`M-02`, `M-03`）：工作視窗升級為雙分頁 — **工作優先級矩陣**（`#EFE6D8` 隔行底色、頭像＋情緒點、`1–4`/`✕` 視覺層級＋勾選模式切換）與 **日程表 (24h)**（深木／靛藍／暖橘／苔綠畫筆、拖曳刷塗、日夜班預設）。
+  - `T-UI-07`（`M-08`, `M-09`, `R-01`, `T-02`, `S-03`）：倉庫三大分類外框卡＋`item_*.png` 圖示＋趨勢 Badge、建築／預製視窗分類卡片＋鎖頭 `0.55`、地塊資訊藍圖詳情卡（施工進度條＋材料交付進度＋電網供電 Badge），並核對 `S-03` 已含 `render_scale` 與 `particle_density`。
+  - [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 達成 **58 / 58 ✅（0 🟡 / 0 ❌）**。
 - **驗證狀態**：禁止 Emoji 掃描 `0` 筆；`main.gd` `--check-only` exit 0；`cargo test --lib` **121/121 通過**（Core 未動）。
 
 ---
@@ -35,8 +36,8 @@
 | `[x]` | `T-UI-03` | Phase 1：頂部資源條移除 `#0–#7`、`停電#0.0` 等內部編號（`H-02`），警報列過濾一般命令取消 Log（`H-03`） | 已完成 | `client/main.gd` | 停電彙總成精簡膠囊，警報僅含需注意事件 |
 | `[x]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | 已完成 | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[x]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | 已完成 | `client/main.gd` | 無文字括號堆砌，進度可視化 |
-| `[ ]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`X` 視覺強弱層級（`M-02`） | — | `client/main.gd` | 數字 `1–4` 顏色層級分明、易掃讀 |
-| `[ ]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、藍圖詳情卡核對（`M-09`）、設定選單補渲染倍率 `0.75x/1.0x/1.25x`（`S-03`） | — | `client/main.gd` | 倉庫與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
+| `[x]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`✕` 視覺強弱層級，並整合 24h 日程表色帶拖曳刷塗（`M-02`, `M-03`） | 已完成 | `client/main.gd` | 數字 `1–4` 顏色層級分明、日程表支援點擊／拖曳刷塗 |
+| `[x]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、建築／預製卡片化、藍圖詳情卡（`M-09`）、確認設定選單渲染倍率與粒子密度（`S-03`） | 已完成 | `client/main.gd` | 倉庫／藍圖與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
 
 ### P2 — 美術素材補齊（詳細表見 [docs/asset-object-matrix.md](docs/asset-object-matrix.md)）
 
@@ -63,7 +64,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅
+- `[x]`（本次）`feat(client): add work/schedule table & warehouse/blueprint cards` — 完成工作優先級／24h 日程表（`T-UI-06`）、倉庫分類卡／建築預製卡／藍圖詳情卡（`T-UI-07`），**UI Spec v3 矩陣 58/58 ✅ 達成**
+- `[x]` `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅
 - `[x]` `cbf454c` `feat(client): monochrome icons, badges & production bars` — 清除全部 OS 彩色 Emoji（`T-UI-02`）、新增 `_get_lock_icon()`、升級 `_add_grid_row` 支援進度條／雙邊物資圖示／Badge／`0.55` 鎖定態（`T-UI-05`），同步 UI 矩陣至 42/58 ✅
 - `[x]` `9a05241` `feat(client): add charcoal window headers & clean HUD` — 統一 `#2E2924` 視窗標題列（`T-UI-01`）、資源條去 `#0.0` 編號與警報過濾（`T-UI-03`）、新增 `_make_badge()`、同步 UI 矩陣至 34/58 ✅
 - `[x]` `a5f3b55` `docs: clarify feature and progress commit rule` — 更新 `AGENTS.md` commit 分組規範
