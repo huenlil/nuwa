@@ -611,7 +611,7 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         "core:build_blueprint" | "core:deliver" | "core:build_wall"
         | "core:demolish" | "core:move_object" | "core:extinguish"
         | "core:repair_object" => "construction",
-        "core:haul" => "hauling",
+        "core:haul" | "core:pack_sleeping_bag" => "hauling",
         "core:chop" | "core:gather" | "core:mine" | "core:fetch_water"
         | "core:sow" | "core:harvest" => "gathering",
         "core:bill" => "production",
@@ -880,6 +880,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
+        mk("core:pack_sleeping_bag", "Roll up and pack a sleeping bag into a portable item.", 15, "any", &[], &[]),
         mk("core:gather", "Gather berries from a berry bush (trees yield no food).", 25, "berry_bush", &[], &[("food", 2)]),
         mk("core:mine", "Mine a designated resource node (stone/ore/scrap).", 40, "any", &[], &[]),
         mk("core:sow", "Sow the assigned crop in a growing zone cell.", 30, "any", &[], &[]),
@@ -5719,6 +5720,26 @@ impl Sim {
                         &[("resource", kind)]);
                 }
             }
+            "core:pack_sleeping_bag" => {
+                self.designations.retain(|d| !(d.kind == "pack" && d.x == job.tx && d.y == job.ty));
+                if self.object_at(job.tx, job.ty) == Some(ObjKind::SleepingBag) {
+                    for q in &mut self.pawns {
+                        if q.bed == Some((job.tx, job.ty)) {
+                            q.bed = None;
+                        }
+                    }
+                    let mv_ids: Vec<u32> = self.blueprints.iter()
+                        .filter(|b| !b.done && b.move_from == Some((job.tx, job.ty)))
+                        .map(|b| b.id).collect();
+                    for bid in mv_ids {
+                        let _ = self.cancel_blueprint(bid);
+                    }
+                    self.set_object(job.tx, job.ty, None);
+                    self.spawn_item("sleeping_bag", 1, job.tx, job.ty);
+                    self.emit("sleeping_bag_packed", Some(self.pawns[pi].id),
+                        &[("x", job.tx.to_string()), ("y", job.ty.to_string())]);
+                }
+            }
             "core:demolish" => { // object goes, floor underneath stays;
                 self.demolish_orders.retain(|&c| c != (job.tx, job.ty));
                 if self.object_at(job.tx, job.ty).is_none()
@@ -10252,6 +10273,37 @@ mod tests {
         assert_eq!(sim.object_at(56, 50), Some(ObjKind::Terminal));
         assert!(sim.terminals.contains(&(56, 50))
             && !sim.terminals.contains(&(54, 50)) && sim.has_terminal);
+    }
+
+    #[test]
+    fn sleeping_bag_pack_and_deploy_roundtrip() {
+        let mut sim = Sim::new(9);
+        sim.spawn_item("food", 20, 50, 50);
+        assert_eq!(sim.object_at(48, 48), Some(ObjKind::SleepingBag));
+        sim.pawns[0].bed = Some((48, 48));
+        // Deploying without a packed sleeping bag fails
+        assert!(sim.deploy_sleeping_bag(44, 44).is_err());
+        // Pack the sleeping bag -> object removed, bed ref cleared, item spawned
+        sim.pack_sleeping_bag(48, 48).unwrap();
+        for _ in 0..3000 {
+            sim.step();
+            if sim.stock_of("sleeping_bag") >= 1 { break; }
+        }
+        assert_eq!(sim.object_at(48, 48), None);
+        assert!(sim.pawns.iter().all(|p| p.bed != Some((48, 48))));
+        assert_eq!(sim.stock_of("sleeping_bag"), 1);
+        // Deploy the packed sleeping bag at (44, 44)
+        sim.set_object(44, 44, None);
+        sim.deploy_sleeping_bag(44, 44).unwrap();
+        assert!(sim.deploy_sleeping_bag(45, 44).is_err(), "cannot reserve more bags than stock");
+        for _ in 0..4000 {
+            sim.step();
+            if sim.object_at(44, 44) == Some(ObjKind::SleepingBag) { break; }
+        }
+        assert_eq!(sim.object_at(44, 44), Some(ObjKind::SleepingBag));
+        assert_eq!(sim.stock_of("sleeping_bag"), 0);
+        assert!(sim.has_event("sleeping_bag_packed", None));
+        assert!(sim.has_event("deploy_ordered", Some(("structure", "sleeping_bag"))));
     }
 
     #[test]
@@ -15433,6 +15485,34 @@ impl Sim {
         self.emit("move_ordered", None, &[("structure", structure.into())]);
         Ok(id)
     }
+    /// Designate a deployed sleeping bag to be rolled up and packed
+    /// into a portable `"sleeping_bag"` item (RW bedroll pack-up).
+    pub fn pack_sleeping_bag(&mut self, x: i32, y: i32) -> Result<u32, String> {
+        self.designate("pack", x, y)
+    }
+    /// Deploy a packed `"sleeping_bag"` item at `(tx, ty)` using a
+    /// fast blueprint that consumes 1 packed sleeping bag (RW unroll).
+    pub fn deploy_sleeping_bag(&mut self, tx: i32, ty: i32) -> Result<u32, String> {
+        let avail = self.stock_of("sleeping_bag") - self.blueprint_demand("sleeping_bag");
+        if avail < 1 {
+            return Err("no packed sleeping bag available".into());
+        }
+        if !self.blueprint_cell_free("sleeping_bag", tx, ty, false)? {
+            return Err("destination occupied".into());
+        }
+        let mut needs = BTreeMap::new();
+        needs.insert("sleeping_bag".to_string(), 1);
+        let id = self.blueprints.len() as u32;
+        self.blueprints.push(Blueprint {
+            id, x: tx, y: ty, structure: "sleeping_bag".into(),
+            needs, delivered: BTreeMap::new(),
+            work_left: 15, work_total: 15,
+            done: false, cancelled: false,
+            move_from: None, group_id: None, prefab: None,
+        });
+        self.emit("deploy_ordered", None, &[("structure", "sleeping_bag".into())]);
+        Ok(id)
+    }
     /// Player goto order (right-click ground with a pawn selected):
     /// the pawn walks onto the cell. Recorded as a player decision.
     pub fn order_goto(&mut self, pawn_id: u32, x: i32, y: i32)
@@ -16079,6 +16159,7 @@ impl Sim {
                 && st.count > 0
                 && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
             "demolish" => self.demolishable_at(x, y),
+            "pack" => self.object_at(x, y) == Some(ObjKind::SleepingBag),
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
             "fetch_water" => self.is_water_source(x, y),
@@ -16095,7 +16176,7 @@ impl Sim {
     pub fn designate(&mut self, kind: &str, x: i32, y: i32)
         -> Result<u32, String> {
         if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
-                     | "demolish" | "build" | "fetch_water"
+                     | "demolish" | "build" | "fetch_water" | "pack"
                      | "maintain" | "repair" | "extinguish") {
             return Err(format!("unknown designation {kind}"));
         }
@@ -16195,6 +16276,8 @@ impl Sim {
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
             "fetch_water" => Some(base("core:fetch_water", d.x, d.y,
                 self.params.water.fetch_work)),
+            "pack" => Some(base("core:pack_sleeping_bag", d.x, d.y,
+                work("core:pack_sleeping_bag"))),
             "maintain" | "repair" => Some(base("core:repair_object",
                 d.x, d.y, self.params.events.repair_work)),
             "extinguish" => Some(base("core:extinguish", d.x, d.y,
@@ -16250,7 +16333,7 @@ impl Sim {
             let d = self.designations[di].clone();
             if self.target_claimed(d.x, d.y, u32::MAX) { continue; }
             let group = match d.kind.as_str() {
-                "haul" => "hauling",
+                "haul" | "pack" => "hauling",
                 "maintain" | "repair" | "extinguish" => "construction",
                 _ => "gathering",
             };
@@ -16307,7 +16390,7 @@ impl Sim {
                     source: "player".into() })
             }
             "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
-            | "fetch_water" => {
+            | "fetch_water" | "pack" => {
                 self.designate(kind, x, y)?;
                 let d = self.designations.iter()
                     .find(|d| d.kind == kind && d.x == x && d.y == y)

@@ -618,3 +618,54 @@ static func make_crop_image(species: String, stage: int) -> Image:
 			_fill_circle(img, pp.x, pp.y, 6.2, 4.0, potato_col)
 			_fill_circle(img, pp.x - 1.5, pp.y - 1.2, 3.0, 1.8, potato_hi)
 	return img
+
+
+static func make_sleeping_bag_item_image() -> Image:
+	# 96x96 painterly rolled canvas bedroll with cream inner spiral & leather straps.
+	var img := Image.create(96, 96, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var outline := Color(0.20, 0.16, 0.12, 1.0)
+	var sage_dk := Color(0.32, 0.42, 0.30, 1.0)
+	var sage := Color(0.45, 0.56, 0.40, 1.0)
+	var sage_hi := Color(0.58, 0.69, 0.50, 1.0)
+	var cream := Color(0.88, 0.84, 0.74, 1.0)
+	var cream_dk := Color(0.68, 0.63, 0.54, 1.0)
+	var strap_dk := Color(0.34, 0.22, 0.14, 1.0)
+	var strap := Color(0.52, 0.34, 0.21, 1.0)
+	var buckle := Color(0.82, 0.72, 0.44, 1.0)
+
+	# Soft ground contact shadow
+	_fill_circle(img, 48.0, 68.0, 36.0, 8.5, Color(0.10, 0.08, 0.06, 0.28))
+
+	# Main cylinder body (horizontal rolled sleeping bag)
+	_fill_circle(img, 76.0, 50.0, 13.0, 18.0, outline)
+	_fill_rect(img, 20, 32, 56, 36, outline)
+	_fill_circle(img, 22.0, 50.0, 13.0, 18.0, outline)
+
+	# Outer olive-sage canvas wrap
+	_fill_circle(img, 76.0, 50.0, 11.0, 16.0, sage_dk)
+	_fill_rect(img, 22, 34, 54, 32, sage)
+	_fill_rect(img, 22, 52, 54, 14, sage_dk)
+	_fill_rect(img, 22, 36, 54, 9, sage_hi)
+
+	# Subtle stitched roll fold lines across canvas
+	for sx_v in [40.0, 56.0]:
+		var sx: float = float(sx_v)
+		_draw_line(img, Vector2(sx, 36.0), Vector2(sx, 64.0), 1.6, Color(0.26, 0.34, 0.24, 0.55))
+
+	# Two dark-brown leather cinch straps + brass buckles
+	for stx_v in [31, 61]:
+		var stx: int = int(stx_v)
+		_fill_rect(img, stx - 1, 32, 8, 36, outline)
+		_fill_rect(img, stx, 34, 6, 32, strap)
+		_fill_rect(img, stx, 54, 6, 12, strap_dk)
+		_fill_rect(img, stx - 1, 46, 8, 7, outline)
+		_fill_rect(img, stx, 47, 6, 5, buckle)
+
+	# Left spiral end-cap showing rolled cream lining
+	_fill_circle(img, 22.0, 50.0, 11.0, 16.0, sage_dk)
+	_fill_circle(img, 22.0, 50.0, 8.6, 12.6, cream)
+	_fill_circle(img, 22.0, 50.0, 6.2, 9.0, sage)
+	_fill_circle(img, 22.0, 50.0, 4.2, 6.2, cream_dk)
+	_fill_circle(img, 22.0, 50.0, 2.2, 3.2, sage_dk)
+	return img

@@ -111,6 +111,7 @@ const ITEMS_ZH := {
 	"machete": "砍刀",
 	"laser_rifle": "雷射步槍",
 	"charge_rifle": "電荷步槍",
+	"sleeping_bag": "睡袋（已打包）",
 }
 
 const ACTIONS_ZH := {
@@ -137,7 +138,8 @@ const ACTIONS_ZH := {
 	"core:saw": "鋸木板",
 	"core:bill": "生產",
 	"core:drink_water": "喝水",
-	"core:move_object": "搬移",
+	"core:move_object": "搬移物件",
+	"core:pack_sleeping_bag": "打包睡袋",
 	"core:wash": "清洗",
 	"example.survival_workshop:purify_water": "淨水",
 	"example.survival_workshop:preserve_food": "保存食物",
@@ -456,6 +458,7 @@ const WEAPONS_ZH := {
 	"machete": "砍刀",
 	"laser_rifle": "雷射步槍",
 	"charge_rifle": "電荷步槍",
+	"sleeping_bag": "睡袋（已打包）",
 }
 
 # Hostiles (snapshot.hostiles kind/type ids).

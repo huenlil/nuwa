@@ -37,6 +37,7 @@
 | `[x]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | 已完成 | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[x]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | 已完成 | `client/main.gd` | 無文字括號堆砌，進度可視化 |
 | `[x]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`✕` 視覺強弱層級，並整合 24h 日程表色帶拖曳刷塗（`M-02`, `M-03`） | 已完成 | `client/main.gd` | 數字 `1–4` 顏色層級分明、日程表支援點擊／拖曳刷塗 |
+| `[ ]` | `T-UI-08` | 最終收尾修正規格（見 [docs/nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)）：全域 i18n 清內部 ID、深炭木標題列 `#F0E8DC` 對比、Pawn Inspector 4 分頁重組（狀態/裝備/技能/AI）、錨定物件資訊卡、小地圖復位與離線 AI Log 降噪 | — | `client/main.gd`, `client/i18n_data.gd`, `client/nuwa_window.gd`, `core/src/lib.rs` | 符合 `nuwa_ui_polish_spec_1230-2.md` §7 驗收清單 |
 | `[x]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、建築／預製卡片化、藍圖詳情卡（`M-09`）、確認設定選單渲染倍率與粒子密度（`S-03`） | 已完成 | `client/main.gd` | 倉庫／藍圖與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
 
 ### P2 — 美術素材補齊（詳細表見 [docs/asset-object-matrix.md](docs/asset-object-matrix.md)）
@@ -64,7 +65,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
+- `[x]`（本次）`feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）
+- `[x]` `4062c49` `fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
 - `[x]` `d8aef84` `UI Fix plan + temp changes` — 研究視窗科技樹字級縮放、換行解鎖說明、ADR-15 階層名稱、即時解鎖科技、底列 `作息` 捷徑與 [nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)
 - `[x]` `cdb36b5` `fix(client): 2.5D visual picking & non-overlapping inspectors` — 新增 2.5D 前後層螢幕空間精準物件／資源／藍圖／人物點選、大樹 2×2 選取框、左下 Hover 面板補齊藍圖／礦點／物品／作物／電線、`_layout_bottom_inspectors()` 自動並排或堆疊防止面板重疊
 - `[x]` `827a30d` `fix(client): scale fonts, close tutorial & clean speech bubbles` — 移除 Inspector／動態卡片硬編碼小字級並跟隨 `A-/A+` 即時縮放、教學視窗加 `✕`／關閉鈕、移除 `[對話]` 前綴並新增「對話泡泡顯示說話者名稱」（預設關）、修正小人列誤標 `遠` 與補齊 `mood.*` 中文化

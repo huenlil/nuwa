@@ -295,6 +295,9 @@ var tool_structure := ""
 var tool_prefab := ""
 var tool_prefab_rot := 0
 var tool_designate_kind := ""
+var tool_move_from := Vector2i(-1, -1)
+var tool_move_name := ""
+const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
 
 # Network & core subprocess
 var peer := StreamPeerTCP.new()
@@ -1786,6 +1789,8 @@ func _load_world_sprites() -> void:
 		for st in range(4):
 			var cimg := NuwaAtlasBuilder.make_crop_image(sp, st)
 			crop_textures["%s_%d" % [sp, st]] = ImageTexture.create_from_image(cimg)
+	if not item_textures.has("sleeping_bag"):
+		item_textures["sleeping_bag"] = ImageTexture.create_from_image(NuwaAtlasBuilder.make_sleeping_bag_item_image())
 
 func _crop_stage(growth: float) -> int:
 	if growth < 0.25: return 0
@@ -3299,11 +3304,13 @@ func _rebuild_build_bar() -> void:
 		return
 	var defs: Array = snap.get("blueprint_defs", []) \
 		if snap.get("blueprint_defs") is Array else []
+	var stock_v: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
+	var packed_bags := _stock_val(stock_v, "sleeping_bag")
 	var sig := build_category + "|" + str(defs.size()) + "|" \
 		+ str((snap.get("research", {}) as Dictionary).get("unlocked", []).size()
 			if snap.get("research") is Dictionary else 0) + "|" \
 		+ str((snap.get("prefabs", []) as Array).size()
-			if snap.get("prefabs") is Array else 0)
+			if snap.get("prefabs") is Array else 0) + "|" + str(packed_bags)
 	if sig == build_built_sig and build_cat_row.get_child_count() > 0:
 		return
 	build_built_sig = sig
@@ -3360,6 +3367,15 @@ func _rebuild_build_bar() -> void:
 						tool_prefab_rot = 0
 						_enter_tool_mode("prefab", "", cap_pid, ""))
 		_:
+			if build_category == "furniture" and packed_bags > 0:
+				var bag_btn := Button.new()
+				bag_btn.text = "展開睡袋 (×%d)" % packed_bags
+				bag_btn.tooltip_text = "使用已打包的睡袋快速展開（免材料）"
+				bag_btn.focus_mode = Control.FOCUS_NONE
+				bag_btn.add_theme_color_override("font_color", COL_MOSS)
+				bag_btn.pressed.connect(func() -> void:
+					_enter_tool_mode("deploy_sleeping_bag", "", "", ""))
+				build_item_row.add_child(bag_btn)
 			for d in defs:
 				if not (d is Dictionary):
 					continue
@@ -8132,8 +8148,24 @@ func _clear_tool_mode() -> void:
 	tool_structure = ""
 	tool_prefab = ""
 	tool_designate_kind = ""
+	tool_move_from = Vector2i(-1, -1)
+	tool_move_name = ""
 	_update_tool_banner()
 	queue_redraw()
+
+func _has_pending_move_for(cell: Vector2i) -> bool:
+	var bps = snap.get("blueprints", [])
+	if bps is Array:
+		for b in bps:
+			if not (b is Dictionary) or bool(b.get("done", false)) or bool(b.get("cancelled", false)):
+				continue
+			var mf = b.get("move_from", null)
+			if mf is Array and (mf as Array).size() >= 2:
+				if int(mf[0]) == cell.x and int(mf[1]) == cell.y:
+					return true
+				if int(b.get("x", -999)) == cell.x and int(b.get("y", -999)) == cell.y:
+					return true
+	return false
 
 func _update_tool_banner() -> void:
 	if not tool_banner or not tool_banner_label: return
@@ -8150,6 +8182,10 @@ func _update_tool_banner() -> void:
 			tool_banner_label.text = tr_key("ui.hud.erase_hint")
 		"designate":
 			tool_banner_label.text = tr_key("ui.hud.designate_hint").format({"name": I18n.action_name("core:" + tool_designate_kind)})
+		"move":
+			tool_banner_label.text = "搬移 %s：左鍵點選目標位置（右鍵／ESC 取消）" % tool_move_name
+		"deploy_sleeping_bag":
+			tool_banner_label.text = "展開睡袋：左鍵點選放置位置（右鍵／ESC 取消）"
 
 func _is_typing_focus() -> bool:
 	if _any_modal_visible():
@@ -10619,7 +10655,15 @@ func _refresh_cell_inspector() -> void:
 	if bp_map.has(inspect_cell):
 		var bp: Dictionary = bp_map[inspect_cell]
 		var st := str(bp.get("structure", ""))
-		title_txt = "藍圖：" + I18n.structure_name(st)
+		var is_move_bp := bp.get("move_from", null) is Array
+		var bp_needs_chk = bp.get("needs", {})
+		var is_deploy_bag := (not is_move_bp and bp_needs_chk is Dictionary and (bp_needs_chk as Dictionary).has("sleeping_bag"))
+		if is_move_bp:
+			title_txt = "搬移：" + I18n.structure_name(st)
+		elif is_deploy_bag:
+			title_txt = "展開：睡袋"
+		else:
+			title_txt = "藍圖：" + I18n.structure_name(st)
 		var tot := float(bp.get("work_total", 1))
 		var left := float(bp.get("work_left", tot))
 		var pct := int(round(clampf(1.0 - left / maxf(1.0, tot), 0.0, 1.0) * 100.0))
@@ -10683,11 +10727,14 @@ func _refresh_cell_inspector() -> void:
 					break
 		cell_actions_box.add_child(bp_card)
 		var b_cancel := Button.new()
-		b_cancel.text = "取消藍圖（退材料）"
+		b_cancel.text = "取消搬移" if is_move_bp else "取消藍圖（退材料）"
 		b_cancel.focus_mode = Control.FOCUS_NONE
 		var cx := inspect_cell.x; var cy := inspect_cell.y
 		b_cancel.pressed.connect(func() -> void:
-			_send_json_line({"type": "cancel_blueprint", "x": cx, "y": cy})
+			if is_move_bp:
+				_send_json_line({"type": "cancel_move_object", "x": cx, "y": cy})
+			else:
+				_send_json_line({"type": "cancel_blueprint", "x": cx, "y": cy})
 		)
 		cell_actions_box.add_child(b_cancel)
 
@@ -10746,6 +10793,26 @@ func _refresh_cell_inspector() -> void:
 			var b := Button.new(); b.text = "開啟研究視窗"; b.focus_mode = Control.FOCUS_NONE
 			b.pressed.connect(func() -> void: _toggle_modal(research_win))
 			cell_actions_box.add_child(b)
+		if MOVABLE_OBJ_KINDS.has(ok):
+			if _has_pending_move_for(inspect_cell):
+				var b_cm := Button.new(); b_cm.text = "取消搬移"; b_cm.focus_mode = Control.FOCUS_NONE
+				b_cm.pressed.connect(func() -> void:
+					_send_json_line({"type": "cancel_move_object", "x": cx, "y": cy})
+					_show_toast("已取消搬移：%s" % I18n.object_name(ok)))
+				cell_actions_box.add_child(b_cm)
+			else:
+				var b_mv := Button.new(); b_mv.text = "搬移"; b_mv.focus_mode = Control.FOCUS_NONE
+				b_mv.pressed.connect(func() -> void:
+					tool_move_from = Vector2i(cx, cy)
+					tool_move_name = I18n.object_name(ok)
+					_enter_tool_mode("move", "", "", ""))
+				cell_actions_box.add_child(b_mv)
+		if ok == 19:
+			var b_pk := Button.new(); b_pk.text = "打包睡袋"; b_pk.focus_mode = Control.FOCUS_NONE
+			b_pk.pressed.connect(func() -> void:
+				_send_json_line({"type": "pack_sleeping_bag", "x": cx, "y": cy})
+				_show_toast("已指定打包睡袋"))
+			cell_actions_box.add_child(b_pk)
 
 	var wires_v = snap.get("wires", [])
 	if wires_v is Array:
@@ -10797,14 +10864,23 @@ func _refresh_cell_inspector() -> void:
 	var items_arr = snap.get("items", [])
 	if items_arr is Array:
 		var cell_items: Array[String] = []
+		var has_packed_bag := false
 		for itv in items_arr:
 			if not (itv is Dictionary): continue
 			if int(itv.get("x", -999)) == inspect_cell.x and int(itv.get("y", -999)) == inspect_cell.y:
-				cell_items.append("%s ×%d" % [I18n.item_name(str(itv.get("item", ""))), int(itv.get("count", 1))])
+				var iname_c := str(itv.get("item", ""))
+				if iname_c == "sleeping_bag":
+					has_packed_bag = true
+				cell_items.append("%s ×%d" % [I18n.item_name(iname_c), int(itv.get("count", 1))])
 		if not cell_items.is_empty():
 			if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell) and title_txt == I18n.terrain_name(tcode):
 				title_txt = "地面物品"
 			lines.append("物品：" + "、".join(cell_items))
+			if has_packed_bag:
+				var b_dp := Button.new(); b_dp.text = "展開睡袋"; b_dp.focus_mode = Control.FOCUS_NONE
+				b_dp.pressed.connect(func() -> void:
+					_enter_tool_mode("deploy_sleeping_bag", "", "", ""))
+				cell_actions_box.add_child(b_dp)
 			if not (zone_map.has(inspect_cell) and int(zone_map[inspect_cell]) == 5):
 				var hx_i := inspect_cell.x; var hy_i := inspect_cell.y
 				var b_h := Button.new(); b_h.text = "指定搬運"; b_h.focus_mode = Control.FOCUS_NONE
@@ -12807,6 +12883,23 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 			oitems.append({"label": "開啟研究視窗", "fn": func() -> void: _toggle_modal(research_win)})
 		elif ok == 4 or ok == 15 or ok == 16:
 			oitems.append({"label": "開啟生產視窗", "fn": func() -> void: _open_systems("production")})
+		if MOVABLE_OBJ_KINDS.has(ok):
+			if _has_pending_move_for(cell):
+				oitems.append({"label": "取消搬移", "fn": func() -> void:
+					_send_json_line({"type": "cancel_move_object", "x": gx, "y": gy})
+					_show_toast("已取消搬移：%s" % I18n.object_name(ok))})
+			else:
+				oitems.append({"label": "搬移此物件...", "fn": func() -> void:
+					tool_move_from = cell
+					tool_move_name = I18n.object_name(ok)
+					_enter_tool_mode("move", "", "", "")})
+		if ok == 19:
+			oitems.append({"label": ("優先打包睡袋" + who) if has_active_pawn else "指定打包睡袋（全體）", "fn": func() -> void:
+				if has_active_pawn:
+					send_prio.call("pack")
+				else:
+					_send_json_line({"type": "pack_sleeping_bag", "x": gx, "y": gy})
+					_show_toast("已指定打包睡袋")})
 		if ok != 1 and ok != 17:
 			oitems.append({"label": ("優先拆除" + who) if has_active_pawn else "指定拆除（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("demolish") else: send_desig.call("demolish")})
 		if has_active_pawn:
@@ -12822,13 +12915,16 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	var is_water := tcode == 5 or tcode == 6
 	var has_zone := zone_map.has(cell)
 	var has_loose := false
+	var has_packed_bag_ctx := false
 	var items_arr = snap.get("items", [])
-	if items_arr is Array and not (has_zone and int(zone_map[cell]) == 5):
+	if items_arr is Array:
 		for itv in items_arr:
 			if itv is Dictionary and int(itv.get("x", -999)) == gx and int(itv.get("y", -999)) == gy:
-				has_loose = true
-				break
-	if has_active_pawn and not is_water and not has_zone and not has_loose:
+				if str(itv.get("item", "")) == "sleeping_bag":
+					has_packed_bag_ctx = true
+				if not (has_zone and int(zone_map[cell]) == 5):
+					has_loose = true
+	if has_active_pawn and not is_water and not has_zone and not has_loose and not has_packed_bag_ctx:
 		send_goto.call()
 		return
 	var gitems: Array = []
@@ -12836,6 +12932,8 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		gitems.append({"label": "移動到此處" + who, "fn": send_goto})
 	if is_water:
 		gitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
+	if has_packed_bag_ctx:
+		gitems.append({"label": "展開睡袋...", "fn": func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", "")})
 	if has_loose:
 		gitems.append({"label": ("優先搬運" + who) if has_active_pawn else "指定搬運（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("haul") else: send_desig.call("haul")})
 	gitems.append({"label": "查看此格資訊", "fn": func() -> void: inspect_cell = cell; hud_dirty = true; queue_redraw()})
@@ -12950,6 +13048,16 @@ func _unhandled_input(event: InputEvent) -> void:
 						_send_json_line({"type": "erase", "x": gx, "y": gy, "x2": gx, "y2": gy})
 					"designate":
 						_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": gx, "y": gy})
+					"move":
+						_send_json_line({"type": "move_object", "fx": tool_move_from.x, "fy": tool_move_from.y, "tx": gx, "ty": gy})
+						_show_toast("已指定搬移：%s → (%d, %d)" % [tool_move_name, gx, gy])
+						_clear_tool_mode()
+						hud_dirty = true
+					"deploy_sleeping_bag":
+						_send_json_line({"type": "deploy_sleeping_bag", "x": gx, "y": gy})
+						_show_toast("已指定展開睡袋 → (%d, %d)" % [gx, gy])
+						_clear_tool_mode()
+						hud_dirty = true
 				return
 			# Priority: hostile (attack) > pawn > cell/object (with 2.5D sprite torso screen hit-test)
 			var screen_hit_r := maxf(20.0, TILE * 0.65 * cam.zoom.x)

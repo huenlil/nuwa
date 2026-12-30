@@ -412,6 +412,40 @@ fn main() {
                             notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "cancel_blueprint", r);
                         }
+                        "move_object" => {
+                            let r = sim_r.lock().unwrap().order_move_object(
+                                v["fx"].as_i64().unwrap_or(0) as i32,
+                                v["fy"].as_i64().unwrap_or(0) as i32,
+                                v["tx"].as_i64().unwrap_or(0) as i32,
+                                v["ty"].as_i64().unwrap_or(0) as i32,
+                            ).map(|_| ());
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "move_object", r);
+                        }
+                        "cancel_move_object" => {
+                            let r = sim_r.lock().unwrap().cancel_move_object(
+                                v["x"].as_i64().unwrap_or(0) as i32,
+                                v["y"].as_i64().unwrap_or(0) as i32,
+                            );
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "cancel_move_object", r);
+                        }
+                        "pack_sleeping_bag" => {
+                            let r = sim_r.lock().unwrap().pack_sleeping_bag(
+                                v["x"].as_i64().unwrap_or(0) as i32,
+                                v["y"].as_i64().unwrap_or(0) as i32,
+                            ).map(|_| ());
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "pack_sleeping_bag", r);
+                        }
+                        "deploy_sleeping_bag" => {
+                            let r = sim_r.lock().unwrap().deploy_sleeping_bag(
+                                v["x"].as_i64().unwrap_or(0) as i32,
+                                v["y"].as_i64().unwrap_or(0) as i32,
+                            ).map(|_| ());
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "deploy_sleeping_bag", r);
+                        }
                         "goto" => {
                             let r = sim_r.lock().unwrap().order_goto(
                                 v["pawn_id"].as_u64().unwrap_or(0) as u32,
