@@ -280,6 +280,12 @@ pub struct Pawn {
     /// Arrows carried in the quiver (combat depth): filled from
     /// stock on equip bow / reload, returned on unequip/swap.
     #[serde(default)] pub ammo: i64,
+    /// Death cause (starvation | bleeding | injury | burn | illness | medical | unknown).
+    #[serde(default)] pub death_cause: Option<String>,
+    /// Optional detail for death (e.g. source "raider"/"wolf"/"fire" or body part).
+    #[serde(default)] pub death_detail: Option<String>,
+    /// Tick when the pawn died.
+    #[serde(default)] pub death_tick: Option<u64>,
 }
 
 /// One stored medical condition. kind: injury | burn | illness.
@@ -1494,7 +1500,7 @@ impl Sim {
                 id: i as u32, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -5057,7 +5063,7 @@ impl Sim {
             }
             if self.pawns[i].hunger <= 0.0 && !Self::is_robot(&self.pawns[i]) {
                 let pid = self.pawns[i].id;
-                self.finalize_pawn_death(pid);
+                self.finalize_pawn_death(pid, "starvation", None);
                 self.emit("pawn_starved", Some(pid), &[]);
                 continue;
             }
@@ -7338,12 +7344,40 @@ impl Sim {
             self.emit("condition_recovered", Some(pid), &[]);
         }
         for pid in deaths {
-            self.finalize_pawn_death(pid);
-            self.emit("pawn_died_medical", Some(pid), &[]);
+            let (cause, detail) = self.pawns.iter()
+                .find(|p| p.id == pid)
+                .map(Self::infer_medical_death_cause)
+                .unwrap_or(("medical", None));
+            self.finalize_pawn_death(pid, cause, detail);
+            self.emit("pawn_died_medical", Some(pid),
+                &[("condition", cause.to_string())]);
         }
     }
 
-    fn finalize_pawn_death(&mut self, pid: u32) {
+    fn infer_medical_death_cause(p: &Pawn) -> (&'static str, Option<String>) {
+        let Some(c) = p.conditions.iter()
+            .max_by(|a, b| a.severity.partial_cmp(&b.severity)
+                .unwrap_or(std::cmp::Ordering::Equal)) else {
+            return ("medical", None);
+        };
+        let cause = match c.kind.as_str() {
+            "injury" if c.bleeding > 0.0 => "bleeding",
+            "injury" => "injury",
+            "burn" => "burn",
+            "illness" => "illness",
+            _ => "medical",
+        };
+        let detail = if !c.source.is_empty() {
+            Some(c.source.clone())
+        } else if !c.body_part.is_empty() {
+            Some(c.body_part.clone())
+        } else {
+            None
+        };
+        (cause, detail)
+    }
+
+    fn finalize_pawn_death(&mut self, pid: u32, cause: &str, detail: Option<String>) {
         let Some(i) = self.pawns.iter().position(|p| p.id == pid) else {
             return;
         };
@@ -7380,6 +7414,9 @@ impl Sim {
         {
             let p = &mut self.pawns[i];
             p.alive = false;
+            p.death_cause = Some(cause.to_string());
+            p.death_detail = detail;
+            p.death_tick = Some(self.tick);
             p.job = None;
             p.job_queue.clear();
             p.drafted = false;
@@ -8393,11 +8430,23 @@ impl Sim {
     /// exhaustion, pain and overload drag the capacities down.
     pub fn pawn_health(&self, p: &Pawn) -> serde_json::Value {
         if !p.alive {
+            let conditions: Vec<serde_json::Value> =
+                p.conditions.iter().map(|c| serde_json::json!({
+                    "kind": c.kind, "body_part": c.body_part,
+                    "severity": c.severity,
+                    "progress": c.severity, "immunity": c.immunity,
+                    "bleeding": c.bleeding,
+                    "treated_quality": c.treated_quality,
+                    "since_tick": c.since_tick,
+                    "source": c.source })).collect();
             return serde_json::json!({
                 "overall": 0.0, "mobility": 0.0,
                 "consciousness": 0.0, "manipulation": 0.0,
-                "bleeding": 0.0, "conditions": [],
+                "bleeding": 0.0, "conditions": conditions,
                 "downed": false,
+                "death_cause": p.death_cause,
+                "death_detail": p.death_detail,
+                "death_tick": p.death_tick,
                 "medical_policy": p.medical_policy });
         }
         // need factors: 1.0 while comfortable, easing down as the
@@ -8647,6 +8696,9 @@ impl Sim {
                     "purpose": r.purpose})),
             "temp": self.temp_at(p.x, p.y),
             "comm_coverage": self.comm_coverage(p),
+            "death_cause": p.death_cause,
+            "death_detail": p.death_detail,
+            "death_tick": p.death_tick,
         })
     }
 
@@ -10990,6 +11042,39 @@ mod tests {
     }
 
     #[test]
+    fn gather_rect_designates_ripe_berries_and_crops_skips_empty() {
+        let mut sim = Sim::new(42);
+        // ripe berry bush at (60, 60)
+        sim.set_object(60, 60, None);
+        sim.set_object(60, 60, Some(ObjKind::BerryBush));
+        if let Some(st) = sim.object_state.get_mut(&(60, 60)) {
+            st.quantity = 3;
+            st.durability = 3;
+        }
+        // depleted regrowing berry bush at (61, 60)
+        sim.set_object(61, 60, None);
+        sim.set_object(61, 60, Some(ObjKind::BerryBush));
+        if let Some(st) = sim.object_state.get_mut(&(61, 60)) {
+            st.quantity = 0;
+            st.durability = 0;
+            st.regrow_at = Some(sim.tick + 500);
+        }
+        // mature crop at (62, 60)
+        sim.set_object(62, 60, None);
+        sim.crops.retain(|c| !(c.x == 62 && c.y == 60));
+        sim.crops.push(CropPlant {
+            x: 62, y: 60, crop: "potato".into(), growth: 1.0,
+            sown_tick: sim.tick.saturating_sub(100), moisture: 0.6,
+        });
+        let added = sim.designate_rect("gather", 60, 60, 62, 60);
+        assert_eq!(added, 2, "must designate ripe bush + mature crop only");
+        assert!(sim.designations.iter().any(|d| d.kind == "gather" && d.x == 60 && d.y == 60));
+        assert!(!sim.designations.iter().any(|d| d.x == 61 && d.y == 60),
+            "depleted regrowing berry bush must be skipped");
+        assert!(sim.designations.iter().any(|d| d.kind == "harvest" && d.x == 62 && d.y == 60));
+    }
+
+    #[test]
     fn erase_rect_cancels_blueprints_and_orders_demolish() {
         let mut sim = Sim::new(9);
         sim.auto_l2 = false;
@@ -11287,6 +11372,9 @@ mod tests {
         sim.step();
 
         assert!(!sim.pawns[0].alive, "pawn should starve to death");
+        assert_eq!(sim.pawns[0].death_cause.as_deref(), Some("starvation"));
+        assert!(sim.pawns[0].death_tick.is_some());
+        assert_eq!(sim.snapshot()["pawns"][0]["death_cause"], "starvation");
         assert!(sim.pawns[0].job.is_none(), "dead pawn job must be cleared");
         assert!(!sim.pawns[0].drafted, "dead pawn must not remain drafted");
         assert!(sim.pawns[0].leader_assignment.is_none(),
@@ -11309,6 +11397,8 @@ mod tests {
         stale["appointed_leader_id"] = serde_json::json!(victim_id);
         stale["leader_mode"] = serde_json::json!("appointed");
         stale["pawns"][0]["alive"] = serde_json::json!(false);
+        stale["pawns"][0]["death_cause"] = serde_json::Value::Null;
+        stale["pawns"][0]["death_tick"] = serde_json::Value::Null;
         stale["pawns"][0]["drafted"] = serde_json::json!(true);
         stale["pawns"][0]["job"] = serde_json::json!({
             "action_id": "core:eat",
@@ -11339,6 +11429,41 @@ mod tests {
         assert!(snap["pawns"][0]["job"].is_null());
         assert!(snap["pawns"][0]["job_target"].is_null());
         assert!(snap["pawns"][0]["next_action"].is_null());
+        assert_eq!(loaded.pawns[0].death_cause.as_deref(), Some("starvation"),
+            "load_json must backfill starvation death cause on old saves");
+        assert_eq!(snap["pawns"][0]["death_cause"], "starvation");
+    }
+
+    #[test]
+    fn medical_death_records_cause_and_detail() {
+        let cases = [
+            ("injury", 0.5_f32, "raider", "bleeding", Some("raider")),
+            ("burn", 0.0_f32, "fire", "burn", Some("fire")),
+            ("illness", 0.0_f32, "", "illness", None),
+        ];
+        for (i, (kind, bleed, src, expect_cause, expect_detail)) in cases.iter().enumerate() {
+            let mut sim = Sim::new(42);
+            let pid = sim.pawns[i].id;
+            sim.pawns[i].conditions.push(HealthCondition {
+                kind: (*kind).into(),
+                body_part: if src.is_empty() { String::new() } else { "torso".into() },
+                severity: 1.0,
+                bleeding: *bleed,
+                immunity: 0.0,
+                treated_quality: None,
+                since_tick: sim.tick,
+                source: (*src).into(),
+            });
+            sim.tick_medical();
+            assert!(!sim.pawns[i].alive, "{kind} at severity 1.0 must kill pawn");
+            assert_eq!(sim.pawns[i].death_cause.as_deref(), Some(*expect_cause));
+            assert_eq!(sim.pawns[i].death_detail.as_deref(), *expect_detail);
+            assert!(sim.events.iter().any(|e|
+                e.kind == "pawn_died_medical"
+                && e.pawn_id == Some(pid)
+                && e.params.get("condition").map(String::as_str) == Some(*expect_cause)),
+                "pawn_died_medical must include condition={expect_cause}");
+        }
     }
 
     #[test]
@@ -14806,7 +14931,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -16296,6 +16421,9 @@ impl Sim {
         let before = self.designations.len() + self.demolish_orders.len();
         for y in ya..=yb { for x in xa..=xb {
             let _ = self.designate(kind, x, y);
+            if kind == "gather" && self.designation_target_ok("harvest", x, y) {
+                let _ = self.designate("harvest", x, y);
+            }
         }}
         self.designations.len() + self.demolish_orders.len() - before
     }
@@ -16532,10 +16660,13 @@ impl Sim {
     /// (HTTP endpoints + WASM cmd both delegate here).
     pub fn apply_designation_cmd(&mut self, v: &serde_json::Value)
         -> Result<serde_json::Value, String> {
+        let as_i = |val: &serde_json::Value| {
+            val.as_i64().or_else(|| val.as_f64().map(|f| f as i64))
+        };
         let kind = v["kind"].as_str().unwrap_or("");
-        let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
-                      v["y"].as_i64().unwrap_or(0) as i32);
-        let rect = match (v["x2"].as_i64(), v["y2"].as_i64()) {
+        let (x, y) = (as_i(&v["x"]).unwrap_or(0) as i32,
+                      as_i(&v["y"]).unwrap_or(0) as i32);
+        let rect = match (as_i(&v["x2"]), as_i(&v["y2"])) {
             (Some(x2), Some(y2)) => Some((x2 as i32, y2 as i32)),
             _ => None,
         };
@@ -19235,7 +19366,7 @@ impl Sim {
                     move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![],
                     clothing: None, prosthetics: vec![],
                     away: false, expedition_id: None,
-                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0 });
+                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None });
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
@@ -20643,6 +20774,30 @@ impl Sim {
                 p.leader_assignment = None;
                 p.bed = None;
                 p.recent_steps.clear();
+                if p.death_cause.is_none() {
+                    let ev_match = self.events.iter().rev().find(|e| {
+                        e.pawn_id == Some(p.id)
+                            && (e.kind == "pawn_starved" || e.kind == "pawn_died_medical")
+                    });
+                    if let Some(ev) = ev_match {
+                        if ev.kind == "pawn_starved" {
+                            p.death_cause = Some("starvation".into());
+                        } else {
+                            let (c, d) = Self::infer_medical_death_cause(p);
+                            p.death_cause = Some(c.into());
+                            p.death_detail = d;
+                        }
+                        p.death_tick.get_or_insert(ev.tick);
+                    } else if p.hunger <= 0.0 && !Self::is_robot(p) {
+                        p.death_cause = Some("starvation".into());
+                    } else if !p.conditions.is_empty() {
+                        let (c, d) = Self::infer_medical_death_cause(p);
+                        p.death_cause = Some(c.into());
+                        p.death_detail = d;
+                    } else {
+                        p.death_cause = Some("unknown".into());
+                    }
+                }
             }
         }
         self.animals = serde_json::from_value(

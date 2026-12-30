@@ -816,11 +816,11 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						var buv: Rect2 = uvs["tree_berry"]
 						var bsz: Vector2i = sizes["tree_berry"]
 						var bar := float(bsz.x) / maxf(1.0, float(bsz.y))
-						var bscale := 1.18 if qty > 0 else 0.82
+						var bscale := 1.18 if qty > 0 else 0.72
 						var bdw := bscale * minf(1.35, bar)
 						var bdh := bdw / bar
 						var bz_b := float(oy) + 0.76 + float(posmod(ox, 32)) * 0.0045 + th * 0.020
-						var bmod := Color(1.0, 1.0, 1.0, 0.45) if qty > 0 else Color(0.66, 0.70, 0.56, 0.35)
+						var bmod := Color(1.0, 1.0, 1.0, 0.45) if qty > 0 else Color(0.48, 0.56, 0.42, 0.35)
 						ws_items.append({
 							"xform": Transform3D(Basis.from_scale(Vector3(bdw, bdh, 1.0)), Vector3(cx, 0.0, bz_b)),
 							"col": bmod,
@@ -1740,7 +1740,23 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 	# 7. Tool placement preview
 	var tm: String = host.tool_mode
 	var hc: Vector2i = host.hover_cell
-	if tm != "" and hc.x >= 0 and hc.y >= 0 and hc.x < map_w and hc.y < map_h:
+	if host.tool_drag_active:
+		var drect: Rect2i = host._tool_drag_rect()
+		var pcol := Color(0.96, 0.36, 0.36, 0.95) if tm in ["erase", "cancel_designation"] else Color(0.45, 0.98, 0.56, 0.95)
+		_draw_rect_outline(float(drect.position.x) + 0.03, float(drect.position.y) + 0.03,
+			float(drect.position.x + drect.size.x) - 0.03, float(drect.position.y + drect.size.y) - 0.03, 0.08, pcol)
+		if tm == "designate":
+			var dkind: String = host.tool_designate_kind
+			for dy in range(drect.position.y, drect.position.y + drect.size.y):
+				for dx in range(drect.position.x, drect.position.x + drect.size.x):
+					var dc := Vector2i(dx, dy)
+					if host._cell_matches_designate(dkind, dc):
+						_draw_rect_outline(float(dx) + 0.08, float(dy) + 0.08,
+							float(dx) + 0.92, float(dy) + 0.92, 0.09, Color(1.0, 0.90, 0.34, 0.95))
+					elif dkind == "gather" and host._cell_is_regrowing_berry(dc):
+						_draw_rect_outline(float(dx) + 0.08, float(dy) + 0.08,
+							float(dx) + 0.92, float(dy) + 0.92, 0.08, Color(0.76, 0.56, 0.36, 0.78))
+	elif tm != "" and hc.x >= 0 and hc.y >= 0 and hc.x < map_w and hc.y < map_h:
 		if tm == "prefab":
 			var pf: Dictionary = host._find_prefab(host.tool_prefab)
 			if not pf.is_empty():
@@ -1770,7 +1786,7 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 						var tz := origin.y + ry
 						_draw_rect_outline(float(tx) + 0.05, float(tz) + 0.05, float(tx) + 0.95, float(tz) + 0.95, 0.08, Color(0.45, 0.98, 0.56, 0.95))
 		else:
-			var pcol := Color(0.96, 0.36, 0.36, 0.95) if tm == "erase" else Color(0.45, 0.98, 0.56, 0.95)
+			var pcol := Color(0.96, 0.36, 0.36, 0.95) if tm in ["erase", "cancel_designation"] else Color(0.45, 0.98, 0.56, 0.95)
 			_draw_rect_outline(float(hc.x) + 0.04, float(hc.y) + 0.04, float(hc.x) + 0.96, float(hc.y) + 0.96, 0.08, pcol)
 
 	if not _ov_verts.is_empty():

@@ -392,6 +392,7 @@ const TECHS_ZH := {
 }
 
 const MENU_DEFS := [
+	{"id": "orders", "label": "指令", "impl": true},
 	{"id": "architect", "label": "建築", "impl": true},
 	{"id": "prefab", "label": "藍圖", "impl": true},
 	{"id": "work", "label": "工作", "impl": true},
@@ -646,3 +647,45 @@ static func background_name(id: String) -> String:
 
 static func biome_name(id: String) -> String:
 	return str(BIOMES_ZH.get(id, id))
+
+const DEATH_CAUSE_ZH := {
+	"starvation": "飢餓致死",
+	"bleeding": "失血過多",
+	"injury": "重傷致死",
+	"burn": "嚴重燒傷",
+	"illness": "重病不治",
+	"medical": "傷病致死",
+	"unknown": "死因不明",
+}
+
+const DEATH_CAUSE_SHORT_ZH := {
+	"starvation": "餓死",
+	"bleeding": "失血",
+	"injury": "重傷",
+	"burn": "燒傷",
+	"illness": "重病",
+	"medical": "傷病",
+	"unknown": "已死亡",
+}
+
+const DEATH_DETAIL_ZH := {
+	"raider": "襲擊者",
+	"wolf": "野狼",
+	"fire": "火災",
+	"combat": "戰鬥",
+	"accident": "意外",
+	"head": "頭部",
+	"torso": "軀幹",
+	"arm": "手臂",
+	"leg": "腿部",
+}
+
+static func death_cause_text(cause: String, detail: String = "") -> String:
+	var base := str(DEATH_CAUSE_ZH.get(cause, "死因不明" if cause == "" else cause))
+	if detail != "" and detail != "<null>":
+		var dzh := str(DEATH_DETAIL_ZH.get(detail, detail))
+		return "%s（%s）" % [base, dzh]
+	return base
+
+static func death_cause_short(cause: String) -> String:
+	return str(DEATH_CAUSE_SHORT_ZH.get(cause, "已死亡" if cause == "" else cause))

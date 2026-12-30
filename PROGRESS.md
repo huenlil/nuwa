@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（修正非電力物件誤標未供電／停電與 `POWER_OBJ_KINDS` 限縮，125/125 測試通過並重新匯出，尚未 push）
+> **最後更新**：2026-12-30（保護拖曳輸入、採集框選涵蓋成熟作物與再生中漿果提示、強化指令標記可讀性與枯枝區分，127/127 測試通過並重新匯出，尚未 push）
 
 ---
 
@@ -65,14 +65,13 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`fix(core,client): scope power to electric objects` — 限縮 `object_powered()`／`build_object_json()` 僅對電力裝置輸出 `powered`/`network_id`、非電力物件恆視為不需要電力；機器人充電判定改依 `has_power_for_charge()` 避免孤立燈誤吃 `mood.power_outage`；client 新增 `POWER_OBJ_KINDS`、簡化未接線電器顯示、區分頂部列真停電與未接線電器、藍圖／家具下層電線改明確標示；新增單元測試 `non_power_objects_never_report_unpowered_or_network_id`（`125/125` 通過）
-- `[x]` `ef67f83` `feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）並完成匯出
-- `[x]` `50ab60b` `feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover` — 完成 `POL-03`/`POL-04`（`狀態`/`裝備`/`技能`/`AI` 四分頁、移除左下常駐座標框改點選處 `12px` 錨定彈出、自然物隱藏電網與耐久），**UI 矩陣 65/65 ✅ 達成**
-- `[x]` `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff` — 完成 UI Polish `POL-01`/`POL-02`/`POL-05`/`POL-06`/`POL-07`（離線 AI 退避降噪、`124/124` 測試通過、清除 `[警]`／raw ID／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、警示換行、教學最小尺寸、野生動物座標欄寬、版本號移至設定頁）
-- `[x]` `4b82712` `docs(spec): merge UI polish spec & update matrix` — 整併 `nuwa_ui_polish_spec_1230-2.md` 至 `Godot_spec.md` 並加入 `POL-01`–`POL-07`
-- `[x]` `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）
-- `[x]` `5ae6179` `fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
-- `[x]` `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors` — 新增 2.5D 前後層螢幕空間精準物件／資源／藍圖／人物點選、大樹 2×2 選取框、左下 Hover 面板補齊藍圖／礦點／物品／作物／電線、`_layout_bottom_inspectors()` 自動並排或堆疊防止面板重疊
+- `[x]`（本次）`feat(core,client): orders bar, box select & death cause` — 獨立單排「指令」列與「藍圖」列（移除 `ScrollContainer` 裁切與重複分類列）、RW 風格 2D/2.5D 左鍵拖曳框選與 `_input()` 防吃事件保護、採集框選涵蓋成熟作物與再生中漿果提示／枯綠區分、移除無效「指定採集」按鈕、強化指令標記底框與高度、修復物件彈窗標題縮排與 `fetch_water` 水域地形碼 `5/6`、Core 補齊死亡原因 `death_cause`/`death_detail`/`death_tick` 與舊存檔回填及矩形藍圖（`127/127` 通過）
+- `[x]` `18eebe2` `fix(core,client): scope power to electric objects` — 限縮 `object_powered()`／`build_object_json()` 僅對電力裝置輸出 `powered`/`network_id`、非電力物件恆視為不需要電力；機器人充電判定改依 `has_power_for_charge()` 避免孤立燈誤吃 `mood.power_outage`；client 新增 `POWER_OBJ_KINDS`、簡化未接線電器顯示、區分頂部列真停電與未接線電器、藍圖／家具下層電線改明確標示；新增單元測試（`125/125` 通過）
+- `[x]` `885bec7` `feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）
+- `[x]` `abffd69` `feat(core,client): complete UI polish spec POL-01 to POL-07` — 完成全套 UI Polish（i18n 清理、移除 raw ID／`[警]`／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、離線 AI 退避降噪、Pawn Inspector 四分頁 `狀態`/`裝備`/`技能`/`AI`、點選處錨定物件彈窗），**UI 矩陣 65/65 ✅ 達成**
+- `[x]` `4425b68` `docs(spec): merge UI polish spec & update matrix` — 整併 `nuwa_ui_polish_spec_1230-2.md` 至 `Godot_spec.md` 並加入 `POL-01`–`POL-07`
+- `[x]` `8283172` `feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具搬移／取消搬移；新增 RW 風格睡袋打包與快速展開、捲軸睡袋貼圖與單元測試（`123/123` 通過）
+- `[x]` `7aaa425` `fix(client): 2.5D visual picking & natural potato sprites` — 2.5D 前後層螢幕空間精準點選（物件、2×2 大樹、地面物品、礦點偏移修正與 billboard `inv_cos_pitch`）、防止底部檢視面板重疊、重繪自然馬鈴薯 stage 2/3
 - `[x]` `2eebd02` `fix(client,core): scale UI & research fonts, close tutorial & instant unlock` — 移除硬編碼小字級並縮放研究樹節點與字體、ADR-15 階層名稱、即時解鎖科技、底列 `作息` 捷徑、教學視窗加關閉鈕、移除 `[對話]` 前綴並新增「對話泡泡顯示說話者」（預設關）、修正小人列誤標 `遠`
 - `[x]` `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards` — 完成工作優先級／24h 日程表（`T-UI-06`）、倉庫分類卡／建築預製卡／藍圖詳情卡（`T-UI-07`），**UI Spec v3 矩陣 58/58 ✅ 達成**
 - `[x]` `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout` — `360×440` 固定 Header／Status Banner／4 分頁（需求心情／健康雙條／裝備卡／技能 2×6＋收折 AI），同步 UI 矩陣至 51/58 ✅

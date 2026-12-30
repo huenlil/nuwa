@@ -3,8 +3,8 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前進度**：UI Spec v3 + UI Polish **65/65 ✅** ＋ Phase A/B 素材補齊完成 ＋ **修正非電力物件誤標未供電／停電與機器人誤吃停電懲罰**。
-- **主要目標**：最新 `dist/nuwa-core-serve.exe` 與 `dist/nuwa-client.exe` 已重新建置／匯出，供實機驗收；接著可轉往 `T-PERF-01`（250×250 實測 60 FPS）、`T-CORE-01`（食物等級）或 Phase Z 音效。
+- **目前進度**：UI Spec v3 + UI Polish **65/65 ✅** ＋ Phase A/B 素材補齊 ＋ 電力狀態限縮 ＋ 獨立指令列／RW 框選／死亡原因顯示 ＋ 物件彈窗修復 ＋ **採集框選保護／成熟作物／再生中提示／指令標記強化**。
+- **主要目標**：最新 `dist/nuwa-core-serve.exe` 與 `dist/nuwa-client.exe` 皆已重新建置／匯出，可供實機驗收。
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 
 ---
@@ -27,14 +27,13 @@
 - `69c9990` `feat(client): refactor Pawn Inspector v3 4-tab layout`
 - `11caba7` `feat(client): add work/schedule & warehouse/blueprint cards`
 - `2eebd02` `fix(client,core): scale UI & research fonts, close tutorial & instant unlock`（整併原 `c331312` 與 `d8aef84` 程式碼）
-- `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors`
-- `5ae6179` `fix(client): align resource picking & natural potato sprites`
-- `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy`
-- `4b82712` `docs(spec): merge UI polish spec & update matrix`
-- `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff`（`POL-01`, `POL-02`, `POL-05`, `POL-06`, `POL-07`）
-- `50ab60b` `feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover`（`POL-03`, `POL-04` — 65/65 ✅）
-- `ef67f83` `feat(assets,client): add building, nature, crop & raider sprites`（補齊 32 張手繪 PNG 並接線 2D/2.5D）
-- （本次）`fix(core,client): scope power to electric objects`（非電力物件不再輸出 `powered`/`network_id`、client `POWER_OBJ_KINDS` 過濾、頂部列區分真停電與未接線電器、機器人停電判定改依 `has_power_for_charge()`）
+- `7aaa425` `fix(client): 2.5D visual picking & natural potato sprites`（整併原 `770dc3c`＋`5ae6179`）
+- `8283172` `feat(core,client): movable furniture & sleeping bag pack/deploy`
+- `4425b68` `docs(spec): merge UI polish spec & update matrix`
+- `abffd69` `feat(core,client): complete UI polish spec POL-01 to POL-07`（整併原 `fee8d82`＋`50ab60b`，**65/65 ✅**）
+- `885bec7` `feat(assets,client): add building, nature, crop & raider sprites`（補齊 32 張手繪 PNG 並接線 2D/2.5D）
+- `18eebe2` `fix(core,client): scope power to electric objects`
+- （本次）`feat(core,client): orders bar, box select & death cause`（整併原 `61f6446`＋`ed11afb`＋`a3989bd`＋`983cf86`：單排指令／藍圖列、2D/2.5D 框選與 `_input()` 保護、成熟作物採集與再生提示、指令標記底框、物件彈窗標題與 `fetch_water` 地形碼、死亡原因記錄／回填／UI 顯示）
 
 ---
 
@@ -42,10 +41,10 @@
 
 | 項目 | 結果 |
 |---|---|
-| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **125 passed; 0 failed** |
-| `godot.cmd --headless --check-only --script res://main.gd` | exit 0；0 錯誤 |
-| `dist/nuwa-core-serve.exe` | 已安裝（`4,408,320` bytes，`2026/12/30 21:51:51`） |
-| `dist/nuwa-client.exe` | 已重新匯出（`108,623,296` bytes，`2026/12/30 21:51:14`，exit 0，無鎖定） |
+| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **127 passed; 0 failed** |
+| `godot.cmd --headless --check-only`（`main.gd`, `world_25d.gd`） | exit 0；0 錯誤 |
+| `dist/nuwa-core-serve.exe` | 已安裝（`4,440,576` bytes，`2026/12/30 23:38:27`） |
+| `dist/nuwa-client.exe` | 已重新匯出（`108,637,616` bytes，`2026/12/30 23:37:54`，exit 0，無鎖定） |
 
 ---
 

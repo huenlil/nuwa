@@ -299,6 +299,10 @@ var tool_move_from := Vector2i(-1, -1)
 var tool_move_name := ""
 const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
 const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25]
+const DRAG_BLUEPRINT_STRUCTURES := ["wall", "floor", "wire", "stockpile", "growing"]
+var tool_drag_active := false
+var tool_drag_start := Vector2i(-1, -1)
+var tool_drag_end := Vector2i(-1, -1)
 
 # Network & core subprocess
 var peer := StreamPeerTCP.new()
@@ -547,7 +551,8 @@ var modal_stack: Array = []  # focus order; ESC closes the top one
 var build_bar_panel: PanelContainer
 var build_cat_row: HBoxContainer
 var build_item_row: HBoxContainer
-var build_category := "orders"
+var build_bar_mode := ""  # "" | "orders" | "architect" | "prefab"
+var build_category := "structure"
 var build_built_sig := ""
 var main_menu_overlay: Control
 var pause_overlay: Control
@@ -2099,7 +2104,7 @@ func _make_bar(fill_color: Color) -> ProgressBar:
 const ALERT_IGNORED_KINDS := [
 	"order_cancelled", "blueprint_cancelled", "move_ordered",
 	"remote_order_placed", "remote_order_cancelled", "job_cancelled",
-	"drafted", "undrafted",
+	"drafted", "undrafted", "designation_added",
 ]
 
 var _lock_icon_tex: Texture2D
@@ -3169,7 +3174,7 @@ func _setup_hud() -> void:
 	build_bar_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	build_bar_panel.offset_bottom = -62.0
 	build_bar_panel.offset_top = -62.0
-	build_bar_panel.custom_minimum_size = Vector2(760, 0)
+	build_bar_panel.custom_minimum_size = Vector2(0, 0)
 	build_bar_panel.add_theme_stylebox_override("panel",
 		_make_panel_style(Color(COL_WASHI, 0.97), COL_WOOD, 5))
 	root.add_child(build_bar_panel)
@@ -3180,13 +3185,10 @@ func _setup_hud() -> void:
 	build_cat_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	build_cat_row.add_theme_constant_override("separation", 4)
 	build_v.add_child(build_cat_row)
-	var build_scroll := ScrollContainer.new()
-	build_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	build_scroll.custom_minimum_size = Vector2(0, 42)
-	build_v.add_child(build_scroll)
 	build_item_row = HBoxContainer.new()
+	build_item_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	build_item_row.add_theme_constant_override("separation", 4)
-	build_scroll.add_child(build_item_row)
+	build_v.add_child(build_item_row)
 
 	# 10. Tool banner & Toast
 	tool_banner = PanelContainer.new()
@@ -3287,10 +3289,27 @@ func _setup_hud() -> void:
 
 func _on_menu_button(mid: String, mlabel: String) -> void:
 	match mid:
-		"architect": _set_build_bar_visible(not build_bar_panel.visible)
+		"orders":
+			if build_bar_panel.visible and build_bar_mode == "orders":
+				_set_build_bar_visible(false)
+			else:
+				build_bar_mode = "orders"
+				_set_build_bar_visible(true)
+		"architect":
+			if build_bar_panel.visible and build_bar_mode == "architect":
+				_set_build_bar_visible(false)
+			else:
+				build_bar_mode = "architect"
+				var arch_cats := _build_categories()
+				if not arch_cats.is_empty() and not arch_cats.has(build_category):
+					build_category = str(arch_cats[0])
+				_set_build_bar_visible(true)
 		"prefab":
-			build_category = "prefab"
-			_set_build_bar_visible(true)
+			if build_bar_panel.visible and build_bar_mode == "prefab":
+				_set_build_bar_visible(false)
+			else:
+				build_bar_mode = "prefab"
+				_set_build_bar_visible(true)
 		"work":
 			if work_win.visible and work_mode_tab != "priorities":
 				work_mode_tab = "priorities"
@@ -3321,26 +3340,44 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 		_: _show_toast(tr_key("ui.hud.placeholder_msg").format({"name": mlabel}))
 
 # ---- Tab build toolbar ----
+func _update_bottom_menu_highlights() -> void:
+	var active_id := build_bar_mode if (build_bar_panel and build_bar_panel.visible) else ""
+	for mid_v in ["orders", "architect", "prefab"]:
+		var mid: String = str(mid_v)
+		if not menu_buttons.has(mid):
+			continue
+		var mb: Button = menu_buttons[mid]
+		if mid == active_id:
+			mb.add_theme_color_override("font_color", COL_VERMILION)
+			mb.add_theme_stylebox_override("normal",
+				_make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 3))
+		else:
+			mb.remove_theme_color_override("font_color")
+			mb.remove_theme_stylebox_override("normal")
+
 func _set_build_bar_visible(show: bool) -> void:
 	if not build_bar_panel:
 		return
 	build_bar_panel.visible = show
 	if show:
+		if build_bar_mode == "":
+			build_bar_mode = "architect"
 		build_built_sig = ""
 		_rebuild_build_bar()
 		build_bar_panel.move_to_front()
+	else:
+		build_bar_mode = ""
+	_update_bottom_menu_highlights()
 
 func _build_categories() -> Array:
-	var cats: Array = ["orders"]
-	var seen := {"orders": true}
+	var cats: Array = []
+	var seen: Dictionary = {}
 	for d in snap.get("blueprint_defs", []):
 		if d is Dictionary:
 			var cat := str(d.get("category", "misc"))
 			if not seen.has(cat):
 				seen[cat] = true
 				cats.append(cat)
-	cats.append("prefab")
-	cats.append("erase")
 	return cats
 
 func _rebuild_build_bar() -> void:
@@ -3350,35 +3387,23 @@ func _rebuild_build_bar() -> void:
 		if snap.get("blueprint_defs") is Array else []
 	var stock_v: Dictionary = snap.get("stock", {}) if snap.get("stock") is Dictionary else {}
 	var packed_bags := _stock_val(stock_v, "sleeping_bag")
-	var sig := build_category + "|" + str(defs.size()) + "|" \
+	var sig := build_bar_mode + "|" + build_category + "|" \
+		+ tool_mode + "|" + tool_designate_kind + "|" + tool_structure + "|" + tool_prefab + "|" \
+		+ str(defs.size()) + "|" \
 		+ str((snap.get("research", {}) as Dictionary).get("unlocked", []).size()
 			if snap.get("research") is Dictionary else 0) + "|" \
 		+ str((snap.get("prefabs", []) as Array).size()
 			if snap.get("prefabs") is Array else 0) + "|" + str(packed_bags)
-	if sig == build_built_sig and build_cat_row.get_child_count() > 0:
+	if sig == build_built_sig and build_item_row.get_child_count() > 0:
 		return
 	build_built_sig = sig
 	for ch in build_cat_row.get_children():
+		build_cat_row.remove_child(ch)
 		ch.queue_free()
 	for ch in build_item_row.get_children():
+		build_item_row.remove_child(ch)
 		ch.queue_free()
-	var cat_labels := {"orders": "指令", "prefab": "藍圖", "erase": "刪除"}
-	for cat_v in _build_categories():
-		var cat := str(cat_v)
-		var b := Button.new()
-		b.text = str(cat_labels.get(cat, I18n.category_name(cat)))
-		b.focus_mode = Control.FOCUS_NONE
-		if cat == build_category:
-			b.add_theme_color_override("font_color", COL_VERMILION)
-			b.add_theme_stylebox_override("normal",
-				_make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 3))
-		var cap_cat := cat
-		b.pressed.connect(func() -> void:
-			build_category = cap_cat
-			build_built_sig = ""
-			_rebuild_build_bar())
-		build_cat_row.add_child(b)
-	var add_item := func(label: String, tip: String, on_press: Callable, locked_flag: bool = false) -> void:
+	var add_item := func(label: String, tip: String, on_press: Callable, locked_flag: bool = false, active_flag: bool = false) -> void:
 		var b := Button.new()
 		b.text = label
 		b.tooltip_text = tip
@@ -3386,20 +3411,31 @@ func _rebuild_build_bar() -> void:
 		if locked_flag:
 			b.icon = _get_lock_icon()
 			b.modulate.a = 0.55
+		if active_flag:
+			b.add_theme_color_override("font_color", COL_VERMILION)
+			b.add_theme_stylebox_override("normal",
+				_make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 3))
 		b.pressed.connect(on_press)
 		build_item_row.add_child(b)
-	match build_category:
+	match build_bar_mode:
 		"orders":
-			for kind in ["chop", "gather", "mine", "fetch_water", "haul", "demolish"]:
-				var cap_kind: String = kind
-				add_item.call("%s %s" % [str(DESIGNATION_ICONS.get(kind, "•")),
-					I18n.action_name("core:" + kind)], "指定：" + kind,
+			build_cat_row.visible = false
+			for kind_v in ["chop", "gather", "mine", "fetch_water", "haul", "demolish"]:
+				var cap_kind: String = str(kind_v)
+				add_item.call("%s %s" % [str(DESIGNATION_ICONS.get(cap_kind, "•")),
+					I18n.action_name("core:" + cap_kind)],
+					"左鍵點擊或拖曳框選：" + I18n.action_name("core:" + cap_kind),
 					func() -> void:
-						_enter_tool_mode("designate", "", "", cap_kind))
-		"erase":
-			add_item.call("✖ 刪除／取消", "框選刪除區域、取消藍圖、指定拆除",
-				func() -> void: _enter_tool_mode("erase", "", "", ""))
+						_enter_tool_mode("designate", "", "", cap_kind),
+					false, tool_mode == "designate" and tool_designate_kind == cap_kind)
+			add_item.call("✕ 取消指令", "左鍵點擊或拖曳框選取消已指定的採集／砍樹／開採／搬運／拆除",
+				func() -> void: _enter_tool_mode("cancel_designation", "", "", ""),
+				false, tool_mode == "cancel_designation")
+			add_item.call("✖ 刪除／拆除", "左鍵點擊或拖曳框選刪除區域、取消藍圖、指定拆除",
+				func() -> void: _enter_tool_mode("erase", "", "", ""),
+				false, tool_mode == "erase")
 		"prefab":
+			build_cat_row.visible = false
 			for pf in snap.get("prefabs", []):
 				if not (pf is Dictionary):
 					continue
@@ -3409,8 +3445,28 @@ func _rebuild_build_bar() -> void:
 					"%d×%d，R 旋轉" % [int(pf.get("w", 1)), int(pf.get("h", 1))],
 					func() -> void:
 						tool_prefab_rot = 0
-						_enter_tool_mode("prefab", "", cap_pid, ""))
+						_enter_tool_mode("prefab", "", cap_pid, ""),
+					false, tool_mode == "prefab" and tool_prefab == cap_pid)
 		_:
+			build_cat_row.visible = true
+			var cats := _build_categories()
+			if not cats.is_empty() and not cats.has(build_category):
+				build_category = str(cats[0])
+			for cat_v in cats:
+				var cat := str(cat_v)
+				var b := Button.new()
+				b.text = I18n.category_name(cat)
+				b.focus_mode = Control.FOCUS_NONE
+				if cat == build_category:
+					b.add_theme_color_override("font_color", COL_VERMILION)
+					b.add_theme_stylebox_override("normal",
+						_make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 3))
+				var cap_cat := cat
+				b.pressed.connect(func() -> void:
+					build_category = cap_cat
+					build_built_sig = ""
+					_rebuild_build_bar())
+				build_cat_row.add_child(b)
 			if build_category == "furniture" and packed_bags > 0:
 				var bag_btn := Button.new()
 				bag_btn.text = "展開睡袋 (×%d)" % packed_bags
@@ -3439,12 +3495,15 @@ func _rebuild_build_bar() -> void:
 					" ".join(cost_parts) + ("（需研究解鎖）" if locked else "")
 					+ ("；電線鋪在物件下層，連通發電／電池／耗電裝置成同一電網，未連線裝置未供電" if st == "wire" else ""),
 					func() -> void:
-						_enter_tool_mode("blueprint", cap_st, "", ""), locked)
+						_enter_tool_mode("blueprint", cap_st, "", ""), locked,
+					tool_mode == "blueprint" and tool_structure == cap_st)
 	if build_item_row.get_child_count() == 0:
 		var empty := Label.new()
 		empty.text = "（此分類尚無項目）"
 		empty.add_theme_color_override("font_color", COL_MUTED)
 		build_item_row.add_child(empty)
+	if build_bar_panel:
+		build_bar_panel.reset_size()
 
 # ---- Architect Modal ----
 
@@ -8202,12 +8261,166 @@ func _handle_save_reply(v: Dictionary) -> void:
 			_request_save_list()
 
 # ---- Tool Modes ----
+func _tool_supports_drag() -> bool:
+	if tool_mode in ["designate", "cancel_designation", "erase"]:
+		return true
+	return tool_mode == "blueprint" and DRAG_BLUEPRINT_STRUCTURES.has(tool_structure)
+
+func _clamp_cell(cell: Vector2i) -> Vector2i:
+	var w := int(snap.get("w", 100))
+	var h := int(snap.get("h", 100))
+	return Vector2i(clampi(cell.x, 0, maxi(0, w - 1)), clampi(cell.y, 0, maxi(0, h - 1)))
+
+func _tool_drag_rect() -> Rect2i:
+	var x1 := mini(tool_drag_start.x, tool_drag_end.x)
+	var y1 := mini(tool_drag_start.y, tool_drag_end.y)
+	var x2 := maxi(tool_drag_start.x, tool_drag_end.x)
+	var y2 := maxi(tool_drag_start.y, tool_drag_end.y)
+	return Rect2i(x1, y1, x2 - x1 + 1, y2 - y1 + 1)
+
+func _cell_matches_designate(kind: String, cell: Vector2i) -> bool:
+	match kind:
+		"chop":
+			return obj_map.has(cell) and int((obj_map[cell] as Dictionary).get("kind", 0)) == 1
+		"gather":
+			if obj_map.has(cell):
+				var go: Dictionary = obj_map[cell]
+				if int(go.get("kind", 0)) == 17 and int(go.get("quantity", 0)) > 0:
+					return true
+			var crops_arr = snap.get("crops", [])
+			if crops_arr is Array:
+				for cv in crops_arr:
+					if cv is Dictionary and int(cv.get("x", -999)) == cell.x \
+							and int(cv.get("y", -999)) == cell.y \
+							and float(cv.get("growth", 0.0)) >= 1.0:
+						return true
+			return false
+		"mine":
+			var res_arr = snap.get("resources", [])
+			if res_arr is Array:
+				for rv in res_arr:
+					if rv is Dictionary and int(rv.get("quantity", 0)) > 0 \
+							and int(floor(float(rv.get("x", -999)))) == cell.x \
+							and int(floor(float(rv.get("y", -999)))) == cell.y:
+						return true
+			return false
+		"haul":
+			if zone_map.get(cell, -1) == 5:
+				return false
+			var items_arr = snap.get("items", [])
+			if items_arr is Array:
+				for itv in items_arr:
+					if itv is Dictionary and int(itv.get("count", 0)) > 0 \
+							and int(itv.get("x", -999)) == cell.x \
+							and int(itv.get("y", -999)) == cell.y:
+						return true
+			return false
+		"fetch_water":
+			if obj_map.has(cell) and int((obj_map[cell] as Dictionary).get("kind", 0)) == 18:
+				return true
+			var w := int(snap.get("w", 0))
+			var terrain_arr = snap.get("terrain", [])
+			var idx := cell.y * w + cell.x
+			if terrain_arr is Array and idx >= 0 and idx < terrain_arr.size():
+				var tc := int(terrain_arr[idx])
+				return tc == 5 or tc == 6
+			return false
+		"demolish":
+			if obj_map.has(cell):
+				var dk := int((obj_map[cell] as Dictionary).get("kind", 0))
+				return dk != 1 and dk != 17
+			var wires_arr = snap.get("wires", [])
+			if wires_arr is Array:
+				for wv in wires_arr:
+					if wv is Dictionary and int(wv.get("x", -999)) == cell.x \
+							and int(wv.get("y", -999)) == cell.y:
+						return true
+			return false
+	return false
+
+func _count_drag_targets(rect: Rect2i) -> int:
+	var count := 0
+	var seen_trees: Dictionary = {}
+	for gy in range(rect.position.y, rect.position.y + rect.size.y):
+		for gx in range(rect.position.x, rect.position.x + rect.size.x):
+			var c := Vector2i(gx, gy)
+			if not _cell_matches_designate(tool_designate_kind, c):
+				continue
+			if tool_designate_kind == "chop" and obj_map.has(c):
+				var o: Dictionary = obj_map[c]
+				var ax := int(o.get("anchor_x", gx))
+				var ay := int(o.get("anchor_y", gy))
+				var key := Vector2i(ax, ay)
+				if seen_trees.has(key):
+					continue
+				seen_trees[key] = true
+			count += 1
+	return count
+
+func _cell_is_regrowing_berry(cell: Vector2i) -> bool:
+	if not obj_map.has(cell):
+		return false
+	var go: Dictionary = obj_map[cell]
+	return int(go.get("kind", 0)) == 17 and int(go.get("quantity", 0)) <= 0
+
+func _count_regrowing_berries(rect: Rect2i) -> int:
+	var n := 0
+	for gy in range(rect.position.y, rect.position.y + rect.size.y):
+		for gx in range(rect.position.x, rect.position.x + rect.size.x):
+			if _cell_is_regrowing_berry(Vector2i(gx, gy)):
+				n += 1
+	return n
+
+func _finish_tool_drag() -> void:
+	if not tool_drag_active:
+		return
+	var drect := _tool_drag_rect()
+	tool_drag_active = false
+	var x1 := drect.position.x
+	var y1 := drect.position.y
+	var x2 := drect.position.x + drect.size.x - 1
+	var y2 := drect.position.y + drect.size.y - 1
+	match tool_mode:
+		"designate":
+			var hits := _count_drag_targets(drect)
+			var reg := _count_regrowing_berries(drect) if tool_designate_kind == "gather" else 0
+			_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": x1, "y": y1, "x2": x2, "y2": y2})
+			var dname := I18n.action_name("core:" + tool_designate_kind)
+			if tool_designate_kind == "gather":
+				if hits > 0 and reg > 0:
+					_show_toast("已指定 %s（%d 處；另有 %d 叢再生中）" % [dname, hits, reg])
+				elif hits > 0:
+					_show_toast("已指定 %s（%d 處）" % [dname, hits])
+				elif reg > 0:
+					_show_toast("範圍內 %d 叢漿果叢皆在再生中，尚無可採集果實" % reg, true)
+				else:
+					_show_toast("範圍內沒有可採集的漿果叢或成熟作物", true)
+			elif hits > 0:
+				_show_toast("已指定 %s（%d 處）" % [dname, hits])
+			else:
+				_show_toast("範圍內沒有可%s的目標" % dname, true)
+		"cancel_designation":
+			_send_json_line({"type": "cancel_designation", "x": x1, "y": y1, "x2": x2, "y2": y2})
+			_show_toast("已取消範圍指令（%d×%d）" % [drect.size.x, drect.size.y])
+		"erase":
+			_send_json_line({"type": "erase", "x": x1, "y": y1, "x2": x2, "y2": y2})
+			_show_toast("已清除／指定拆除（%d×%d）" % [drect.size.x, drect.size.y])
+		"blueprint":
+			_send_json_line({"type": "blueprint", "structure": tool_structure, "x": x1, "y": y1, "x2": x2, "y2": y2})
+	hud_dirty = true
+	queue_redraw()
+
 func _enter_tool_mode(mode: String, st: String, pf: String, dkind: String) -> void:
 	tool_mode = mode
 	tool_structure = st
 	tool_prefab = pf
 	tool_designate_kind = dkind
+	tool_drag_active = false
+	inspect_cell = Vector2i(-1, -1)
 	_update_tool_banner()
+	if build_bar_panel and build_bar_panel.visible:
+		build_built_sig = ""
+		_rebuild_build_bar()
 	queue_redraw()
 
 func _clear_tool_mode() -> void:
@@ -8217,7 +8430,11 @@ func _clear_tool_mode() -> void:
 	tool_designate_kind = ""
 	tool_move_from = Vector2i(-1, -1)
 	tool_move_name = ""
+	tool_drag_active = false
 	_update_tool_banner()
+	if build_bar_panel and build_bar_panel.visible:
+		build_built_sig = ""
+		_rebuild_build_bar()
 	queue_redraw()
 
 func _has_pending_move_for(cell: Vector2i) -> bool:
@@ -8247,6 +8464,8 @@ func _update_tool_banner() -> void:
 			tool_banner_label.text = tr_key("ui.hud.prefab_hint").format({"name": I18n.structure_name(tool_prefab)})
 		"erase":
 			tool_banner_label.text = tr_key("ui.hud.erase_hint")
+		"cancel_designation":
+			tool_banner_label.text = tr_key("ui.hud.cancel_designate_hint")
 		"designate":
 			tool_banner_label.text = tr_key("ui.hud.designate_hint").format({"name": I18n.action_name("core:" + tool_designate_kind)})
 		"move":
@@ -9721,6 +9940,25 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			work_built_sig = wsig
 			_rebuild_work_window()
 
+func _pawn_death_text(p: Dictionary) -> String:
+	var cause_v = p.get("death_cause", null)
+	var detail_v = p.get("death_detail", null)
+	var health_v = p.get("health", null)
+	if (cause_v == null or str(cause_v) in ["", "<null>"]) and health_v is Dictionary:
+		cause_v = (health_v as Dictionary).get("death_cause", null)
+		detail_v = (health_v as Dictionary).get("death_detail", detail_v)
+	var cause := "" if cause_v == null else str(cause_v)
+	var detail := "" if detail_v == null else str(detail_v)
+	return I18n.death_cause_text(cause, detail)
+
+func _pawn_death_short(p: Dictionary) -> String:
+	var cause_v = p.get("death_cause", null)
+	var health_v = p.get("health", null)
+	if (cause_v == null or str(cause_v) in ["", "<null>"]) and health_v is Dictionary:
+		cause_v = (health_v as Dictionary).get("death_cause", null)
+	var cause := "" if cause_v == null else str(cause_v)
+	return I18n.death_cause_short(cause)
+
 func _refresh_pawn_bar(pawns: Array) -> void:
 	var seen: Dictionary = {}
 	var alive_order: Array[int] = []
@@ -9800,13 +10038,15 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 				btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 2))
 		else:
 			dead_order.append(pid)
+			var d_short := _pawn_death_short(p)
+			var d_full := _pawn_death_text(p)
 			lname.text = "✕ " + pname
 			lname.add_theme_color_override("font_color", Color(0.42, 0.36, 0.34))
-			ljob.text = "✕ 已死亡"
+			ljob.text = "✕ " + d_short
 			ljob.add_theme_color_override("font_color", COL_VERMILION)
 			mbar_c.value = 0.0
 			mbar_c.modulate = Color(0.55, 0.55, 0.55, 0.55)
-			btn_c.tooltip_text = "%s\n✕ 已死亡" % pname
+			btn_c.tooltip_text = "%s\n✕ 已死亡\n死因：%s" % [pname, d_full]
 			var dborder := COL_VERMILION if pid == selected else Color(0.56, 0.50, 0.46)
 			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.84, 0.80, 0.76, 0.78), dborder, 2))
 	var order_idx := 0
@@ -9879,7 +10119,7 @@ func _refresh_tile_info() -> void:
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
 			var pnm := str(p.get("name", "?"))
-			parts.append(pnm if bool(p.get("alive", true)) else "%s（遺體）" % pnm)
+			parts.append(pnm if bool(p.get("alive", true)) else "%s（遺體・%s）" % [pnm, _pawn_death_short(p)])
 			break
 	for a in snap.get("animals", []):
 		if a is Dictionary and int(a.get("x", -99)) == hover_cell.x and int(a.get("y", -99)) == hover_cell.y:
@@ -9988,7 +10228,9 @@ func _refresh_pawn_inspector() -> void:
 		insp_status_badge_box.add_child(_make_badge(st_lbl, st_bg, st_fg))
 
 	if not sel_alive:
-		lbl_sel_job.text = "已死亡 — 無法執行任務或接受指令"
+		var dt_v = sel_p.get("death_tick", null)
+		var dt_suffix := ("（第 %d tick）" % int(dt_v)) if dt_v != null else ""
+		lbl_sel_job.text = "死因：%s%s — 無法執行任務或接受指令" % [_pawn_death_text(sel_p), dt_suffix]
 		lbl_sel_job.add_theme_color_override("font_color", COL_VERMILION)
 		if bar_job_prog: bar_job_prog.visible = false
 	elif sel_away:
@@ -10366,7 +10608,10 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	# Conditions: progress (vermilion) vs immunity (moss) race bars.
 	var conds: Array = health.get("conditions", []) \
 		if health.get("conditions") is Array else []
-	var sig := str(selected)
+	var d_cause := str(sel_p.get("death_cause", health.get("death_cause", "")))
+	var d_detail := str(sel_p.get("death_detail", health.get("death_detail", "")))
+	var d_tick = sel_p.get("death_tick", health.get("death_tick", null))
+	var sig := "%d|%d|%s|%s|%s" % [selected, 1 if is_alive else 0, d_cause, d_detail, str(d_tick)]
 	for c in conds:
 		if c is Dictionary:
 			sig += "|%s:%d:%d:%d" % [str(c.get("kind", "")),
@@ -10377,7 +10622,20 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		conditions_sig = sig
 		for ch in conditions_box.get_children():
 			ch.queue_free()
-		if conds.is_empty():
+		if not is_alive and has_pawn:
+			var dead_card := _make_insp_card(Color(0.96, 0.89, 0.87, 0.96), COL_VERMILION, 8, 6)
+			var dv := VBoxContainer.new()
+			dv.add_theme_constant_override("separation", 2)
+			dead_card.add_child(dv)
+			var dt_txt := ("（第 %d tick）" % int(d_tick)) if d_tick != null else ""
+			var dlbl := Label.new()
+			dlbl.text = "✕ 已死亡 — 死因：%s%s" % [_pawn_death_text(sel_p), dt_txt]
+			dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dlbl.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 1))
+			dlbl.add_theme_color_override("font_color", COL_VERMILION)
+			dv.add_child(dlbl)
+			conditions_box.add_child(dead_card)
+		elif conds.is_empty():
 			var good_card := _make_insp_card(
 				Color(0.89, 0.94, 0.87, 0.96) if not health.is_empty() else Color(0.955, 0.930, 0.890),
 				COL_MOSS if not health.is_empty() else Color(0.84, 0.79, 0.72), 8, 6)
@@ -10745,7 +11003,7 @@ func _refresh_cell_inspector() -> void:
 	var idx := inspect_cell.y * w + inspect_cell.x
 	var terrain_arr = snap.get("terrain", [])
 	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
-	var lines: Array[String] = ["地形：%s" % I18n.terrain_name(tcode)]
+	var lines: Array[String] = []
 	var title_txt := I18n.terrain_name(tcode)
 
 	if bp_map.has(inspect_cell):
@@ -10854,7 +11112,7 @@ func _refresh_cell_inspector() -> void:
 		if not is_natural and dur != null and mdur != null:
 			lines.append("耐久：%d / %d" % [int(dur), int(mdur)])
 		var qty = o.get("quantity", null)
-		if qty != null:
+		if qty != null and (is_natural or int(qty) > 1):
 			lines.append(("可採集數量：%d" if is_natural else "剩餘數量：%d") % int(qty))
 		if ok == 25:
 			var sst := _sprinkler_state(o)
@@ -10877,7 +11135,10 @@ func _refresh_cell_inspector() -> void:
 		if ok == 1:
 			add_cbtn.call("指定砍伐", func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
 		elif ok == 17:
-			add_cbtn.call("指定採集", func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
+			if int(o.get("quantity", 0)) > 0:
+				add_cbtn.call("指定採集", func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
+			else:
+				lines.append("狀態：已採光，等待再生")
 		elif ok == 18:
 			add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
 		elif ok == 6 or ok == 14:
@@ -10976,7 +11237,10 @@ func _refresh_cell_inspector() -> void:
 		var b_fw_cx := inspect_cell.x; var b_fw_cy := inspect_cell.y
 		add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": b_fw_cx, "y": b_fw_cy}))
 
-		cell_inspector_panel.set_title("%s (%d, %d)" % [title_txt, inspect_cell.x, inspect_cell.y])
+	if (not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell)) or lines.is_empty():
+		lines.push_front("地形：%s" % I18n.terrain_name(tcode))
+
+	cell_inspector_panel.set_title("%s (%d, %d)" % [title_txt, inspect_cell.x, inspect_cell.y])
 	lbl_cell_title.text = title_txt
 	lbl_cell_body.text = "\n".join(lines)
 	_position_cell_popover()
@@ -11918,8 +12182,12 @@ func _draw() -> void:
 			var dx := int(d.get("x", 0)); var dy := int(d.get("y", 0))
 			if dx < x0 or dx > x1 or dy < y0 or dy > y1: continue
 			var sym := str(DESIGNATION_ICONS.get(dk, "•"))
-			var scol := Color(1.0, 0.32, 0.32) if dk == "demolish" else Color(1.0, 0.92, 0.48)
-			draw_string(ui_font, Vector2(dx * TILE + 6, dy * TILE + 18), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, scol)
+			var scol := Color(1.0, 0.36, 0.36) if dk == "demolish" else Color(1.0, 0.92, 0.44)
+			var br := Rect2(dx * TILE + 2, dy * TILE + 2, 18, 18)
+			draw_rect(br, Color(COL_CHARCOAL, 0.88))
+			draw_rect(br, scol, false, 1.3)
+			draw_string_outline(ui_font, Vector2(br.position.x + 2, br.position.y + 14), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.10, 0.08, 0.06, 0.95))
+			draw_string(ui_font, Vector2(br.position.x + 2, br.position.y + 14), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, scol)
 
 	# Layer 4d: Room labels
 	var rooms = snap.get("rooms", [])
@@ -12025,7 +12293,25 @@ func _draw() -> void:
 		draw_rect(Rect2(inspect_cell.x * TILE, inspect_cell.y * TILE, TILE * span, TILE * span), Color(1.0, 0.88, 0.30, 0.92), false, 2.0)
 
 	# Tool placement preview
-	if tool_mode != "" and hover_cell.x >= 0 and hover_cell.y >= 0 and hover_cell.x < w and hover_cell.y < h:
+	if tool_drag_active:
+		var drect := _tool_drag_rect()
+		var pcol := Color(0.96, 0.36, 0.36, 0.28) if tool_mode in ["erase", "cancel_designation"] else Color(0.32, 0.88, 0.44, 0.26)
+		var border_col := pcol.lightened(0.35)
+		border_col.a = 0.95
+		var box_px := Rect2(drect.position.x * TILE, drect.position.y * TILE, drect.size.x * TILE, drect.size.y * TILE)
+		draw_rect(box_px, pcol)
+		draw_rect(box_px, border_col, false, 2.2)
+		if tool_mode == "designate":
+			for dy in range(drect.position.y, drect.position.y + drect.size.y):
+				for dx in range(drect.position.x, drect.position.x + drect.size.x):
+					var dc := Vector2i(dx, dy)
+					if _cell_matches_designate(tool_designate_kind, dc):
+						draw_rect(Rect2(dx * TILE + 2, dy * TILE + 2, TILE - 4, TILE - 4), Color(1.0, 0.88, 0.30, 0.35))
+						draw_rect(Rect2(dx * TILE + 2, dy * TILE + 2, TILE - 4, TILE - 4), Color(1.0, 0.92, 0.48, 0.95), false, 1.6)
+					elif tool_designate_kind == "gather" and _cell_is_regrowing_berry(dc):
+						draw_rect(Rect2(dx * TILE + 2, dy * TILE + 2, TILE - 4, TILE - 4), Color(0.62, 0.48, 0.34, 0.24))
+						draw_rect(Rect2(dx * TILE + 2, dy * TILE + 2, TILE - 4, TILE - 4), Color(0.76, 0.56, 0.36, 0.78), false, 1.3)
+	elif tool_mode != "" and hover_cell.x >= 0 and hover_cell.y >= 0 and hover_cell.x < w and hover_cell.y < h:
 		if tool_mode == "prefab":
 			var pf := _find_prefab(tool_prefab)
 			if not pf.is_empty():
@@ -12046,7 +12332,7 @@ func _draw() -> void:
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.32, 0.88, 0.44, 0.45))
 						draw_rect(Rect2(tx * TILE + 1, ty * TILE + 1, TILE - 2, TILE - 2), Color(0.55, 1.0, 0.65, 0.9), false, 1.2)
 		else:
-			var pcol := Color(0.96, 0.36, 0.36, 0.40) if tool_mode == "erase" else Color(0.32, 0.88, 0.44, 0.40)
+			var pcol := Color(0.96, 0.36, 0.36, 0.40) if tool_mode in ["erase", "cancel_designation"] else Color(0.32, 0.88, 0.44, 0.40)
 			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol)
 			draw_rect(Rect2(hover_cell.x * TILE, hover_cell.y * TILE, TILE, TILE), pcol.lightened(0.3), false, 2.0)
 	if perf_enabled:
@@ -12099,11 +12385,17 @@ func _draw_speech_overlay() -> void:
 				if not (d is Dictionary): continue
 				var dk := str(d.get("kind", ""))
 				if dk == "build": continue
-				var dpos := _world_2d_to_screen(Vector2(float(d.get("x", 0)) + 0.5, float(d.get("y", 0)) + 0.5) * TILE, 0.18)
+				var dpos := _world_2d_to_screen(Vector2(float(d.get("x", 0)) + 0.5, float(d.get("y", 0)) + 0.5) * TILE, 0.78)
 				if dpos.x < -30.0 or dpos.x > vp_size.x + 30.0 or dpos.y < -30.0 or dpos.y > vp_size.y + 30.0: continue
 				var sym := str(DESIGNATION_ICONS.get(dk, "•"))
-				var scol := Color(1.0, 0.32, 0.32) if dk == "demolish" else Color(1.0, 0.92, 0.48)
-				speech_overlay.draw_string(ui_font, dpos + Vector2(-6, 6), sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, scol)
+				var scol := Color(1.0, 0.36, 0.36) if dk == "demolish" else Color(1.0, 0.92, 0.44)
+				var br := Rect2(dpos.x - 10.0, dpos.y - 10.0, 20.0, 20.0)
+				speech_overlay.draw_rect(br, Color(COL_CHARCOAL, 0.88))
+				speech_overlay.draw_rect(br, scol, false, 1.4)
+				var sw := ui_font.get_string_size(sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+				var sp := Vector2(dpos.x - sw * 0.5, dpos.y + 5.0)
+				speech_overlay.draw_string_outline(ui_font, sp, sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0.10, 0.08, 0.06, 0.95))
+				speech_overlay.draw_string(ui_font, sp, sym, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, scol)
 
 		# Blueprint missing-material warning icon
 		var ma = snap.get("material_alerts", [])
@@ -12244,6 +12536,26 @@ func _draw_speech_overlay() -> void:
 			var world_name_top := Vector2(world_c.x, world_c.y - 12.0 - ui_font.get_ascent(content_font_size))
 			tail_tip = (xform * world_name_top) + Vector2(0.0, -4.0)
 		_draw_speech_bubble_overlay(speech_overlay, str(p.get("name", "")), sp_text, str(sp_v.get("source", "")), tail_tip, font_sz)
+
+	if tool_drag_active:
+		var drect := _tool_drag_rect()
+		var lbl := "%d×%d（%d 格）" % [drect.size.x, drect.size.y, drect.size.x * drect.size.y]
+		if tool_mode == "designate":
+			var hits := _count_drag_targets(drect)
+			if tool_designate_kind == "gather":
+				var reg := _count_regrowing_berries(drect)
+				lbl = ("%d×%d · 可採 %d（%d 再生中）" % [drect.size.x, drect.size.y, hits, reg]) if reg > 0 \
+					else ("%d×%d · %d 處" % [drect.size.x, drect.size.y, hits])
+			else:
+				lbl = "%d×%d · %d 處" % [drect.size.x, drect.size.y, hits]
+		var end_wc := Vector2(float(drect.position.x + drect.size.x), float(drect.position.y + drect.size.y)) * TILE
+		var sc_p := _world_2d_to_screen(end_wc, 0.1) if is_3d else (xform * end_wc)
+		var lsz := maxi(12, ui_font_size - 1)
+		var tw := ui_font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, lsz).x
+		var tag_r := Rect2(sc_p.x + 8.0, sc_p.y + 6.0, tw + 14.0, float(lsz) + 10.0)
+		speech_overlay.draw_rect(tag_r, Color(COL_CHARCOAL, 0.92), true)
+		speech_overlay.draw_rect(tag_r, COL_VERMILION if tool_mode in ["erase", "cancel_designation"] else Color(0.45, 0.92, 0.56), false, 1.4)
+		speech_overlay.draw_string(ui_font, Vector2(tag_r.position.x + 7.0, tag_r.position.y + float(lsz) + 2.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, lsz, COL_PAPER_TEXT)
 
 func _draw_speech_bubble_overlay(canvas: Control, speaker: String, text: String, source: String, tail_tip: Vector2, font_sz: int) -> void:
 	var show_speaker := bool(settings.get("speech_show_speaker", false))
@@ -12630,11 +12942,11 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				* 1.1 * _wind_amt())
 			if tree_textures.has("berry"):
 				var btex: Texture2D = tree_textures["berry"]
-				var bs := 1.25 if qty > 0 else 0.85
+				var bs := 1.25 if qty > 0 else 0.72
 				var bar := float(btex.get_width()) / maxf(1.0, float(btex.get_height()))
 				var bdw := TILE * bs * minf(1.4, bar)
 				var bdh := bdw / bar
-				var bmod := Color.WHITE if qty > 0 else Color(0.68, 0.72, 0.58, 0.90)
+				var bmod := Color.WHITE if qty > 0 else Color(0.48, 0.56, 0.42, 0.85)
 				canvas.draw_texture_rect(btex, Rect2(c.x - bdw * 0.5 + bsway, r.position.y + TILE - bdh, bdw, bdh), false, bmod)
 			else:
 				var rad := TILE * (0.46 if qty > 0 else 0.30)
@@ -12957,7 +13269,8 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 		if ok == 1:
 			oitems.append({"label": ("優先砍樹" + who) if has_active_pawn else "指定砍樹（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("chop") else: send_desig.call("chop")})
 		elif ok == 17:
-			oitems.append({"label": ("優先採集" + who) if has_active_pawn else "指定採集（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("gather") else: send_desig.call("gather")})
+			if int(o.get("quantity", 0)) > 0:
+				oitems.append({"label": ("優先採集" + who) if has_active_pawn else "指定採集（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("gather") else: send_desig.call("gather")})
 		elif ok == 18:
 			oitems.append({"label": ("優先取水" + who) if has_active_pawn else "指定取水（全體）", "fn": func() -> void: if has_active_pawn: send_prio.call("fetch_water") else: send_desig.call("fetch_water")})
 		elif ok == 3 or ok == 19:
@@ -13038,6 +13351,28 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	_show_ctx_menu("%s (%d,%d)" % [gtitle, gx, gy], gitems, screen_pos)
 
 # ---- Input ----
+func _input(event: InputEvent) -> void:
+	if not tool_drag_active:
+		return
+	if event is InputEventMouseMotion:
+		var dwpos := _screen_to_world_2d(event.position)
+		var dc := _clamp_cell(Vector2i(int(floor(dwpos.x / TILE)), int(floor(dwpos.y / TILE))))
+		if dc != tool_drag_end:
+			tool_drag_end = dc
+			queue_redraw()
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_finish_tool_drag()
+			get_viewport().set_input_as_handled()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			tool_drag_active = false
+			queue_redraw()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		tool_drag_active = false
+		queue_redraw()
+		get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
@@ -13112,7 +13447,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			drag_last = event.position
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			_hide_ctx_menu()
-			if tool_mode != "":
+			if tool_drag_active:
+				tool_drag_active = false
+				queue_redraw()
+			elif tool_mode != "":
 				_clear_tool_mode()
 			else:
 				rmb_down = true
@@ -13126,12 +13464,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			dragging = false
 			if was_click:
 				_on_world_right_click(event.position, _screen_to_world_2d(event.position), Input.is_key_pressed(KEY_SHIFT))
+		elif event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			if tool_drag_active:
+				_finish_tool_drag()
+				return
 		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			_hide_ctx_menu()
 			var wpos := _screen_to_world_2d(event.position)
 			var gx := int(floor(wpos.x / TILE))
 			var gy := int(floor(wpos.y / TILE))
 			if tool_mode != "":
+				if _tool_supports_drag():
+					var cc := _clamp_cell(Vector2i(gx, gy))
+					tool_drag_active = true
+					tool_drag_start = cc
+					tool_drag_end = cc
+					queue_redraw()
+					return
 				match tool_mode:
 					"blueprint":
 						_send_json_line({"type": "blueprint", "structure": tool_structure, "x": gx, "y": gy})
@@ -13139,10 +13488,6 @@ func _unhandled_input(event: InputEvent) -> void:
 						var pf := _find_prefab(tool_prefab)
 						var origin := _prefab_origin(Vector2i(gx, gy), pf, tool_prefab_rot) if not pf.is_empty() else Vector2i(gx, gy)
 						_send_json_line({"type": "blueprint", "prefab": tool_prefab, "x": origin.x, "y": origin.y, "rotation": tool_prefab_rot})
-					"erase":
-						_send_json_line({"type": "erase", "x": gx, "y": gy, "x2": gx, "y2": gy})
-					"designate":
-						_send_json_line({"type": "designate", "kind": tool_designate_kind, "x": gx, "y": gy})
 					"move":
 						_send_json_line({"type": "move_object", "fx": tool_move_from.x, "fy": tool_move_from.y, "tx": gx, "ty": gy})
 						_show_toast("已指定搬移：%s → (%d, %d)" % [tool_move_name, gx, gy])
@@ -13242,6 +13587,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 
 	elif event is InputEventMouseMotion:
+		if tool_drag_active:
+			var dwpos := _screen_to_world_2d(event.position)
+			var dc := _clamp_cell(Vector2i(int(floor(dwpos.x / TILE)), int(floor(dwpos.y / TILE))))
+			if dc != tool_drag_end:
+				tool_drag_end = dc
+				queue_redraw()
 		if rmb_down and not rmb_dragged and (event.position - rmb_start).length() > 6.0:
 			rmb_dragged = true
 			dragging = true

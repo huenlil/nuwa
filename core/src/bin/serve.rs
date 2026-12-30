@@ -366,6 +366,25 @@ fn main() {
                             let r = if let Some(prefab) = v["prefab"].as_str() {
                                 let rot = v["rotation"].as_u64().unwrap_or(0) as u32;
                                 g.place_prefab(prefab, x, y, rot).map(|_| ())
+                            } else if let (Some(x2), Some(y2)) = (v["x2"].as_i64(), v["y2"].as_i64()) {
+                                let st = v["structure"].as_str().unwrap_or("wall");
+                                let (xa, xb) = (x.min(x2 as i32), x.max(x2 as i32));
+                                let (ya, yb) = (y.min(y2 as i32), y.max(y2 as i32));
+                                let mut placed = 0usize;
+                                let mut last_err: Option<String> = None;
+                                for by in ya..=yb {
+                                    for bx in xa..=xb {
+                                        match g.place_blueprint(st, bx, by) {
+                                            Ok(_) => placed += 1,
+                                            Err(e) => last_err = Some(e),
+                                        }
+                                    }
+                                }
+                                if placed > 0 || last_err.is_none() {
+                                    Ok(())
+                                } else {
+                                    Err(last_err.unwrap_or_else(|| "cannot place blueprint".into()))
+                                }
                             } else {
                                 g.place_blueprint(v["structure"].as_str().unwrap_or("wall"), x, y)
                                     .map(|_| ())
