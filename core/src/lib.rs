@@ -5055,32 +5055,9 @@ impl Sim {
                 self.emit("mood_critical", Some(pid), &[("mood", format!("{mood:.0}"))]);
             }
             if self.pawns[i].hunger <= 0.0 && !Self::is_robot(&self.pawns[i]) {
-                // drop relocated furniture on the spot rather than lose it
-                if let Some(j) = self.pawns[i].job.clone() {
-                    if let Some(st) = &j.carrying_object {
-                        let (px, py) = (self.pawns[i].x, self.pawns[i].y);
-                        if self.object_at(px, py).is_none() {
-                            if let Some(kind) = structure_kind(st) {
-                                self.set_object(px, py, Some(kind));
-                                if let Some(state) = j.carrying_state {
-                                    self.object_state.insert((px, py), state);
-                                    self.record_object_dirty(px, py);
-                                }
-                                if kind == ObjKind::Terminal {
-                                    self.terminals.push((px, py));
-                                    self.has_terminal = true;
-                                }
-                            }
-                        }
-                        if let Some(bid) = j.blueprint_id {
-                            if let Some(bp) = self.blueprints.get_mut(bid as usize) {
-                                bp.done = true;
-                            }
-                        }
-                    }
-                }
-                self.pawns[i].alive = false;
-                let pid = self.pawns[i].id; self.emit("pawn_starved", Some(pid), &[]);
+                let pid = self.pawns[i].id;
+                self.finalize_pawn_death(pid);
+                self.emit("pawn_starved", Some(pid), &[]);
                 continue;
             }
             // treat/tame targets move: follow patient/animal cell
@@ -7340,11 +7317,65 @@ impl Sim {
             self.emit("condition_recovered", Some(pid), &[]);
         }
         for pid in deaths {
-            if let Some(p) = self.pawns.iter_mut()
-                .find(|p| p.id == pid) {
-                p.alive = false; p.job = None;
-            }
+            self.finalize_pawn_death(pid);
             self.emit("pawn_died_medical", Some(pid), &[]);
+        }
+    }
+
+    fn finalize_pawn_death(&mut self, pid: u32) {
+        let Some(i) = self.pawns.iter().position(|p| p.id == pid) else {
+            return;
+        };
+        let (px, py) = (self.pawns[i].x, self.pawns[i].y);
+        let job = self.pawns[i].job.take();
+        if let Some(j) = job {
+            // drop relocated furniture on the spot rather than lose it
+            if let Some(st) = &j.carrying_object {
+                if self.object_at(px, py).is_none() {
+                    if let Some(kind) = structure_kind(st) {
+                        self.set_object(px, py, Some(kind));
+                        if let Some(state) = j.carrying_state {
+                            self.object_state.insert((px, py), state);
+                            self.record_object_dirty(px, py);
+                        }
+                        if kind == ObjKind::Terminal {
+                            self.terminals.push((px, py));
+                            self.has_terminal = true;
+                        }
+                    }
+                }
+                if let Some(bid) = j.blueprint_id {
+                    if let Some(bp) = self.blueprints.get_mut(bid as usize) {
+                        bp.done = true;
+                    }
+                }
+            }
+            if let Some((item, count)) = j.carrying {
+                if count > 0 {
+                    self.spawn_item(&item, count, px, py);
+                }
+            }
+        }
+        {
+            let p = &mut self.pawns[i];
+            p.alive = false;
+            p.job = None;
+            p.job_queue.clear();
+            p.drafted = false;
+            p.attack_target = None;
+            p.leader_assignment = None;
+            p.bed = None;
+            p.recent_steps.clear();
+        }
+        if self.appointed_leader_id == Some(pid) {
+            self.appointed_leader_id = None;
+            self.leader_mode = "elected".into();
+        }
+        if self.leader_id == Some(pid) {
+            self.leader_id = None;
+            if self.pawns.iter().any(|p| p.alive) {
+                self.update_social_capital(true);
+            }
         }
     }
 
@@ -8544,27 +8575,31 @@ impl Sim {
             "belonging": p.belonging, "entertainment": p.entertainment,
             "hygiene": p.hygiene, "safety": p.safety,
             "mood": p.mood, "alive": p.alive,
-            "job": p.job.as_ref().map(|j| j.action_id.clone()),
-            "job_target": p.job.as_ref().map(|j| serde_json::json!({
-                "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
-                "via_direction": (p.direction.as_ref()
-                    .and_then(|d| d.focus_action.as_ref())
-                    .map_or(false, |a| a == &j.action_id)
-                    || self.direction_chain(p).map_or(false,
-                        |(step, _)| step == j.action_id))
-                    && self.decisions.iter().rev()
-                        .find(|d| d.pawn_id == p.id
-                            && d.action_id == j.action_id)
-                        .map_or(false, |d| d.direction_influence),
-                "direction_goal": p.direction.as_ref()
-                    .map(|d| self.locale.tr(&d.goal_key)),
-                "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
-                "then": self.job_then(j),
-            })),
+            "job": if p.alive { p.job.as_ref().map(|j| j.action_id.clone()) } else { None },
+            "job_target": if p.alive {
+                p.job.as_ref().map(|j| serde_json::json!({
+                    "x": j.tx, "y": j.ty, "action": j.action_id, "phase": j.phase,
+                    "via_direction": (p.direction.as_ref()
+                        .and_then(|d| d.focus_action.as_ref())
+                        .map_or(false, |a| a == &j.action_id)
+                        || self.direction_chain(p).map_or(false,
+                            |(step, _)| step == j.action_id))
+                        && self.decisions.iter().rev()
+                            .find(|d| d.pawn_id == p.id
+                                && d.action_id == j.action_id)
+                            .map_or(false, |d| d.direction_influence),
+                    "direction_goal": p.direction.as_ref()
+                        .map(|d| self.locale.tr(&d.goal_key)),
+                    "carrying": j.carrying.as_ref().map(|(item, count)| serde_json::json!({"item": item, "count": count})),
+                    "then": self.job_then(j),
+                }))
+            } else {
+                None
+            },
             "speech": p.last_speech.as_ref().filter(|sp|
                 self.tick.saturating_sub(sp.tick)
                     <= self.params.ai.speech_ttl_ticks),
-            "next_action": if p.job.is_none() { self.utility_choice(p) } else { None },
+            "next_action": if p.alive && p.job.is_none() { self.utility_choice(p) } else { None },
             "schedule_now": self.current_schedule(p),
             "combat": {
                 "ammo": p.ammo,
@@ -11138,6 +11173,101 @@ mod tests {
             let snap = sim.snapshot();
             assert!(snap["water"]["river_cells"].as_u64().unwrap() > 200);
         }
+    }
+
+    #[test]
+    fn dead_pawn_clears_job_draft_leader_and_sanitizes_on_load() {
+        let mut sim = Sim::new(42);
+        let victim_id = sim.pawns[0].id;
+        sim.leader_id = Some(victim_id);
+        sim.appointed_leader_id = Some(victim_id);
+        sim.leader_mode = "appointed".into();
+        sim.pawns[0].hunger = 0.0;
+        sim.pawns[0].drafted = true;
+        sim.pawns[0].bed = Some((10, 10));
+        sim.pawns[0].leader_assignment = Some(LeaderAssignment {
+            leader_id: victim_id,
+            action_id: "core:haul".into(),
+            reason: "test".into(),
+            assigned_tick: 1,
+            expires_tick: 9999,
+            status: "accepted".into(),
+        });
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:eat".into(),
+            tx: 5,
+            ty: 5,
+            work_left: 5,
+            stack_id: None,
+            blueprint_id: None,
+            bill_id: None,
+            carrying: Some(("wood".into(), 2)),
+            carrying_object: None,
+            carrying_state: None,
+            phase: 0,
+            work_acc: 0.0,
+            target_id: None,
+        });
+        let (vx, vy) = (sim.pawns[0].x, sim.pawns[0].y);
+        let wood_before: i64 = sim.items.iter()
+            .filter(|s| s.item == "wood" && s.x == vx && s.y == vy)
+            .map(|s| s.count).sum();
+
+        sim.step();
+
+        assert!(!sim.pawns[0].alive, "pawn should starve to death");
+        assert!(sim.pawns[0].job.is_none(), "dead pawn job must be cleared");
+        assert!(!sim.pawns[0].drafted, "dead pawn must not remain drafted");
+        assert!(sim.pawns[0].leader_assignment.is_none(),
+            "dead pawn leader_assignment must be cleared");
+        assert!(sim.pawns[0].bed.is_none(), "dead pawn bed must be cleared");
+        assert_ne!(sim.leader_id, Some(victim_id),
+            "dead leader must be replaced");
+        assert!(sim.appointed_leader_id.is_none(),
+            "dead appointed leader must be cleared");
+        let wood_after: i64 = sim.items.iter()
+            .filter(|s| s.item == "wood" && s.x == vx && s.y == vy)
+            .map(|s| s.count).sum();
+        assert_eq!(wood_after, wood_before + 2,
+            "carried items must drop on death");
+
+        // Now verify load_json sanitizes stale state from old saves.
+        let mut stale: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        stale["leader_id"] = serde_json::json!(victim_id);
+        stale["appointed_leader_id"] = serde_json::json!(victim_id);
+        stale["leader_mode"] = serde_json::json!("appointed");
+        stale["pawns"][0]["alive"] = serde_json::json!(false);
+        stale["pawns"][0]["drafted"] = serde_json::json!(true);
+        stale["pawns"][0]["job"] = serde_json::json!({
+            "action_id": "core:eat",
+            "tx": 1, "ty": 1, "work_left": 5
+        });
+        stale["pawns"][0]["leader_assignment"] = serde_json::json!({
+            "leader_id": victim_id,
+            "action_id": "core:haul",
+            "reason": "stale",
+            "assigned_tick": 1,
+            "expires_tick": 9999,
+            "status": "accepted"
+        });
+        let mut loaded = Sim::new(42);
+        loaded.load_json(&stale.to_string()).unwrap();
+        assert!(!loaded.pawns[0].alive);
+        assert!(loaded.pawns[0].job.is_none(),
+            "load_json must clear dead pawn job");
+        assert!(!loaded.pawns[0].drafted,
+            "load_json must clear dead pawn drafted");
+        assert!(loaded.pawns[0].leader_assignment.is_none(),
+            "load_json must clear dead pawn leader_assignment");
+        assert_ne!(loaded.leader_id, Some(victim_id),
+            "load_json must replace dead leader_id");
+        assert!(loaded.appointed_leader_id.is_none(),
+            "load_json must clear dead appointed_leader_id");
+        let snap = loaded.snapshot();
+        assert!(snap["pawns"][0]["job"].is_null());
+        assert!(snap["pawns"][0]["job_target"].is_null());
+        assert!(snap["pawns"][0]["next_action"].is_null());
     }
 
     #[test]
@@ -20304,10 +20434,20 @@ impl Sim {
             self.weather.precipitation.clamp(0.0, 1.0);
         // pawn fields from old saves default via serde; sanitise
         // a hand-edited medical policy back to a known value
+        // and strip stale active state from dead pawns
         for p in &mut self.pawns {
             if !MEDICAL_POLICIES.contains(
                 &p.medical_policy.as_str()) {
                 p.medical_policy = default_medical_policy();
+            }
+            if !p.alive {
+                p.job = None;
+                p.job_queue.clear();
+                p.drafted = false;
+                p.attack_target = None;
+                p.leader_assignment = None;
+                p.bed = None;
+                p.recent_steps.clear();
             }
         }
         self.animals = serde_json::from_value(
@@ -20338,9 +20478,23 @@ impl Sim {
             .unwrap_or("elected").to_string();
         self.appointed_leader_id = v["appointed_leader_id"]
             .as_u64().map(|n| n as u32);
+        if let Some(apid) = self.appointed_leader_id {
+            if !self.pawns.iter().any(|p| p.id == apid && p.alive) {
+                self.appointed_leader_id = None;
+                self.leader_mode = "elected".into();
+            }
+        }
         if self.leader_mode == "appointed"
             && self.appointed_leader_id.is_none() {
             self.leader_mode = "elected".into();
+        }
+        if let Some(lid) = self.leader_id {
+            if !self.pawns.iter().any(|p| p.id == lid && p.alive) {
+                self.leader_id = None;
+                if self.pawns.iter().any(|p| p.alive) {
+                    self.update_social_capital(true);
+                }
+            }
         }
         self.remote_orders = serde_json::from_value(
             v["remote_orders"].clone()).unwrap_or_default();

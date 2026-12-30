@@ -1646,7 +1646,7 @@ func _update_ground_overlays(vx0: float, vz0: float, vx1: float, vz1: float) -> 
 		var sx := wp.x / tile_px
 		var sz := wp.y / tile_px
 		_draw_ring(sx, sz + 0.22, 0.58, 0.58, 0.06, COL_VERMILION, 24)
-		var jt = sel_p.get("job_target", null)
+		var jt = sel_p.get("job_target", null) if bool(sel_p.get("alive", true)) else null
 		if jt is Dictionary and jt.has("x") and jt.has("y"):
 			var via_dir := bool(jt.get("via_direction", false))
 			var lcol := Color(0.76, 0.50, 1.0, 0.92) if via_dir else Color(1.0, 0.88, 0.30, 0.90)

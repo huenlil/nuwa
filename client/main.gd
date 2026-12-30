@@ -8688,6 +8688,8 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 
 func _refresh_pawn_bar(pawns: Array) -> void:
 	var seen: Dictionary = {}
+	var alive_order: Array[int] = []
+	var dead_order: Array[int] = []
 	for p in pawns:
 		if not (p is Dictionary): continue
 		var pid := int(p.get("id", -1))
@@ -8740,21 +8742,45 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 		var mbar_c: ProgressBar = entry["bar"]
 		var ljob: Label = entry["job"]
 		var pname := str(p.get("name", "?"))
-		var has_dir := p.get("direction") is Dictionary
-		var jv = p.get("job", null)
-		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
-		var jzh := I18n.action_name(jraw)
-		var jicon := I18n.action_icon(jraw)
-		var p_away := bool(p.get("away", false))
-		lname.text = ("🆘" if bool(p.get("needs_rescue", false)) else "") + ("🧭" if has_dir or p_away else "") + pname
-		ljob.text = "🧭 遠征中" if p_away else "%s %s" % [jicon, jzh]
-		var mood := float(p.get("mood", 50.0))
-		mbar_c.value = mood
-		btn_c.tooltip_text = "%s%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", "\n🧭 遠征中（#%s）" % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
-		if pid == selected:
-			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
+		var p_alive := bool(p.get("alive", true))
+		if p_alive:
+			alive_order.append(pid)
+			var has_dir := p.get("direction") is Dictionary
+			var jv = p.get("job", null)
+			var jraw := "" if (jv == null or str(jv) == "") else str(jv)
+			var jzh := I18n.action_name(jraw)
+			var jicon := I18n.action_icon(jraw)
+			var p_away := bool(p.get("away", false))
+			lname.text = ("🆘" if bool(p.get("needs_rescue", false)) else "") + ("🧭" if has_dir or p_away else "") + pname
+			lname.remove_theme_color_override("font_color")
+			ljob.text = "🧭 遠征中" if p_away else "%s %s" % [jicon, jzh]
+			ljob.add_theme_color_override("font_color", COL_MUTED)
+			var mood := float(p.get("mood", 50.0))
+			mbar_c.value = mood
+			mbar_c.modulate = Color.WHITE
+			btn_c.tooltip_text = "%s%s%s\n工作：%s\n心情：%d" % [pname, "\n🆘 需救援" if bool(p.get("needs_rescue", false)) else "", "\n🧭 遠征中（#%s）" % str(p.get("expedition_id", "?")) if p_away else "", jzh, int(mood)]
+			if pid == selected:
+				btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 2))
+			else:
+				btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 2))
 		else:
-			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 2))
+			dead_order.append(pid)
+			lname.text = "☠ " + pname
+			lname.add_theme_color_override("font_color", Color(0.42, 0.36, 0.34))
+			ljob.text = "☠ 已死亡"
+			ljob.add_theme_color_override("font_color", COL_VERMILION)
+			mbar_c.value = 0.0
+			mbar_c.modulate = Color(0.55, 0.55, 0.55, 0.55)
+			btn_c.tooltip_text = "%s\n☠ 已死亡" % pname
+			var dborder := COL_VERMILION if pid == selected else Color(0.56, 0.50, 0.46)
+			btn_c.add_theme_stylebox_override("normal", _make_panel_style(Color(0.84, 0.80, 0.76, 0.78), dborder, 2))
+	var order_idx := 0
+	for opid in alive_order:
+		pawn_bar_box.move_child(pawn_cards[opid]["btn"], order_idx)
+		order_idx += 1
+	for opid in dead_order:
+		pawn_bar_box.move_child(pawn_cards[opid]["btn"], order_idx)
+		order_idx += 1
 	for old_id in pawn_cards.keys():
 		if not seen.has(old_id):
 			(pawn_cards[old_id]["btn"] as Button).queue_free()
@@ -8790,7 +8816,8 @@ func _refresh_tile_info() -> void:
 				("🔧 損壞" if bool(hst["broken"]) else "未啟用"))
 	for p in snap.get("pawns", []):
 		if p is Dictionary and int(p.get("x", -99)) == hover_cell.x and int(p.get("y", -99)) == hover_cell.y:
-			parts.append(str(p.get("name", "?")))
+			var pnm := str(p.get("name", "?"))
+			parts.append(pnm if bool(p.get("alive", true)) else "%s（遺體）" % pnm)
 			break
 	for a in snap.get("animals", []):
 		if a is Dictionary and int(a.get("x", -99)) == hover_cell.x and int(a.get("y", -99)) == hover_cell.y:
@@ -8810,14 +8837,15 @@ func _refresh_tile_info() -> void:
 	lbl_tile_info.text = "\n".join(parts)
 
 func _refresh_pawn_inspector() -> void:
-	for ab in action_buttons: ab.disabled = not live_connected
-	if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
-	if btn_clear_dir: btn_clear_dir.disabled = not live_connected
-	if btn_cancel_job: btn_cancel_job.disabled = not live_connected
-
 	var sel_p := _find_pawn(selected)
 	if sel_p.is_empty():
+		for ab in action_buttons: ab.disabled = not live_connected
+		if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected
+		if btn_clear_dir: btn_clear_dir.disabled = not live_connected
+		if btn_cancel_job: btn_cancel_job.disabled = not live_connected
 		_refresh_health_gear({})
+		lbl_sel_name.remove_theme_color_override("font_color")
+		lbl_sel_job.remove_theme_color_override("font_color")
 		lbl_sel_name.text = tr_key("ui.hud.no_pawn")
 		lbl_sel_meta.text = ""
 		lbl_sel_job.text = ""
@@ -8825,8 +8853,21 @@ func _refresh_pawn_inspector() -> void:
 		lbl_sel_dir_meta.text = ""
 		return
 
+	var sel_alive := bool(sel_p.get("alive", true))
 	var sel_away := bool(sel_p.get("away", false))
-	lbl_sel_name.text = ("🧭 " if sel_away else "") + str(sel_p.get("name", "?"))
+	var can_command := live_connected and sel_alive and not sel_away
+	for ab in action_buttons: ab.disabled = not can_command
+	if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected or not sel_alive
+	if btn_clear_dir: btn_clear_dir.disabled = not live_connected or not sel_alive
+	if btn_cancel_job: btn_cancel_job.disabled = not live_connected or not sel_alive
+
+	if sel_alive:
+		lbl_sel_name.remove_theme_color_override("font_color")
+		lbl_sel_job.remove_theme_color_override("font_color")
+		lbl_sel_name.text = ("🧭 " if sel_away else "") + str(sel_p.get("name", "?"))
+	else:
+		lbl_sel_name.text = "☠ " + str(sel_p.get("name", "?")) + "（已死亡）"
+		lbl_sel_name.add_theme_color_override("font_color", COL_VERMILION)
 	var sp_raw := str(sel_p.get("species", ""))
 	var bg_raw := str(sel_p.get("background", ""))
 	var pers_raw := str(sel_p.get("personality", ""))
@@ -8836,14 +8877,18 @@ func _refresh_pawn_inspector() -> void:
 	if pers_raw != "" and pers_raw != "<null>": meta.append(pers_raw)
 	lbl_sel_meta.text = " · ".join(meta)
 
-	var jv = sel_p.get("job", null)
-	var jraw := "" if (jv == null or str(jv) == "") else str(jv)
-	lbl_sel_job.text = "%s %s" % [I18n.action_icon(jraw), tr_key("ui.hud.job").format({"job": I18n.action_name(jraw)})]
-	if sel_away:
-		lbl_sel_job.text = "🧭 遠征中（遠征 #%s）— 不在本圖" % str(sel_p.get("expedition_id", "?"))
-	var assign_txt := _assignment_text(sel_p.get("leader_assignment", null))
-	if assign_txt != "":
-		lbl_sel_job.text += "\n📌 組長分工：%s" % assign_txt
+	if not sel_alive:
+		lbl_sel_job.text = "☠ 已死亡 — 無法執行任務或接受指令"
+		lbl_sel_job.add_theme_color_override("font_color", COL_VERMILION)
+	else:
+		var jv = sel_p.get("job", null)
+		var jraw := "" if (jv == null or str(jv) == "") else str(jv)
+		lbl_sel_job.text = "%s %s" % [I18n.action_icon(jraw), tr_key("ui.hud.job").format({"job": I18n.action_name(jraw)})]
+		if sel_away:
+			lbl_sel_job.text = "🧭 遠征中（遠征 #%s）— 不在本圖" % str(sel_p.get("expedition_id", "?"))
+		var assign_txt := _assignment_text(sel_p.get("leader_assignment", null))
+		if assign_txt != "":
+			lbl_sel_job.text += "\n📌 組長分工：%s" % assign_txt
 
 	for nk in need_bars.keys():
 		var b: ProgressBar = need_bars[nk]
@@ -8858,25 +8903,29 @@ func _refresh_pawn_inspector() -> void:
 
 	_refresh_health_gear(sel_p)
 
-	var dir_v = sel_p.get("direction", null)
-	if dir_v is Dictionary:
-		var rat := str(dir_v.get("rationale", ""))
-		var is_mock := rat.contains("mock direction") or rat.contains("fallback")
-		var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
-		lbl_sel_dir.text = "🧭 %s [%s]" % [str(dir_v.get("goal", "")), src_label]
-		var dm: Array[String] = []
-		var eff_v = sel_p.get("direction_effect", null)
-		if eff_v is Dictionary:
-			var raw_st := str(eff_v.get("status", "none"))
-			var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
-				else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
-			dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
-		if rat != "" and rat != "<null>":
-			dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
-		lbl_sel_dir_meta.text = "\n".join(dm)
-	else:
-		lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+	if not sel_alive:
+		lbl_sel_dir.text = "—（已死亡）"
 		lbl_sel_dir_meta.text = ""
+	else:
+		var dir_v = sel_p.get("direction", null)
+		if dir_v is Dictionary:
+			var rat := str(dir_v.get("rationale", ""))
+			var is_mock := rat.contains("mock direction") or rat.contains("fallback")
+			var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
+			lbl_sel_dir.text = "🧭 %s [%s]" % [str(dir_v.get("goal", "")), src_label]
+			var dm: Array[String] = []
+			var eff_v = sel_p.get("direction_effect", null)
+			if eff_v is Dictionary:
+				var raw_st := str(eff_v.get("status", "none"))
+				var st_zh := ("備援執行中" if is_mock else "執行中") if raw_st == "active" \
+					else ("已完成" if raw_st == "completed" else ("無" if raw_st == "none" else raw_st))
+				dm.append(tr_key("ui.hud.direction_status").format({"status": st_zh}))
+			if rat != "" and rat != "<null>":
+				dm.append(tr_key("ui.hud.direction_rationale").format({"rationale": rat}))
+			lbl_sel_dir_meta.text = "\n".join(dm)
+		else:
+			lbl_sel_dir.text = tr_key("ui.hud.direction_none")
+			lbl_sel_dir_meta.text = ""
 
 	# Collapsible Drawer Toggles
 	if btn_health_toggle:
@@ -9045,7 +9094,7 @@ func _is_drafted(p: Dictionary) -> bool:
 
 func _toggle_draft(pid: int) -> void:
 	var p := _find_pawn(pid)
-	if p.is_empty():
+	if p.is_empty() or not bool(p.get("alive", true)):
 		return
 	var target := not _is_drafted(p)
 	drafted_override[pid] = target
@@ -9062,8 +9111,9 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 	if not btn_draft:
 		return
 	var has_pawn := not sel_p.is_empty()
-	var drafted := _is_drafted(sel_p) if has_pawn else false
-	btn_draft.disabled = not has_pawn
+	var is_alive := has_pawn and bool(sel_p.get("alive", true))
+	var drafted := _is_drafted(sel_p) if is_alive else false
+	btn_draft.disabled = (not is_alive) or (not live_connected)
 	btn_draft.text = "⚔ 解除徵召 (R)" if drafted else "⚔ 徵召 (R)"
 	if drafted:
 		btn_draft.add_theme_color_override("font_color", COL_VERMILION)
@@ -9858,18 +9908,23 @@ func _draw_pawn(p: Dictionary) -> void:
 			var facing_c := float(pawn_facing.get(pid, 1.0))
 			var carry_pos := c + Vector2(facing_c * 9.0, 2.0)
 			draw_texture_rect(ctex, Rect2(carry_pos - Vector2(9.0, 9.0), Vector2(18.0, 18.0)), false, Color.WHITE)
-	var jv = p.get("job", null)
-	var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
-	draw_string(ui_font, c + Vector2(10, -14), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+	if alive:
+		var jv = p.get("job", null)
+		var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+		draw_string(ui_font, c + Vector2(10, -14), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+	else:
+		draw_string(ui_font, c + Vector2(10, -14), "☠", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, COL_VERMILION)
 	var nm := str(p.get("name", "?"))
 	var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
 	var nm_pos := Vector2(c.x - nm_w * 0.5, c.y - TILE * 1.5 + 8.0)
+	var nm_col := Color(0.75, 0.70, 0.66, 0.85) if not alive else (Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
 	draw_string_outline(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, 4, Color(0.16, 0.13, 0.10, 0.85))
-	draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
-	var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
-	var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
-	draw_rect(Rect2(c.x - 10, c.y + 14, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
-	draw_rect(Rect2(c.x - 10, c.y + 14, 20 * mood, 3), bar_col)
+	draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, nm_col)
+	if alive:
+		var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
+		var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
+		draw_rect(Rect2(c.x - 10, c.y + 14, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
+		draw_rect(Rect2(c.x - 10, c.y + 14, 20 * mood, 3), bar_col)
 
 
 # ---- Terrain organic blending (autotile equivalent, spec 2.1) ----
@@ -10634,7 +10689,7 @@ func _draw() -> void:
 
 	# Layer 5a: Selected pawn target line
 	var sel_p := _find_pawn(selected)
-	if not sel_p.is_empty():
+	if not sel_p.is_empty() and bool(sel_p.get("alive", true)):
 		var jt = sel_p.get("job_target", null)
 		if jt is Dictionary:
 			var via_dir := bool(jt.get("via_direction", false))
@@ -10834,20 +10889,23 @@ func _draw_speech_overlay() -> void:
 			var foot_sc := _world_2d_to_screen(wc + Vector2(0, TILE * 0.22), 0.0)
 			if head_sc.x < -120.0 or head_sc.x > vp_size.x + 120.0 or head_sc.y < -80.0 or head_sc.y > vp_size.y + 120.0:
 				continue
-			var jv = p.get("job", null)
-			var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
-			speech_overlay.draw_string(ui_font, head_sc + Vector2(10, 8), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+			if alive:
+				var jv = p.get("job", null)
+				var jicon := "🧭" if away else I18n.action_icon("" if (jv == null or str(jv) == "") else str(jv))
+				speech_overlay.draw_string(ui_font, head_sc + Vector2(10, 8), jicon, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 			var nm := str(p.get("name", "?"))
 			var nm_w := ui_font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size).x
 			var nm_pos := Vector2(head_sc.x - nm_w * 0.5, head_sc.y - 4.0)
+			var nm_col := Color(0.75, 0.70, 0.66, 0.82) if not alive else (Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
 			speech_overlay.draw_string_outline(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, 4, Color(0.16, 0.13, 0.10, 0.85))
-			speech_overlay.draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, Color(COL_PAPER_TEXT, 0.55) if away else COL_PAPER_TEXT)
-			var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
-			var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
-			speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
-			speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20 * mood, 3), bar_col)
-			if not alive:
-				speech_overlay.draw_string(ui_font, foot_sc + Vector2(-5, -2), "✕", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.35, 0.35))
+			speech_overlay.draw_string(ui_font, nm_pos, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, content_font_size, nm_col)
+			if alive:
+				var mood := clampf(float(p.get("mood", 50.0)) / 100.0, 0.0, 1.0)
+				var bar_col := COL_MOSS if mood >= 0.55 else (Color(0.85, 0.62, 0.25) if mood >= 0.3 else COL_VERMILION)
+				speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20, 3), Color(0.18, 0.16, 0.14, 0.8))
+				speech_overlay.draw_rect(Rect2(foot_sc.x - 10, foot_sc.y + 4, 20 * mood, 3), bar_col)
+			else:
+				speech_overlay.draw_string(ui_font, foot_sc + Vector2(-6, -2), "☠", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_VERMILION)
 
 	for p in snap.get("pawns", []):
 		if not (p is Dictionary): continue
