@@ -1143,6 +1143,7 @@ pub struct Sim {
     pub ai_audit: Vec<AiAudit>,
     pub next_ai_request_id: u32,
     pub ai_last_trigger: BTreeMap<String, u64>,
+    pub ai_offline: bool,
     pub social_log: Vec<SocialLogEntry>,
     pub player_dialogue: Vec<DialogueEntry>,
     pub player_commitments: Vec<PlayerCommitment>,
@@ -1361,7 +1362,7 @@ impl Sim {
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0,
             expeditions: vec![], next_expedition_id: 0,
             maps: vec![MapSite { id: 0, name: "home".into(), seed,
                 biome: "temperate".into(),
@@ -9440,6 +9441,24 @@ mod tests {
         sim.apply_ai_result(id, Ok("not json"), "m").unwrap();
         assert_eq!(sim.ai_audit.last().unwrap().status, "fallback");
         assert!(sim.ai_requests.is_empty());
+    }
+
+    #[test]
+    fn offline_ai_suppresses_repeated_auto_triggers_until_reset() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.set_ai_config(AiConfig { enabled: true, model: "m".into(), ..Default::default() }).unwrap();
+        let req_id = sim.queue_ai_trigger(0, "auto", "tick", false).unwrap();
+        let audit_before = sim.ai_audit.len();
+        sim.apply_ai_result(req_id, Err("connection refused (os error 10061)"), "m").unwrap();
+        assert!(sim.ai_offline);
+        assert_eq!(sim.ai_audit.len(), audit_before + 1);
+        // Subsequent auto triggers are suppressed while offline
+        assert!(sim.queue_ai_trigger(0, "auto", "later", false).is_none());
+        assert!(sim.queue_ai_chat(0, Some(1), "weather").is_none());
+        // Manual retry resets offline flag
+        assert_eq!(sim.queue_ai_manual(Some(0)), 1);
+        assert!(!sim.ai_offline);
     }
 
     #[test]
@@ -18064,6 +18083,7 @@ impl Sim {
     pub fn set_ai_config(&mut self, config: AiConfig) -> Result<(), String> {
         config.validate()?;
         self.ai_config = config;
+        self.ai_offline = false;
         if !self.ai_config.enabled { self.ai_requests.clear(); }
         Ok(())
     }
@@ -18071,6 +18091,9 @@ impl Sim {
     /// (150 ticks/pawn/reason/detail); manual forces past cooldown.
     pub fn queue_ai_trigger(&mut self, pawn_id: u32, reason: &str,
                             detail: &str, force: bool) -> Option<u32> {
+        if !force && self.ai_offline {
+            return None;
+        }
         if !self.pawns.iter().any(|p| p.id == pawn_id && p.alive) {
             return None;
         }
@@ -18095,6 +18118,7 @@ impl Sim {
     }
     /// Player manual trigger (panel button): one pawn or all alive.
     pub fn queue_ai_manual(&mut self, pawn_id: Option<u32>) -> usize {
+        self.ai_offline = false;
         let ids: Vec<u32> = match pawn_id {
             Some(pid) => vec![pid],
             None => self.pawns.iter().filter(|p| p.alive)
@@ -18110,7 +18134,7 @@ impl Sim {
     pub fn queue_ai_chat(&mut self, pawn_id: u32,
                          listener_id: Option<u32>, topic: &str)
         -> Option<u32> {
-        if !self.ai_config.enabled { return None; }
+        if !self.ai_config.enabled || self.ai_offline { return None; }
         let pi = self.pawns.iter().position(|p| p.id == pawn_id)?;
         // listener must be actually present (social radius):
         // never generate a line addressed to an absent pawn
@@ -18324,16 +18348,39 @@ impl Sim {
             return self.apply_ai_dialogue_result(&req, content, model);
         }
         let payload = self.ai_payload(&req);
+        let is_transport_err = match content {
+            Err(err) => {
+                err.contains("10061")
+                    || err.contains("Connect")
+                    || err.contains("connect")
+                    || err.contains("refused")
+                    || err.contains("AI disabled")
+            }
+            Ok(_) => false,
+        };
         let parsed = content.map_err(|e| e.to_string()).and_then(|c|
             parse_ai_direction(c, &payload.valid_actions));
         match parsed {
-            Ok(dec) => self.apply_ai_decision(&req, dec, "ok", model, ""),
+            Ok(dec) => {
+                self.ai_offline = false;
+                self.apply_ai_decision(&req, dec, "ok", model, "");
+            }
             Err(e) => {
+                let was_offline = self.ai_offline;
+                if is_transport_err {
+                    self.ai_offline = true;
+                }
                 let dec = MockL3.decide(&payload)
                     .unwrap_or(L3Decision { goal: "direction.stockpile_food".into(),
                         focus_action: Some("core:gather".into()),
                         rationale: String::new(), raw_summary: String::new() });
-                self.apply_ai_decision(&req, dec, "fallback", model, &e);
+                // Log transport failure only on transition into offline mode (no 200-tick spam).
+                if !is_transport_err || !was_offline {
+                    self.apply_ai_decision(&req, dec, "fallback", model, &e);
+                } else {
+                    let _ = self.set_direction(req.pawn_id, &dec.goal,
+                        dec.focus_action.clone(), "l3");
+                }
             }
         }
         Ok(())

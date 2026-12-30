@@ -243,6 +243,12 @@ const TRAITS_ZH := {
 	"robot_friendly": "親近機器人",
 	"robot_wary": "提防機器人",
 	"workaholic": "工作狂",
+	"brave": "勇敢",
+	"diligent": "勤勉",
+	"cautious": "謹慎",
+	"curious": "好奇",
+	"solitary": "孤僻",
+	"kind": "善良",
 }
 
 const SPECIES_ZH := {
@@ -341,6 +347,9 @@ const STRUCTURES_ZH := {
 	"make_prosthetic_arm": "製作義肢（手臂）",
 	"make_prosthetic_leg": "製作義肢（腿）",
 	"make_neural_implant": "製作神經植入體",
+	"make_club": "製作棍棒",
+	"make_bow": "製作弓",
+	"make_arrows": "製作箭矢",
 }
 
 const CATEGORIES_ZH := {
@@ -423,6 +432,9 @@ const RECIPES_ZH := {
 	"make_prosthetic_arm": "製作義肢（手臂）",
 	"make_prosthetic_leg": "製作義肢（腿）",
 	"make_neural_implant": "製作神經植入體",
+	"make_club": "製作棍棒",
+	"make_bow": "製作弓",
+	"make_arrows": "製作箭矢",
 }
 
 const INCIDENTS_ZH := {
@@ -577,6 +589,45 @@ static func tech_name(id: String) -> String:
 
 static func recipe_name(id: String) -> String:
 	return str(RECIPES_ZH.get(id, STRUCTURES_ZH.get(id, id)))
+
+static func map_name(id: String) -> String:
+	const MAPS_ZH := {
+		"home": "主基地",
+		"main": "主基地",
+		"camp": "營地",
+		"ruins": "廢墟",
+		"forest": "森林",
+		"mountain": "山區",
+	}
+	return str(MAPS_ZH.get(id, id))
+
+static func reason_name(id: String) -> String:
+	const REASONS_ZH := {
+		"water_shortage": "缺水",
+		"food_shortage": "缺糧",
+		"medical_care": "醫療照護",
+		"low_power": "電力不足",
+		"power_outage": "停電",
+		"wood_shortage": "缺木材",
+		"plank_shortage": "缺木板",
+		"stone_shortage": "缺石材",
+		"water_security": "飲水保障",
+		"food_security": "糧食保障",
+		"defense": "防禦",
+		"research": "研究",
+		"construction": "建造",
+		"harvest": "採收",
+		"fallback": "離線備援規則",
+	}
+	return str(REASONS_ZH.get(id, id))
+
+static func ai_rationale_text(s: String) -> String:
+	var low := s.to_lower()
+	if low.contains("offline/fallback") or low.contains("mock direction") or low.contains("ai disabled") or low == "fallback":
+		return "離線備援規則"
+	if low.contains("10061") or low.contains("connection refused"):
+		return "離線無法連線"
+	return s
 
 static func incident_name(id: String) -> String:
 	return str(INCIDENTS_ZH.get(id, id))

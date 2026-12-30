@@ -17,8 +17,8 @@
 | **核心管理面板** | §6.2 | 21 | 21 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
 | **系統選單** | §7 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
-| **UI Polish 最終收尾** | §6.2 / §7 | 7 | 0 | 7 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[i18n_data.gd](file:///D:/AILab/nuwa/client/i18n_data.gd)、[nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[lib.rs](file:///D:/AILab/nuwa/core/src/lib.rs) |
-| **合計** | — | **65** | **58** | **7** | **0** | — |
+| **UI Polish 最終收尾** | §6.2 / §7 | 7 | 7 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[i18n_data.gd](file:///D:/AILab/nuwa/client/i18n_data.gd)、[nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[lib.rs](file:///D:/AILab/nuwa/core/src/lib.rs) |
+| **合計** | — | **65** | **65** | **0** | **0** | — |
 
 ---
 
@@ -160,10 +160,10 @@
 
 | ID | 驗收項目 | 狀態 | 備註 |
 |---|---|:---:|---|
-| POL-01 | 全畫面無 `water_shortage`、`slept indoors`、`make_*`、`home`、`fallback`、版本 hash 等 raw ID，且無 `[警]` 文字括號 | 🟡 | 待實作 |
-| POL-02 | 所有 `#2E2924` 深炭木標題列皆為 `#F0E8DC` 淺字；和紙底品項文字對比 `≥ #4A4238` | 🟡 | 待實作 |
-| POL-03 | Pawn Inspector 重組為 **`狀態` / `裝備` / `技能` / `AI`** 四分頁，去重複與 0 庫存義肢單行收合 | 🟡 | 待實作 |
-| POL-04 | 移除左下角常駐座標框；物件資訊卡改為**點選處 `12px` 錨定彈出**，自然物隱藏電網／重複耐久 | 🟡 | 待實作 |
-| POL-05 | 關閉 Debug Console 後右下角小地圖正常顯示 | 🟡 | 待實作 |
-| POL-06 | 野生動物座標單行不折行；警示與事件自動換行、教學最小尺寸、殖民者卡上內距與 1080p 預設校準 | 🟡 | 待實作 |
-| POL-07 | 離線 AI 狀態下停止每 200 tick 重複刷 `os error 10061`，僅狀態變更或手動重連記錄 | 🟡 | 待實作 |
+| POL-01 | 全畫面無 `water_shortage`、`slept indoors`、`make_*`、`home`、`fallback`、版本 hash 等 raw ID，且無 `[警]` 文字括號 | ✅ | 已補 `TRAITS_ZH`/`RECIPES_ZH`/`map_name`/`reason_name`/`ai_rationale_text`、`mood.slept_indoors`、版本移至設定頁、清除 5 處 `[警]` |
+| POL-02 | 所有 `#2E2924` 深炭木標題列皆為 `#F0E8DC` 淺字；和紙底品項文字對比 `≥ #4A4238` | ✅ | `NuwaWindow` 強制 `#F0E8DC`、`COL_MUTED` 加深至 `#4A4238` |
+| POL-03 | Pawn Inspector 重組為 **`狀態` / `裝備` / `技能` / `AI`** 四分頁，去重複與 0 庫存義肢單行收合 | ✅ | 已重組 `狀態`（健康 2×2＋條件失血＋需求＋心情）、`裝備`（去重複紅字、並排鈕、0 庫存義肢單行）、`技能`（去重複職業 Chip＋2×6 條）、獨立 `AI` 分頁 |
+| POL-04 | 移除左下角常駐座標框；物件資訊卡改為**點選處 `12px` 錨定彈出**，自然物隱藏電網／重複耐久 | ✅ | 已移除左下常駐 `tile_info_panel`，改為緊湊 `fit-content` 錨定彈出（Viewport Clamp／再點關閉／自然物隱藏電網與耐久／並排小鈕） |
+| POL-05 | 關閉 Debug Console 後右下角小地圖正常顯示 | ✅ | `minimap_panel` `z_index = 2` 且關閉 `debug_win` 強制恢復顯示與置前 |
+| POL-06 | 野生動物座標單行不折行；警示與事件自動換行、教學最小尺寸、殖民者卡上內距與 1080p 預設校準 | ✅ | 座標欄 `min_w = 96`、警示寬度 `300px` 換行、教學 `320×150`、頭像卡內距與 1080p 預設 |
+| POL-07 | 離線 AI 狀態下停止每 200 tick 重複刷 `os error 10061`，僅狀態變更或手動重連記錄 | ✅ | Core 新增 `ai_offline` 退避機制與單元測試（124/124 通過） |

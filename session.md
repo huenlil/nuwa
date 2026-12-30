@@ -3,8 +3,8 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前進度**：UI Spec v3 **58/58 ✅** ＋ 實測修正完成（2.5D 視覺圈選與礦點／零件對齊、自然分枝馬鈴薯、可搬移家具與睡袋打包／展開）；下一優先項目為 [nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)。
-- **主要目標**：最新 `dist/nuwa-client.exe` 已順利覆蓋匯出，供實機驗收；接著可轉往 **P2**。
+- **目前進度**：UI Spec v3 + UI Polish **65/65 ✅** 全數完成（歷史重整完成：原 `d8aef84` 程式碼併入 `2eebd02`、規格整併獨立為 `4b82712`）。
+- **主要目標**：最新 `dist/nuwa-client.exe` 與 `dist/nuwa-core-serve.exe` 已匯出，供實機驗收；接著可轉往 **P2**（`T-ART-01` / `T-ART-02` / `T-PERF-01` / `T-CORE-01`）。
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 
 ---
@@ -30,6 +30,9 @@
 - `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors`
 - `5ae6179` `fix(client): align resource picking & natural potato sprites`
 - `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy`
+- `4b82712` `docs(spec): merge UI polish spec & update matrix`
+- `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff`（`POL-01`, `POL-02`, `POL-05`, `POL-06`, `POL-07`）
+- （本次）`feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover`（`POL-03`, `POL-04` — 65/65 ✅）
 
 ---
 
@@ -37,10 +40,10 @@
 
 | 項目 | 結果 |
 |---|---|
-| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **123 passed; 0 failed** |
-| `godot.cmd --headless --check-only`（`atlas_builder.gd`、`i18n_data.gd`、`world_25d.gd`、`main.gd`） | exit 0；0 錯誤 |
-| `dist/nuwa-core-serve.exe` | 已安裝（`4,407,808` bytes，`2026/12/30 21:00:59`） |
-| `dist/nuwa-client.exe` | 已重新匯出（`107,782,088` bytes，`2026/12/30 21:00:32`，exit 0，無鎖定） |
+| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **124 passed; 0 failed** |
+| `godot.cmd --headless --check-only`（全 6 支腳本） | exit 0；0 錯誤；`[警]` 掃描 `0` 筆 |
+| `dist/nuwa-core-serve.exe` | 已安裝（`4,408,832` bytes，`2026/12/30 21:30:44`） |
+| `dist/nuwa-client.exe` | 已重新匯出（`107,783,768` bytes，`2026/12/30 21:30:15`，exit 0，無鎖定） |
 
 ---
 

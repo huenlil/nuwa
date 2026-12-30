@@ -56,7 +56,7 @@ const COL_MOSS := Color(0.420, 0.557, 0.388, 1.0)         # #6B8E63
 const COL_INK := Color(0.231, 0.196, 0.165, 1.0)          # #3B322A
 const COL_PAPER_TEXT := Color(0.941, 0.910, 0.863, 1.0)   # #F0E8DC
 const COL_WARM_LIGHT := Color(1.0, 0.878, 0.659, 1.0)     # #FFE0A8 amber warm white
-const COL_MUTED := Color(0.45, 0.40, 0.35, 1.0)
+const COL_MUTED := Color(0.290, 0.259, 0.220, 1.0)  # #4A4238 high contrast on washi #F3ECE1
 const LIGHT_KINDS := {11: 3.6, 12: 2.6, 15: 2.8, 6: 2.0, 22: 2.2, 24: 1.8}  # kind -> radius in tiles
 
 class _TerrainChunkCanvas:
@@ -373,7 +373,7 @@ var gear_open := false
 var ai_orders_open := false
 var btn_ai_orders_toggle: Button
 var ai_orders_detail_box: VBoxContainer
-var insp_active_tab := "needs"
+var insp_active_tab := "status"
 var insp_tab_btns: Dictionary = {}
 var insp_tab_pages: Dictionary = {}
 var insp_portrait: TextureRect
@@ -487,6 +487,7 @@ var action_buttons: Array[Button] = []
 var lbl_cell_title: Label
 var lbl_cell_body: Label
 var cell_actions_box: VBoxContainer
+var cell_btns_flow: HFlowContainer
 
 # Modals
 var all_modals: Array[PanelContainer] = []
@@ -1007,38 +1008,61 @@ func _layout_bottom_inspectors() -> void:
 	var sc := float(sz) / 15.0
 	var bottom_bar_h := roundf(sz * 2.2 + 18.0)
 	var bottom_h := bottom_bar_h + 12.0
-	var ti_r := tile_info_panel.offset_right if tile_info_panel else clampf(roundf(230.0 * sc), 210.0, 320.0)
 	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
 	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)
-	var cell_w := clampf(roundf(280.0 * sc), 250.0, 380.0)
-	var cell_h := clampf(roundf(280.0 * sc), 240.0, 380.0)
+	if tile_info_panel:
+		tile_info_panel.visible = false
 	if inspector_panel and not _win_has_custom(inspector_panel):
 		_restore_anchors(inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		inspector_panel.offset_left = ti_r + 6.0
-		inspector_panel.offset_right = ti_r + 6.0 + insp_w
+		inspector_panel.offset_left = 6.0
+		inspector_panel.offset_right = 6.0 + insp_w
 		inspector_panel.offset_bottom = -bottom_h - 4.0
 		inspector_panel.offset_top = -bottom_h - 4.0 - insp_h
-	if cell_inspector_panel and not _win_has_custom(cell_inspector_panel):
-		_restore_anchors(cell_inspector_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		if inspector_panel and inspector_panel.visible:
-			var vp_w := get_viewport_rect().size.x
-			var insp_right_x := (inspector_panel.global_position.x + inspector_panel.size.x) if _win_has_custom(inspector_panel) else inspector_panel.offset_right
-			if insp_right_x + 8.0 + cell_w < vp_w - 230.0:
-				cell_inspector_panel.offset_left = insp_right_x + 8.0
-				cell_inspector_panel.offset_right = insp_right_x + 8.0 + cell_w
-				cell_inspector_panel.offset_bottom = -bottom_h - 4.0
-				cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
-			else:
-				var ti_top := tile_info_panel.offset_top if tile_info_panel else (-bottom_h - roundf(sz * 3.8 + 16.0))
-				cell_inspector_panel.offset_left = 6.0
-				cell_inspector_panel.offset_right = 6.0 + cell_w
-				cell_inspector_panel.offset_bottom = ti_top - 6.0
-				cell_inspector_panel.offset_top = ti_top - 6.0 - cell_h
-		else:
-			cell_inspector_panel.offset_left = ti_r + 6.0
-			cell_inspector_panel.offset_right = ti_r + 6.0 + cell_w
-			cell_inspector_panel.offset_bottom = -bottom_h - 4.0
-			cell_inspector_panel.offset_top = -bottom_h - 4.0 - cell_h
+	_position_cell_popover()
+
+func _position_cell_popover() -> void:
+	if not cell_inspector_panel or not cell_inspector_panel.visible:
+		return
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(1280.0, 720.0)
+	var sz := ui_font_size
+	var sc := float(sz) / 15.0
+	var top_h := roundf(sz * 2.25 + 16.0) + 12.0
+	var bottom_h := roundf(sz * 2.2 + 18.0) + 12.0
+	var target_world := Vector2.ZERO
+	var valid := false
+	if selected_animal_id >= 0:
+		var a := _find_animal(selected_animal_id)
+		if not a.is_empty():
+			target_world = Vector2(float(a.get("x", 0)) + 0.5, float(a.get("y", 0)) + 0.5) * TILE
+			valid = true
+	elif inspect_cell.x >= 0 and inspect_cell.y >= 0:
+		target_world = Vector2(float(inspect_cell.x) + 0.5, float(inspect_cell.y) + 0.5) * TILE
+		valid = true
+	if not valid:
+		return
+	var anchor := _world_2d_to_screen(target_world, 0.55)
+	var pop_w := clampf(roundf(248.0 * sc), 220.0, 268.0)
+	cell_inspector_panel.custom_minimum_size = Vector2(pop_w, 0.0)
+	var pop_sz := cell_inspector_panel.get_combined_minimum_size()
+	pop_sz.x = maxf(pop_w, pop_sz.x)
+	var gap := 12.0
+	var px := anchor.x + gap
+	if px + pop_sz.x > vp.x - 8.0:
+		px = anchor.x - pop_sz.x - gap
+	var py := anchor.y - pop_sz.y * 0.35
+	if py + pop_sz.y > vp.y - bottom_h - 8.0:
+		py = vp.y - bottom_h - 8.0 - pop_sz.y
+	if py < top_h + 8.0:
+		py = top_h + 8.0
+	px = clampf(px, 8.0, maxf(8.0, vp.x - pop_sz.x - 8.0))
+	_restore_anchors(cell_inspector_panel, 0.0, 0.0, 0.0, 0.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_END)
+	cell_inspector_panel.offset_left = roundf(px)
+	cell_inspector_panel.offset_top = roundf(py)
+	cell_inspector_panel.offset_right = roundf(px + pop_sz.x)
+	cell_inspector_panel.offset_bottom = roundf(py + pop_sz.y)
+	cell_inspector_panel.size = pop_sz
 
 func _apply_font_size(sz: int) -> void:
 	if ui_theme:
@@ -1048,7 +1072,7 @@ func _apply_font_size(sz: int) -> void:
 	var bottom_bar_h := roundf(sz * 2.2 + 18.0)
 	var bottom_h := bottom_bar_h + 12.0  # reserved incl. capsule margins
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
-	var alert_w := clampf(roundf(250.0 * sc), 230.0, 360.0)
+	var alert_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
 	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
 	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)  # v3 compact 4-tab layout (Godot_spec.md 6.2.1)
 	var bar_y := top_h + 12.0
@@ -1117,12 +1141,8 @@ func _apply_font_size(sz: int) -> void:
 		minimap_panel.offset_right = -6.0
 		minimap_panel.offset_bottom = -bottom_h - 4.0
 		minimap_panel.offset_top = minimap_panel.offset_bottom - 242.0
-	if tile_info_panel and not _win_has_custom(tile_info_panel):
-		_restore_anchors(tile_info_panel, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
-		tile_info_panel.offset_left = 6.0
-		tile_info_panel.offset_top = -bottom_h - roundf(sz * 4.4 + 20.0)
-		tile_info_panel.offset_bottom = -bottom_h - 4.0
-		tile_info_panel.offset_right = clampf(roundf(230.0 * sc), 210.0, 320.0)
+	if tile_info_panel:
+		tile_info_panel.visible = false
 	_layout_bottom_inspectors()
 	if tool_banner:
 		tool_banner.offset_top = bar_y + card_bar_h + 4.0
@@ -2110,6 +2130,7 @@ func _mood_source_label(key: String) -> String:
 		"mood.clothing": "穿著衣物",
 		"mood.temp_discomfort": "氣溫不適",
 		"mood.slept_outdoors": "露宿戶外",
+		"mood.slept_indoors": "室內睡眠",
 		"mood.cyborg_charge": "義體人強制充電",
 		"mood.mission_reward": "任務獎勵",
 		"mood.starving": "嚴重飢餓",
@@ -2227,6 +2248,10 @@ func _hide_modal(target: PanelContainer) -> void:
 			return
 	modal_stack.erase(target)
 	target.animate_hide()
+	if target == debug_win and minimap_panel:
+		minimap_panel.visible = true
+		minimap_panel.z_index = 2
+		minimap_panel.move_to_front()
 	var fo := get_viewport().gui_get_focus_owner()
 	if fo:
 		fo.release_focus()
@@ -2427,10 +2452,12 @@ func _setup_hud() -> void:
 	lbl_events.add_theme_color_override("font_color", Color(0.30, 0.26, 0.22))
 	al_v.add_child(lbl_events)
 
-	# 5. Mid-right: Minimap + 24h Sun/Moon Orbit (with drag title strip)
+	# 5. Bottom-right: Minimap + 24h Sun/Moon Orbit (with drag title strip)
 	minimap_panel = _make_nuwa_window("minimap", "bl", Vector2(160, 180), true)
 	minimap_panel.anchor_left = 1.0; minimap_panel.anchor_right = 1.0
 	minimap_panel.anchor_top = 1.0; minimap_panel.anchor_bottom = 1.0
+	minimap_panel.z_index = 2
+	minimap_panel.visible = true
 	minimap_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_CHARCOAL, COL_WOOD, 4))
 	root.add_child(minimap_panel)
 
@@ -2456,12 +2483,9 @@ func _setup_hud() -> void:
 	)
 	mm_outer.add_child(minimap_ctrl)
 
-	# 6. Bottom-left: Hovered Terrain Info
-	tile_info_panel = _make_nuwa_window("tile_info", "br", Vector2(150, 72), true)
-	tile_info_panel.anchor_left = 0.0; tile_info_panel.anchor_right = 0.0
-	tile_info_panel.anchor_top = 1.0; tile_info_panel.anchor_bottom = 1.0
-	tile_info_panel.offset_left = 6.0
-	tile_info_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 6))
+	# 6. Bottom-left persistent terrain panel removed (replaced by anchored cell popover)
+	tile_info_panel = _make_nuwa_window("tile_info", "br", Vector2(150, 72), false)
+	tile_info_panel.visible = false
 	root.add_child(tile_info_panel)
 
 	lbl_tile_info = Label.new()
@@ -2546,7 +2570,7 @@ func _setup_hud() -> void:
 	var status_card := _make_insp_card(Color(0.937, 0.902, 0.847, 0.98), Color(0.80, 0.74, 0.65), 8, 6)
 	insp_outer.add_child(status_card)
 	var status_v := VBoxContainer.new()
-	status_v.add_theme_constant_override("separation", 4)
+	status_v.add_theme_constant_override("separation", 6)
 	status_card.add_child(status_v)
 
 	var now_row := HBoxContainer.new()
@@ -2591,8 +2615,7 @@ func _setup_hud() -> void:
 	btn_dir_chip.text = "方針：無"
 	btn_dir_chip.focus_mode = Control.FOCUS_NONE
 	btn_dir_chip.pressed.connect(func() -> void:
-		_switch_insp_tab("bio")
-		ai_orders_open = true
+		_switch_insp_tab("ai")
 		hud_dirty = true)
 	next_row.add_child(btn_dir_chip)
 
@@ -2627,7 +2650,7 @@ func _setup_hud() -> void:
 	insp_outer.add_child(insp_tab_row)
 	insp_tab_btns.clear()
 	insp_tab_pages.clear()
-	for td in [["needs", "需求/心情"], ["health", "健康"], ["gear", "裝備"], ["bio", "技能/AI"]]:
+	for td in [["status", "狀態"], ["gear", "裝備"], ["skills", "技能"], ["ai", "AI"]]:
 		var tid: String = td[0]
 		var tb := Button.new()
 		tb.text = td[1]
@@ -2651,15 +2674,73 @@ func _setup_hud() -> void:
 	insp_pawn_box.add_theme_constant_override("separation", 6)
 	insp_scroll.add_child(insp_pawn_box)
 
-	# -- Tab 1: Needs & Mood (ADR-26) --
-	var page_needs := VBoxContainer.new()
-	page_needs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_needs.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(page_needs)
-	insp_tab_pages["needs"] = page_needs
+	# -- Tab 1: Status (Health 2x2 + Needs 2-col + Mood Modifiers) --
+	var page_status := VBoxContainer.new()
+	page_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_status.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_status)
+	insp_tab_pages["status"] = page_status
+
+	var health_grid := GridContainer.new()
+	health_grid.columns = 2
+	health_grid.add_theme_constant_override("h_separation", 8)
+	health_grid.add_theme_constant_override("v_separation", 6)
+	health_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_status.add_child(health_grid)
+	for hd in [["overall", "健康"], ["mobility", "移動"],
+			["consciousness", "意識"], ["manipulation", "操作"]]:
+		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 5)
+		var hv_box := VBoxContainer.new()
+		hv_box.add_theme_constant_override("separation", 2)
+		hcard.add_child(hv_box)
+		var hh := HBoxContainer.new()
+		hv_box.add_child(hh)
+		var hl := Label.new()
+		hl.text = hd[1]
+		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hh.add_child(hl)
+		var hv := Label.new()
+		hv.text = "—"
+		hh.add_child(hv)
+		var hb := _make_bar(COL_MOSS)
+		hb.custom_minimum_size = Vector2(0, 7)
+		hv_box.add_child(hb)
+		health_grid.add_child(hcard)
+		health_bars[hd[0]] = hb
+		health_vals[hd[0]] = hv
+
+	lbl_bleeding = Label.new()
+	lbl_bleeding.text = ""
+	lbl_bleeding.visible = false
+	page_status.add_child(lbl_bleeding)
+
+	conditions_box = VBoxContainer.new()
+	conditions_box.add_theme_constant_override("separation", 4)
+	page_status.add_child(conditions_box)
+
+	var med_row := HBoxContainer.new()
+	med_row.add_theme_constant_override("separation", 6)
+	page_status.add_child(med_row)
+	var med_lbl := Label.new()
+	med_lbl.text = "醫療政策"
+	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	med_lbl.add_theme_color_override("font_color", COL_MUTED)
+	med_row.add_child(med_lbl)
+	opt_medical = OptionButton.new()
+	for pn in MEDICAL_POLICY_NAMES:
+		opt_medical.add_item(pn)
+	opt_medical.focus_mode = Control.FOCUS_NONE
+	opt_medical.item_selected.connect(func(idx: int) -> void:
+		var policy: String = MEDICAL_POLICIES[clampi(idx, 0, 2)]
+		medical_override[selected] = policy
+		if not _send_json_line({"type": "medical_policy",
+				"pawn_id": selected, "policy": policy}):
+			_show_toast("未連線：醫療政策未送出", true)
+		hud_dirty = true)
+	med_row.add_child(opt_medical)
 
 	var mood_card := _make_insp_card()
-	page_needs.add_child(mood_card)
+	page_status.add_child(mood_card)
 	var mood_v := VBoxContainer.new()
 	mood_v.add_theme_constant_override("separation", 3)
 	mood_card.add_child(mood_v)
@@ -2684,7 +2765,7 @@ func _setup_hud() -> void:
 	needs_grid.add_theme_constant_override("h_separation", 8)
 	needs_grid.add_theme_constant_override("v_separation", 6)
 	needs_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_needs.add_child(needs_grid)
+	page_status.add_child(needs_grid)
 	var need_defs := [
 		["hunger", "ui.hud.need_hunger", Color(0.84, 0.56, 0.28)],
 		["sleep", "ui.hud.need_sleep", Color(0.38, 0.62, 0.90)],
@@ -2720,75 +2801,10 @@ func _setup_hud() -> void:
 	var ms_hdr := Label.new()
 	ms_hdr.text = "心情修飾詞"
 	ms_hdr.add_theme_color_override("font_color", COL_WOOD)
-	page_needs.add_child(ms_hdr)
+	page_status.add_child(ms_hdr)
 	mood_sources_box = VBoxContainer.new()
 	mood_sources_box.add_theme_constant_override("separation", 3)
-	page_needs.add_child(mood_sources_box)
-
-	# -- Tab 2: Health (ADR-13) --
-	var page_health := VBoxContainer.new()
-	page_health.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_health.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(page_health)
-	insp_tab_pages["health"] = page_health
-
-	var health_grid := GridContainer.new()
-	health_grid.columns = 2
-	health_grid.add_theme_constant_override("h_separation", 8)
-	health_grid.add_theme_constant_override("v_separation", 6)
-	health_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_health.add_child(health_grid)
-	for hd in [["overall", "健康"], ["mobility", "移動"],
-			["consciousness", "意識"], ["manipulation", "操作"]]:
-		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 5)
-		var hv_box := VBoxContainer.new()
-		hv_box.add_theme_constant_override("separation", 2)
-		hcard.add_child(hv_box)
-		var hh := HBoxContainer.new()
-		hv_box.add_child(hh)
-		var hl := Label.new()
-		hl.text = hd[1]
-		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hh.add_child(hl)
-		var hv := Label.new()
-		hv.text = "—"
-		hh.add_child(hv)
-		var hb := _make_bar(COL_MOSS)
-		hb.custom_minimum_size = Vector2(0, 7)
-		hv_box.add_child(hb)
-		health_grid.add_child(hcard)
-		health_bars[hd[0]] = hb
-		health_vals[hd[0]] = hv
-
-	lbl_bleeding = Label.new()
-	lbl_bleeding.text = "失血：—"
-	page_health.add_child(lbl_bleeding)
-
-	conditions_box = VBoxContainer.new()
-	conditions_box.add_theme_constant_override("separation", 4)
-	page_health.add_child(conditions_box)
-
-	var med_card := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
-	page_health.add_child(med_card)
-	var med_row := HBoxContainer.new()
-	med_row.add_theme_constant_override("separation", 6)
-	med_card.add_child(med_row)
-	var med_lbl := Label.new()
-	med_lbl.text = "醫療政策"
-	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	med_row.add_child(med_lbl)
-	opt_medical = OptionButton.new()
-	for pn in MEDICAL_POLICY_NAMES:
-		opt_medical.add_item(pn)
-	opt_medical.focus_mode = Control.FOCUS_NONE
-	opt_medical.item_selected.connect(func(idx: int) -> void:
-		var policy: String = MEDICAL_POLICIES[clampi(idx, 0, 2)]
-		medical_override[selected] = policy
-		if not _send_json_line({"type": "medical_policy",
-				"pawn_id": selected, "policy": policy}):
-			_show_toast("未連線：醫療政策未送出", true)
-		hud_dirty = true)
-	med_row.add_child(opt_medical)
+	page_status.add_child(mood_sources_box)
 
 	# -- Tab 3: Gear --
 	var page_gear := VBoxContainer.new()
@@ -2864,34 +2880,34 @@ func _setup_hud() -> void:
 	prosthetics_box.add_theme_constant_override("separation", 4)
 	pros_v.add_child(prosthetics_box)
 
-	# -- Tab 4: Bio, Skills (2x6 bars) & Collapsible AI --
-	var page_bio := VBoxContainer.new()
-	page_bio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_bio.add_theme_constant_override("separation", 6)
-	insp_pawn_box.add_child(page_bio)
-	insp_tab_pages["bio"] = page_bio
+	# -- Tab 3: Skills (2x6 bars + trait chips, no duplicate occupation chip) --
+	var page_skills := VBoxContainer.new()
+	page_skills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_skills.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_skills)
+	insp_tab_pages["skills"] = page_skills
 
 	bio_chips_flow = HFlowContainer.new()
 	bio_chips_flow.add_theme_constant_override("h_separation", 4)
 	bio_chips_flow.add_theme_constant_override("v_separation", 3)
-	page_bio.add_child(bio_chips_flow)
+	page_skills.add_child(bio_chips_flow)
 
 	lbl_sel_meta = Label.new()
 	lbl_sel_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_sel_meta.add_theme_color_override("font_color", COL_MUTED)
-	page_bio.add_child(lbl_sel_meta)
+	page_skills.add_child(lbl_sel_meta)
 
 	var skills_grid := GridContainer.new()
 	skills_grid.columns = 2
 	skills_grid.add_theme_constant_override("h_separation", 8)
-	skills_grid.add_theme_constant_override("v_separation", 5)
+	skills_grid.add_theme_constant_override("v_separation", 6)
 	skills_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_bio.add_child(skills_grid)
+	page_skills.add_child(skills_grid)
 	skill_bars.clear()
 	skill_lvls.clear()
 	skill_passions.clear()
 	for sk_id in I18n.SKILL_ORDER:
-		var scell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 4)
+		var scell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 4)
 		var sv := VBoxContainer.new()
 		sv.add_theme_constant_override("separation", 2)
 		scell.add_child(sv)
@@ -2917,19 +2933,18 @@ func _setup_hud() -> void:
 		skill_lvls[sk_id] = slv
 		skill_bars[sk_id] = sbar
 
-	btn_ai_orders_toggle = Button.new()
-	btn_ai_orders_toggle.text = "▸ AI 方向指令與近期對話"
-	btn_ai_orders_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_ai_orders_toggle.focus_mode = Control.FOCUS_NONE
-	btn_ai_orders_toggle.pressed.connect(func() -> void:
-		ai_orders_open = not ai_orders_open
-		hud_dirty = true)
-	page_bio.add_child(btn_ai_orders_toggle)
+	# -- Tab 4: AI (dedicated tab: direction, 3x3 commands, dialogue) --
+	var page_ai := VBoxContainer.new()
+	page_ai.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_ai.add_theme_constant_override("separation", 6)
+	insp_pawn_box.add_child(page_ai)
+	insp_tab_pages["ai"] = page_ai
 
+	btn_ai_orders_toggle = null
 	ai_orders_detail_box = VBoxContainer.new()
-	ai_orders_detail_box.visible = false
-	ai_orders_detail_box.add_theme_constant_override("separation", 4)
-	page_bio.add_child(ai_orders_detail_box)
+	ai_orders_detail_box.visible = true
+	ai_orders_detail_box.add_theme_constant_override("separation", 6)
+	page_ai.add_child(ai_orders_detail_box)
 	lbl_sel_dir = Label.new()
 	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
 	lbl_sel_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2957,8 +2972,8 @@ func _setup_hud() -> void:
 	dir_btns.add_child(btn_clear_dir)
 	var qa_grid := GridContainer.new()
 	qa_grid.columns = 3
-	qa_grid.add_theme_constant_override("h_separation", 4)
-	qa_grid.add_theme_constant_override("v_separation", 4)
+	qa_grid.add_theme_constant_override("h_separation", 6)
+	qa_grid.add_theme_constant_override("v_separation", 6)
 	ai_orders_detail_box.add_child(qa_grid)
 	for aid in QUICK_ACTIONS:
 		var ab := Button.new()
@@ -2981,41 +2996,31 @@ func _setup_hud() -> void:
 
 	_switch_insp_tab(insp_active_tab)
 
-	# -- Separate Cell / Object / Item Inspector Window --
-	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(230, 140), true)
-	cell_inspector_panel.anchor_left = 0.0; cell_inspector_panel.anchor_right = 0.0
-	cell_inspector_panel.anchor_top = 1.0; cell_inspector_panel.anchor_bottom = 1.0
+	# -- Separate Anchored Cell / Object / Item Popover (no bottom-left permanent box) --
+	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(220, 60), false)
+	cell_inspector_panel.draggable = false
 	cell_inspector_panel.visible = false
+	cell_inspector_panel.z_index = 40
 	root.add_child(cell_inspector_panel)
 
 	var cell_outer: VBoxContainer = cell_inspector_panel.setup_chrome(
-		"物件與地塊資訊", true, 8, func() -> void:
+		"物件資訊", true, 8, func() -> void:
 			selected_animal_id = -1
 			inspect_cell = Vector2i(-1, -1)
 			cell_inspector_panel.visible = false
 			hud_dirty = true
 			queue_redraw(),
-		Color(COL_WASHI, 0.95), COL_WOOD, true)
-	cell_outer.add_theme_constant_override("separation", 3)
-
-	cell_insp_scroll = ScrollContainer.new()
-	cell_insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cell_insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cell_insp_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	cell_insp_scroll.clip_contents = true
-	cell_insp_scroll.get_v_scroll_bar().custom_minimum_size = Vector2(12, 0)
-	cell_outer.add_child(cell_insp_scroll)
+		Color(COL_WASHI, 0.96), COL_WOOD, true)
+	cell_outer.add_theme_constant_override("separation", 5)
 
 	insp_cell_box = VBoxContainer.new()
 	insp_cell_box.visible = true
 	insp_cell_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_cell_box.add_theme_constant_override("separation", 5)
-	cell_insp_scroll.add_child(insp_cell_box)
+	cell_outer.add_child(insp_cell_box)
 
 	lbl_cell_title = Label.new()
-	lbl_cell_title.text = tr_key("ui.hud.tile_info_title")
-	lbl_cell_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl_cell_title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
+	lbl_cell_title.visible = false
 	insp_cell_box.add_child(lbl_cell_title)
 
 	lbl_cell_body = Label.new()
@@ -3025,6 +3030,11 @@ func _setup_hud() -> void:
 	cell_actions_box = VBoxContainer.new()
 	cell_actions_box.add_theme_constant_override("separation", 4)
 	insp_cell_box.add_child(cell_actions_box)
+
+	cell_btns_flow = HFlowContainer.new()
+	cell_btns_flow.add_theme_constant_override("h_separation", 4)
+	cell_btns_flow.add_theme_constant_override("v_separation", 4)
+	insp_cell_box.add_child(cell_btns_flow)
 
 	# -- Right-click context menu --
 	ctx_menu_panel = PanelContainer.new()
@@ -3170,14 +3180,14 @@ func _setup_hud() -> void:
 
 	# 10b. Tutorial panel (snapshot.tutorial): mid-right, hidden when the
 	# core sends no tutorial block. Skip/reset send tutorial commands.
-	tutorial_panel = _make_nuwa_window("tutorial", "bl", Vector2(260, 120), true)
+	tutorial_panel = _make_nuwa_window("tutorial", "bl", Vector2(320, 150), true)
 	tutorial_panel.visible = false
 	tutorial_panel.anchor_left = 1.0; tutorial_panel.anchor_right = 1.0
 	tutorial_panel.anchor_top = 0.5; tutorial_panel.anchor_bottom = 0.5
 	tutorial_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	tutorial_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	tutorial_panel.offset_right = -6.0
-	tutorial_panel.custom_minimum_size = Vector2(300, 0)
+	tutorial_panel.custom_minimum_size = Vector2(320, 150)
 	root.add_child(tutorial_panel)
 	var tut_v: VBoxContainer = tutorial_panel.setup_chrome(
 		"教學", true, 8, func() -> void:
@@ -3559,9 +3569,9 @@ func _assignment_text(v: Variant) -> String:
 					break
 		var reason := str(v.get("reason", ""))
 		if reason not in ["", "<null>"]:
-			parts.append(reason)
+			parts.append(I18n.reason_name(reason))
 		elif str(v.get("detail", "")) not in ["", "<null>"]:
-			parts.append(str(v.get("detail", "")))
+			parts.append(I18n.reason_name(str(v.get("detail", ""))))
 		return " ".join(parts)
 	var txt := str(v)
 	return "" if txt in ["", "<null>"] else I18n.work_group_name(txt)
@@ -3695,7 +3705,7 @@ func _object_network_text(o: Dictionary) -> String:
 		powered = not bool(net.get("outage", false))
 	var txt := "電網：%s　供電：%s" % [
 		("#" + str(nid)) if nid != null else "未連接",
-		"—" if powered == null else ("供電中" if bool(powered) else "[警] 未供電")]
+		"—" if powered == null else ("供電中" if bool(powered) else "未供電")]
 	if not net.is_empty():
 		txt += "（發電 %d／耗電 %d／儲電 %d/%d／電線 %s 格／裝置 %s／耗電裝置 %s%s）" % [
 			int(net.get("gen", 0)), int(net.get("use", 0)),
@@ -3703,7 +3713,7 @@ func _object_network_text(o: Dictionary) -> String:
 			_fmt_num(net.get("wire_cells", null)),
 			_fmt_num(net.get("devices", null)),
 			_fmt_num(net.get("consumers", null)),
-			"／[警] 停電" if bool(net.get("outage", false)) else ""]
+			"／停電" if bool(net.get("outage", false)) else ""]
 	return txt
 
 func _exp_party_members(e: Dictionary) -> Array:
@@ -4662,7 +4672,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		if want_tamed:
 			_add_grid_row(avbox, [
 				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
-				{"text": "座標", "min_w": 78, "center": true},
+				{"text": "座標", "min_w": 96, "center": true},
 				{"text": "類型／產出", "min_w": 125, "expand": true, "ratio": 0.9},
 				{"text": "主人", "min_w": 108},
 				{"text": "屠宰產出", "min_w": 115, "center": true},
@@ -4671,7 +4681,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		else:
 			_add_grid_row(avbox, [
 				{"text": "動物", "min_w": 130, "expand": true, "ratio": 1.0},
-				{"text": "座標", "min_w": 78, "center": true},
+				{"text": "座標", "min_w": 96, "center": true},
 				{"text": "馴養進度", "min_w": 92, "center": true},
 				{"text": "屠宰產出", "min_w": 115, "center": true},
 				{"text": "指定狀態", "min_w": 96, "center": true},
@@ -4714,7 +4724,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					tbuttons.append(["放生", {"type": "animal", "op": "release", "animal_id": aid}])
 					_add_grid_row(avbox, [
 						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
-						{"text": pos_txt, "min_w": 78, "center": true},
+						{"text": pos_txt, "min_w": 96, "center": true},
 						{"text": extra, "min_w": 125, "expand": true, "ratio": 0.9},
 						{"text": pawn_name.call(int(owner)) if owner != null else "無", "min_w": 108},
 						{"text": yield_txt, "min_w": 115, "center": true},
@@ -4738,7 +4748,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 						wbuttons.append(["指定馴養（耗食物）", {"type": "animal", "op": "designate_tame", "animal_id": aid}])
 					_add_grid_row(avbox, [
 						{"text": name_txt, "min_w": 130, "expand": true, "ratio": 1.0, "icon": a_icon},
-						{"text": pos_txt, "min_w": 78, "center": true},
+						{"text": pos_txt, "min_w": 96, "center": true},
 						{"text": prog_txt, "min_w": 92, "center": true},
 						{"text": yield_txt, "min_w": 115, "center": true},
 						{"badges": st_badges, "min_w": 96, "center": true} if not st_badges.is_empty() else {"text": "—", "min_w": 96, "center": true, "color": Color(0.48, 0.44, 0.38)},
@@ -5076,6 +5086,8 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var mname := str(m.get("name", ""))
 			if mname in ["", "<null>"]:
 				mname = "地圖 #%s" % str(mid)
+			else:
+				mname = I18n.map_name(mname)
 			var is_sel := str(exp_selected_map_id) == str(mid)
 			var mkind := str(m.get("kind", m.get("type", "")))
 			var type_parts: Array[String] = []
@@ -6773,7 +6785,7 @@ func _ingest_debug_records() -> void:
 				var key := "a|%d|%d|%s|%s|%s" % [tk, pid, st, rs, goal]
 				if debug_seen.has(key): continue
 				debug_seen[key] = true
-				var rat := str(a.get("rationale", ""))
+				var rat := I18n.ai_rationale_text(str(a.get("rationale", "")))
 				var err := str(a.get("error", ""))
 				var line := "[%d] %s AI[%s/%s] 目標：%s" % [tk, pname, st, rs, goal]
 				if rat != "": line += " | 理由：" + rat
@@ -7395,11 +7407,17 @@ func _setup_menu_window(root: Control) -> void:
 	var ai_tab := _settings_tab_page("AI 模型")
 	_build_ai_section(ai_tab)
 
-	# --- Footer: Apply / Reset / Close (spec 7.3) ---
+	# --- Footer: Version + Apply / Reset / Close (spec 7.3) ---
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 8)
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	v.add_child(foot)
+	var lbl_ver := Label.new()
+	lbl_ver.text = "版本：" + str(snap.get("version", "dev"))
+	lbl_ver.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 3))
+	lbl_ver.add_theme_color_override("font_color", COL_MUTED)
+	lbl_ver.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(lbl_ver)
 	var b_reset_layout := Button.new()
 	b_reset_layout.text = "重設視窗佈局"
 	b_reset_layout.focus_mode = Control.FOCUS_NONE
@@ -9041,6 +9059,8 @@ func _process(delta: float) -> void:
 	if particle_timer >= 0.25:
 		particle_timer = 0.0
 		_update_particles()
+	if cell_inspector_panel and cell_inspector_panel.visible:
+		_position_cell_popover()
 	# Breathing / wind / firefly-adjacent redraw at ~15fps (no deformation).
 	redraw_timer += delta
 	if redraw_timer >= 0.1:
@@ -9312,7 +9332,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 				"equipment_failure":
 					itext = "[修] 設備故障" + suffix + " 點擊前往維修"
 				_:
-					itext = "[警] " + I18n.incident_name(ik) + suffix
+					itext = "事件：" + I18n.incident_name(ik) + suffix
 			cards.append({"level": ilevel, "text": itext,
 				"detail": _incident_preview_text(inc.get("preview", null)),
 				"actions": iactions,
@@ -9342,7 +9362,10 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			var lbl_txt := str(a.get("label", ""))
 			var txt := "[缺] 缺 %s×%d" % [it, miss]
 			if lbl_txt != "":
-				txt += "（%s）" % I18n.structure_name(lbl_txt)
+				var lbl_zh := I18n.recipe_name(lbl_txt)
+				if lbl_zh == lbl_txt:
+					lbl_zh = I18n.structure_name(lbl_txt)
+				txt += "（%s）" % lbl_zh
 			var ax := -1.0
 			var ay := -1.0
 			for bp in snap.get("blueprints", []):
@@ -9356,7 +9379,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		for z in za:
 			if z is Dictionary and str(z.get("kind", "")) == "no_stockpile":
 				cards.append({"level": "warning",
-					"text": "[警] 無儲物區：搬運暫停", "x": -1.0, "y": -1.0})
+					"text": "無儲物區：搬運暫停", "x": -1.0, "y": -1.0})
 	var ev_details = snap.get("event_details", [])
 	if ev_details is Array and not ev_details.is_empty():
 		var shown := 0
@@ -9416,8 +9439,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			var btn := Button.new()
 			btn.text = str(card["text"])
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			btn.clip_text = true
-			btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			btn.focus_mode = Control.FOCUS_NONE
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -9537,9 +9559,8 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	elif phase == "day": p_icon = "晝"
 	elif phase == "dusk": p_icon = "昏"
 	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
-	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s · %s" % [day_n, seas_str,
-		int(snap.get("tick", 0)), _weather_label(),
-		str(snap.get("version", "dev"))]
+	lbl_clock_sub.text = "第 %d 天（%s）· Tick %d · %s" % [day_n, seas_str,
+		int(snap.get("tick", 0)), _weather_label()]
 
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
 	for sp_val in speed_buttons.keys():
@@ -9568,7 +9589,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			var ast := str(a0.get("status", ""))
 			if ast == "fallback":
 				ai_conn_ok = false
-				ai_conn_err = str(a0.get("error", "fallback"))
+				ai_conn_err = I18n.ai_rationale_text(str(a0.get("error", "fallback")))
 			elif ast == "ok":
 				ai_conn_ok = true
 				ai_conn_err = ""
@@ -9598,7 +9619,10 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		var last_txt := tr_key("ui.ai.none")
 		if not ai_av.is_empty() and ai_av[0] is Dictionary:
 			var a0: Dictionary = ai_av[0]
-			last_txt = "%s %s %s" % [str(a0.get("status", "")), str(a0.get("reason", "")), str(a0.get("goal", ""))]
+			last_txt = "%s %s %s" % [
+				I18n.ai_rationale_text(str(a0.get("status", ""))),
+				I18n.reason_name(str(a0.get("reason", ""))),
+				tr_key(str(a0.get("goal", ""))) if str(a0.get("goal", "")).begins_with("direction.") else str(a0.get("goal", ""))]
 		lbl_ai_info.text = tr_key("ui.ai.pending_info").format({"pending": ai_pending, "last": last_txt})
 
 	_refresh_tutorial()
@@ -9654,7 +9678,7 @@ func _refresh_pawn_bar(pawns: Array) -> void:
 			btn.focus_mode = Control.FOCUS_NONE
 			var vb := VBoxContainer.new()
 			vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-			vb.offset_left = 5; vb.offset_right = -5; vb.offset_top = 4; vb.offset_bottom = -4
+			vb.offset_left = 6; vb.offset_right = -6; vb.offset_top = 6; vb.offset_bottom = -5
 			vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			vb.add_theme_constant_override("separation", 3)
 			btn.add_child(vb)
@@ -9954,9 +9978,9 @@ func _refresh_pawn_inspector() -> void:
 		lbl_sel_dir_meta.text = ""
 	elif dir_v is Dictionary:
 		var goal_s := str(dir_v.get("goal", ""))
-		var rat := str(dir_v.get("rationale", ""))
-		var is_mock := rat.contains("mock direction") or rat.contains("fallback")
-		var src_label := "預設規則 / fallback" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
+		var rat := I18n.ai_rationale_text(str(dir_v.get("rationale", "")))
+		var is_mock := rat == "離線備援規則" or rat.contains("mock direction") or rat.contains("fallback")
+		var src_label := "離線備援規則" if is_mock else I18n.source_name(str(dir_v.get("source", "")))
 		if btn_dir_chip:
 			btn_dir_chip.disabled = false
 			var short_goal := goal_s if goal_s.length() <= 10 else goal_s.left(9) + "…"
@@ -10068,19 +10092,15 @@ func _refresh_pawn_inspector() -> void:
 			for al in alerts:
 				insp_alert_badges_box.add_child(_make_badge(al, COL_VERMILION, COL_PAPER_TEXT))
 
-	# Tab 4: Bio chips + Personality + 2x6 Skills ProgressBars + collapsible AI/Social
+	# Tab 3: Trait chips (no duplicate occupation/species) + 2x6 Skills ProgressBars
 	if bio_chips_flow:
 		var tr_v = sel_p.get("traits", [])
 		var tr_arr: Array = tr_v if tr_v is Array else []
-		var csig := str(selected) + "|" + sp_zh + "|" + bg_txt + "|" + str(tr_arr)
+		var csig := str(selected) + "|" + str(tr_arr)
 		if csig != bio_chips_sig:
 			bio_chips_sig = csig
 			for ch in bio_chips_flow.get_children():
 				ch.queue_free()
-			if sp_zh != "":
-				bio_chips_flow.add_child(_make_badge(sp_zh, Color(0.90, 0.86, 0.78), COL_INK, Color(0.76, 0.70, 0.60)))
-			if bg_txt != "":
-				bio_chips_flow.add_child(_make_badge(bg_txt, Color(0.86, 0.90, 0.84), COL_INK, COL_MOSS))
 			for t in tr_arr:
 				bio_chips_flow.add_child(_make_badge(I18n.trait_name(str(t)), Color(0.95, 0.91, 0.84), COL_WOOD, Color(0.80, 0.72, 0.60)))
 	lbl_sel_meta.text = ("性格：" + pers_raw) if (pers_raw != "" and pers_raw != "<null>") else ""
@@ -10101,10 +10121,8 @@ func _refresh_pawn_inspector() -> void:
 			sb_sk.value = xpp
 			_set_bar_fill(sb_sk, COL_VERMILION if pas >= 2 else Color(0.357, 0.498, 0.651), 3)
 
-	if btn_ai_orders_toggle:
-		btn_ai_orders_toggle.text = ("▾ " if ai_orders_open else "▸ ") + "AI 方向指令與近期對話"
 	if ai_orders_detail_box:
-		ai_orders_detail_box.visible = ai_orders_open
+		ai_orders_detail_box.visible = true
 
 	# Recent chat inside collapsible AI section
 	var slog_v = snap.get("social_log", [])
@@ -10112,7 +10130,9 @@ func _refresh_pawn_inspector() -> void:
 	if slog_v is Array:
 		for entry in slog_v:
 			if entry is Dictionary and int(entry.get("pawn_id", -1)) == selected:
-				var pfx := "[AI] " if str(entry.get("source", "")) == "ai" else "[對話] "
+				var pfx := ""
+				if bool(settings.get("speech_show_speaker", false)):
+					pfx = str(entry.get("name", "")) + "：" if str(entry.get("name", "")) != "" else ""
 				c_lines.append(pfx + str(entry.get("text", "")))
 				if c_lines.size() >= 4: break
 	lbl_social.text = tr_key("ui.hud.social_empty") if c_lines.is_empty() else "\n".join(c_lines)
@@ -10276,16 +10296,12 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			fg.set_corner_radius_all(5)
 			bar.add_theme_stylebox_override("fill", fg)
 	var bleed := _pct(health.get("bleeding", null))
-	if bleed < 0.0:
-		lbl_bleeding.text = "失血：—"
-		lbl_bleeding.remove_theme_color_override("font_color")
-	elif bleed <= 0.5:
-		lbl_bleeding.text = "失血：無"
-		lbl_bleeding.add_theme_color_override("font_color",
-			Color(0.30, 0.48, 0.28))
-	else:
+	if bleed > 0.5:
+		lbl_bleeding.visible = true
 		lbl_bleeding.text = "失血：%d%%" % int(round(bleed))
 		lbl_bleeding.add_theme_color_override("font_color", COL_VERMILION)
+	else:
+		lbl_bleeding.visible = false
 	# Conditions: progress (vermilion) vs immunity (moss) race bars.
 	var conds: Array = health.get("conditions", []) \
 		if health.get("conditions") is Array else []
@@ -10435,18 +10451,25 @@ func _refresh_prosthetics(sel_p: Dictionary) -> void:
 	var names: Array[String] = []
 	for it in installed:
 		names.append(I18n.item_name(it))
-	lbl_prosthetics.text = "義肢／植入體：%s" % \
+	lbl_prosthetics.text = "義肢：%s" % \
 		("、".join(names) if not names.is_empty() else "無")
+	var any_stock := false
+	for item in ["prosthetic_arm", "prosthetic_leg", "neural_implant"]:
+		if int(stock.get(item, 0)) > 0:
+			any_stock = true
+			break
+	if not any_stock:
+		return
 	for item in ["prosthetic_arm", "prosthetic_leg", "neural_implant"]:
 		var have := int(stock.get(item, 0))
-		if installed.has(item):
+		if installed.has(item) or have <= 0:
 			continue
 		var b := Button.new()
-		b.text = "安裝%s（庫存 %d）" % [I18n.item_name(item), have]
+		b.text = "安裝%s（%d）" % [I18n.item_name(item), have]
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = have <= 0 or away or not live_connected
-		b.tooltip_text = "遠征中不可安裝" if away else \
-			("庫存不足：先在「生產」製作" if have <= 0 else "安裝需醫療作業")
+		b.disabled = away or not live_connected
+		b.tooltip_text = "遠征中不可安裝" if away else "安裝需醫療作業"
 		var cap_item: String = item
 		var cap_pid := int(sel_p.get("id", selected))
 		b.pressed.connect(func() -> void:
@@ -10509,14 +10532,14 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 		ch.queue_free()
 	if sel_p.is_empty():
 		return
-	var hdr := Label.new()
-	hdr.text = "武器裝備：" + _weapon_detail_text(sel_p)
-	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	weapon_box.add_child(hdr)
+	var btn_flow := HFlowContainer.new()
+	btn_flow.add_theme_constant_override("h_separation", 4)
+	btn_flow.add_theme_constant_override("v_separation", 4)
+	weapon_box.add_child(btn_flow)
 	if current == "bow":
 		var rb := Button.new()
-		rb.text = "補箭（箭袋→箭矢）"
+		rb.text = "補箭"
+		rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		rb.focus_mode = Control.FOCUS_NONE
 		rb.disabled = away or not live_connected
 		var cap_rpid := int(sel_p.get("id", selected))
@@ -10528,42 +10551,11 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 				_show_toast("已下令補箭")
 			weapon_sig = ""
 			hud_dirty = true)
-		weapon_box.add_child(rb)
-	var wids: Array = candidates.keys()
-	wids.sort()
-	if wids.is_empty() and current == "":
-		var none_lbl := Label.new()
-		none_lbl.text = "（庫存無可裝備武器；點擊敵對者仍可徒手攻擊）"
-		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		none_lbl.add_theme_color_override("font_color", COL_MUTED)
-		weapon_box.add_child(none_lbl)
-	for wid_v in wids:
-		var wid := str(wid_v)
-		var have := int(candidates[wid_v])
-		var b := Button.new()
-		b.text = ("已裝備 %s" if wid == current else "裝備%s") \
-			% I18n.weapon_name(wid) \
-			+ (("（庫存 %d）" % have) if have >= 0 else "")
-		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = wid == current or away or not live_connected \
-			or have == 0
-		b.tooltip_text = "遠征中不可換裝" if away else \
-			("已裝備" if wid == current else "命令此小人裝備")
-		var cap_wid := wid
-		var cap_pid := int(sel_p.get("id", selected))
-		b.pressed.connect(func() -> void:
-			if not _send_json_line({"type": "combat", "op": "equip",
-					"pawn_id": cap_pid, "weapon": cap_wid,
-					"item": cap_wid}):
-				_show_toast("未連線：裝備指令未送出", true)
-			else:
-				_show_toast("已下令裝備%s" % I18n.weapon_name(cap_wid))
-			weapon_sig = ""
-			hud_dirty = true)
-		weapon_box.add_child(b)
+		btn_flow.add_child(rb)
 	if current != "":
 		var ub := Button.new()
 		ub.text = "卸下%s" % I18n.weapon_name(current)
+		ub.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		ub.focus_mode = Control.FOCUS_NONE
 		ub.disabled = away or not live_connected
 		var cap_cur := current
@@ -10577,11 +10569,56 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 				_show_toast("已下令卸下%s" % I18n.weapon_name(cap_cur))
 			weapon_sig = ""
 			hud_dirty = true)
-		weapon_box.add_child(ub)
+		btn_flow.add_child(ub)
+	var wids: Array = candidates.keys()
+	wids.sort()
+	if wids.is_empty() and current == "":
+		var none_lbl := Label.new()
+		none_lbl.text = "庫存無可裝備武器（可徒手攻擊）"
+		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		none_lbl.add_theme_color_override("font_color", COL_MUTED)
+		weapon_box.add_child(none_lbl)
+	for wid_v in wids:
+		var wid := str(wid_v)
+		if wid == current:
+			continue
+		var have := int(candidates[wid_v])
+		var b := Button.new()
+		b.text = "裝備%s%s" % [I18n.weapon_name(wid), ("(%d)" % have) if have >= 0 else ""]
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = away or not live_connected or have == 0
+		b.tooltip_text = "遠征中不可換裝" if away else "命令此小人裝備"
+		var cap_wid := wid
+		var cap_pid := int(sel_p.get("id", selected))
+		b.pressed.connect(func() -> void:
+			if not _send_json_line({"type": "combat", "op": "equip",
+					"pawn_id": cap_pid, "weapon": cap_wid,
+					"item": cap_wid}):
+				_show_toast("未連線：裝備指令未送出", true)
+			else:
+				_show_toast("已下令裝備%s" % I18n.weapon_name(cap_wid))
+			weapon_sig = ""
+			hud_dirty = true)
+		btn_flow.add_child(b)
 
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
 		ch.queue_free()
+	if cell_btns_flow:
+		for ch in cell_btns_flow.get_children():
+			ch.queue_free()
+	var add_cbtn := func(txt: String, on_press: Callable, is_dis: bool = false) -> void:
+		var b := Button.new()
+		b.text = txt
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		b.disabled = is_dis
+		b.pressed.connect(on_press)
+		if cell_btns_flow:
+			cell_btns_flow.add_child(b)
+		else:
+			cell_actions_box.add_child(b)
 	if selected_animal_id >= 0:
 		var a := _find_animal(selected_animal_id)
 		if not a.is_empty():
@@ -10618,12 +10655,7 @@ func _refresh_cell_inspector() -> void:
 				alines.append("狀態：" + " ".join(tags))
 			lbl_cell_body.text = "\n".join(alines)
 			var mk_abtn := func(txt: String, op: String, msg: String) -> void:
-				var b := Button.new()
-				b.text = txt
-				b.focus_mode = Control.FOCUS_NONE
-				b.disabled = not live_connected
-				b.pressed.connect(func() -> void: _cmd_animal(aid, op, msg))
-				cell_actions_box.add_child(b)
+				add_cbtn.call(txt, func() -> void: _cmd_animal(aid, op, msg), not live_connected)
 			if tamed:
 				if slaughter_des:
 					mk_abtn.call("取消屠宰", "cancel_slaughter", "已取消屠宰指定")
@@ -10638,7 +10670,10 @@ func _refresh_cell_inspector() -> void:
 				if tame_des:
 					mk_abtn.call("取消馴養", "cancel_tame", "已取消馴養指定")
 				else:
-					mk_abtn.call("指定馴養（耗食物）", "designate_tame", "已指定馴養 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+					mk_abtn.call("指定馴養", "designate_tame", "已指定馴養 %s #%d" % [str(ANIMAL_NAMES.get(sp, sp)), aid])
+			if cell_inspector_panel:
+				cell_inspector_panel.set_title("%s (%d, %d)" % [str(ANIMAL_NAMES.get(sp, sp)), int(a.get("x", 0)), int(a.get("y", 0))])
+			_position_cell_popover()
 			return
 	var w := int(snap.get("w", 0))
 	var h := int(snap.get("h", 0))
@@ -10649,7 +10684,7 @@ func _refresh_cell_inspector() -> void:
 	var idx := inspect_cell.y * w + inspect_cell.x
 	var terrain_arr = snap.get("terrain", [])
 	var tcode := int(terrain_arr[idx]) if (terrain_arr is Array and idx < terrain_arr.size()) else 0
-	var lines: Array[String] = ["座標：(%d, %d)" % [inspect_cell.x, inspect_cell.y], "地形：%s" % I18n.terrain_name(tcode)]
+	var lines: Array[String] = ["地形：%s" % I18n.terrain_name(tcode)]
 	var title_txt := I18n.terrain_name(tcode)
 
 	if bp_map.has(inspect_cell):
@@ -10754,11 +10789,12 @@ func _refresh_cell_inspector() -> void:
 			lines.append("材質：%s" % I18n.material_name(mat))
 		var dur = o.get("durability", null)
 		var mdur = o.get("max_durability", null)
-		if dur != null and mdur != null:
+		var is_natural := (ok == 1 or ok == 17)
+		if not is_natural and dur != null and mdur != null:
 			lines.append("耐久：%d / %d" % [int(dur), int(mdur)])
 		var qty = o.get("quantity", null)
 		if qty != null:
-			lines.append("剩餘數量：%d" % int(qty))
+			lines.append(("可採集數量：%d" if is_natural else "剩餘數量：%d") % int(qty))
 		if ok == 25:
 			var sst := _sprinkler_state(o)
 			var sstate := "運作中（噴灌）" if bool(sst["active"]) else \
@@ -10770,49 +10806,36 @@ func _refresh_cell_inspector() -> void:
 			lines.append("噴灌半徑：%s 格" % _fmt_num(sst["radius"]))
 		elif o.get("broken", null) != null and bool(o.get("broken", false)):
 			lines.append("狀態：損壞（待維修）")
-		var net_txt := _object_network_text(o)
-		if net_txt != "":
-			lines.append(net_txt)
+		if not is_natural:
+			var net_txt := _object_network_text(o)
+			if net_txt != "":
+				lines.append(net_txt)
 		var regrow = o.get("regrow_in", null)
 		if regrow != null and int(regrow) > 0:
 			lines.append("再生倒數：%d tick" % int(regrow))
 		var cx := inspect_cell.x; var cy := inspect_cell.y
 		if ok == 1:
-			var b := Button.new(); b.text = "指定砍伐"; b.focus_mode = Control.FOCUS_NONE
-			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
-			cell_actions_box.add_child(b)
+			add_cbtn.call("指定砍伐", func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
 		elif ok == 17:
-			var b := Button.new(); b.text = "指定採集"; b.focus_mode = Control.FOCUS_NONE
-			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
-			cell_actions_box.add_child(b)
+			add_cbtn.call("指定採集", func() -> void: _send_json_line({"type": "designate", "kind": "gather", "x": cx, "y": cy}))
 		elif ok == 18:
-			var b := Button.new(); b.text = "指定取水"; b.focus_mode = Control.FOCUS_NONE
-			b.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
-			cell_actions_box.add_child(b)
+			add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
 		elif ok == 6 or ok == 14:
-			var b := Button.new(); b.text = "開啟研究視窗"; b.focus_mode = Control.FOCUS_NONE
-			b.pressed.connect(func() -> void: _toggle_modal(research_win))
-			cell_actions_box.add_child(b)
+			add_cbtn.call("開啟研究", func() -> void: _toggle_modal(research_win))
 		if MOVABLE_OBJ_KINDS.has(ok):
 			if _has_pending_move_for(inspect_cell):
-				var b_cm := Button.new(); b_cm.text = "取消搬移"; b_cm.focus_mode = Control.FOCUS_NONE
-				b_cm.pressed.connect(func() -> void:
+				add_cbtn.call("取消搬移", func() -> void:
 					_send_json_line({"type": "cancel_move_object", "x": cx, "y": cy})
 					_show_toast("已取消搬移：%s" % I18n.object_name(ok)))
-				cell_actions_box.add_child(b_cm)
 			else:
-				var b_mv := Button.new(); b_mv.text = "搬移"; b_mv.focus_mode = Control.FOCUS_NONE
-				b_mv.pressed.connect(func() -> void:
+				add_cbtn.call("搬移", func() -> void:
 					tool_move_from = Vector2i(cx, cy)
 					tool_move_name = I18n.object_name(ok)
 					_enter_tool_mode("move", "", "", ""))
-				cell_actions_box.add_child(b_mv)
 		if ok == 19:
-			var b_pk := Button.new(); b_pk.text = "打包睡袋"; b_pk.focus_mode = Control.FOCUS_NONE
-			b_pk.pressed.connect(func() -> void:
+			add_cbtn.call("打包睡袋", func() -> void:
 				_send_json_line({"type": "pack_sleeping_bag", "x": cx, "y": cy})
 				_show_toast("已指定打包睡袋"))
-			cell_actions_box.add_child(b_pk)
 
 	var wires_v = snap.get("wires", [])
 	if wires_v is Array:
@@ -10820,9 +10843,9 @@ func _refresh_cell_inspector() -> void:
 			if wv is Dictionary and int(wv.get("x", -999)) == inspect_cell.x 					and int(wv.get("y", -999)) == inspect_cell.y:
 				if not obj_map.has(inspect_cell):
 					title_txt = "電線"
-				lines.append("電線：電網 #%s，%s（物件下層）" % [
-					str(wv.get("network_id", "—")),
-					"[警] 未供電" if not bool(wv.get("powered", true)) else "供電中"])
+				lines.append("電線：電網 %s，%s（物件下層）" % [
+					str(int(wv.get("network_id", 0)) + 1) if wv.get("network_id", null) != null else "—",
+					"未供電" if not bool(wv.get("powered", true)) else "供電中"])
 				break
 	if zone_map.has(inspect_cell):
 		var zk := int(zone_map[inspect_cell])
@@ -10838,12 +10861,8 @@ func _refresh_cell_inspector() -> void:
 			for k in SURVIVAL_KEYS:
 				sparts.append("%s×%d" % [I18n.item_name(k), _stock_val(stock, k)])
 			lines.append("全體庫存：" + " ".join(sparts))
-		var b_dz := Button.new()
-		b_dz.text = "刪除區域"
-		b_dz.focus_mode = Control.FOCUS_NONE
-		var cx := inspect_cell.x; var cy := inspect_cell.y
-		b_dz.pressed.connect(func() -> void: _send_json_line({"type": "delete_zone", "x": cx, "y": cy}))
-		cell_actions_box.add_child(b_dz)
+		var z_cx := inspect_cell.x; var z_cy := inspect_cell.y
+		add_cbtn.call("刪除區域", func() -> void: _send_json_line({"type": "delete_zone", "x": z_cx, "y": z_cy}))
 
 	# Resource nodes at cell
 	var res_arr = snap.get("resources", [])
@@ -10854,11 +10873,9 @@ func _refresh_cell_inspector() -> void:
 				var rkind := str(rv.get("kind", "scrap"))
 				if not obj_map.has(inspect_cell) and not bp_map.has(inspect_cell):
 					title_txt = I18n.item_name(rkind)
-				lines.append("礦點：%s（剩餘 %d，耐久 %d）" % [I18n.item_name(rkind), int(rv.get("quantity", 0)), int(rv.get("durability", 0))])
+				lines.append("礦點：%s（剩餘 %d）" % [I18n.item_name(rkind), int(rv.get("quantity", 0))])
 				var rx_i := inspect_cell.x; var ry_i := inspect_cell.y
-				var b_m := Button.new(); b_m.text = "指定開採"; b_m.focus_mode = Control.FOCUS_NONE
-				b_m.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "mine", "x": rx_i, "y": ry_i}))
-				cell_actions_box.add_child(b_m)
+				add_cbtn.call("指定開採", func() -> void: _send_json_line({"type": "designate", "kind": "mine", "x": rx_i, "y": ry_i}))
 
 	# Ground items at cell
 	var items_arr = snap.get("items", [])
@@ -10877,15 +10894,10 @@ func _refresh_cell_inspector() -> void:
 				title_txt = "地面物品"
 			lines.append("物品：" + "、".join(cell_items))
 			if has_packed_bag:
-				var b_dp := Button.new(); b_dp.text = "展開睡袋"; b_dp.focus_mode = Control.FOCUS_NONE
-				b_dp.pressed.connect(func() -> void:
-					_enter_tool_mode("deploy_sleeping_bag", "", "", ""))
-				cell_actions_box.add_child(b_dp)
+				add_cbtn.call("展開睡袋", func() -> void: _enter_tool_mode("deploy_sleeping_bag", "", "", ""))
 			if not (zone_map.has(inspect_cell) and int(zone_map[inspect_cell]) == 5):
 				var hx_i := inspect_cell.x; var hy_i := inspect_cell.y
-				var b_h := Button.new(); b_h.text = "指定搬運"; b_h.focus_mode = Control.FOCUS_NONE
-				b_h.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "haul", "x": hx_i, "y": hy_i}))
-				cell_actions_box.add_child(b_h)
+				add_cbtn.call("指定搬運", func() -> void: _send_json_line({"type": "designate", "kind": "haul", "x": hx_i, "y": hy_i}))
 
 	# Crops at cell
 	var crops_arr = snap.get("crops", [])
@@ -10899,13 +10911,13 @@ func _refresh_cell_inspector() -> void:
 				break
 
 	if tcode == 5 or tcode == 6:
-		var cx := inspect_cell.x; var cy := inspect_cell.y
-		var b_fw := Button.new(); b_fw.text = "指定取水"; b_fw.focus_mode = Control.FOCUS_NONE
-		b_fw.pressed.connect(func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": cx, "y": cy}))
-		cell_actions_box.add_child(b_fw)
+		var b_fw_cx := inspect_cell.x; var b_fw_cy := inspect_cell.y
+		add_cbtn.call("指定取水", func() -> void: _send_json_line({"type": "designate", "kind": "fetch_water", "x": b_fw_cx, "y": b_fw_cy}))
 
+		cell_inspector_panel.set_title("%s (%d, %d)" % [title_txt, inspect_cell.x, inspect_cell.y])
 	lbl_cell_title.text = title_txt
 	lbl_cell_body.text = "\n".join(lines)
+	_position_cell_popover()
 
 # ---- World Drawing ----
 func _tile_hash(x: int, y: int) -> float:
@@ -13130,13 +13142,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				follow_selected = false
 				targeted_hostile_id = null
 				if not hit_animal.is_empty():
-					selected_animal_id = int(hit_animal.get("id", -1))
+					var haid := int(hit_animal.get("id", -1))
+					if selected_animal_id == haid:
+						selected_animal_id = -1
+					else:
+						selected_animal_id = haid
 					inspect_cell = Vector2i(-1, -1)
 				else:
 					selected_animal_id = -1
 					var clicked_cell := _pick_visual_cell(event.position, wpos)
 					if _cell_has_inspectable(clicked_cell):
-						inspect_cell = clicked_cell
+						inspect_cell = Vector2i(-1, -1) if inspect_cell == clicked_cell else clicked_cell
 					else:
 						inspect_cell = Vector2i(-1, -1)
 			hud_dirty = true

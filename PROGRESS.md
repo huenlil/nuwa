@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（UI Spec v3 **58/58 ✅** ＋ 2.5D 物件圈選與面板防重疊修正完成，尚未 push）
+> **最後更新**：2026-12-30（UI Spec v3 + UI Polish **65/65 ✅** 全數完成並匯出，尚未 push）
 
 ---
 
@@ -37,7 +37,7 @@
 | `[x]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | 已完成 | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[x]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | 已完成 | `client/main.gd` | 無文字括號堆砌，進度可視化 |
 | `[x]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`✕` 視覺強弱層級，並整合 24h 日程表色帶拖曳刷塗（`M-02`, `M-03`） | 已完成 | `client/main.gd` | 數字 `1–4` 顏色層級分明、日程表支援點擊／拖曳刷塗 |
-| `[ ]` | `T-UI-08` | 最終收尾修正規格（見 [docs/nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)）：全域 i18n 清內部 ID、深炭木標題列 `#F0E8DC` 對比、Pawn Inspector 4 分頁重組（狀態/裝備/技能/AI）、錨定物件資訊卡、小地圖復位與離線 AI Log 降噪 | — | `client/main.gd`, `client/i18n_data.gd`, `client/nuwa_window.gd`, `core/src/lib.rs` | 符合 `nuwa_ui_polish_spec_1230-2.md` §7 驗收清單 |
+| `[x]` | `T-UI-08` | 最終收尾修正規格（見 [docs/nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)）：全域 i18n 清內部 ID、深炭木標題列 `#F0E8DC` 對比、Pawn Inspector 4 分頁重組（狀態/裝備/技能/AI）、錨定物件資訊卡、小地圖復位與離線 AI Log 降噪 | 已完成 | `client/main.gd`, `client/i18n_data.gd`, `client/nuwa_window.gd`, `core/src/lib.rs` | `POL-01`–`POL-07` 全數達成（65/65 ✅） |
 | `[x]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、建築／預製卡片化、藍圖詳情卡（`M-09`）、確認設定選單渲染倍率與粒子密度（`S-03`） | 已完成 | `client/main.gd` | 倉庫／藍圖與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
 
 ### P2 — 美術素材補齊（詳細表見 [docs/asset-object-matrix.md](docs/asset-object-matrix.md)）
@@ -65,6 +65,9 @@
 
 ## 3. 近期已完成里程碑
 
+- `[x]`（本次）`feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover` — 完成 `POL-03`/`POL-04`（`狀態`/`裝備`/`技能`/`AI` 四分頁、移除左下常駐座標框改點選處 `12px` 錨定彈出、自然物隱藏電網與耐久），**UI 矩陣 65/65 ✅ 達成**
+- `[x]` `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff` — 完成 UI Polish `POL-01`/`POL-02`/`POL-05`/`POL-06`/`POL-07`（離線 AI 退避降噪、`124/124` 測試通過、清除 `[警]`／raw ID／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、警示換行、教學最小尺寸、野生動物座標欄寬、版本號移至設定頁）
+- `[x]` `4b82712` `docs(spec): merge UI polish spec & update matrix` — 整併 `nuwa_ui_polish_spec_1230-2.md` 至 `Godot_spec.md` 並加入 `POL-01`–`POL-07`
 - `[x]` `7d3ba4c` `feat(core,client): movable furniture & sleeping bag pack/deploy` — 開放所有可移動家具（床、睡袋、工作台、研究台、爐灶等）搬移／取消搬移；新增 RW 風格睡袋打包（`core:pack_sleeping_bag`）與快速展開（`deploy_sleeping_bag`）、捲軸睡袋貼圖、檢查器／右鍵／建造列捷徑與單元測試（123/123 通過）
 - `[x]` `5ae6179` `fix(client): align resource picking & natural potato sprites` — 修正 2.5D/2D 礦點與零件重複 `+0.5` 偏移導致點選框錯位、`_pick_visual_cell()` 納入 billboard `inv_cos_pitch` 縮放與地面物品點選、重繪馬鈴薯 stage 2/3 為自然分枝葉莖與柔軟土壟
 - `[x]` `770dc3c` `fix(client): 2.5D visual picking & non-overlapping inspectors` — 新增 2.5D 前後層螢幕空間精準物件／資源／藍圖／人物點選、大樹 2×2 選取框、左下 Hover 面板補齊藍圖／礦點／物品／作物／電線、`_layout_bottom_inspectors()` 自動並排或堆疊防止面板重疊
