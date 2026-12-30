@@ -19,7 +19,9 @@
 ## 2. 多 AI 協作與防撞車規則
 
 - **先認領再修改**：編輯任何程式碼前，先在 [PROGRESS.md](PROGRESS.md) 將該任務標為 `[~]`，填入 `owner: <agent>` 與預計修改檔案清單（特別是熱點檔案 `core/src/lib.rs`、`client/main.gd`、`client/world_25d.gd`），避免平行 AI 互相覆蓋。
-- **文件 commit 與功能 commit 嚴格分離**：`docs/`、`PROGRESS.md`、`session.md`、`AGENTS.md` 等規格／追蹤變更不可與 `core/`、`client/` 程式碼混在同一個 commit。
+- **Commit 分組規則**：
+  - 同組功能（例如同一組 UI 修正）可一起 commit；非同組功能不可混在同一個 commit。
+  - 純規格／設計文件整併（如 `docs/Godot_spec.md`、`docs/spec.md`、`AGENTS.md`）獨立 commit；但完成功能／修正後順帶更新的進度追蹤（`PROGRESS.md`、`session.md`、`docs/*-matrix.md` 狀態勾選）直接與該功能 commit 一起，不額外拆出零碎的 sync commit。
 - **禁止未經要求 push**：只在本地 commit（除非使用者明確要求 push）。
 - **語言偏好**：回覆使用者一律使用**台灣繁體中文**（除非使用者指定其他語言）。
 - **範圍保護**：
