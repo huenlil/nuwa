@@ -3,8 +3,8 @@
 > 用途：防止 session 中斷或切換 AI 時遺失脈絡。**開工先看本檔與 [PROGRESS.md](PROGRESS.md)，收工必更新。**
 
 - **最後更新時間**：2026-12-30（`+08:00`）
-- **目前進度**：UI Spec v3 + UI Polish **65/65 ✅** ＋ **Phase A/B 全套物件／建築／自然／作物／敵人素材補齊完成**（新增／更新 32 張手繪水彩 PNG 並接線 2D/2.5D）。
-- **主要目標**：最新 `dist/nuwa-client.exe` 已重新匯出，供實機驗收；接著可轉往 `T-PERF-01`（250×250 實測 60 FPS）、`T-CORE-01`（食物等級）或 Phase Z 音效。
+- **目前進度**：UI Spec v3 + UI Polish **65/65 ✅** ＋ Phase A/B 素材補齊完成 ＋ **修正非電力物件誤標未供電／停電與機器人誤吃停電懲罰**。
+- **主要目標**：最新 `dist/nuwa-core-serve.exe` 與 `dist/nuwa-client.exe` 已重新建置／匯出，供實機驗收；接著可轉往 `T-PERF-01`（250×250 實測 60 FPS）、`T-CORE-01`（食物等級）或 Phase Z 音效。
 - **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
 
 ---
@@ -33,7 +33,8 @@
 - `4b82712` `docs(spec): merge UI polish spec & update matrix`
 - `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff`（`POL-01`, `POL-02`, `POL-05`, `POL-06`, `POL-07`）
 - `50ab60b` `feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover`（`POL-03`, `POL-04` — 65/65 ✅）
-- （本次）`feat(assets,client): add building, nature, crop & raider sprites`（補齊 32 張手繪 PNG 並接線 2D/2.5D）
+- `ef67f83` `feat(assets,client): add building, nature, crop & raider sprites`（補齊 32 張手繪 PNG 並接線 2D/2.5D）
+- （本次）`fix(core,client): scope power to electric objects`（非電力物件不再輸出 `powered`/`network_id`、client `POWER_OBJ_KINDS` 過濾、頂部列區分真停電與未接線電器、機器人停電判定改依 `has_power_for_charge()`）
 
 ---
 
@@ -41,10 +42,10 @@
 
 | 項目 | 結果 |
 |---|---|
-| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **124 passed; 0 failed** |
-| `godot.cmd --headless --check-only`（全 6 支腳本） | exit 0；0 錯誤；`[警]` 掃描 `0` 筆 |
-| `dist/nuwa-core-serve.exe` | 已安裝（`4,408,832` bytes，`2026/12/30 21:30:44`） |
-| `dist/nuwa-client.exe` | 已重新匯出（`108,623,088` bytes，`2026/12/30 21:41:09`，exit 0，無鎖定） |
+| `cargo test --manifest-path D:\AILab\nuwa\core\Cargo.toml --lib` | **125 passed; 0 failed** |
+| `godot.cmd --headless --check-only --script res://main.gd` | exit 0；0 錯誤 |
+| `dist/nuwa-core-serve.exe` | 已安裝（`4,408,320` bytes，`2026/12/30 21:51:51`） |
+| `dist/nuwa-client.exe` | 已重新匯出（`108,623,296` bytes，`2026/12/30 21:51:14`，exit 0，無鎖定） |
 
 ---
 

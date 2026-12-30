@@ -2,7 +2,7 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（UI Spec v3 + UI Polish **65/65 ✅** 全數完成並匯出，尚未 push）
+> **最後更新**：2026-12-30（修正非電力物件誤標未供電／停電與 `POWER_OBJ_KINDS` 限縮，125/125 測試通過並重新匯出，尚未 push）
 
 ---
 
@@ -65,7 +65,8 @@
 
 ## 3. 近期已完成里程碑
 
-- `[x]`（本次）`feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）並完成匯出
+- `[x]`（本次）`fix(core,client): scope power to electric objects` — 限縮 `object_powered()`／`build_object_json()` 僅對電力裝置輸出 `powered`/`network_id`、非電力物件恆視為不需要電力；機器人充電判定改依 `has_power_for_charge()` 避免孤立燈誤吃 `mood.power_outage`；client 新增 `POWER_OBJ_KINDS`、簡化未接線電器顯示、區分頂部列真停電與未接線電器、藍圖／家具下層電線改明確標示；新增單元測試 `non_power_objects_never_report_unpowered_or_network_id`（`125/125` 通過）
+- `[x]` `ef67f83` `feat(assets,client): add building, nature, crop & raider sprites` — 補齊全部 32 張手繪水彩透明 PNG（20 座建築／家具＋商隊＋`tree_bamboo`＋`res_stone`＋`hostile_raider`＋6 張成長／成熟農作物＋`item_sleeping_bag`＋無白塊新版 `item_milk`），2D/2.5D 全面接線（4096 Atlas）並完成匯出
 - `[x]` `50ab60b` `feat(client): reorganize Pawn Inspector 4-tabs & anchored Cell Popover` — 完成 `POL-03`/`POL-04`（`狀態`/`裝備`/`技能`/`AI` 四分頁、移除左下常駐座標框改點選處 `12px` 錨定彈出、自然物隱藏電網與耐久），**UI 矩陣 65/65 ✅ 達成**
 - `[x]` `fee8d82` `fix(core,client): i18n cleanup, HUD polish & offline AI backoff` — 完成 UI Polish `POL-01`/`POL-02`/`POL-05`/`POL-06`/`POL-07`（離線 AI 退避降噪、`124/124` 測試通過、清除 `[警]`／raw ID／`[AI]`/`[對話]`、和紙對比 `#4A4238`、小地圖復位、警示換行、教學最小尺寸、野生動物座標欄寬、版本號移至設定頁）
 - `[x]` `4b82712` `docs(spec): merge UI polish spec & update matrix` — 整併 `nuwa_ui_polish_spec_1230-2.md` 至 `Godot_spec.md` 並加入 `POL-01`–`POL-07`

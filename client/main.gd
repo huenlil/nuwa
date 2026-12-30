@@ -298,6 +298,7 @@ var tool_designate_kind := ""
 var tool_move_from := Vector2i(-1, -1)
 var tool_move_name := ""
 const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
+const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25]
 
 # Network & core subprocess
 var peer := StreamPeerTCP.new()
@@ -3721,6 +3722,8 @@ func _network_by_id(nid: Variant) -> Dictionary:
 	return {}
 
 func _object_network_text(o: Dictionary) -> String:
+	if not POWER_OBJ_KINDS.has(int(o.get("kind", 0))):
+		return ""
 	var wire: Dictionary = {}
 	var wires = snap.get("wires", [])
 	if wires is Array:
@@ -3736,8 +3739,13 @@ func _object_network_text(o: Dictionary) -> String:
 	var powered = o.get("powered", wire.get("powered", null))
 	if powered == null and not net.is_empty():
 		powered = not bool(net.get("outage", false))
+	if powered != null and not bool(powered) and not net.is_empty() \
+			and int(net.get("wire_cells", 0)) == 0 \
+			and int(net.get("gen", 0)) == 0 \
+			and int(net.get("cap", 0)) == 0:
+		return "供電：未接線（需用電線連至發電或電池）"
 	var txt := "電網：%s　供電：%s" % [
-		("#" + str(nid)) if nid != null else "未連接",
+		("電網 %d" % (int(nid) + 1)) if nid != null else "未連接",
 		"—" if powered == null else ("供電中" if bool(powered) else "未供電")]
 	if not net.is_empty():
 		txt += "（發電 %d／耗電 %d／儲電 %d/%d／電線 %s 格／裝置 %s／耗電裝置 %s%s）" % [
@@ -8284,7 +8292,7 @@ func _rebuild_lookup_maps() -> void:
 					dynamic_objs[cell] = o
 				if bool(o.get("burning", false)):
 					burning_objs[cell] = o
-				if o.get("network_id", null) != null:
+				if POWER_OBJ_KINDS.has(okind) and o.get("network_id", null) != null:
 					net_objs[cell] = o.get("network_id")
 	var zones = snap.get("zones", [])
 	if zones is Array:
@@ -8449,7 +8457,7 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 					burning_objs[cell] = e
 				else:
 					burning_objs.erase(cell)
-				if e.get("network_id", null) != null:
+				if POWER_OBJ_KINDS.has(new_k) and e.get("network_id", null) != null:
 					net_objs[cell] = e.get("network_id")
 				else:
 					net_objs.erase(cell)
@@ -9271,11 +9279,22 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		var pnet := int(pw.get("gen", 0)) - int(pw.get("use", 0))
 		var nets := _power_networks()
 		var out_count := 0
+		var unwired_count := 0
 		var net_tips: Array[String] = []
 		for n in nets:
 			if n is Dictionary:
+				var is_unwired_solo := int(n.get("wire_cells", 0)) == 0 \
+					and int(n.get("devices", 0)) <= 1 \
+					and int(n.get("cap", 0)) == 0 \
+					and int(n.get("gen", 0)) == 0
+				var net_state := ""
 				if bool(n.get("outage", false)):
-					out_count += 1
+					if is_unwired_solo:
+						unwired_count += 1
+						net_state = " 未接線"
+					else:
+						out_count += 1
+						net_state = " 停電"
 				var nid_disp := int(n.get("id", 0)) + 1
 				net_tips.append("電網 %d：發%d/耗%d 儲%d/%d 線%s 裝置%s/耗電%s%s" % [
 					nid_disp, int(n.get("gen", 0)),
@@ -9283,15 +9302,16 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 					int(n.get("cap", 0)), _fmt_num(n.get("wire_cells", null)),
 					_fmt_num(n.get("devices", null)),
 					_fmt_num(n.get("consumers", null)),
-					" 停電" if bool(n.get("outage", false)) else ""])
+					net_state])
 		lbl_surv_power.text = "電力 %d/%d%s%s" % [pst, pcap,
 			_trend_suffix("power", pst),
 			("・停電 %d 處" % out_count) if out_count > 0 else ""]
-		lbl_surv_power.tooltip_text = "發電 %d／耗電 %d%s%s" % [
+		lbl_surv_power.tooltip_text = "發電 %d／耗電 %d%s%s%s" % [
 			int(pw.get("gen", 0)), int(pw.get("use", 0)),
 			("；電線 %s 格" % _fmt_num(pw.get("wire_count", null)))
 				if pw.get("wire_count", null) != null else "",
-			("；" + "；".join(net_tips)) if not net_tips.is_empty() else ""]
+			("；" + "；".join(net_tips)) if not net_tips.is_empty() else "",
+			("；另有 %d 處電器未接線" % unwired_count) if unwired_count > 0 else ""]
 		lbl_surv_power.add_theme_color_override("font_color",
 			Color(0.72, 0.26, 0.20) if pst <= 5 or out_count > 0 else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
 
@@ -10799,7 +10819,7 @@ func _refresh_cell_inspector() -> void:
 				if bw is Dictionary and int(bw.get("x", -999)) == inspect_cell.x and int(bw.get("y", -999)) == inspect_cell.y:
 					var bpw := bool(bw.get("powered", true))
 					var bnet := int(bw.get("network_id", 0)) + 1
-					bp_v.add_child(_make_badge("電網 %d · %s" % [bnet, "供電中" if bpw else "未供電"], COL_MOSS if bpw else COL_VERMILION, COL_PAPER_TEXT))
+					bp_v.add_child(_make_badge("下層電線 · 電網 %d · %s" % [bnet, "供電中" if bpw else "未供電"], COL_MOSS if bpw else COL_VERMILION, COL_PAPER_TEXT))
 					break
 		cell_actions_box.add_child(bp_card)
 		var b_cancel := Button.new()
@@ -10842,12 +10862,11 @@ func _refresh_cell_inspector() -> void:
 				("損壞（待維修）" if bool(sst["broken"]) else \
 				("未通電" if not bool(sst["powered"]) else "待機"))
 			lines.append("狀態：%s" % sstate)
-			lines.append("供電：%s" % ("有" if bool(sst["powered"]) else "無"))
 			lines.append("損壞：%s" % ("是" if bool(sst["broken"]) else "否"))
 			lines.append("噴灌半徑：%s 格" % _fmt_num(sst["radius"]))
 		elif o.get("broken", null) != null and bool(o.get("broken", false)):
 			lines.append("狀態：損壞（待維修）")
-		if not is_natural:
+		if POWER_OBJ_KINDS.has(ok):
 			var net_txt := _object_network_text(o)
 			if net_txt != "":
 				lines.append(net_txt)
@@ -10881,12 +10900,14 @@ func _refresh_cell_inspector() -> void:
 	var wires_v = snap.get("wires", [])
 	if wires_v is Array:
 		for wv in wires_v:
-			if wv is Dictionary and int(wv.get("x", -999)) == inspect_cell.x 					and int(wv.get("y", -999)) == inspect_cell.y:
+			if wv is Dictionary and int(wv.get("x", -999)) == inspect_cell.x and int(wv.get("y", -999)) == inspect_cell.y:
+				var wire_nid_str := str(int(wv.get("network_id", 0)) + 1) if wv.get("network_id", null) != null else "—"
+				var wire_pw_str := "未供電" if not bool(wv.get("powered", true)) else "供電中"
 				if not obj_map.has(inspect_cell):
 					title_txt = "電線"
-				lines.append("電線：電網 %s，%s（物件下層）" % [
-					str(int(wv.get("network_id", 0)) + 1) if wv.get("network_id", null) != null else "—",
-					"未供電" if not bool(wv.get("powered", true)) else "供電中"])
+					lines.append("電線：電網 %s，%s" % [wire_nid_str, wire_pw_str])
+				elif not POWER_OBJ_KINDS.has(int((obj_map[inspect_cell] as Dictionary).get("kind", 0))):
+					lines.append("下層埋設電線：電網 %s（%s）" % [wire_nid_str, wire_pw_str])
 				break
 	if zone_map.has(inspect_cell):
 		var zk := int(zone_map[inspect_cell])

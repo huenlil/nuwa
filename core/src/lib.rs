@@ -3431,7 +3431,6 @@ impl Sim {
                 + self.stock_of("cheese") <= 0;
         if Self::is_robot(p) {
             return p.hunger < self.params.thresholds.hunger_eat
-                || self.power_outage
                 || !self.has_power_for_charge()
                 || colony_shortage
                 || Self::pawn_max_severity(p) >= 0.3;
@@ -4226,8 +4225,8 @@ impl Sim {
                     None => false,
                 }
             }
-            // non-power objects: legacy colony-wide readout
-            _ => !self.power_outage,
+            // non-power objects never require electricity
+            _ => true,
         }
     }
     /// Recompute generation/use/capacity from actual entities,
@@ -4783,7 +4782,7 @@ impl Sim {
             + stock_get("milk") + stock_get("meat")
             + stock_get("cheese");
         if is_bot {
-            if self.power_outage || !self.has_power_for_charge() {
+            if !self.has_power_for_charge() {
                 add(&mut sources, "mood.power_outage", -10.0);
             }
             if p.hunger < 15.0 {
@@ -8553,19 +8552,20 @@ impl Sim {
         }
         let fr = self.fault_probability(x, y);
         if fr > 0.0 { put(&mut m, "fault_risk", fr.into()); }
-        let powered = match cell_network.get(&(x, y)) {
-            Some(id) if Self::is_power_device(k) =>
-                networks.iter().find(|n| n.id == *id)
+        if Self::is_power_device(k) {
+            let powered = match cell_network.get(&(x, y)) {
+                Some(id) => networks.iter().find(|n| n.id == *id)
                     .map(|n| self.object_operational(x, y)
                         && !n.outage
                         && (n.gen > 0.0 || n.stored > 0.0
                             || n.use_ <= 0.0))
                     .unwrap_or(false),
-            _ => self.object_powered(x, y),
-        };
-        if !powered { put(&mut m, "powered", false.into()); }
-        if let Some(id) = cell_network.get(&(x, y)) {
-            put(&mut m, "network_id", (*id).into());
+                None => false,
+            };
+            if !powered { put(&mut m, "powered", false.into()); }
+            if let Some(id) = cell_network.get(&(x, y)) {
+                put(&mut m, "network_id", (*id).into());
+            }
         }
         if k == ObjKind::Battery {
             put(&mut m, "charge",
@@ -9018,7 +9018,7 @@ impl Sim {
                     format!("low battery ({:.0}/100; prioritize core:charge; robots do not eat, drink, or sleep)", p.hunger)
                 });
             }
-            if self.power_outage || !self.has_power_for_charge() {
+            if !self.has_power_for_charge() {
                 urgent_status.push(if zh {
                     "聚落電力不足或停電（影響機器人充電）".into()
                 } else {
@@ -14338,6 +14338,61 @@ mod tests {
                 .map(|st| st.charge).unwrap_or(0.0)).sum();
         assert!((charge_sum - 80.0).abs() < 1.0,
             "stored distributed to batteries: {charge_sum}");
+    }
+
+    #[test]
+    fn non_power_objects_never_report_unpowered_or_network_id() {
+        let mut sim = Sim::new(42);
+        // isolated lamp triggers colony outage (another grid is unpowered)
+        sim.set_object(60, 60, Some(ObjKind::Lamp));
+        // wall sitting directly on top of the existing solar<->battery wire
+        sim.set_object(53, 49, Some(ObjKind::Wall));
+        let non_power = [
+            (53, 49, ObjKind::Wall),
+            (61, 60, ObjKind::Bed),
+            (62, 60, ObjKind::SleepingBag),
+            (63, 60, ObjKind::Stove),
+            (64, 60, ObjKind::CraftingBench),
+            (65, 60, ObjKind::ResearchBench),
+            (66, 60, ObjKind::Table),
+            (67, 60, ObjKind::WaterTank),
+            (68, 60, ObjKind::Campfire),
+        ];
+        for &(x, y, kind) in &non_power {
+            sim.set_object(x, y, Some(kind));
+        }
+        sim.recompute_power(false);
+        assert!(sim.power_outage, "isolated lamp puts its own grid in outage");
+        assert!(!sim.object_powered(60, 60), "isolated lamp is unpowered");
+        for &(x, y, kind) in &non_power {
+            assert!(sim.object_powered(x, y),
+                "non-power object {kind:?} at ({x},{y}) must stay powered");
+        }
+        let snap = sim.snapshot();
+        let objs = snap["objects"].as_array().unwrap();
+        for &(x, y, kind) in &non_power {
+            let o = objs.iter()
+                .find(|o| o["x"] == x && o["y"] == y)
+                .expect("non-power object in snapshot");
+            assert!(o.get("powered").is_none(),
+                "non-power object {kind:?} at ({x},{y}) must not emit powered: {o}");
+            assert!(o.get("network_id").is_none(),
+                "non-power object {kind:?} at ({x},{y}) must not emit network_id: {o}");
+        }
+        let lamp = objs.iter()
+            .find(|o| o["x"] == 60 && o["y"] == 60)
+            .expect("isolated lamp in snapshot");
+        assert_eq!(lamp.get("powered"), Some(&serde_json::json!(false)));
+        assert!(lamp.get("network_id").is_some(),
+            "isolated lamp must emit network_id: {lamp}");
+
+        // robot with colony battery charge available must not get mood.power_outage
+        assert!(sim.has_power_for_charge());
+        let bot_idx = sim.pawns.iter().position(|p| p.alive && Sim::is_robot(p))
+            .expect("Sim::new includes a robot pawn");
+        let (_, sources) = sim.compute_mood(bot_idx);
+        assert!(!sources.iter().any(|(k, _)| k == "mood.power_outage"),
+            "robot should not suffer mood.power_outage when colony can charge: {sources:?}");
     }
 
     #[test]
@@ -22776,14 +22831,13 @@ impl SyncSession {
 
         // Objects incremental diff via dirty log + computed set + topology delta.
         let w = sim.w;
-        let outage_flipped = sim.power_outage != self.last_power_outage;
         let room_changed = sim.room_rev != self.last_room_rev;
         let obj_overflow = sim.object_rev.wrapping_sub(self.last_object_rev)
             > sim.object_log.len() as u64;
         let mut changed_cells: std::collections::BTreeSet<(i32, i32)> =
             std::collections::BTreeSet::new();
 
-        if room_changed || outage_flipped || obj_overflow {
+        if room_changed || obj_overflow {
             for (i, o) in sim.objects.iter().enumerate() {
                 if o.is_some() {
                     changed_cells.insert(((i as i32) % w, (i as i32) / w));
