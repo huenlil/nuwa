@@ -6,7 +6,7 @@
   "ui.hud.time": "第 {day} 天 {hour} ({phase})",
   "ui.hud.tick": "Tick {tick}",
   "ui.hud.weather_placeholder": "天氣：—",
-  "ui.hud.power": "⚡ {stored}/{cap}",
+  "ui.hud.power": "電力 {stored}/{cap}",
   "ui.hud.other_stock_title": "其他庫存",
   "ui.hud.other_stock_empty": "（無其他庫存）",
   "ui.hud.alerts_title": "警示與事件",

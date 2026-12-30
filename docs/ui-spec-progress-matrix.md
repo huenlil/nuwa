@@ -11,13 +11,13 @@
 | 類別 | 對應章節 | 項目數 | ✅ 已完成 | 🟡 部分 | ❌ 待實作 | 主要實作檔 |
 |---|---|:---:|:---:|:---:|:---:|---|
 | **全域主題與 Design Tokens** | §4 | 10 | 8 | 2 | 0 | [honogurashi_theme.tres](file:///D:/AILab/nuwa/client/ui/honogurashi_theme.tres)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
-| **防陽春五條鐵律** | §4.1 | 5 | 1 | 2 | 2 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
+| **防陽春五條鐵律** | §4.1 | 5 | 4 | 1 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **HUD 五大區塊** | §5 | 6 | 5 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) |
 | **基礎浮動視窗 (`NuwaWindow`)** | §6.1 | 6 | 6 | 0 | 0 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd) |
-| **核心管理面板** | §6.2 | 21 | 5 | 7 | 9 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
+| **核心管理面板** | §6.2 | 21 | 10 | 5 | 6 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
 | **系統選單** | §7 | 5 | 4 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
-| **合計** | — | **58** | **34** | **13** | **11** | — |
+| **合計** | — | **58** | **42** | **10** | **6** | — |
 
 ---
 
@@ -44,9 +44,9 @@
 |---|---|:---:|---|
 | R-01 | 禁止「純文字列表＋遠端按鈕」；獨立 Card／格線且中段空白 `≤ 15%` | 🟡 | 系統視窗 6 分頁已改為格線表格＋圖示並匯出；**倉庫、工作矩陣、藍圖／預製**仍是扁平純文字／無底框列 |
 | R-02 | 強制獨立 `#2E2924` 標題列與明確 Tab 選中態 | ✅ | 全遊戲浮動視窗已統一套用 `#2E2924` 深炭木標題列（僅頂部圓角、`#F0E8DC` 淺字、關閉鈕）；系統視窗 Tab 選中態已修正 |
-| R-03 | 嚴禁系統彩色 Emoji，統一改用單色向量／SVG 或和風圖示 | ❌ | [main.gd](file:///D:/AILab/nuwa/client/main.gd) 仍有 **64 處以上**彩色 Emoji（`🔒`、`⚠`、`▶`、`🔥`、`🧭`、`🏹`、`🧺`、`⚔`、`🗺` 等） |
-| R-04 | 進度類必用 **ProgressBar**；分類／狀態禁用文字括號改用 **Badge / Chip** | ❌ | 已建立共用 `_make_badge()` 工廠函式；生產訂單尚缺 `ProgressBar`、`【自動】`/`[加工台]`/狀態尚未全面替換為 Badge/Chip；配方材料→產出未顯示雙邊圖示 |
-| R-05 | 未解鎖／不可用項整卡透明度 `0.55` ＋單色深木鎖頭圖示 | 🟡 | 生產／貿易未解鎖項已有文字淡化與按鈕禁用，但未統一 `modulate.a = 0.55` 且仍使用彩色 `🔒` |
+| R-03 | 嚴禁系統彩色 Emoji，統一改用單色向量／SVG 或和風圖示 | ✅ | `main.gd`、`i18n_data.gd`、`locales/*.json` 全數清除彩色 Emoji（驗證 0 筆），改用單色漢字印記、幾何符號與 ADR-11 `||/1x/3x/6x` |
+| R-04 | 進度類必用 **ProgressBar**；分類／狀態禁用文字括號改用 **Badge / Chip** | ✅ | 共用 `_make_badge()` 已套用至生產（工作站、自動、狀態）、野生動物（獵殺／馴養）、遠征（遠征中／待命）；生產訂單改用 `ProgressBar`；配方改雙邊 `item_*.png` 圖示流 |
+| R-05 | 未解鎖／不可用項整卡透明度 `0.55` ＋單色深木鎖頭圖示 | ✅ | 新增 `_get_lock_icon()` 單色深木鎖頭貼圖，生產配方與建造列未解鎖項皆套用 `modulate.a = 0.55` ＋鎖頭圖示 |
 
 ---
 
@@ -96,9 +96,9 @@
 |---|---|:---:|---|
 | PR-01 | 裝置篩選列＋用途分類篩選列（同步篩選佇列與配方） | ✅ | 已實作並隨執行檔匯出（含數量與高亮） |
 | PR-02 | 格線表格、斑馬紋底色、產出 `20×20` 圖示 | ✅ | 已實作並隨執行檔匯出 |
-| PR-03 | 訂單佇列 **ProgressBar**（完成／目標／剩餘） | ❌ | 待補 |
-| PR-04 | 圓角顏色 **Badge / Chip**（工作站、自動、執行中／等待／缺料） | ❌ | 待取代 `[加工台]`、`【自動】` 等文字括號 |
-| PR-05 | 配方材料→產出雙邊 `item_*.png` 圖示＋未解鎖 `0.55` 透明度與單色鎖頭 | ❌ | 目前僅配方名稱旁有單一圖示；待補雙邊圖示、`0.55` 透明度與單色鎖頭 |
+| PR-03 | 訂單佇列 **ProgressBar**（完成／目標／剩餘） | ✅ | 已於 `_add_grid_row` 實作 `count`/`until`/`forever` 三模式進度條與說明文字 |
+| PR-04 | 圓角顏色 **Badge / Chip**（工作站、自動、執行中／等待／缺料） | ✅ | 已全數替換為 `_make_badge()` 圓角顏色膠囊 |
+| PR-05 | 配方材料→產出雙邊 `item_*.png` 圖示＋未解鎖 `0.55` 透明度與單色鎖頭 | ✅ | 已實作 `io_maps` 雙邊 `18×18` 圖示流、`modulate.a = 0.55` 與 `_get_lock_icon()` |
 
 ### 5.3 其他核心面板
 
@@ -107,10 +107,10 @@
 | M-01 | **科技樹（ADR-15）** | 5 階橫向卷軸、貝茲曲線、已完成印章／研究中進度條 | ✅ | [tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) 已完整實作 |
 | M-02 | **工作優先級矩陣** | `#EFE6D8` 隔行底色、頭像＋情緒點、`1–4`/`X` 視覺層級區分 | ❌ | `_rebuild_work_window` 目前為無底色扁平 `GridContainer` |
 | M-03 | **日程表（Schedule）** | 24h 色帶格子（深木／靛藍／暖橘／苔綠）＋拖曳刷塗 | 🟡 | 已有基礎排程編輯，待核對拖曳刷塗與色帶視覺 |
-| M-04 | **動物與野生（Animals / Wildlife）** | Def/Mod 多物種、物種篩選、圖示＋格線／Card＋指令切換 | 🟡 | 已改格線＋物種篩選＋`20×20` 圖示並匯出（待去彩色 Emoji） |
+| M-04 | **動物與野生（Animals / Wildlife）** | Def/Mod 多物種、物種篩選、圖示＋格線／Card＋指令切換 | ✅ | 已改格線＋物種篩選＋`20×20` 圖示＋獵殺／馴養 Badge，並清除彩色 Emoji |
 | M-05 | **貿易（Trade）** | 電池狀態列、分類篩選、商隊／遠端目錄／訂單格線＋圖示 | ✅ | 已改格線＋分類篩選＋`20×20` 圖示並匯出 |
 | M-06 | **派系／組長（Factions & Leader）** | 組長卡、推選表、修正後分工表（`action_id`/`reason`/`status`）、派系與訴求表 | ✅ | 已修正分工表 `pawn → pawn` bug 並改格線匯出 |
-| M-07 | **遠征（Expedition）** | 目的地地圖表、選成員表、發射列、進行中表＋預覽 | 🟡 | 已改格線並匯出（待去彩色 Emoji） |
+| M-07 | **遠征（Expedition）** | 目的地地圖表、選成員表、發射列、進行中表＋預覽 | ✅ | 已改格線＋遠征中／待命 Badge，並清除彩色 Emoji |
 | M-08 | **倉庫與產銷平衡（Warehouse）** | 三大分類卡片＋庫存條＋每分鐘趨勢（`+2/m`、`-1/m`）＋物資圖示 | ❌ | 目前為無外框扁平列，缺分類卡片／格線與 `item_*.png` 圖示 |
 | M-09 | **建造藍圖詳情（Blueprint Card）** | 材料進度條、道路連接加成、電網 `network_id` 與供電狀態 | 🟡 | 待核對是否符合 Card 化與 ProgressBar |
 

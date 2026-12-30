@@ -6,7 +6,7 @@
   "ui.hud.time": "Day {day} {hour} ({phase})",
   "ui.hud.tick": "Tick {tick}",
   "ui.hud.weather_placeholder": "Weather: —",
-  "ui.hud.power": "⚡ {stored}/{cap}",
+  "ui.hud.power": "PWR {stored}/{cap}",
   "ui.hud.other_stock_title": "Other Stock",
   "ui.hud.other_stock_empty": "(none)",
   "ui.hud.alerts_title": "Alerts & Events",
