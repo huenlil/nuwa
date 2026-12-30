@@ -16,7 +16,8 @@
 | **基礎浮動視窗 (`NuwaWindow`)** | §6.1 | 6 | 5 | 0 | 1 | [nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd) |
 | **核心管理面板** | §6.2 | 21 | 1 | 11 | 9 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[tech_tree.gd](file:///D:/AILab/nuwa/client/tech_tree.gd) |
 | **系統選單** | §7 | 5 | 4 | 1 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
-| **合計** | — | **53** | **20** | **19** | **14** | — |
+| **夜晚光影與可讀性** | §4.2 | 5 | 0 | 0 | 5 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
+| **合計** | — | **58** | **20** | **19** | **19** | — |
 
 ---
 
@@ -127,7 +128,19 @@
 
 ---
 
-## 7. 建議實作排程
+## 7. 夜晚光影與可讀性（`Godot_spec.md` §4.2）
+
+| ID | 規格項目 | 目標值 | 狀態 | 現況與待辦說明 |
+|---|---|---|:---:|---|
+| N-01 | 夜晚全域環境光底線 | `#5B698C`–`#6A789B`（黃昏 `#E8A67A` 平滑 Lerp） | ❌ | 現行 `TINT_KEYS` 仍為偏暗 `#3A4668`，待調升為 `#637193` |
+| N-02 | 柔和琥珀局部暖光與重疊衰減 | `#FFE0A8`、高斯羽化至 0、能量 40%–55%、重疊 Clamp | ❌ | 現行 2D `energy=1.55`／2.5D `base_e=1.15` 偏強且重疊易過曝 |
+| N-03 | 網格與藍圖吃進日夜調色 | 夜間藍圖透明度 `0.45–0.60`、淡暖灰／靛藍 | ❌ | 現行 2.5D `bp_mat` 與 2D 藍圖未套 `day_tint` 導致夜裡發白 |
+| N-04 | 雨絲粒子與暗角降干擾 | 雨絲 Alpha `0.20–0.30`、`#B8C8DC`、降密度；暗角 `≤ 15%` | ❌ | 現行雨絲 Alpha `0.85`／`amount=1100`、暗角 `0.18` 偏重 |
+| N-05 | 夜晚角色底光與腳底標記圈 | 受光下限高地形 10%–15%、腳底圓環 Alpha `0.20–0.30` | ❌ | 現行角色與地形同乘 `cur_day_tint`，夜間缺柔和腳底識別圈 |
+
+---
+
+## 8. 建議實作排程
 
 - **Phase 1 — 全域骨架與防陽春基礎**
   - 完成 `T-03` / `W-06`（全浮動視窗統一 `#2E2924` 深炭木標題列）。
