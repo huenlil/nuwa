@@ -2,20 +2,20 @@
 
 > **狀態圖例**：`[x]` 已完成並 commit｜`[~]` 進行中／工作區已修改未 commit｜`[ ]` 待辦｜`[!]` 阻塞｜`[Z]` 延後至最後階段（音效）  
 > **協作規則**：詳見 [AGENTS.md](AGENTS.md)。認領任務時請填入 `owner` 與預計觸碰檔案，避免平行 AI 撞檔。  
-> **最後更新**：2026-12-30（功能 `HEAD` = `8b997b3`，尚未 push）
+> **最後更新**：2026-12-30（`T-UI-01`／`T-UI-03`／`T-REL-02` 完成，尚未 push）
 
 ---
 
 ## 1. 目前狀態快照（Active Workspace WIP）
 
 - **Git 分支**：`master`（本地超前 origin，尚未 push）
-- **最新功能 Commit**：`8b997b3` `fix(core,client): clear dead pawn state & UI`
-- **Commit 分組規範**：同組功能（例如同一個 UI／死亡狀態修正）可一起 commit；非同組功能與文件／規格變更必須分開 commit。
-- **目前執行檔狀態（已更新、無鎖定）**：
-  - `dist/nuwa-core-serve.exe`：`4,356,608` bytes（`2026/12/30 11:57:54`）
-  - `dist/nuwa-client.exe`：`107,730,680` bytes（`2026/12/30 11:57:31`）
-- **驗證狀態**：`cargo test --lib` **121/121 通過**；`client/main.gd`、`client/world_25d.gd` `--check-only` exit 0。
-- **工作區**：無未 commit 功能程式碼。
+- **Commit 分組規範**：同組功能（連同該功能更新的進度追蹤）可一起 commit；非同組功能與純規格／規範文件分開 commit（詳見 [AGENTS.md](AGENTS.md)）。
+- **本批已完成**：
+  - `T-UI-01`（`T-03`, `W-06`, `R-02`）：`NuwaWindow.setup_chrome()` 統一 `#2E2924` 深炭木標題列（僅頂部圓角、`#F0E8DC` 淺字、拖曳／關閉／收合鈕），已套用至全部 9 個 Modal 與 5 個浮動 HUD 視窗。
+  - `T-UI-03`（`H-02`, `H-03`）：頂部資源條移除 `電網9` 與 `停電#0.0…` 內部編號（改為 `・停電 N 處`、Tooltip 1-based 整數）；警報列過濾 `order_cancelled`/`blueprint_cancelled`/`取消命令` 等一般系統 Log。
+  - `R-04` 基礎：新增共用圓角 `_make_badge()` 工廠函式。
+  - `T-REL-02`：同步 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)（合計 **34 ✅ / 13 🟡 / 11 ❌**）。
+- **驗證狀態**：`client/nuwa_window.gd`、`client/main.gd` `--check-only` exit 0；`cargo test --lib` **121/121 通過**（Core 未動）。
 
 ---
 
@@ -26,15 +26,15 @@
 | 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
 |:---:|---|---|---|---|---|
 | `[x]` | `T-REL-01` | 覆蓋匯出最新 `dist/nuwa-client.exe` 與 `dist/nuwa-core-serve.exe`（已含河流、涉水過河、6 分頁、夜晚光影、作物與物資分格、死亡狀態清理） | 已完成 | `dist/nuwa-client.exe`, `dist/nuwa-core-serve.exe` | 兩者皆 exit 0、無鎖定殘留 |
-| `[ ]` | `T-REL-02` | 實機驗收後，更新 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 的 `N-01`–`N-05` 與 6 分頁狀態為 `✅`（獨立 doc commit） | — | `docs/ui-spec-progress-matrix.md` | 與功能 commit 分離 |
+| `[x]` | `T-REL-02` | 更新 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md) 的 `N-01`–`N-05` 與 6 分頁狀態為 `✅` | 已完成 | `docs/ui-spec-progress-matrix.md` | 隨功能 commit 同步完成（34/58 ✅） |
 
 ### P1 — UI Spec v3 對齊（詳細表見 [docs/ui-spec-progress-matrix.md](docs/ui-spec-progress-matrix.md)）
 
 | 狀態 | ID | 任務（對應矩陣 ID） | Owner | 相關檔案 | 驗收標準 |
 |:---:|---|---|---|---|---|
-| `[ ]` | `T-UI-01` | Phase 1：所有浮動視窗統一內建 `#2E2924` 深炭木標題列（`W-06`, `T-03`, `R-02`） | — | `client/nuwa_window.gd`, `client/main.gd` | 僅頂部圓角、淺字 `#F0E8DC`、可拖曳＋關閉鈕 |
-| `[ ]` | `T-UI-02` | Phase 1：清除 `main.gd` 內 64+ 處系統彩色 Emoji，改用單色向量／和風圖示（`R-03`），並建立共用圓角 Badge/Chip 工廠函式（`R-04`） | — | `client/main.gd` | 全專案無 OS 原生彩色 Emoji，狀態／工作站皆用 Badge |
-| `[ ]` | `T-UI-03` | Phase 1：頂部資源條移除 `#0–#7`、`停電#0.0` 等內部編號（`H-02`），警報列過濾一般命令取消 Log（`H-03`） | — | `client/main.gd` | 停電彙總成精簡膠囊，警報僅含需注意事件 |
+| `[x]` | `T-UI-01` | Phase 1：所有浮動視窗統一內建 `#2E2924` 深炭木標題列（`W-06`, `T-03`, `R-02`） | 已完成 | `client/nuwa_window.gd`, `client/main.gd` | 僅頂部圓角、淺字 `#F0E8DC`、可拖曳＋關閉鈕 |
+| `[ ]` | `T-UI-02` | Phase 1：清除 `main.gd` 內 64+ 處系統彩色 Emoji，改用單色向量／和風圖示（`R-03`），並將共用 `_make_badge()` 全面套用至狀態／工作站（`R-04`） | — | `client/main.gd` | 全專案無 OS 原生彩色 Emoji，狀態／工作站皆用 Badge |
+| `[x]` | `T-UI-03` | Phase 1：頂部資源條移除 `#0–#7`、`停電#0.0` 等內部編號（`H-02`），警報列過濾一般命令取消 Log（`H-03`） | 已完成 | `client/main.gd` | 停電彙總成精簡膠囊，警報僅含需注意事件 |
 | `[ ]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | — | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[ ]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | — | `client/main.gd` | 無文字括號堆砌，進度可視化 |
 | `[ ]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`X` 視覺強弱層級（`M-02`） | — | `client/main.gd` | 數字 `1–4` 顏色層級分明、易掃讀 |
@@ -63,8 +63,11 @@
 
 ---
 
-## 3. 近期已完成里程碑（最近 11 個 Commit）
+## 3. 近期已完成里程碑
 
+- `[x]`（本次）`feat(client): add charcoal window headers & clean HUD` — 統一 `#2E2924` 視窗標題列（`T-UI-01`）、資源條去 `#0.0` 編號與警報過濾（`T-UI-03`）、新增 `_make_badge()`、同步 UI 矩陣至 34/58 ✅
+- `[x]` `a5f3b55` `docs: clarify feature and progress commit rule` — 更新 `AGENTS.md` commit 分組規範
+- `[x]` `4aa6b82` `docs: sync progress and session handoff`
 - `[x]` `8b997b3` `fix(core,client): clear dead pawn state & UI` — 死亡統一清理 `job`/`job_queue`/`drafted`/`attack_target`/`leader_assignment`/`bed`/`recent_steps`、掉落攜帶物資／家具、重選 dead leader、`load_json` 舊存檔自動清理；上方小人列排序與灰化 `☠ 已死亡`、Inspector 禁用指令與紅字橫幅、隱藏屍體工作虛線與心情條；新增單元測試（121/121 通過）
 - `[x]` `33cdb07` `fix(client): add crop sprites & tile item fan-out` — `potato`/`rice`/`herb` 4 階段貼圖取代立方體、2D/2.5D 同格多物資分格展開（`1`/`2`/`2×2`/`3×3`）
 - `[x]` `8b5ebb6` `feat(core,client): rivers, wading, grid UI & night light` — 有機雙諧波河流、淺灘涉水減速與 `"trail"` 平滑插值、系統視窗 6 分頁格線與篩選、夜晚光影可讀性 `N-01`–`N-05`

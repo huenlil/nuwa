@@ -22,8 +22,124 @@ var _start_mouse := Vector2.ZERO
 var _start_rect := Rect2()
 var _anim_tween: Tween
 
+var title_bar: PanelContainer
+var header_row: HBoxContainer
+var title_label: Label
+var close_button: Button
+var body_vbox: VBoxContainer
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+
+func _make_header_btn_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	return sb
+
+func make_header_button(label_txt: String, compact: bool = false) -> Button:
+	var b := Button.new()
+	b.text = label_txt
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(22, 20) if compact else Vector2(24, 22)
+	b.add_theme_stylebox_override("normal", _make_header_btn_style(Color(0.24, 0.21, 0.18, 0.95), Color(0.42, 0.36, 0.30)))
+	b.add_theme_stylebox_override("hover", _make_header_btn_style(Color(0.784, 0.353, 0.267, 0.95), Color(0.90, 0.55, 0.45)))
+	b.add_theme_stylebox_override("pressed", _make_header_btn_style(Color(0.68, 0.28, 0.20, 0.98), Color(0.86, 0.50, 0.40)))
+	b.add_theme_color_override("font_color", Color(0.941, 0.910, 0.863))
+	b.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.95))
+	b.add_theme_color_override("font_pressed_color", Color(1.0, 0.98, 0.95))
+	return b
+
+func setup_chrome(title_text: String, show_close: bool = true, body_pad: int = 10,
+		on_close: Callable = Callable(),
+		body_bg: Color = Color(0.953, 0.925, 0.882, 0.96),
+		border_col: Color = Color(0.353, 0.290, 0.227),
+		compact_bar: bool = false) -> VBoxContainer:
+	var outer := StyleBoxFlat.new()
+	outer.bg_color = body_bg
+	outer.border_color = border_col
+	outer.set_border_width_all(2)
+	outer.set_corner_radius_all(8)
+	outer.set_content_margin_all(0)
+	outer.shadow_color = Color(0.18, 0.16, 0.14, 0.28)
+	outer.shadow_size = 7
+	outer.shadow_offset = Vector2(0, 3)
+	add_theme_stylebox_override("panel", outer)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 0)
+	root_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(root_v)
+
+	title_bar = PanelContainer.new()
+	var bar_sb := StyleBoxFlat.new()
+	bar_sb.bg_color = Color(0.180, 0.161, 0.141, 0.98)  # #2E2924
+	bar_sb.corner_radius_top_left = 6
+	bar_sb.corner_radius_top_right = 6
+	bar_sb.corner_radius_bottom_left = 0
+	bar_sb.corner_radius_bottom_right = 0
+	bar_sb.border_width_bottom = 1
+	bar_sb.border_color = Color(0.353, 0.290, 0.227)
+	bar_sb.content_margin_left = 10 if compact_bar else 12
+	bar_sb.content_margin_top = 4 if compact_bar else 6
+	bar_sb.content_margin_right = 6 if compact_bar else 8
+	bar_sb.content_margin_bottom = 4 if compact_bar else 6
+	title_bar.add_theme_stylebox_override("panel", bar_sb)
+	root_v.add_child(title_bar)
+
+	header_row = HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 6)
+	header_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_bar.add_child(header_row)
+
+	title_label = Label.new()
+	title_label.text = title_text
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_label.clip_text = true
+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title_label.add_theme_color_override("font_color", Color(0.941, 0.910, 0.863))  # #F0E8DC
+	header_row.add_child(title_label)
+
+	if show_close:
+		close_button = make_header_button("✕", compact_bar)
+		if on_close.is_valid():
+			close_button.pressed.connect(on_close)
+		header_row.add_child(close_button)
+
+	var body_margin := MarginContainer.new()
+	body_margin.add_theme_constant_override("margin_left", body_pad)
+	body_margin.add_theme_constant_override("margin_right", body_pad)
+	body_margin.add_theme_constant_override("margin_top", body_pad)
+	body_margin.add_theme_constant_override("margin_bottom", body_pad)
+	body_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_v.add_child(body_margin)
+
+	body_vbox = VBoxContainer.new()
+	body_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body_vbox.add_theme_constant_override("separation", 6)
+	body_margin.add_child(body_vbox)
+
+	drag_bar_h = 28.0 if compact_bar else 36.0
+	return body_vbox
+
+func set_title(t: String) -> void:
+	if title_label:
+		title_label.text = t
+
+func set_title_font_size(sz: int) -> void:
+	if title_label:
+		title_label.add_theme_font_size_override("font_size", sz)
+	if close_button:
+		close_button.add_theme_font_size_override("font_size", maxi(11, sz - 2))
 
 func _convert_to_pixel_rect() -> Rect2:
 	var r := Rect2(global_position, size)
@@ -84,7 +200,8 @@ func _hit_mode(local_pos: Vector2) -> String:
 				return "r"
 			if local_pos.y >= h - 6.0 and local_pos.x <= w - 18.0:
 				return "b"
-	if draggable and local_pos.y >= 0.0 and local_pos.y <= drag_bar_h and local_pos.x >= 0.0 and local_pos.x <= w:
+	var bar_h := maxf(drag_bar_h, title_bar.size.y) if title_bar != null else drag_bar_h
+	if draggable and local_pos.y >= 0.0 and local_pos.y <= bar_h and local_pos.x >= 0.0 and local_pos.x <= w:
 		return "drag"
 	return ""
 

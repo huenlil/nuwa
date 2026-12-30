@@ -1094,6 +1094,9 @@ func _apply_font_size(sz: int) -> void:
 	if lbl_cell_title: lbl_cell_title.add_theme_font_size_override("font_size", title_sz)
 	if lbl_ai_title: lbl_ai_title.add_theme_font_size_override("font_size", title_sz)
 	if lbl_menu_title: lbl_menu_title.add_theme_font_size_override("font_size", title_sz)
+	for w in all_windows:
+		if w != null and w.has_method("set_title_font_size"):
+			w.set_title_font_size(title_sz if all_modals.has(w) else sz)
 	if lbl_ai_info: lbl_ai_info.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_ai_hint: lbl_ai_hint.add_theme_font_size_override("font_size", sub_sz)
 	if lbl_menu_hint: lbl_menu_hint.add_theme_font_size_override("font_size", sub_sz)
@@ -1981,6 +1984,35 @@ func _make_bar(fill_color: Color) -> ProgressBar:
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
 
+const ALERT_IGNORED_KINDS := [
+	"order_cancelled", "blueprint_cancelled", "move_ordered",
+	"remote_order_placed", "remote_order_cancelled", "job_cancelled",
+	"drafted", "undrafted",
+]
+
+func _make_badge(text: String, bg_col: Color, text_col: Color = COL_INK,
+		border_col: Color = Color(0, 0, 0, 0)) -> PanelContainer:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg_col
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 7
+	sb.content_margin_right = 7
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	if border_col.a > 0.0:
+		sb.border_color = border_col
+		sb.set_border_width_all(1)
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.add_theme_color_override("font_color", text_col)
+	lbl.add_theme_font_size_override("font_size", maxi(11, ui_font_size - 2))
+	pc.add_child(lbl)
+	return pc
+
 func _make_modal(win_id: String, min_w: float) -> PanelContainer:
 	var p := _make_nuwa_window(win_id, "br", Vector2(min_w * 0.65, 160.0), true)
 	p.visible = false
@@ -2161,17 +2193,12 @@ func _setup_hud() -> void:
 	other_stock_panel.anchor_left = 0.0; other_stock_panel.anchor_right = 0.0
 	other_stock_panel.anchor_top = 0.0; other_stock_panel.anchor_bottom = 0.0
 	other_stock_panel.offset_left = 6.0
-	other_stock_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 6))
 	root.add_child(other_stock_panel)
 
-	var os_v := VBoxContainer.new()
+	var os_v: VBoxContainer = other_stock_panel.setup_chrome(
+		tr_key("ui.hud.other_stock_title"), false, 6, Callable(),
+		Color(COL_WASHI, 0.92), COL_WOOD, true)
 	os_v.add_theme_constant_override("separation", 3)
-	other_stock_panel.add_child(os_v)
-
-	var os_hdr := Label.new()
-	os_hdr.text = tr_key("ui.hud.other_stock_title")
-	os_hdr.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	os_v.add_child(os_hdr)
 
 	lbl_other_stock = Label.new()
 	lbl_other_stock.text = tr_key("ui.hud.other_stock_empty")
@@ -2197,24 +2224,14 @@ func _setup_hud() -> void:
 	alerts_panel.anchor_left = 1.0; alerts_panel.anchor_right = 1.0
 	alerts_panel.anchor_top = 0.0; alerts_panel.anchor_bottom = 0.0
 	alerts_panel.offset_right = -6.0
-	alerts_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.92), COL_WOOD, 6))
 	root.add_child(alerts_panel)
 
-	var al_outer := VBoxContainer.new()
+	var al_outer: VBoxContainer = alerts_panel.setup_chrome(
+		tr_key("ui.hud.alerts_title"), false, 6, Callable(),
+		Color(COL_WASHI, 0.92), COL_WOOD, true)
 	al_outer.add_theme_constant_override("separation", 3)
-	alerts_panel.add_child(al_outer)
-
-	var al_hdr_row := HBoxContainer.new()
-	al_outer.add_child(al_hdr_row)
-	var al_hdr := Label.new()
-	al_hdr.text = tr_key("ui.hud.alerts_title")
-	al_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	al_hdr.add_theme_color_override("font_color", Color(0.62, 0.38, 0.18))
-	al_hdr_row.add_child(al_hdr)
-	var al_collapse := Button.new()
-	al_collapse.text = "▾"
-	al_collapse.focus_mode = Control.FOCUS_NONE
-	al_hdr_row.add_child(al_collapse)
+	var al_collapse: Button = alerts_panel.make_header_button("▾", true)
+	alerts_panel.header_row.add_child(al_collapse)
 
 	var al_scroll := ScrollContainer.new()
 	al_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2295,35 +2312,19 @@ func _setup_hud() -> void:
 	inspector_panel = _make_nuwa_window("inspector", "br", Vector2(240, 160), true)
 	inspector_panel.anchor_left = 0.0; inspector_panel.anchor_right = 0.0
 	inspector_panel.anchor_top = 1.0; inspector_panel.anchor_bottom = 1.0
-	inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.95), COL_WOOD, 7))
 	inspector_panel.visible = false
 	root.add_child(inspector_panel)
 
-	var insp_outer := VBoxContainer.new()
-	insp_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var insp_outer: VBoxContainer = inspector_panel.setup_chrome(
+		"人物資訊", true, 8, func() -> void:
+			selected = -1
+			follow_selected = false
+			targeted_hostile_id = null
+			inspector_panel.visible = false
+			hud_dirty = true
+			queue_redraw(),
+		Color(COL_WASHI, 0.95), COL_WOOD, true)
 	insp_outer.add_theme_constant_override("separation", 3)
-	inspector_panel.add_child(insp_outer)
-
-	var insp_drag_row := HBoxContainer.new()
-	insp_outer.add_child(insp_drag_row)
-	var insp_drag_hdr := Label.new()
-	insp_drag_hdr.text = "人物資訊"
-	insp_drag_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	insp_drag_hdr.add_theme_font_size_override("font_size", 11)
-	insp_drag_hdr.add_theme_color_override("font_color", COL_MUTED)
-	insp_drag_row.add_child(insp_drag_hdr)
-	var btn_insp_close := Button.new()
-	btn_insp_close.text = "✕"
-	btn_insp_close.focus_mode = Control.FOCUS_NONE
-	btn_insp_close.pressed.connect(func() -> void:
-		selected = -1
-		follow_selected = false
-		targeted_hostile_id = null
-		inspector_panel.visible = false
-		hud_dirty = true
-		queue_redraw()
-	)
-	insp_drag_row.add_child(btn_insp_close)
 
 	insp_scroll = ScrollContainer.new()
 	insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2633,35 +2634,18 @@ func _setup_hud() -> void:
 	cell_inspector_panel = _make_nuwa_window("cell_inspector", "br", Vector2(230, 140), true)
 	cell_inspector_panel.anchor_left = 0.0; cell_inspector_panel.anchor_right = 0.0
 	cell_inspector_panel.anchor_top = 1.0; cell_inspector_panel.anchor_bottom = 1.0
-	cell_inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(COL_WASHI, 0.95), COL_WOOD, 7))
 	cell_inspector_panel.visible = false
 	root.add_child(cell_inspector_panel)
 
-	var cell_outer := VBoxContainer.new()
-	cell_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var cell_outer: VBoxContainer = cell_inspector_panel.setup_chrome(
+		"物件與地塊資訊", true, 8, func() -> void:
+			selected_animal_id = -1
+			inspect_cell = Vector2i(-1, -1)
+			cell_inspector_panel.visible = false
+			hud_dirty = true
+			queue_redraw(),
+		Color(COL_WASHI, 0.95), COL_WOOD, true)
 	cell_outer.add_theme_constant_override("separation", 3)
-	cell_inspector_panel.add_child(cell_outer)
-
-	var cell_drag_row := HBoxContainer.new()
-	cell_outer.add_child(cell_drag_row)
-	var cell_drag_hdr := Label.new()
-	cell_drag_hdr.text = "物件與地塊資訊"
-	cell_drag_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cell_drag_hdr.add_theme_font_size_override("font_size", 11)
-	cell_drag_hdr.add_theme_color_override("font_color", COL_MUTED)
-	cell_drag_row.add_child(cell_drag_hdr)
-
-	var btn_cell_close := Button.new()
-	btn_cell_close.text = "✕"
-	btn_cell_close.focus_mode = Control.FOCUS_NONE
-	btn_cell_close.pressed.connect(func() -> void:
-		selected_animal_id = -1
-		inspect_cell = Vector2i(-1, -1)
-		cell_inspector_panel.visible = false
-		hud_dirty = true
-		queue_redraw()
-	)
-	cell_drag_row.add_child(btn_cell_close)
 
 	cell_insp_scroll = ScrollContainer.new()
 	cell_insp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2843,18 +2827,12 @@ func _setup_hud() -> void:
 	tutorial_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	tutorial_panel.offset_right = -6.0
 	tutorial_panel.custom_minimum_size = Vector2(300, 0)
-	tutorial_panel.add_theme_stylebox_override("panel",
-		_make_panel_style(Color(0.98, 0.93, 0.80, 0.96),
-			Color(0.85, 0.62, 0.20), 8))
 	root.add_child(tutorial_panel)
-	var tut_v := VBoxContainer.new()
+	var tut_v: VBoxContainer = tutorial_panel.setup_chrome(
+		"教學", false, 8, Callable(),
+		Color(0.98, 0.93, 0.80, 0.96), Color(0.85, 0.62, 0.20), true)
 	tut_v.add_theme_constant_override("separation", 5)
-	tutorial_panel.add_child(tut_v)
-	lbl_tutorial_title = Label.new()
-	lbl_tutorial_title.text = "📖 教學"
-	lbl_tutorial_title.add_theme_color_override("font_color",
-		Color(0.62, 0.38, 0.18))
-	tut_v.add_child(lbl_tutorial_title)
+	lbl_tutorial_title = tutorial_panel.title_label
 	lbl_tutorial_body = Label.new()
 	lbl_tutorial_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tut_v.add_child(lbl_tutorial_body)
@@ -3040,21 +3018,9 @@ func _rebuild_build_bar() -> void:
 func _setup_warehouse_window(root: Control) -> void:
 	warehouse_win = _make_modal("warehouse", 560.0)
 	root.add_child(warehouse_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = warehouse_win.setup_chrome(
+		"倉庫與產銷平衡", true, 12, func() -> void: _hide_modal(warehouse_win))
 	v.add_theme_constant_override("separation", 6)
-	warehouse_win.add_child(v)
-	var hdr := HBoxContainer.new()
-	v.add_child(hdr)
-	var title := Label.new()
-	title.text = "倉庫與產銷平衡"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	hdr.add_child(title)
-	var b_close := Button.new()
-	b_close.text = "✕"
-	b_close.focus_mode = Control.FOCUS_NONE
-	b_close.pressed.connect(func() -> void: _hide_modal(warehouse_win))
-	hdr.add_child(b_close)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, 460)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3077,22 +3043,10 @@ func _open_systems(mode: String) -> void:
 func _setup_systems_window(root: Control) -> void:
 	sys_win = _make_modal("systems", 620.0)
 	root.add_child(sys_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = sys_win.setup_chrome(
+		"系統", true, 12, func() -> void: _hide_modal(sys_win))
 	v.add_theme_constant_override("separation", 6)
-	sys_win.add_child(v)
-	var hdr := HBoxContainer.new()
-	v.add_child(hdr)
-	sys_title = Label.new()
-	sys_title.text = "系統"
-	sys_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sys_title.add_theme_color_override("font_color",
-		Color(0.62, 0.28, 0.20))
-	hdr.add_child(sys_title)
-	var b_close := Button.new()
-	b_close.text = "✕"
-	b_close.focus_mode = Control.FOCUS_NONE
-	b_close.pressed.connect(func() -> void: _hide_modal(sys_win))
-	hdr.add_child(b_close)
+	sys_title = sys_win.title_label
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	v.add_child(tabs)
@@ -3680,11 +3634,11 @@ func _refresh_tutorial() -> void:
 		body = _str_field(step, ["body", "text", "hint", "description"])
 	tutorial_panel.visible = true
 	if done:
-		lbl_tutorial_title.text = "📖 教學（已完成／已跳過）"
+		lbl_tutorial_title.text = "教學（已完成／已跳過）"
 		lbl_tutorial_body.text = "教學已結束。想重看一次可按「重置教學」。"
 		lbl_tutorial_progress.text = ""
 	else:
-		lbl_tutorial_title.text = "📖 教學" + (("：" + title)
+		lbl_tutorial_title.text = "教學" + (("：" + title)
 			if title != "" else "")
 		lbl_tutorial_body.text = body if body != "" \
 			else "（core 未提供教學步驟文字）"
@@ -5519,13 +5473,9 @@ func _rebuild_warehouse_window() -> void:
 func _setup_architect_window(root: Control) -> void:
 	arch_win = _make_modal("arch", 460.0)
 	root.add_child(arch_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = arch_win.setup_chrome(
+		tr_key("ui.arch.title"), true, 12, func() -> void: _hide_modal(arch_win))
 	v.add_theme_constant_override("separation", 6)
-	arch_win.add_child(v)
-	var title := Label.new()
-	title.text = tr_key("ui.arch.title")
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(title)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.custom_minimum_size = Vector2(0, 290)
@@ -5626,13 +5576,9 @@ func _rebuild_architect_window() -> void:
 func _setup_prefab_window(root: Control) -> void:
 	prefab_win = _make_modal("prefab", 420.0)
 	root.add_child(prefab_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = prefab_win.setup_chrome(
+		tr_key("ui.prefab.title"), true, 12, func() -> void: _hide_modal(prefab_win))
 	v.add_theme_constant_override("separation", 6)
-	prefab_win.add_child(v)
-	var title := Label.new()
-	title.text = tr_key("ui.prefab.title")
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(title)
 	prefab_content = VBoxContainer.new()
 	prefab_content.add_theme_constant_override("separation", 6)
 	v.add_child(prefab_content)
@@ -5694,13 +5640,9 @@ func _rebuild_prefab_window() -> void:
 func _setup_work_window(root: Control) -> void:
 	work_win = _make_modal("work", 580.0)
 	root.add_child(work_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = work_win.setup_chrome(
+		tr_key("ui.work.title"), true, 12, func() -> void: _hide_modal(work_win))
 	v.add_theme_constant_override("separation", 6)
-	work_win.add_child(v)
-	var title := Label.new()
-	title.text = tr_key("ui.work.title")
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(title)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.custom_minimum_size = Vector2(0, 260)
@@ -5783,13 +5725,9 @@ func _rebuild_work_window() -> void:
 func _setup_research_window(root: Control) -> void:
 	research_win = _make_modal("research", 780.0)
 	root.add_child(research_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = research_win.setup_chrome(
+		tr_key("ui.research.title"), true, 12, func() -> void: _hide_modal(research_win))
 	v.add_theme_constant_override("separation", 6)
-	research_win.add_child(v)
-	var title := Label.new()
-	title.text = tr_key("ui.research.title")
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(title)
 	lbl_res_points = Label.new()
 	v.add_child(lbl_res_points)
 	lbl_res_current = Label.new()
@@ -5849,17 +5787,12 @@ func _setup_debug_window(root: Control) -> void:
 	debug_win = _make_modal("debug", 660.0)
 	_restore_anchors(debug_win, 0.0, 1.0, 0.0, 1.0, Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
 	root.add_child(debug_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = debug_win.setup_chrome(
+		tr_key("ui.debug.title"), true, 12, func() -> void: _hide_modal(debug_win))
 	v.add_theme_constant_override("separation", 6)
-	debug_win.add_child(v)
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 6)
 	v.add_child(hdr)
-	var title := Label.new()
-	title.text = tr_key("ui.debug.title")
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	hdr.add_child(title)
 	opt_dbg_pawn = OptionButton.new()
 	opt_dbg_pawn.focus_mode = Control.FOCUS_NONE
 	opt_dbg_pawn.add_item(tr_key("ui.debug.all_pawns"), 0)
@@ -5873,6 +5806,9 @@ func _setup_debug_window(root: Control) -> void:
 	opt_dbg_src.add_item(tr_key("ui.debug.src_player"), 3)
 	opt_dbg_src.item_selected.connect(func(_i: int) -> void: _refresh_debug_log())
 	hdr.add_child(opt_dbg_src)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(spacer)
 	var b_clr := Button.new()
 	b_clr.text = tr_key("ui.debug.clear")
 	b_clr.focus_mode = Control.FOCUS_NONE
@@ -5883,11 +5819,6 @@ func _setup_debug_window(root: Control) -> void:
 		_refresh_debug_log()
 	)
 	hdr.add_child(b_clr)
-	var b_cls := Button.new()
-	b_cls.text = tr_key("ui.debug.close")
-	b_cls.focus_mode = Control.FOCUS_NONE
-	b_cls.pressed.connect(func() -> void: _hide_modal(debug_win))
-	hdr.add_child(b_cls)
 
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -6386,14 +6317,10 @@ func _setup_menu_window(root: Control) -> void:
 	menu_win = _make_modal("menu", 640.0)
 	menu_win.custom_minimum_size = Vector2(640, 540)
 	root.add_child(menu_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = menu_win.setup_chrome(
+		"設定 Options", true, 12, func() -> void: _hide_modal(menu_win))
 	v.add_theme_constant_override("separation", 8)
-	menu_win.add_child(v)
-
-	lbl_menu_title = Label.new()
-	lbl_menu_title.text = "設定 Options"
-	lbl_menu_title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(lbl_menu_title)
+	lbl_menu_title = menu_win.title_label
 
 	settings_tabs = TabContainer.new()
 	settings_tabs.add_theme_stylebox_override("panel",
@@ -7072,13 +6999,9 @@ func _perform_quit() -> void:
 func _setup_save_window(root: Control) -> void:
 	save_win = _make_modal("save", 760.0)
 	root.add_child(save_win)
-	var v := VBoxContainer.new()
+	var v: VBoxContainer = save_win.setup_chrome(
+		"存檔／讀檔", true, 12, func() -> void: _hide_modal(save_win))
 	v.add_theme_constant_override("separation", 8)
-	save_win.add_child(v)
-	var title := Label.new()
-	title.text = "存檔／讀檔"
-	title.add_theme_color_override("font_color", Color(0.62, 0.28, 0.20))
-	v.add_child(title)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 12)
 	v.add_child(cols)
@@ -8273,30 +8196,30 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		var pcap := int(pw.get("cap", 200))
 		var pnet := int(pw.get("gen", 0)) - int(pw.get("use", 0))
 		var nets := _power_networks()
-		var out_ids: Array[String] = []
+		var out_count := 0
 		var net_tips: Array[String] = []
 		for n in nets:
 			if n is Dictionary:
 				if bool(n.get("outage", false)):
-					out_ids.append("#" + str(n.get("id", "?")))
-				net_tips.append("電網#%s 發%d/耗%d 儲%d/%d 線%s 裝置%s/耗電%s%s" % [
-					str(n.get("id", "?")), int(n.get("gen", 0)),
+					out_count += 1
+				var nid_disp := int(n.get("id", 0)) + 1
+				net_tips.append("電網 %d：發%d/耗%d 儲%d/%d 線%s 裝置%s/耗電%s%s" % [
+					nid_disp, int(n.get("gen", 0)),
 					int(n.get("use", 0)), int(n.get("stored", 0)),
 					int(n.get("cap", 0)), _fmt_num(n.get("wire_cells", null)),
 					_fmt_num(n.get("devices", null)),
 					_fmt_num(n.get("consumers", null)),
 					" 停電" if bool(n.get("outage", false)) else ""])
-		lbl_surv_power.text = "⚡ %d/%d%s%s%s" % [pst, pcap,
+		lbl_surv_power.text = "⚡ %d/%d%s%s" % [pst, pcap,
 			_trend_suffix("power", pst),
-			("・電網%d" % nets.size()) if not nets.is_empty() else "",
-			("・停電" + "、".join(out_ids)) if not out_ids.is_empty() else ""]
+			("・停電 %d 處" % out_count) if out_count > 0 else ""]
 		lbl_surv_power.tooltip_text = "發電 %d／耗電 %d%s%s" % [
 			int(pw.get("gen", 0)), int(pw.get("use", 0)),
 			("；電線 %s 格" % _fmt_num(pw.get("wire_count", null)))
 				if pw.get("wire_count", null) != null else "",
 			("；" + "；".join(net_tips)) if not net_tips.is_empty() else ""]
 		lbl_surv_power.add_theme_color_override("font_color",
-			Color(0.72, 0.26, 0.20) if pst <= 5 or not out_ids.is_empty() else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
+			Color(0.72, 0.26, 0.20) if pst <= 5 or out_count > 0 else (Color(0.66, 0.46, 0.12) if pnet < 0 else Color(0.55, 0.44, 0.16)))
 
 	var mood_sum := 0.0
 	for p in pawns:
@@ -8423,10 +8346,15 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 					"text": "⚠ 無儲物區：搬運暫停", "x": -1.0, "y": -1.0})
 	var ev_details = snap.get("event_details", [])
 	if ev_details is Array and not ev_details.is_empty():
-		for i in range(mini(ev_details.size(), 8)):
-			var ev = ev_details[i]
+		var shown := 0
+		for ev in ev_details:
+			if shown >= 8:
+				break
 			if not (ev is Dictionary): continue
 			var ek := str(ev.get("kind", ""))
+			var etxt := str(ev.get("text", ""))
+			if ek in ALERT_IGNORED_KINDS or etxt.contains("取消命令") or etxt.contains("命令取消") or etxt.contains("order_cancelled"):
+				continue
 			var level := "info"
 			if ek.contains("fire") or ek.contains("breach") or ek.contains("mood") \
 					or ek.contains("starv") or ek.contains("death") or ek.contains("leak"):
@@ -8434,14 +8362,22 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			elif ek.contains("shortage") or ek.contains("blocked") or ek.contains("hungry"):
 				level = "warning"
 			cards.append({"level": level,
-				"text": "• " + str(ev.get("text", "")),
+				"text": "• " + etxt,
 				"x": float(ev.get("x", -1)) if ev.get("x") != null else -1.0,
 				"y": float(ev.get("y", -1)) if ev.get("y") != null else -1.0})
+			shown += 1
 	else:
 		var evs: Array = snap.get("events", []) if snap.get("events") is Array else []
-		for i in range(mini(evs.size(), 8)):
-			cards.append({"level": "info", "text": "• " + str(evs[i]),
+		var shown := 0
+		for ev_s in evs:
+			if shown >= 8:
+				break
+			var s := str(ev_s)
+			if s.contains("取消命令") or s.contains("命令取消") or s.contains("order_cancelled") or s.contains("blueprint_cancelled"):
+				continue
+			cards.append({"level": "info", "text": "• " + s,
 				"x": -1.0, "y": -1.0})
+			shown += 1
 	if cards.is_empty():
 		cards.append({"level": "info",
 			"text": tr_key("ui.hud.events_empty"), "x": -1.0, "y": -1.0})
