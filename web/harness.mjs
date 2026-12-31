@@ -944,6 +944,36 @@ const touchTest = vm.runInContext(`
       out.desigCam = camX;
       fire('touchend', []);
       out.desigDone = designateDrag === null;
+      // T-WEB-26 iPad blueprint deploy: placement lives in cv.onclick,
+      // touch mouse-mode must synth click (was mouseup only -> never
+      // deployed). Capture posts; reset suppressClick (350ms timer is
+      // captured, not fired, in this harness).
+      const sent = []; const realPost = post;
+      post = (pp, bb) => { sent.push([pp, bb]); return Promise.resolve(); };
+      const tapMap = () => { suppressClick = false; camX = 50; camY = 50; T = 20;
+        fire('touchstart', [[800, 450]]); fire('touchend', []); };
+      bpMode = 'bed'; tapMap();
+      out.bpDeploy = sent.filter(([pp]) => pp === '/blueprint').length === 1
+        && sent[0][1].structure === 'bed'
+        && sent[0][1].x === 50 && sent[0][1].y === 50;
+      // double-tap same cell deploys exactly once (Hu)
+      tapMap();
+      out.bpDoubleTapOnce = sent.filter(([pp]) => pp === '/blueprint').length === 1;
+      // prefab + rotate icon button (iPad has no R key)
+      cabinRot = 0; rotatePrefab();
+      out.rotateBtn = cabinRot === 1;
+      bpMode = 'prefab:cabin2'; sent.length = 0; tapMap();
+      out.prefabDeploy = sent.length === 1 && sent[0][0] === '/blueprint'
+        && sent[0][1].prefab === 'cabin2' && sent[0][1].rotation === 1;
+      cabinRot = 0;
+      // move mode tap deploys too
+      bpMode = null; moveMode = { x: 1, y: 2 }; sent.length = 0; tapMap();
+      out.moveDeploy = sent.length === 1 && sent[0][0] === '/move'
+        && moveMode === null;
+      // designate tap: mouseup posts once, synth click must not double
+      bpMode = 'designate:chop'; sent.length = 0; tapMap();
+      out.desigOnce = sent.filter(([pp]) => pp === '/designate').length === 1;
+      post = realPost;
       bpMode = null;
     } finally { setTimeout = realST; clearTimeout = realCT; }
     return out;
@@ -1109,23 +1139,59 @@ const checks = [
     && html.includes("className='panelx'")],
   ['T-WEB-04 tap-not-swallowed: pointer freeze + outside close',
     html.includes('window._uiPointerDown')
-    && html.includes("id==='pawnbar')return")
+    && html.includes("id==='pawnbar'||id==='trackerlines'))return")
     && html.includes('anyPanelOpen()')
     && html.includes('e.target===cv&&anyPanelOpen()')],
   ['T-WEB-04 minimap clear of inspector/events',
     html.includes('function minimapRect()')
-    && html.includes('my:44')
+    && html.includes('my:56')
     && html.includes('#inspector{top:122px;bottom:66px;left:10px')
     && html.includes('#events{max-height:118px}')],
   ['T-WEB-22 minimap top-right, alert badge below it',
-    html.includes('mx:cv.width-mw-10,my:44')
-    && html.includes('#events{top:160px;right:10px}')],
-  ['T-WEB-23 translucent HUD backgrounds',
-    html.includes('.hud{background:rgba(243,236,225,.80)')
-    && html.includes('#survivalbar,#bottombar{background:rgba(46,41,36,.84)')
-    && html.includes('#pawnbar button{background:rgba(251,246,236,.78)')
-    && html.includes("ctx.fillStyle='rgba(46,41,36,.82)'")
-    && html.includes('ctx.globalAlpha=.88;ctx.drawImage(window._mmCache.canvas')],
+    html.includes('mx:cv.width-mw-10,my:56')
+    && html.includes('#events{top:176px;right:12px;width:min(250px,34vw);background:transparent')],
+  ['T-WEB-23/25 panels fully opaque (translucency removed, Hu)',
+    html.includes('.hud{background:#F3ECE1}')
+    && html.includes('#survivalbar,#bottombar{background:#2E2924}')
+    && html.includes('#pawnbar button{background:#FBF6EC}')
+    && html.includes("ctx.fillStyle='#2E2924';")
+    && !html.includes('background:rgba(243,236,225,.9')
+    && !html.includes('backdrop-filter:blur')
+    && html.includes('ctx.globalAlpha=1;ctx.drawImage(window._mmCache.canvas')],
+  ['T-WEB-25 WoW quest-tracker reminders: transparent, shadowed text',
+    html.includes('id="trackerlines"')
+    && html.includes('#events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none')
+    && html.includes('#alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A')
+    && html.includes('.trackerline{color:#FFF8EC')
+    && html.includes('text-shadow:0 1px 2px #000')
+    && html.includes("setHtmlCached('trackerlines',trackerAll.slice(0,6)")
+    && html.includes('pointer-events:none;overflow:visible')
+    && html.includes('#trackerlines a{pointer-events:auto')],
+  ['T-WEB-27 contrast vs Godot_spec s4/s9',
+    html.includes('--ink-soft:#4A4238')
+    && html.includes('button:hover{background:var(--vermillion-ink)!important')
+    && !html.includes('background:var(--vermillion);color:var(--ink-on-dark)')
+    && html.includes('.trackerline.warn{color:#FFD2BE}')
+    && html.includes('border-bottom:2px solid #9A7A52')
+    && html.includes('border-top:2px solid #9A7A52')
+    && !html.includes("background:${v<30?'var(--vermillion)'")
+    && html.includes('#objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}')],
+  ['T-WEB-24 screenshot audit: inspector/reason/touch/bubble/minimap/brand/contrast',
+    html.includes('#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1')
+    && html.includes("b.textContent=c?'▸ 展開':'收合 ✕'")
+    && html.includes("food_shortage:'食物不足'")
+    && html.includes('function reasonZh(r)')
+    && html.includes('reasonZh(a.reason)')
+    && !html.includes("理由：'+a.reason")
+    && html.includes('const IS_TOUCH=')
+    && html.includes('長按空地＝移動')
+    && html.includes('zone={x:mm.mx-14-ox')
+    && html.includes('bx=cx-w-T*0.3')
+    && html.includes('mx:cv.width-mw-10,my:56')
+    && !html.includes('<span class="brand">Nuwa')
+    && html.includes('<b>Nuwa（女媧）</b> <span id="ver"')
+    && html.includes('#pawnbar{background:#F3ECE1}')
+    && html.includes('#alertbadge{background:transparent')],
   ['T-WEB-05 inspector compact/collapsible/exclusive',
     html.includes('width:min(300px,32vw)')
     && !html.includes('min(360px,38vw)')
@@ -1138,7 +1204,7 @@ const checks = [
     html.includes('#inspector{top:122px;bottom:66px;left:10px;width:min(300px,32vw)')
     && html.includes('#topbar{top:346px;bottom:66px;right:10px')
     && html.includes('#events{top:58px;right:10px')
-        && html.includes('mx:cv.width-mw-10,my:44')],
+        && html.includes('mx:cv.width-mw-10,my:56')],
   ['T-WEB-07 terrain/object info is click popup, no resident bar',
     !html.includes('terraininfo')
     && html.includes('id="objpopup"')
@@ -1852,6 +1918,12 @@ const checks = [
   ['touch designate drag emulates mouse, camera still',
     touchTest.desigStart && touchTest.desigCam === 50
     && touchTest.desigDone],
+  ['T-WEB-26 touch blueprint/prefab/move deploy + rotate btn, designate once',
+    touchTest.bpDeploy && touchTest.bpDoubleTapOnce && touchTest.prefabDeploy && touchTest.moveDeploy
+    && touchTest.desigOnce && touchTest.rotateBtn
+    && html.includes('id="rotatebtn"') && html.includes('rotatePrefab()')
+    && html.includes("synthMouse('click',st.last)")
+    && html.includes('if(bpMode||moveMode){closePanels();return;}')],
   ['touch wiring present in both clients',
     html.includes("addEventListener('touchstart'")
     && html.includes("addEventListener('touchmove'")

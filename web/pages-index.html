@@ -7,12 +7,12 @@
    with the Godot honogurashi theme. Canvas code mirrors these in
    the THEME constant below. */
 :root{
- --washi:#F3ECE1; --washi-95:rgba(243,236,225,.95);
- --washi-92:rgba(243,236,225,.92); --washi-bright:#FBF6EC;
+ --washi:#F3ECE1; --washi-95:#F3ECE1;
+ --washi-92:#F3ECE1; --washi-bright:#FBF6EC;
  --charcoal:#2E2924; --wood:#5A4A3A;
  --vermillion:#C85A44; --vermillion-ink:#9E3B28;
  --moss:#6B8E63; --moss-ink:#425C3B;
- --ink:#3B322A; --ink-soft:#6B5D4F; --ink-on-dark:#F0E8DC;
+ --ink:#3B322A; --ink-soft:#4A4238; --ink-on-dark:#F0E8DC;
  --warn:#B97F2E; --warn-ink:#7E5510;
  --radius-sm:8px; --radius:10px; --radius-lg:12px;
  --border:2px solid var(--wood);
@@ -24,27 +24,27 @@ html,body{height:100%}
 #stage{position:relative;width:100vw;height:100vh;height:100dvh}
 canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch-action:none}
 #wxfx{background:transparent;pointer-events:none;z-index:4}
-.hud{position:absolute;background:var(--washi-92);color:var(--ink);border:var(--border);border-radius:var(--radius-lg);padding:12px var(--pad);box-shadow:var(--shadow);backdrop-filter:blur(3px);z-index:5}
+.hud{position:absolute;background:var(--washi-92);color:var(--ink);border:var(--border);border-radius:var(--radius-lg);padding:12px var(--pad);box-shadow:var(--shadow);z-index:5}
 .hud h3{margin:2px 0 8px;border-bottom:2px solid rgba(90,74,58,.35);padding-bottom:6px}
 .hud::-webkit-scrollbar{width:10px;height:10px}
 .hud::-webkit-scrollbar-thumb{background:var(--wood);border-radius:5px}
-#survivalbar{top:0;left:0;right:0;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-bottom:var(--border);border-radius:0;display:flex;align-items:center;gap:6px;padding:6px 12px;min-height:36px;box-sizing:border-box;overflow-x:auto;white-space:nowrap;z-index:8}
+#survivalbar{top:0;left:0;right:0;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-bottom:2px solid #9A7A52;border-radius:0;display:flex;align-items:center;gap:6px;padding:6px 12px;min-height:36px;box-sizing:border-box;overflow-x:auto;white-space:nowrap;z-index:8}
 #survivalbar .brand{font-weight:700;margin-right:2px;letter-spacing:.04em}
 #survivalbar .brand,#survivalbar .surv{flex:none}
-#survivalbar .surv{display:inline-flex;gap:4px;align-items:center;padding:3px 10px;border:1.5px solid rgba(240,232,220,.38);border-radius:999px;background:rgba(240,232,220,.09);font-size:13px}
-#survivalbar .surv.warn{color:#F2C879;border-color:var(--warn);background:rgba(185,127,46,.28)}
-#survivalbar .surv.crit{color:#FFE0D4;border-color:var(--vermillion);background:rgba(200,90,68,.38);font-weight:700}
+#survivalbar .surv{display:inline-flex;gap:4px;align-items:center;padding:3px 10px;border:1.5px solid rgba(240,232,220,.38);border-radius:999px;background:#3A332C;font-size:13px}
+#survivalbar .surv.warn{color:#F2C879;border-color:var(--warn);background:#5C4A2A}
+#survivalbar .surv.crit{color:#FFE0D4;border-color:var(--vermillion);background:#6E3B30;font-weight:700}
 #topbar{top:346px;bottom:66px;right:10px;width:min(170px,20vw);box-sizing:border-box;font-size:13px;line-height:1.6;overflow:auto}
 #events{top:58px;right:10px;width:min(300px,32vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
 #clockbar{margin-left:auto;display:inline-flex;align-items:center;gap:2px;flex:none;font-size:13px}
 #clockbar #tick{font-weight:600}
-#clockbar button.sel{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+#clockbar button.sel{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #objpopup{display:none;z-index:18;width:min(320px,92vw);max-height:calc(100dvh - 140px);overflow:auto;overscroll-behavior:contain;font-size:12px;line-height:1.45;padding:8px 10px;box-sizing:border-box}
 #objpopup .objsel{border-bottom:2px solid var(--vermillion,#c85a44);padding-bottom:6px;margin-bottom:6px}
-#objpopup .objenv{border-top:1px dashed rgba(90,74,58,.5);margin-top:6px;padding-top:6px;opacity:.92}
-#objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;opacity:.75}
+#objpopup .objenv{border-top:1px dashed rgba(90,74,58,.5);margin-top:6px;padding-top:6px}
+#objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}
 #objpopupx{float:right;min-width:44px;min-height:36px;font-weight:700}
-#bottombar{bottom:0;left:0;right:0;box-sizing:border-box;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-top:var(--border);border-radius:0;display:flex;gap:2px;justify-content:flex-start;padding:8px 12px calc(8px + env(safe-area-inset-bottom));overflow-x:auto}
+#bottombar{bottom:0;left:0;right:0;box-sizing:border-box;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-top:2px solid #9A7A52;border-radius:0;display:flex;gap:2px;justify-content:flex-start;padding:8px 12px calc(8px + env(safe-area-inset-bottom));overflow-x:auto}
 #bottombar button{padding:6px 14px;white-space:nowrap}
 #archmenu{bottom:58px;left:10px;display:none;max-width:520px}
 #ctxmenu{position:absolute;display:none;z-index:20;background:var(--washi-95);color:var(--ink);border:var(--border);border-radius:var(--radius);padding:6px;min-width:190px;font-size:13px;box-shadow:var(--shadow)}
@@ -56,20 +56,20 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #pawnbar .pname{font-size:12px;line-height:1.2}
 #pawnbar small{font-size:10px;line-height:1.2}
 #pawnbar .mood{width:100%;height:4px;background:var(--track);border-radius:3px;overflow:hidden}
-#pawnbar .mood i{display:block;height:100%;background:var(--moss)}
+#pawnbar .mood i{display:block;height:100%;background:var(--moss-ink)}
 #inspector{top:122px;bottom:66px;left:10px;width:min(300px,32vw);box-sizing:border-box;overflow:auto;font-size:12px;line-height:1.4;padding:8px 10px}
 .insptabs{display:flex;gap:4px;margin:8px 0 4px;position:sticky;top:-12px;background:var(--washi-95);padding:6px 0;z-index:2}
 .insptabs button{flex:1;padding:7px 2px;font-size:14px}
-.insptabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+.insptabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 @media (max-width:1200px){#survivalbar .surv{font-size:12px;padding:2px 7px}#bottombar button{padding:6px 9px;font-size:12px}#pawnbar button{width:68px}}
 #research{top:64px;right:10px;font-size:13px;text-align:left}
 .panel{max-width:360px;font-size:14px;line-height:1.5}
 button{margin:2px;padding:5px 11px;border-radius:var(--radius-sm);border:2px solid var(--wood);background:var(--washi-bright);color:var(--ink);cursor:pointer;font-family:inherit;font-size:13px}
-button:hover{background:var(--vermillion)!important;color:var(--ink-on-dark)!important;border-color:var(--vermillion-ink)}
+button:hover{background:var(--vermillion-ink)!important;color:var(--ink-on-dark)!important;border-color:var(--vermillion-ink)}
 button:active{transform:translateY(1px)}
 button:disabled{opacity:.45;cursor:not-allowed}
 button:disabled:hover{background:var(--washi-bright)!important;color:var(--ink)!important;border-color:var(--wood)}
-.sel{outline:2px solid var(--vermillion);outline-offset:1px;background:rgba(200,90,68,.18)}
+.sel{outline:2px solid var(--vermillion);outline-offset:1px;background:#F0D9CF}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--vermillion);outline-offset:1px}
 input,select,textarea{background:var(--washi-bright);color:var(--ink);border:2px solid var(--wood);border-radius:var(--radius-sm);padding:5px 8px;font-family:inherit}
 input[type=checkbox]{accent-color:var(--moss)}
@@ -86,7 +86,7 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 @media (max-width:900px){.charsel-grid{grid-template-columns:repeat(2,1fr)}}
 .charcard{text-align:left;height:auto;padding:10px;line-height:1.45;vertical-align:top}
 .charcard:hover{background:var(--washi-bright)!important;color:var(--ink)!important;border-color:var(--vermillion)}
-.charcard.sel{outline:3px solid var(--vermillion);outline-offset:1px;background:rgba(200,90,68,.14)}
+.charcard.sel{outline:3px solid var(--vermillion);outline-offset:1px;background:#F2E0D6}
 .charcard img{display:block;height:104px;max-width:100%;object-fit:contain;margin:0 auto}
 .charcard .cname{font-weight:700;font-size:16px;text-align:center}
 .charcard .csub,.charcard .cpers,.charcard .ccard{font-size:12px;opacity:.85}
@@ -104,7 +104,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 /* T-WEB-06 left inspector / right events+minimap+stock+clock */
 #inspector{left:10px;right:auto}
 #bottombar button{min-height:44px;flex:none}
-#bottombar button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+#bottombar button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #research,#prodwin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
  z-index:20;max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain}
 #menuwin{width:min(400px,94vw)}
@@ -115,7 +115,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .panelx{position:sticky;top:0;float:right;z-index:3;min-width:44px;font-weight:700}
 .settabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
 .settabs button{flex:1;min-width:72px}
-.settabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+.settabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #settingsbody .embedded{position:static!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;border:0;box-shadow:none;padding:0;background:transparent;backdrop-filter:none}
 #settingsbody .embedded .panelx{display:none}
 .hud{font-size:calc(14px*var(--uiscale,1))}
@@ -159,11 +159,11 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #events{width:auto;max-height:none;overflow:visible;padding:0;background:transparent;border:0;box-shadow:none;backdrop-filter:none}
 /* T-WEB-22: minimap top-right, alert badge below it */
 #events{top:160px;right:10px}
-#alertbadge{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700;min-height:40px;padding:4px 12px;border-radius:999px;box-shadow:var(--shadow)}
+#alertbadge{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700;min-height:40px;padding:4px 12px;border-radius:999px;box-shadow:var(--shadow)}
 #historywin{z-index:20;width:min(560px,94vw);max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain}
 .histtabs{display:flex;gap:4px;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
 .histtabs button{flex:1;min-width:72px}
-.histtabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+.histtabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #histev,#histdec{font-size:12px;line-height:1.55}
 #histev div,#histdec div{border-bottom:1px solid rgba(90,74,58,.18);padding:2px 0}
 .menugroup{display:flex;gap:2px;align-items:center;flex:none;padding-left:8px;margin-left:4px;border-left:1.5px solid rgba(240,232,220,.28)}
@@ -175,7 +175,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #bottombar{justify-content:center;overflow:visible}
 .menugroup{position:relative;border:0;padding:0;margin:0}
 .groupbtn{min-width:88px;font-weight:700}
-.groupbtn.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+.groupbtn.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 .submenu{position:absolute;bottom:calc(100% + 12px);left:50%;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:2px;width:max-content;max-width:92vw;background:var(--charcoal);padding:6px;border:var(--border);border-radius:12px;box-shadow:var(--shadow);z-index:31}
 .menugroup.open .submenu{display:flex}
 .submenu button{min-height:40px;flex:none}
@@ -184,29 +184,47 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
    「使用率高的才該在第一層常駐」) */
 .orderbar{display:flex;gap:2px;flex:none}
 #bottombar .orderbtn{padding:3px 8px;font-size:17px;line-height:1}
-#bottombar .orderbtn.sel{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+#bottombar .orderbtn.sel{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 .ordersep{flex:none;width:1.5px;align-self:stretch;background:rgba(240,232,220,.28);margin:2px 6px}
 @media (max-width:1200px){#bottombar .orderbtn{padding:3px 6px;font-size:15px}.groupbtn{min-width:72px}}
 
-/* T-WEB-23 translucent HUD: map shows through, text stays readable */
-.hud{background:rgba(243,236,225,.80);backdrop-filter:blur(4px)}
-#survivalbar,#bottombar{background:rgba(46,41,36,.84);backdrop-filter:blur(4px)}
-#pawnbar{background:rgba(243,236,225,.72)}
-#pawnbar button{background:rgba(251,246,236,.78)}
-#alertbadge{background:rgba(200,90,68,.88)}
-#ctxmenu{background:rgba(243,236,225,.88)}
+/* T-WEB-27 contrast vs Godot_spec s4/s9: selected bg vermillion-ink
+   (3.45->5.56), ink-soft spec floor #4A4238, bar fills ink variants,
+   tracker warn #FFD2BE on grass 4.53, dark-bar border #9A7A52. */
+/* T-WEB-25 opaque panels (Hu「其他的沒必要的幹嘛要半透明」):
+   every panel alpha 1, no backdrop blur; ONLY the reminder
+   tracker below is transparent (WoW quest-tracker style). */
+.hud{background:#F3ECE1}
+#survivalbar,#bottombar{background:#2E2924}
+#pawnbar{background:#F3ECE1}
+#pawnbar button{background:#FBF6EC}
+#ctxmenu{background:#F3ECE1}
+/* T-WEB-24 screenshot self-audit: smaller inspector (readable,
+   near-opaque per Hu contrast complaint), obvious collapse,
+   alert badge below lowered minimap */
+#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1;font-size:11.5px;line-height:1.35;padding:7px 8px}
+#insphead button{min-width:68px;min-height:36px;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700}
+.insptabs button{padding:4px 2px;font-size:12px;min-height:34px}
+#events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
+#alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A;font-weight:700;font-size:13px;min-height:0;margin:0;padding:2px 0;pointer-events:auto;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
+.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;margin-top:2px;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
+.trackerline.warn{color:#FFD2BE}
+#trackerlines a,#trackerlines span{color:#FFE9A8!important;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000}
+#trackerlines a{pointer-events:auto;text-decoration:none}
+#trackerlines button{background:#2E2924;color:#FFF8EC;border:1px solid #FFF8EC;min-height:32px;padding:2px 8px;font-size:11px;pointer-events:auto}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
-<div class="hud" id="survivalbar"><span class="brand">Nuwa（女媧）</span> <span id="ver" style="opacity:.6;font-size:12px"></span><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock()">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">▶</button><button data-speed="3" onclick="setSpeed(3)" title="3x">⏩</button><button data-speed="6" onclick="setSpeed(6)" title="6x">⏭</button></span></div>
+<div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock()">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">▶</button><button data-speed="3" onclick="setSpeed(3)" title="3x">⏩</button><button data-speed="6" onclick="setSpeed(6)" title="6x">⏭</button></span></div>
 <div class="hud" id="topbar"><b>資源</b><button id="stocktoggle" onclick="toggleStock()" title="關閉">✕</button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物／煮馬鈴薯餐／煮米飯餐）、加工台（鋸木板／工具／義肢／神經植入體／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">通訊覆蓋：無終端時只能聯絡營地附近（儲物區 12 格內）；終端半徑 25 格、中繼半徑 40 格，停電/故障失效。AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
-<div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史">⚠ 警示 <span id="alertcount">0</span></button></div>
+<div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史">⚠ 警示 <span id="alertcount">0</span></button><div id="trackerlines"></div></div>
 <div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="matalert" style="color:var(--warn-ink);font-weight:bold;white-space:pre-wrap"></div><pre id="ev"></pre><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
 <div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉">✕</button><div id="objinfo"></div><div id="objacts"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
+<button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:60px;height:60px;border-radius:50%;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
 <div id="ctxmenu"></div>
 <div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">🪓</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">🧺</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">⛏️</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">🪣</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">📦</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">🌱</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">🌾</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">🧨</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals',true)" data-menu="animals">Animals</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">Wildlife</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">Research</button><button onclick="openMissions(true)" data-menu="mission">Missions</button><button onclick="openSystems('trade',true)" data-menu="world">World</button><button onclick="openExpeditions(true)" data-menu="expedition">Expedition</button><button onclick="openHistory()" data-menu="history">History</button><button onclick="openSystems('factions',true)" data-menu="factions">Factions</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">指揮官任務</h3>
@@ -245,7 +263,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div style="font-size:12px;opacity:.8">自動存檔槽位：自由模式 autosave、鐵人模式 ironman。開機自動載入最近存檔；自動存檔啟用時至少每 60 秒寫入一次。</div>
 <button onclick="document.getElementById('savewin').style.display='none'">關閉</button></div>
 <div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><h3 style="margin:4px 0">選單自訂（底部選單顯示／順序）</h3><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「設定」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button><button onclick="document.getElementById('menuwin').style.display='none'">關閉</button></div>
-<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button><div style="font-size:12px;opacity:.85">開始新聚落會進入選人畫面；確認開始後目前未存進度會消失，建議先到「存檔」分頁存檔。</div></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button><div style="font-size:12px;opacity:.85">字級存本機，重新整理保留。</div></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div style="font-size:12px;opacity:.85">教學面板獨立顯示，不蓋設定。</div></div></div>
+<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button><div style="font-size:12px;opacity:.85">開始新聚落會進入選人畫面；確認開始後目前未存進度會消失，建議先到「存檔」分頁存檔。</div></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button><div style="font-size:12px;opacity:.85">字級存本機，重新整理保留。</div></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div style="font-size:12px;opacity:.85">教學面板獨立顯示，不蓋設定。</div></div></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後，✕ 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→✕。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
 <div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><div style="font-size:12px;opacity:.85">睡眠時段去睡、工作時段不放鬆、娛樂時段不派工；夜貓子有夜間作息預設。</div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
 <div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><div style="font-size:12px;opacity:.85">床位專屬主人；飲食政策決定進食吃什麼；允許區限制自主工作目標（玩家直接命令不受限）；服裝政策影響穿著偏好（保暖優先皮衣）。</div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
@@ -277,7 +295,7 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <div class="hud" id="tutorialwin" style="display:none;bottom:150px;left:10px;width:310px;max-width:92vw;max-height:62vh;overflow:auto"><h3 style="margin:4px 0">🎓 教學</h3><div id="tutbody">（尚未載入）</div>
 <div><button onclick="tutorialCmd('skip')">跳過教學</button><button onclick="tutorialCmd('reset')">重置教學</button><button onclick="closeTutorial()">關閉</button></div></div>
 <div class="hud" id="pawnbar"></div>
-<div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸</button></div><div id="inspbody"><div id="info">點角色看方向與決策；點地形／物件彈出資訊卡。</div>
+<div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸ 展開</button></div><div id="inspbody"><div id="info">點角色看方向與決策；點地形／物件彈出資訊卡。</div>
 <div id="acts"></div></div></div>
 <div class="hud" id="debugwin"><div class="dbg-head"><b>Debug console（決策反查）</b>
 <select id="dbgpawn" onchange="renderDebug()"><option value="">全部角色</option></select>
@@ -498,12 +516,15 @@ function techZh(k){return I18N.tech[k]||k}
 function jobZh(a){return JOB_ZH[a]||(a||'').split(':').pop()}
 const ITEM_EN={prosthetic_arm:'Prosthetic arm',prosthetic_leg:'Prosthetic leg',neural_implant:'Neural implant',meal:'Meal',potato:'Potato',rice:'Rice',clean_water:'Clean water',steel:'Steel',parts:'Parts',standard_battery:'Standard battery'};
 function itemLabel(k){return itemZh(k)+(ITEM_EN[k]?' ('+ITEM_EN[k]+')':'')}
+const IS_TOUCH=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)||(typeof navigator!=='undefined'&&(navigator.maxTouchPoints||0)>0);
 function fmtDayTime(t){if(t==null||!isFinite(t))return'—';const d=Math.floor(t/3600)+1,h=Math.floor((t%3600)/150);return'第'+d+'天 '+String(h).padStart(2,'0')+':00';}
 function fmtDur(t){if(t==null||!isFinite(t))return'—';t=Math.max(0,t);if(t>=3600)return'約 '+(t/3600).toFixed(1)+' 天';if(t>=150)return'約 '+Math.round(t/150)+' 小時';return'不到 1 小時';}
 function pawnNameById(id){const q=snap&&(snap.pawns||[]).find(p=>p.id===id);return q?q.name.split('（')[0]:'#'+id}
 function prostheticLabel(x){const k=typeof x==='string'?x:((x&&(x.item||x.kind||x.id))||'');return itemLabel(k)}
+const REASON_ZH={food_shortage:'食物不足',water_shortage:'淨水不足',wood_shortage:'木材不足',research:'研究進行中',needs:'需求優先',defiance:'抗拒指揮',own_direction:'自主方向',manual:'手動指定',player_dialogue:'指揮官對話',socialize:'社交'};
+function reasonZh(r){return REASON_ZH[r]||(/[\u4e00-\u9fff]/.test(r||'')?r:'聚落需求');}
 const ASSIGN_STATUS_ZH={pending:'待接受',accepted:'已接受',active:'進行中',refused:'已拒絕',completed:'已完成',done:'已完成',expired:'已逾期'};
-function leaderAssignmentText(a){if(!a)return'';return '👑 組長分工：'+jobZh(a.action_id)+'（'+(ASSIGN_STATUS_ZH[a.status]||a.status||'')+'）'+(a.reason?'，理由：'+a.reason:'')+'，組長 '+pawnNameById(a.leader_id)+'，分工 '+fmtDayTime(a.assigned_tick)+'，到期 '+fmtDayTime(a.expires_tick);}
+function leaderAssignmentText(a){if(!a)return'';return '👑 組長分工：'+jobZh(a.action_id)+'（'+(ASSIGN_STATUS_ZH[a.status]||a.status||'')+'）'+(a.reason?'，理由：'+reasonZh(a.reason):'')+'，組長 '+pawnNameById(a.leader_id)+'，分工 '+fmtDayTime(a.assigned_tick)+'，到期 '+fmtDayTime(a.expires_tick);}
 const INCIDENT_ZH={fire:'🔥 火災',tank_leak:'💧 水缸破損漏水',equipment_failure:'⚠ 設備故障',equipment_break:'⚠ 設備故障',caravan_ambush:'⚔️ 商隊遇襲',refugee:'🧳 難民求助',raid:'⚔️ 襲擊',hostile:'⚔️ 敵對接近',wolf:'🐺 狼群'};
 async function incidentCmd(op,id){const r=await postJson('/incident',{op,id});if(r&&r.ok===false)alert('處理失敗：'+(r.error||'未知錯誤'));}
 async function installProsthetic(pawnId,item){const r=await postJson('/pawn',{op:'install_prosthetic',pawn_id:pawnId,item});if(r&&r.ok===false)alert('安裝失敗：'+(r.error||'未知錯誤'));renderActs();}
@@ -1142,7 +1163,7 @@ function drawTargetLine(){
  const label=(x,y,text,color)=>{
    ctx.save();ctx.font='bold '+Math.max(11,T*0.55)+'px sans-serif';
    const w=ctx.measureText(text).width+10;
-   ctx.fillStyle='rgba(243,236,225,0.95)';
+   ctx.fillStyle='#F3ECE1';
    rr(cx(x)-w/2,y*T-Math.max(16,T*0.8),w,Math.max(16,T*0.8),8);ctx.fill();
    ctx.strokeStyle=THEME.wood;ctx.lineWidth=1.5;ctx.stroke();
    ctx.fillStyle=color;ctx.textAlign='center';
@@ -1414,7 +1435,12 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
    camX0:camX,camY0:camY,moved:true,longFired:true,timer:null};return;}
  if(pts.length>0)return;
  const st=touchSt;touchClearTimer();touchSt=null;
- if(st.mode==='mouse'){synthMouse('mouseup',st.last);return;}
+ if(st.mode==='mouse'){synthMouse('mouseup',st.last);
+  // T-WEB-26: placement (blueprint/prefab/move) lives in cv.onclick;
+  // touch must synth click too or iPad can never deploy. Designate/
+  // erase mouseup sets suppressClick, so this click is swallowed there.
+  synthMouse('click',st.last);
+  suppressClick=true;setTimeout(()=>{suppressClick=false;},350);return;}
  if(st.mode==='tap'&&!st.moved&&!st.longFired
     &&Date.now()-st.t0<TOUCH_LONG_MS){
   synthMouse('click',st.last);
@@ -1442,6 +1468,16 @@ cv.onclick=e=>{
   const x=Math.floor(camX+(sx-cv.width/2)/T), y=Math.floor(camY+(sy-cv.height/2)/T);
   if(moveMode){post('/move',{from_x:moveMode.x,from_y:moveMode.y,x,y});
     moveMode=null;return}
+  // T-WEB-26 double-tap deploy (Hu: originally double-click deployed):
+  // first tap/click places, the second of a double-tap on the same
+  // cell+mode within 500ms must not double-post.
+  if(bpMode&&bpMode!=='erase'
+     &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
+        ||bpMode.startsWith('allowed:')))){
+    const pk=bpMode+'@'+x+','+y,now=Date.now();
+    if(window._lastPlace&&window._lastPlace.k===pk
+       &&now-window._lastPlace.t<500)return;
+    window._lastPlace={k:pk,t:now};}
   if(typeof bpMode==='string'&&bpMode.startsWith('prefab:')){
     const d=snap&&snap.prefabs&&snap.prefabs.find(q=>q.id===bpMode.slice(7));
     if(d){const w=cabinRot%2?d.h:d.w,h=cabinRot%2?d.w:d.h;
@@ -1501,7 +1537,7 @@ const SURVIVAL_KEYS=['food','preserved_food','clean_water','raw_water','wood','p
 // forces layout/paint even when nothing changed.
 const _htmlSig=new Map();
 function setHtmlCached(id,html){
-  if(window._uiPointerDown&&id==='pawnbar')return;
+  if(window._uiPointerDown&&(id==='pawnbar'||id==='trackerlines'))return;
   if(_htmlSig.get(id)===html)return;
   _htmlSig.set(id,html);
   const el=document.getElementById(id);
@@ -1822,7 +1858,7 @@ function renderObjActs(){
 }
 const YIELD_ZH={raw_water:'🪣 生水',food:'🍖 食物',wood:'🪵 木材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:'⚙️ 零件',stone:'🪨 石材',potato:'🥔 馬鈴薯',rice:'🌾 稻米',herb:'🌿 藥草'};
 function durBar(dur,max){if(dur==null||!max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
- return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:120px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion)':'var(--moss)'}"></span></span></div>`;}
+ return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion-ink)':'var(--moss-ink)'}"></span></span></div>`;}
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
  const ti=TERRAIN_INFO[tc]||TERRAIN_INFO[0];
@@ -1896,7 +1932,7 @@ function renderObjInfo(){
    else if(o.kind===13){const cap=ob.tank_capacity||50,cnt=(o.stored_amount??o.stored_count)||0;
     const pc=Math.max(0,Math.min(100,cnt/cap*100));
     extra+=`<div>存水：${ob.stored_item?(STOCK_ZH[ob.stored_item]||ob.stored_item):'（空缸，可存生水或淨水）'} ${cnt}／${cap} `
-     +`<span style="display:inline-block;width:120px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${ob.stored_item==='raw_water'?'#8a9a5b':'#4db8e8'}"></span></span>`
+     +`<span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${ob.stored_item==='raw_water'?'#8a9a5b':'#4db8e8'}"></span></span>`
      +`<br>全聚落水缸：${(snap.water&&snap.water.tanks)||0} 缸，總容量 ${(snap.water&&snap.water.tank_capacity_total)||0}（缸內淨水 ${(snap.water&&snap.water.tank_clean)||0}／生水 ${(snap.water&&snap.water.tank_raw)||0}）`
      +'<br>單缸一種水（分缸）；取水／淨水優先入缸，缸滿溢出儲物區；拆除退還存水。</div>';}
     else if(o.kind===31)extra+=`<div>掩體值：${Math.round((ob.cover??0.55)*100)}%（躲後方降低被命中率）</div>`;
@@ -2032,7 +2068,7 @@ function renderActs(){
     .filter(k=>(stock[k]||0)>0&&!installed.includes(k))
     .map(k=>`<button onclick="installProsthetic(${p.id},'${k}')">🦾 安裝${itemLabel(k)}（庫存 ${stock[k]}）</button>`).join(''):'';
    document.getElementById('acts').innerHTML=
-    `<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵敵對＝攻擊；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`
+    (IS_TOUCH?`<div style="opacity:.8;font-size:12px">已選 ${n} 人。長按空地＝移動；長按敵對＝攻擊；長按目標＝優先指派。</div>`:`<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵敵對＝攻擊；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`)
     +(p&&p.away?'<div style="color:var(--warn-ink);font-size:12px">🧭 遠征中：不在營地，無法下命令；返回後恢復（遠征面板可召回）。</div>':'')
     +weaponActsHtml(p)+combatHintHtml(p)
     +`<button ${p&&!p.away&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
@@ -2556,7 +2592,7 @@ function drawCabinPreview(){
  const cost=Object.entries(d.total_needs||{})
   .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v).join(' ');
  ctx.font='bold 13px sans-serif';const tw=ctx.measureText(cost).width+16;
- ctx.fillStyle='rgba(10,12,16,0.88)';ctx.fillRect(ox*T,oy*T-24,tw,20);
+ ctx.fillStyle='#0A0C10';ctx.fillRect(ox*T,oy*T-24,tw,20);
  ctx.fillStyle=ok?'#bff0bf':'#ffb0b0';ctx.textAlign='left';
  ctx.fillText(({cabin2:'小木屋（2人）',workshop:'工作間'}[d.id]||d.id)+' '+cost+'　R 旋轉（重疊格跳過不收費）',ox*T+8,oy*T-10);}
 function drawRooms(){
@@ -2564,7 +2600,7 @@ function drawRooms(){
   ctx.font='bold '+Math.max(11,T*0.55)+'px sans-serif';
   const label=ROOM_ZH[r.label_key]||r.label_key;
   const tw=ctx.measureText(label).width+14;
-  ctx.fillStyle='rgba(10,12,16,0.72)';
+  ctx.fillStyle='#0A0C10';
   ctx.fillRect((r.cx+0.5)*T-tw/2,(r.cy+0.5)*T-11,tw,22);
   ctx.fillStyle='#ffe9a8';ctx.textAlign='center';
   ctx.fillText(label,(r.cx+0.5)*T,(r.cy+0.5)*T+5);}}
@@ -2798,7 +2834,7 @@ function drawStatusIcon(p,cx,topY){
  const icon=p.job?(STATUS_ICON[p.job]||'⚙️'):'💭';
  const fs=Math.max(11,Math.min(15,T*0.55));
  ctx.save();ctx.font=fs+'px sans-serif';ctx.textAlign='center';
- ctx.fillStyle='rgba(46,41,36,0.72)';
+ ctx.fillStyle='#2E2924';
  ctx.beginPath();ctx.arc(cx-T*0.58,topY+fs*0.25,fs*0.72,0,7);ctx.fill();
  ctx.strokeStyle=THEME.wood;ctx.lineWidth=1.5;ctx.stroke();
  ctx.fillText(icon,cx-T*0.58,topY+fs*0.6);ctx.restore();}
@@ -2820,7 +2856,16 @@ function drawSpeech(p,cx,topY){
  if(lines.length>2){lines.length=2;lines[1]=lines[1].slice(0,-1)+'…';}
  const w=Math.max(...lines.map(l=>ctx.measureText(l).width))+16;
  const lh=fs*1.25,h=lines.length*lh+10;
- const bx=cx+T*0.3;let by=topY-h-6;
+ let bx=cx+T*0.3;let by=topY-h-6;
+ // T-WEB-24: keep bubbles on-screen and out of the minimap/alert
+ // zone (top-right); flip to the pawn's left when it would intrude.
+ const ox=cv.width/2-camX*T,oy=cv.height/2-camY*T;
+ const mm=minimapRect();
+ const zone={x:mm.mx-14-ox,y:mm.my-14-oy,w:mm.mw+28,h:mm.mh+76};
+ if(bx+w>zone.x&&bx<zone.x+zone.w&&by+h>zone.y&&by<zone.y+zone.h)
+  bx=cx-w-T*0.3;
+ bx=Math.max(6-ox,Math.min(bx,cv.width-w-6-ox));
+ by=Math.max(52-oy,by);
  const rects=window._bubbleRects||(window._bubbleRects=[]);
  for(let tries=0;tries<3;tries++){
   if(!rects.some(r=>bx<r.x+r.w&&bx+w>r.x&&by<r.y+r.h&&by+h>r.y))break;
@@ -2829,7 +2874,7 @@ function drawSpeech(p,cx,topY){
  const ai=p.speech&&p.speech.source==='ai';
  ctx.shadowColor='rgba(26,20,13,0.25)';ctx.shadowBlur=8;
  ctx.shadowOffsetY=3;
- ctx.fillStyle='rgba(243,236,225,0.95)'; // washi bubble
+ ctx.fillStyle='#F3ECE1'; // washi bubble
  rr(bx,by,w,h,10);ctx.fill();
  ctx.beginPath();ctx.moveTo(bx+10,by+h);ctx.lineTo(bx+2,by+h+9);
  ctx.lineTo(bx+24,by+h);ctx.closePath();ctx.fill();
@@ -3045,7 +3090,7 @@ async function loopOnce(){
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
    for(const d of (snap.designations||[])){
      if(!icons[d.kind]||!inView(d.x,d.y))continue; // build/demolish already drawn
-     ctx.fillStyle='rgba(46,41,36,0.72)';
+     ctx.fillStyle='#2E2924';
      ctx.beginPath();ctx.arc(d.x*T+T/2,d.y*T+T*0.32,T*0.3,0,7);ctx.fill();
      ctx.fillText(icons[d.kind],d.x*T+T/2,d.y*T+T*0.52);}});
   for(const d of decorNow())if(inView(d.x,d.y,1))drawables.push({y:d.y+0.55,
@@ -3217,7 +3262,7 @@ async function loopOnce(){
   // minimap
   const {mw,mh,mx,my}=minimapRect(),ms=mw/snap.w;
   ctx.save();ctx.shadowColor='rgba(26,20,13,0.25)';ctx.shadowBlur=8;
-  ctx.shadowOffsetY=3;ctx.fillStyle='rgba(46,41,36,.82)';
+  ctx.shadowOffsetY=3;ctx.fillStyle='#2E2924';
   rr(mx-5,my-5,mw+10,mh+10,10);ctx.fill();ctx.restore();
   ctx.strokeStyle=THEME.wood;ctx.lineWidth=2;
   rr(mx-5,my-5,mw+10,mh+10,10);ctx.stroke();
@@ -3247,7 +3292,7 @@ async function loopOnce(){
         g.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
         g.fillRect(r.x*ms-1,r.y*ms-1,2.5,2.5);}
       window._mmCache={canvas:mc,counts:mmCounts,at:mmNow};}
-    ctx.globalAlpha=.88;ctx.drawImage(window._mmCache.canvas,mx,my);ctx.globalAlpha=1;}
+    ctx.globalAlpha=1;ctx.drawImage(window._mmCache.canvas,mx,my);}
   for(const p of snap.pawns){if(p.away)continue;ctx.fillStyle=THEME.moss;
     ctx.fillRect(mx+p.x*ms-2,my+p.y*ms-2,4,4);
     ctx.strokeStyle=THEME.inkOnDark;ctx.lineWidth=1;
@@ -3259,7 +3304,7 @@ async function loopOnce(){
   ctx.strokeRect(mx+(camX-cv.width/2/T)*ms,my+(camY-cv.height/2/T)*ms,cv.width/T*ms,cv.height/T*ms);
   // sun/moon track above minimap: dot traverses 24h, icon by phase
   {const ty=my+12;
-   ctx.fillStyle='rgba(243,236,225,0.92)';
+   ctx.fillStyle='#F3ECE1';
    rr(mx,ty-10,mw,20,6);ctx.fill();
    ctx.strokeStyle=THEME.wood;ctx.lineWidth=2;ctx.stroke();
    ctx.strokeStyle='rgba(90,74,58,0.55)';ctx.lineWidth=2;
@@ -3283,11 +3328,11 @@ async function loopOnce(){
     // 技能（摺疊）/ 屬性性格特質（摺疊）/ 作息指派. Open state is
     // kept across the 250ms re-render in window._inspOpen.
     window._inspOpen=window._inspOpen||{};
-    const bar=(label,v)=>`<div>${label} <span style="display:inline-block;width:120px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${Math.max(0,Math.min(100,v))}%;background:${v<30?'var(--vermillion)':v<55?'var(--warn)':'var(--moss)'}"></span></span> ${v.toFixed(0)}</div>`;
+    const bar=(label,v)=>`<div>${label} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${Math.max(0,Math.min(100,v))}%;background:${v<30?'var(--vermillion-ink)':v<55?'var(--warn-ink)':'var(--moss-ink)'}"></span></span> ${v.toFixed(0)}</div>`;
     const skillOrder=['gathering','farming','construction','crafting','cooking','medical','research','engineering','shooting','melee','social','art'];
     const skills=p.skills?skillOrder.filter(k=>p.skills[k]).map(k=>{const v=p.skills[k];
       const pct=Math.round((v.xp_progress??0)*100);
-      return `<span title="${SKILL_ZH[k]||k}：${I18N.skillDesc[k]||''} 熱情：${I18N.passion[v.passion]||v.passion} 經驗 ${(v.xp??0).toFixed(0)}/${(v.xp_needed??0).toFixed(0)}" style="display:inline-block;min-width:104px;margin-bottom:3px">${SKILL_ZH[k]||k} <b>${v.level}</b>${'★'.repeat(v.passion)}${'☆'.repeat(2-v.passion)}<span style="display:block;width:96px;height:5px;background:var(--track)"><span style="display:block;height:5px;width:${pct}%;background:var(--moss)"></span></span></span>`}).join(''):'';
+      return `<span title="${SKILL_ZH[k]||k}：${I18N.skillDesc[k]||''} 熱情：${I18N.passion[v.passion]||v.passion} 經驗 ${(v.xp??0).toFixed(0)}/${(v.xp_needed??0).toFixed(0)}" style="display:inline-block;min-width:104px;margin-bottom:3px">${SKILL_ZH[k]||k} <b>${v.level}</b>${'★'.repeat(v.passion)}${'☆'.repeat(2-v.passion)}<span style="display:block;width:96px;height:5px;background:var(--track)"><span style="display:block;height:5px;width:${pct}%;background:var(--moss-ink)"></span></span></span>`}).join(''):'';
     const sec=(t,body)=>`<div style="margin-top:8px;border-top:1px solid rgba(90,74,58,.35);padding-top:5px"><b style="color:var(--vermillion-ink)">${t}</b>${body}</div>`;
     const fold=(key,t,body)=>`<details style="margin-top:8px;border-top:1px solid rgba(90,74,58,.35);padding-top:5px" ${window._inspOpen[key]?'open':''} ontoggle="window._inspOpen.${key}=this.open"><summary style="cursor:pointer;color:var(--vermillion-ink)"><b>${t}</b></summary>${body}</details>`;
     const eff=p.direction_effect||{status:'none'};
@@ -3388,17 +3433,29 @@ async function loopOnce(){
   feedHistory(snap);
   // T-WEB-12: resident events list -> alert-count badge only;
   // clicking it opens the history panel (events tab).
-  const matLines=document.getElementById('matalert').textContent
-   .split('\n').filter(Boolean).length;
-  const alertN=evAll.length+matLines;
+  const matArr=document.getElementById('matalert').textContent
+   .split('\n').filter(Boolean);
+  const alertN=evAll.length+matArr.length;
   document.getElementById('alertcount').textContent=alertN;
   document.getElementById('events').style.display=alertN?'block':'none';
+  // T-WEB-25 WoW quest tracker: current alerts as shadowed text
+  // lines under the minimap, no panel/background; header and
+  // jump links/buttons stay clickable, rest passes through.
+  const trackerAll=[...matArr.map(t=>'<div class="trackerline warn">'
+    +esc(t)+'</div>'),
+   ...evAll.map(h=>'<div class="trackerline">'+h+'</div>')];
+  setHtmlCached('trackerlines',trackerAll.slice(0,6).join('')
+   +(trackerAll.length>6?'<div class="trackerline">…還有 '
+     +(trackerAll.length-6)+' 項（點警示展開）</div>':''));
   if(document.getElementById('historywin').style.display==='block'
      &&winRenderDue('historywin'))renderHistory();
   buildArchMenu();syncOrderBtns();
+  const rb=document.getElementById('rotatebtn');
+  if(rb)rb.style.display=(typeof bpMode==='string'
+    &&bpMode.startsWith('prefab:'))?'block':'none';
   const ah=document.getElementById('archhint');
   if(ah)ah.textContent=moveMode?'搬移模式：點新位置，小人會把物件搬過去（免材料，保留耐久）；Esc 取消'
-   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'點地圖放置預製（中心對齊），R 旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
+   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'點地圖放置預製（中心對齊），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
      ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
@@ -3446,7 +3503,7 @@ function renderResearch(force){
     +'<small>前置：'+((d.prereqs||[]).length?d.prereqs.map(techZh).join('、'):'無')
     +((d.missing_prereqs||[]).length?'（缺 '+d.missing_prereqs.map(techZh).join('、')+'）':'')+'<br>'
     +'解鎖：'+((d.unlocks||[]).map(unlockZh).join('、')||'無')+'</small>'
-    +(st==='current'?'<div style="height:7px;background:var(--track);border-radius:4px;margin-top:5px"><div style="height:7px;border-radius:4px;background:var(--warn);width:'+Math.round((d.progress||0)*100)+'%"></div></div>':'')
+    +(st==='current'?'<div style="height:7px;background:var(--track);border-radius:4px;margin-top:5px"><div style="height:7px;border-radius:4px;background:var(--warn-ink);width:'+Math.round((d.progress||0)*100)+'%"></div></div>':'')
     +(st==='available'?'<br><button onclick="post(\'/tech\',{id:\''+d.id+'\'})">開始研究</button>':'')
     +'</div>';
   }
@@ -3466,6 +3523,7 @@ function syncOrderBtns(){const m=typeof bpMode==='string'?bpMode:'';
  if(m===_orderSyncMode)return;_orderSyncMode=m;
  document.querySelectorAll('.orderbtn').forEach(b=>
   b.classList.toggle('sel',m==='designate:'+b.dataset.order));}
+function rotatePrefab(){cabinRot=(cabinRot+1)%4;}
 function setBpMode(st,btn){moveMode=null;
  bpMode=bpMode===st?null:st;
  document.querySelectorAll('#archbtns button,.orderbtn').forEach(b=>b.classList.remove('sel'));
@@ -3850,7 +3908,7 @@ function renderAi(){
  const el=document.getElementById('aiinfo');
  if(el&&a)el.textContent='待處理請求：'+a.pending
   +'；最近：'+((a.audit&&a.audit[0])
-   ?(a.audit[0].status+' '+a.audit[0].reason+' '+a.audit[0].goal)
+   ?(a.audit[0].status+' '+reasonZh(a.audit[0].reason)+' '+a.audit[0].goal)
    :'（尚無）');}
 
 // ---- bottom menu customization: show/hide + order, localStorage ----
@@ -3945,7 +4003,7 @@ const PANEL_IDS=['research','prodwin','dialoguewin','missionwin','syswin',
  'historywin'];
 function panelOpen(id){const el=document.getElementById(id);
  return el&&el.style.display==='block'&&!el.classList.contains('embedded');}
-function setInspCollapsed(c){window._inspCollapsed=c;const el=document.getElementById('inspector');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('collapsed',c);const b=document.getElementById('insptoggle');if(b)b.textContent=c?'▸':'▾';}
+function setInspCollapsed(c){window._inspCollapsed=c;const el=document.getElementById('inspector');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('collapsed',c);const b=document.getElementById('insptoggle');if(b)b.textContent=c?'▸ 展開':'收合 ✕';}
 function toggleInsp(){setInspCollapsed(!window._inspCollapsed);}
 function openInspector(){closePanels('inspector');setInspCollapsed(false);}
 function closePanels(except){closeSubmenus();closeObjPopup();if(except!=='inspector')setInspCollapsed(true);for(const id of PANEL_IDS){
@@ -3958,6 +4016,10 @@ function anyPanelOpen(){return PANEL_IDS.some(panelOpen);}
 for(const ev of ['pointerdown','mousedown','touchstart']){
  document.addEventListener(ev,e=>{
   if(e.target===cv&&anyPanelOpen()){
+   // T-WEB-26: in placement mode the map tap must reach the canvas
+   // (archmenu stays open after picking a blueprint; eating the tap
+   // made iPad deployment impossible). Close panels, let it through.
+   if(bpMode||moveMode){closePanels();return;}
    closePanels();e.preventDefault();e.stopPropagation();}},true);}
 // Visible sticky close button on every panel.
 for(const id of PANEL_IDS){const el=document.getElementById(id);
@@ -4018,7 +4080,7 @@ function setUiScale(v){
 try{const _us=parseFloat(localStorage.getItem('nuwa_uiscale'));
  if(_us>0)document.documentElement.style.setProperty('--uiscale',_us);}catch(e){}
 function minimapRect(){const mw=110;
- return {mw,mh:110,mx:cv.width-mw-10,my:44};}
+ return {mw,mh:110,mx:cv.width-mw-10,my:56};}
 
 
 // ---- T-WEB-12 history panel: events + decision records ----
@@ -4257,7 +4319,7 @@ function leaderHtml(){
   h+=`<div style="font-size:12px;margin-top:6px"><b>目前分工表</b>`
    +(lastTick!=null?'（最近分工 '+fmtDayTime(lastTick)+'）':'')
    +(assigns.length?assigns.map(a=>
-     `<div>${esc(pawnNameById(a.pawn_id??a.member_id))}：${esc(jobZh(a.action_id))}（${ASSIGN_STATUS_ZH[a.status]||a.status||''}）${a.reason?'，'+esc(a.reason):''}，組長 ${esc(pawnNameById(a.leader_id))}，到期 ${fmtDayTime(a.expires_tick)}</div>`).join('')
+     `<div>${esc(pawnNameById(a.pawn_id??a.member_id))}：${esc(jobZh(a.action_id))}（${ASSIGN_STATUS_ZH[a.status]||a.status||''}）${a.reason?'，'+esc(reasonZh(a.reason)):''}，組長 ${esc(pawnNameById(a.leader_id))}，到期 ${fmtDayTime(a.expires_tick)}</div>`).join('')
     :'<div style="opacity:.8">（尚無分工：組長會依短缺主動分工）</div>')
    +'</div></div>';
  return h;}
@@ -4388,7 +4450,7 @@ function renderMissions(){
  el.innerHTML=leaderHtml()
   +(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:12px;margin:6px 0;background:var(--washi-bright)">
    <b>${esc(m.title)}</b>　${{active:'進行中',completed:'✅ 已完成',cancelled:'已取消'}[m.status]||m.status}
-   <div style="height:10px;background:var(--track);border-radius:5px;margin:6px 0"><div style="height:10px;width:${m.progress_pct||0}%;background:${m.status==='completed'?'var(--moss)':'var(--warn)'};border-radius:5px"></div></div>
+   <div style="height:10px;background:var(--track);border-radius:5px;margin:6px 0"><div style="height:10px;width:${m.progress_pct||0}%;background:${m.status==='completed'?'var(--moss-ink)':'var(--warn-ink)'};border-radius:5px"></div></div>
    <div style="font-size:12px;opacity:.9">藍圖 ${m.blueprint_done}/${m.blueprint_total}（${m.progress_pct||0}%）　目標 ${m.goal_current}/${m.target_count}
    ${m.anchors&&m.anchors.length?'　📍 '+m.anchors.map(a=>`(${a.x},${a.y})`).join(' '):''}</div>
    <div style="font-size:12px;opacity:.8">${(m.steps||[]).map(esc).join('<br>')}</div>
@@ -4482,7 +4544,7 @@ function renderExpeditions(){
    return `<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0;background:var(--washi-bright);font-size:13px">`
     +`<b>🧭 ${esc(e.name||e.destination||('遠征 #'+e.id))}</b>　${EXP_PHASE_ZH[e.phase||e.status]||esc(e.phase||e.status||'')}`
     +`　目的地 ${esc(e.destination||'')}（${BIOME_ZH[e.biome]||esc(e.biome||'')}，種子 ${e.seed??'—'}）`
-    +`<div style="height:8px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:8px;border-radius:4px;background:var(--moss);width:${pct}%"></div></div>`
+    +`<div style="height:8px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:8px;border-radius:4px;background:var(--moss-ink);width:${pct}%"></div></div>`
     +`<div style="font-size:12px">進度 ${pct}%　成員 ${(e.member_ids||[]).map(pawnNameById).join('、')||'—'}`
     +`　補給 🍖${sup.food??0} 💧${sup.clean_water??0}`
     +`　出發 ${fmtDayTime(e.depart_tick)}　預計返回 ${fmtDayTime(e.eta_tick)}${e.eta_tick!=null?'（約剩 '+fmtDur(e.eta_tick-snap.tick)+'）':''}</div>`
