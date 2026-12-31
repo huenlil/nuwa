@@ -4,6 +4,7 @@ extends Control
 ## Emits jump_requested(world_tile) when clicked or dragged.
 
 signal jump_requested(world_tile: Vector2)
+signal zoom_requested(dir: float)
 
 const ORBIT_H := 26.0
 const TERRAIN_PALETTE := {
@@ -28,7 +29,7 @@ var dragging := false
 var ui_font: Font
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(180, 180 + int(ORBIT_H))
+	custom_minimum_size = Vector2(200, 200 + int(ORBIT_H))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_ensure_image(100, 100)
 
@@ -158,8 +159,8 @@ func _draw() -> void:
 		if not (p is Dictionary): continue
 		var px := mr.position.x + (float(p.get("x", 0)) + 0.5) / float(map_w) * mr.size.x
 		var py := mr.position.y + (float(p.get("y", 0)) + 0.5) / float(map_h) * mr.size.y
-		draw_circle(Vector2(px, py), 3.0, Color(0.941, 0.910, 0.863))
-		draw_circle(Vector2(px, py), 2.2, Color(0.420, 0.557, 0.388))
+		draw_circle(Vector2(px, py), clampf(mr.size.x / 110.0, 2.5, 4.5), Color(0.941, 0.910, 0.863))
+		draw_circle(Vector2(px, py), clampf(mr.size.x / 150.0, 1.8, 3.4), Color(0.420, 0.557, 0.388))
 
 	# Camera viewport rectangle
 	if cam_world_rect.size.x > 0.0 and cam_world_rect.size.y > 0.0:
@@ -180,7 +181,10 @@ func _emit_jump(local_pos: Vector2) -> void:
 	jump_requested.emit(Vector2(tx, ty))
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom_requested.emit(1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
+		accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mr := _map_rect()
 		if event.pressed and mr.has_point(event.position):
 			dragging = true

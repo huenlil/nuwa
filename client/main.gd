@@ -412,6 +412,14 @@ var pawn_bar_box: HBoxContainer
 var alerts_panel: PanelContainer
 var minimap_panel: PanelContainer
 var minimap_ctrl: Control
+var lbl_minimap_title: Label
+const MINIMAP_DEFAULT_W := 340.0
+const MINIMAP_MIN_W := 200.0
+const MINIMAP_MAX_W := 520.0
+var minimap_w := MINIMAP_DEFAULT_W
+# Resolution planning: design base 1920x1080, canvas_items/expand stretch
+# scales all UI proportionally (720p x0.67, 1080p x1, 1440p x1.33, 4K x2).
+var ui_scale := 1.0
 var tile_info_panel: PanelContainer
 var inspector_panel: PanelContainer
 var cell_inspector_panel: PanelContainer
@@ -716,6 +724,7 @@ func _ready() -> void:
 	_load_locale()
 	_load_ai_settings()
 	_load_ui_settings()
+	_update_ui_scale()
 	_parse_user_args()
 	if font_size_override > 0:
 		ui_font_size = clampi(font_size_override, MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -857,6 +866,8 @@ func _load_ui_settings() -> void:
 			ui_font_size = clampi(int(parsed["font_size"]), MIN_FONT_SIZE, MAX_FONT_SIZE)
 		if parsed.has("content_font_size"):
 			content_font_size = clampi(int(parsed["content_font_size"]), MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE)
+		if parsed.has("minimap_w"):
+			minimap_w = clampf(float(parsed["minimap_w"]), MINIMAP_MIN_W, MINIMAP_MAX_W)
 		if parsed.has("win_maximized"):
 			win_maximized = bool(parsed["win_maximized"])
 		if parsed.has("windows") and parsed["windows"] is Dictionary:
@@ -878,6 +889,7 @@ func _save_ui_settings_disk() -> void:
 			"font_size": ui_font_size,
 			"content_font_size": content_font_size,
 			"win_maximized": win_maximized,
+			"minimap_w": minimap_w,
 			"windows": clean_wins,
 		}
 		f.store_string(JSON.stringify(data, "  "))
@@ -913,7 +925,13 @@ func _on_win_layout_changed(win_id: String, rect: Rect2) -> void:
 	}
 	_save_ui_settings_disk()
 
+func _update_ui_scale() -> void:
+	var win := Vector2(DisplayServer.window_get_size())
+	if win.x > 0.0 and win.y > 0.0:
+		ui_scale = clampf(minf(win.x / 1920.0, win.y / 1080.0), 0.5, 2.5)
+
 func _on_viewport_size_changed() -> void:
+	_update_ui_scale()
 	if DisplayServer.get_name() != "headless" and not screenshot_requested and str(settings.get("window_mode", "windowed")) == "windowed":
 		win_maximized = (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED)
 	_apply_saved_window_rects()
@@ -948,6 +966,7 @@ func _apply_content_font_size(sz: int) -> void:
 	if lbl_sel_dir_meta: lbl_sel_dir_meta.add_theme_font_size_override("font_size", detail_sz)
 	if lbl_social: lbl_social.add_theme_font_size_override("font_size", sz)
 	if lbl_events: lbl_events.add_theme_font_size_override("font_size", sz)
+	if lbl_minimap_title: lbl_minimap_title.add_theme_font_size_override("font_size", sz)
 	if lbl_alerts: lbl_alerts.add_theme_font_size_override("font_size", sz)
 	if lbl_cell_body: lbl_cell_body.add_theme_font_size_override("font_size", sz)
 	if txt_dbg_log: txt_dbg_log.add_theme_font_size_override("font_size", maxi(11, sz - 1))
@@ -958,6 +977,15 @@ func _apply_content_font_size(sz: int) -> void:
 	if spin_content_font_size: spin_content_font_size.value = sz
 	_filling_settings = prev_fill
 	_syncing_font_controls = false
+
+func _set_minimap_size(w: float, persist: bool) -> void:
+	minimap_w = clampf(w, MINIMAP_MIN_W, MINIMAP_MAX_W)
+	if minimap_panel:
+		minimap_panel.set("has_custom_rect", false)
+		saved_win_rects.erase("minimap")
+	_apply_font_size(ui_font_size)
+	if persist:
+		_save_ui_settings_disk()
 
 func _restore_anchors(w: Control, al: float, at: float, ar: float, ab: float, gh: Control.GrowDirection, gv: Control.GrowDirection) -> void:
 	w.anchor_left = al
@@ -1102,12 +1130,12 @@ func _apply_font_size(sz: int) -> void:
 			pawn_bar_scroll.offset_right = -(aw + 12.0)
 	if minimap_panel and not _win_has_custom(minimap_panel):
 		# Bottom-right rounded minimap (Godot_spec.md 5.4).
-		var mm_w := 216.0
+		var mm_w := minimap_w
 		_restore_anchors(minimap_panel, 1.0, 1.0, 1.0, 1.0, Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BEGIN)
 		minimap_panel.offset_left = -mm_w - 6.0
 		minimap_panel.offset_right = -6.0
 		minimap_panel.offset_bottom = -bottom_h - 4.0
-		minimap_panel.offset_top = minimap_panel.offset_bottom - 242.0
+		minimap_panel.offset_top = minimap_panel.offset_bottom - (mm_w + 64.0)
 	if tile_info_panel:
 		tile_info_panel.visible = false
 	_layout_bottom_inspectors()
@@ -2429,11 +2457,23 @@ func _setup_hud() -> void:
 	mm_outer.add_theme_constant_override("separation", 2)
 	minimap_panel.add_child(mm_outer)
 
-	var mm_hdr := Label.new()
-	mm_hdr.text = tr_key("ui.s0007")
-	mm_hdr.add_theme_font_size_override("font_size", 11)
-	mm_hdr.add_theme_color_override("font_color", COL_PAPER_TEXT)
-	mm_outer.add_child(mm_hdr)
+	var mm_hdr_row := HBoxContainer.new()
+	mm_hdr_row.add_theme_constant_override("separation", 4)
+	mm_outer.add_child(mm_hdr_row)
+	lbl_minimap_title = Label.new()
+	lbl_minimap_title.text = tr_key("ui.s0007")
+	lbl_minimap_title.add_theme_font_size_override("font_size", content_font_size)
+	lbl_minimap_title.add_theme_color_override("font_color", COL_PAPER_TEXT)
+	lbl_minimap_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mm_hdr_row.add_child(lbl_minimap_title)
+	for mm_btn_spec in [["−", -40.0], ["+", 40.0]]:
+		var mm_btn := Button.new()
+		mm_btn.text = str(mm_btn_spec[0])
+		mm_btn.custom_minimum_size = Vector2(30, 26)
+		mm_btn.add_theme_font_size_override("font_size", content_font_size)
+		var mm_delta := float(mm_btn_spec[1])
+		mm_btn.pressed.connect(func() -> void: _set_minimap_size(minimap_w + mm_delta, true))
+		mm_hdr_row.add_child(mm_btn)
 
 	minimap_ctrl = MinimapScript.new()
 	minimap_ctrl.ui_font = ui_font
@@ -2444,6 +2484,9 @@ func _setup_hud() -> void:
 		cam.position = wt * TILE
 		queue_redraw()
 		hud_dirty = true
+	)
+	minimap_ctrl.zoom_requested.connect(func(dir: float) -> void:
+		_set_minimap_size(minimap_w + dir * 40.0, true)
 	)
 	mm_outer.add_child(minimap_ctrl)
 

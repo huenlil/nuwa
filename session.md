@@ -64,3 +64,5 @@
 2. 轉入 **P2**：
    - `T-PERF-01`：250×250 規模內顯 1080p 實測 60 FPS
    - `T-CORE-01`：食物等級與飲食喜好
+
+- 2026-12-31 minimap/UI 解析度：minimap 預設 216x242→340x404、標題 11px→content font、+/- 按鈕與滾輪縮放（200-520，存 ui_settings minimap_w）；project.godot 設計基準 1920x1080 + stretch canvas_items/expand（720p x0.67、1080p x1、1440p x1.33、4K x2）。四解析度截圖驗證無 script error，未 push。
