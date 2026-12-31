@@ -3,7 +3,21 @@
 use nuwa_core::{apply_option_d_diff, snapshot_payload, Locale, MockL3, Sim};
 use std::time::Instant;
 
-fn fresh(seed: u64, sz: i32) -> Sim {
+const CHARACTERS_JSON: &str =
+    include_str!("../../../mods/characters/characters.json");
+
+fn character_ids() -> Vec<String> {
+    serde_json::from_str::<Vec<serde_json::Value>>(CHARACTERS_JSON)
+        .unwrap().iter()
+        .filter_map(|d| d["id"].as_str().map(|x| x.to_string()))
+        .collect()
+}
+
+/// characters: None = default opening 3; Some(ids) = selection
+/// (the plain perf benchmark passes all ids to keep its
+/// historical 8-pawn baseline).
+fn fresh(seed: u64, sz: i32, characters: Option<&[String]>)
+    -> Result<Sim, String> {
     let mut sim = Sim::new_with_size(seed, sz, sz);
     sim.locale = Locale::new("zh-Hant");
     let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
@@ -11,9 +25,11 @@ fn fresh(seed: u64, sz: i32) -> Sim {
     let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
     let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
-    sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
-    for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
-    sim
+    sim.load_characters_selected(CHARACTERS_JSON, characters)?;
+    for i in 0..sim.pawns.len() as u32 {
+        let _ = sim.apply_l3_direction(i, &MockL3);
+    }
+    Ok(sim)
 }
 
 fn stats_unit(name: &str, mut v: Vec<f64>, unit: &str) {
@@ -51,12 +67,37 @@ fn normalize_keyed(mut v: serde_json::Value) -> serde_json::Value {
 }
 
 
-/// Autonomous-survival probe (Hu 2026-12-31): 8 pawns, no player
-/// input, N days. Usage: `perf survival <seed> [days]`.
+/// Autonomous-survival probe (Hu 2026-12-31): no player input,
+/// N days. Usage: `perf survival <seed> [days] [pop]`, where
+/// pop is a headcount (first pop pool characters; omitted =
+/// default opening 3, pass 8 for the old full-roster probe) or
+/// a comma-separated id list (e.g. elena_voss,awa,old_mao).
 /// Prints per-need minima, ticks spent below crisis thresholds,
 /// deaths/downed, and daily food/clean-water stock.
-fn survival(seed: u64, days: u64) {
-    let mut sim = fresh(seed, 100);
+fn survival(seed: u64, days: u64, pop: Option<&str>) {
+    let selection: Option<Vec<String>> = match pop {
+        None => None,
+        Some(arg) => match arg.parse::<usize>() {
+            Ok(n) => {
+                let ids = character_ids();
+                if n == 0 || n > ids.len() {
+                    eprintln!("pop must be 1..={} or comma-separated character ids", ids.len());
+                    std::process::exit(2);
+                }
+                Some(ids[..n].to_vec())
+            }
+            Err(_) => Some(arg.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty()).collect()),
+        },
+    };
+    let mut sim = match fresh(seed, 100, selection.as_deref()) {
+        Ok(sim) => sim,
+        Err(e) => {
+            eprintln!("survival: {e}");
+            std::process::exit(2);
+        }
+    };
     let tpd = sim.params.daynight.ticks_per_day.max(1);
     let total = tpd * days;
     let names = ["hunger","sleep","belonging","entertainment","hygiene","safety","mood"];
@@ -119,11 +160,13 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("survival") {
         let seed: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(42);
         let days: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(7);
-        survival(seed, days);
+        let pop = std::env::args().nth(4);
+        survival(seed, days, pop.as_deref());
         return;
     }
     let map_sz: i32 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(100);
-    let mut sim = fresh(42, map_sz);
+    let all_ids = character_ids();
+    let mut sim = fresh(42, map_sz, Some(&all_ids)).unwrap();
     let obj_init = sim.object_state.len();
     println!("init map {}x{} ({} cells), static objects {}, resources {}, pawns {}, animals {}",
         sim.w, sim.h, sim.w * sim.h, obj_init, sim.resources.len(), sim.pawns.len(), sim.animals.len());

@@ -1,11 +1,13 @@
 //! Browser client server: std-only HTTP. GET / = page,
+//! GET /assets-js/<name>.js = split image-asset scripts (T-WEB-01),
 //! GET /snapshot[?session=id] = full first, then field-level diffs,
 //! POST /intent {pawn_id, action_id}, POST /speed {value}, POST /blueprint {x,y}
 //! POST /combat {op:equip|unequip|attack|stop_attack,...}
 //! POST /seed {op:export|import|validate,code} (import = new game)
-//! POST /tutorial {op:skip|reset|status}, POST /new_game {seed}
-use nuwa_core::{AiConfig, Intent, Locale, MockL3,
-    OpenAiCompatibleProvider, Sim};
+//! POST /tutorial {op:skip|reset|status},
+//! POST /new_game {seed, characters?:[id...]} (omitted = opening 3)
+use nuwa_core::{character_selection_from_json, AiConfig, Intent,
+    Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -97,7 +99,10 @@ fn list_slots() -> Vec<serde_json::Value> {
     out
 }
 
-fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+/// characters: None = default opening 3; Some(ids) = selection.
+/// Err leaves the caller's running sim untouched.
+fn fresh_sim(seed: u64, keep: Option<&Sim>,
+             characters: Option<&[String]>) -> Result<Sim, String> {
     let mut sim = Sim::new(seed);
     sim.locale = Locale::new("zh-Hant");
     let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
@@ -105,18 +110,22 @@ fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
     let _ = sim.locale.load(include_str!("../../../mods/tutorial/locales/zh-Hant.json"));
     let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
-    sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
-    for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+    sim.load_characters_selected(
+        include_str!("../../../mods/characters/characters.json"),
+        characters)?;
+    for i in 0..sim.pawns.len() as u32 {
+        let _ = sim.apply_l3_direction(i, &MockL3);
+    }
     if let Some(old) = keep {
         sim.ai_config = old.ai_config.clone();
         sim.save_settings = old.save_settings.clone();
     }
-    sim
+    Ok(sim)
 }
 
 fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8080);
-    let mut sim = fresh_sim(42, None);
+    let mut sim = fresh_sim(42, None, None).unwrap();
     // Optional env config for local-model testing, e.g.
     // NUWA_AI_ENDPOINT=http://localhost:11434/v1 NUWA_AI_MODEL=qwen3:8b
     if let Ok(model) = std::env::var("NUWA_AI_MODEL") {
@@ -297,6 +306,43 @@ fn main() {
                 ("GET", "/") => ("text/html; charset=utf-8",
                     include_str!("../../../web/index.html")
                         .replace("__NUWA_VERSION__", nuwa_core::VERSION)),
+                // Split base64 image assets (T-WEB-01): the page
+                // loads these via <script src="assets-js/...">;
+                // whitelist include_str keeps the single-binary
+                // server self-contained (no fs path traversal).
+                ("GET", p) if p.starts_with("/assets-js/") => (
+                    "text/javascript; charset=utf-8",
+                    match p {
+                        "/assets-js/tiles-assets.js" =>
+                            include_str!(
+                                "../../../web/assets-js/tiles-assets.js")
+                                .to_string(),
+                        "/assets-js/animal-frames.js" =>
+                            include_str!(
+                                "../../../web/assets-js/animal-frames.js")
+                                .to_string(),
+                        "/assets-js/frames-sprites.js" =>
+                            include_str!(
+                                "../../../web/assets-js/frames-sprites.js")
+                                .to_string(),
+                        "/assets-js/char-frames-0.js" =>
+                            include_str!(
+                                "../../../web/assets-js/char-frames-0.js")
+                                .to_string(),
+                        "/assets-js/char-frames-1.js" =>
+                            include_str!(
+                                "../../../web/assets-js/char-frames-1.js")
+                                .to_string(),
+                        "/assets-js/char-frames-2.js" =>
+                            include_str!(
+                                "../../../web/assets-js/char-frames-2.js")
+                                .to_string(),
+                        "/assets-js/char-frames-3.js" =>
+                            include_str!(
+                                "../../../web/assets-js/char-frames-3.js")
+                                .to_string(),
+                        _ => "not found".to_string(),
+                    }),
                 ("GET", "/snapshot") => ("application/json", {
                     match qparam("session")
                         .filter(|id| valid_slot(id)) {
@@ -688,8 +734,10 @@ fn main() {
                     if v["op"].as_str() == Some("import") {
                         if let Some(seed) = r.as_ref().ok()
                             .and_then(|x| x["world_seed"].as_u64()) {
-                            let new = fresh_sim(seed, Some(&g));
-                            *g = new;
+                            if let Ok(new) = fresh_sim(
+                                seed, Some(&g), None) {
+                                *g = new;
+                            }
                         }
                     }
                     ("application/json", match r {
@@ -704,13 +752,25 @@ fn main() {
                         serde_json::from_str(body).unwrap_or_default();
                     let seed = v["seed"].as_u64().unwrap_or(42);
                     let mut g = sim.lock().unwrap();
-                    let new = fresh_sim(seed, Some(&g));
-                    *g = new;
-                    ("application/json", serde_json::json!(
-                        {"ok": true, "result": {
-                            "world_seed": g.world_seed,
-                            "share_code": g.share_code()}})
-                        .to_string())
+                    let r = character_selection_from_json(&v)
+                        .and_then(|sel| fresh_sim(
+                            seed, Some(&g), sel.as_deref()));
+                    ("application/json", match r {
+                        Ok(new) => {
+                            *g = new;
+                            serde_json::json!(
+                                {"ok": true, "result": {
+                                    "world_seed": g.world_seed,
+                                    "share_code": g.share_code(),
+                                    "characters": g.pawns.iter()
+                                        .filter_map(|p|
+                                            p.char_id.clone())
+                                        .collect::<Vec<_>>()}})
+                                .to_string()
+                        }
+                        Err(e) => serde_json::json!(
+                            {"ok": false, "error": e}).to_string(),
+                    })
                 }
                 ("POST", "/mission") => {
                     let v: serde_json::Value =

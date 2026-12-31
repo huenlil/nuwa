@@ -19,7 +19,8 @@
 //!   {"type":"designate"|"cancel_designation"|"prioritize",...}
 //!   {"type":"bill",...}
 //!   {"type":"save","op":"list|save|load|delete|settings|export|import","slot":"slot1"}
-//!   {"type":"new_game","seed":42}
+//!   {"type":"new_game","seed":42,"characters":["elena_voss","awa","old_mao"]}
+//!     (characters omitted = default opening 3; unknown id = cmd_reply ok:false, colony kept)
 //!   {"type":"combat","op":"equip|unequip|attack|stop_attack",...}
 //!   {"type":"seed","op":"export|import|validate","code":"NUWA1-42-...."}
 //!   {"type":"tutorial","op":"skip|reset|status"}
@@ -29,7 +30,7 @@
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
 //!   {"type":"cmd_reply","cmd":"...","ok":true|false,"error":...}
 //!   {"type":"save_reply","op":"...","ok":true|false,"result":...,"error":...}
-use nuwa_core::{AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
+use nuwa_core::{character_selection_from_json, AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
@@ -160,22 +161,29 @@ fn apply_sim_locale(sim: &mut Sim, lang: &str) {
     let _ = sim.locale.load_fallback(include_str!("../../locales/en.json"));
 }
 
-fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+/// characters: None = default opening 3; Some(ids) = selection.
+/// Err leaves the caller's running sim untouched.
+fn fresh_sim(seed: u64, keep: Option<&Sim>,
+             characters: Option<&[String]>) -> Result<Sim, String> {
     let mut sim = Sim::new(seed);
     apply_sim_locale(&mut sim, keep.map(|s| s.locale.lang.as_str()).unwrap_or("zh-Hant"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
-    sim.load_characters(include_str!("../../../mods/characters/characters.json")).unwrap();
-    for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+    sim.load_characters_selected(
+        include_str!("../../../mods/characters/characters.json"),
+        characters)?;
+    for i in 0..sim.pawns.len() as u32 {
+        let _ = sim.apply_l3_direction(i, &MockL3);
+    }
     if let Some(old) = keep {
         sim.ai_config = old.ai_config.clone();
         sim.save_settings = old.save_settings.clone();
     }
-    sim
+    Ok(sim)
 }
 
 fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(17777);
-    let mut sim = fresh_sim(42, None);
+    let mut sim = fresh_sim(42, None, None).unwrap();
     if let Ok(model) = std::env::var("NUWA_AI_MODEL") {
         let cfg = AiConfig {
             enabled: true,
@@ -501,9 +509,10 @@ fn main() {
                                 if let Some(seed) = r.as_ref().ok()
                                     .and_then(|x| x["world_seed"]
                                         .as_u64()) {
-                                    let new = fresh_sim(seed,
-                                        Some(&g));
-                                    *g = new;
+                                    if let Ok(new) = fresh_sim(
+                                        seed, Some(&g), None) {
+                                        *g = new;
+                                    }
                                 }
                             }
                             drop(g);
@@ -776,11 +785,18 @@ fn main() {
                         }
                         "new_game" => {
                             let seed = v["seed"].as_u64().unwrap_or(42);
-                            let mut g = sim_r.lock().unwrap();
-                            *g = fresh_sim(seed, Some(&g));
-                            drop(g);
-                            notify_gen(&tick_gen_r);
-                            reply_cmd(&writer_r, "new_game", Ok(()));
+                            let r = {
+                                let mut g = sim_r.lock().unwrap();
+                                match character_selection_from_json(&v)
+                                    .and_then(|sel| fresh_sim(
+                                        seed, Some(&g),
+                                        sel.as_deref())) {
+                                    Ok(new) => { *g = new; Ok(()) }
+                                    Err(e) => Err(e),
+                                }
+                            };
+                            if r.is_ok() { notify_gen(&tick_gen_r); }
+                            reply_cmd(&writer_r, "new_game", r);
                         }
                         _ => {}
                     }

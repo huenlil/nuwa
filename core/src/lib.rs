@@ -155,6 +155,16 @@ impl ZoneKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pawn {
     pub id: u32,
+    /// Index into Sim.character_pool (the selectable character
+    /// roster) this pawn was created from; None for generated /
+    /// refugee pawns. Client sprites key off this, NOT pawn id:
+    /// with opening selection pawn 0 may be pool character 6.
+    /// Old saves lack the field (serde default None) and
+    /// load_json backfills id % pool_len (8 for the stock roster,
+    /// which is exactly the old pawn-id == char-index mapping).
+    #[serde(default)] pub char_index: Option<u32>,
+    /// CharacterDef id (e.g. "elena_voss"); None like char_index.
+    #[serde(default)] pub char_id: Option<String>,
     pub name: String,
     pub x: i32, pub y: i32,
     /// 0 = starving, 100 = full
@@ -1106,6 +1116,12 @@ pub struct Sim {
     pub objects: Vec<Option<ObjKind>>,
     pub zones: Vec<Option<ZoneKind>>,
     pub pawns: Vec<Pawn>,
+    /// Selectable character roster (all CharacterDefs from the
+    /// last load_characters* call), kept for the selection UI
+    /// (snapshot character_pool), char_id lookup and old-save
+    /// char_index backfill. Static defs: not hashed, saved so a
+    /// loaded game still knows its roster.
+    pub character_pool: Vec<CharacterDef>,
     pub stock: BTreeMap<String, i64>,
     pub registry: ActionRegistry,
     pub tick: u64,
@@ -1399,7 +1415,7 @@ impl Sim {
             next_raid_tick: 1050 + Params::default().combat
                 .raid_interval_ticks.max(1),
             raid_seq: 0,
-            tutorial: TutorialState::default(),
+            tutorial: TutorialState::default(), character_pool: Vec::new(),
             structure_cells: Default::default(),
             zone_cells: Default::default(),
             shallow_water_cells: Default::default(),
@@ -1511,7 +1527,7 @@ impl Sim {
         sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
-                id: i as u32, name: name.to_string(),
+                id: i as u32, char_index: None, char_id: None, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
@@ -8845,6 +8861,7 @@ impl Sim {
     fn pawn_cold_json(&self, p: &Pawn) -> serde_json::Value {
         serde_json::json!({
             "id": p.id, "name": p.name,
+            "char_index": p.char_index, "char_id": p.char_id,
             "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
             "background": p.attr.as_ref().map(|a| a.background.clone()),
             "traits": p.attr.as_ref().map(|a| a.traits.clone()),
@@ -9008,6 +9025,7 @@ impl Sim {
                     .filter(|&&(y, x)| self.object_at(x, y) == Some(ObjKind::Well)).count()},
             "stock": self.stock_map(),
             "pawns": self.pawns_snapshot(),
+            "character_pool": self.character_pool_snapshot(),
             "research": self.research_snapshot(),
             "power": self.power_snapshot_with(&networks),
             "wires": wires_snapshot,
@@ -9485,6 +9503,170 @@ mod tests {
         assert_eq!(curie.attr.as_ref().unwrap().skills["research"].level, 20);
         let motoko = sim.pawns.iter().find(|p| p.name == "賽博少校").unwrap();
         assert_eq!(motoko.attr.as_ref().unwrap().species, Species::Uploaded);
+    }
+
+    const CHARACTERS: &str =
+        include_str!("../../mods/characters/characters.json");
+
+    fn sim_with_char_locale(seed: u64) -> Sim {
+        let mut sim = Sim::new(seed);
+        sim.locale = Locale::new("zh-Hant");
+        sim.locale.load(include_str!(
+            "../../mods/characters/locales/zh-Hant.json")).unwrap();
+        sim.locale.load_fallback(include_str!(
+            "../../mods/characters/locales/en.json")).unwrap();
+        sim
+    }
+
+    #[test]
+    fn opening_selection_defaults_to_first_three() {
+        let mut sim = sim_with_char_locale(42);
+        let n = sim.load_characters_selected(CHARACTERS, None)
+            .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(sim.pawns.len(), 3);
+        let ids: Vec<&str> = sim.pawns.iter()
+            .map(|p| p.char_id.as_deref().unwrap()).collect();
+        assert_eq!(ids, ["rody_santos", "barry_okafor", "old_mao"]);
+        for (i, p) in sim.pawns.iter().enumerate() {
+            assert_eq!(p.id, i as u32);
+            assert_eq!(p.char_index, Some(i as u32));
+        }
+        // pool keeps all 8 for the selection UI
+        assert_eq!(sim.character_pool.len(), 8);
+        let snap = sim.snapshot();
+        let pool = snap["character_pool"].as_array().unwrap();
+        assert_eq!(pool.len(), 8);
+        assert_eq!(pool[6]["id"], "elena_voss");
+        assert_eq!(pool[6]["char_index"], 6);
+        assert_eq!(pool[6]["name"], "艾蓮娜·沃斯");
+        assert_eq!(pool[6]["species"], "Human");
+        assert_eq!(pool[6]["age"], 54);
+        assert!(!pool[6]["background"].as_str().unwrap().is_empty());
+        assert_eq!(pool[6]["top_skills"][0]["id"], "research");
+        assert_eq!(pool[6]["top_skills"][0]["level"], 20);
+        assert_eq!(pool[6]["personality"]["curiosity"], 100);
+        assert!(pool[6]["traits"].as_array().unwrap()
+            .iter().any(|t| t == "pacifist"));
+        // snapshot pawns carry the identity pair
+        assert_eq!(snap["pawns"][0]["char_index"], 0);
+        assert_eq!(snap["pawns"][0]["char_id"], "rody_santos");
+    }
+
+    #[test]
+    fn opening_selection_honours_ids_and_order() {
+        let mut sim = sim_with_char_locale(42);
+        let ids: Vec<String> = ["elena_voss", "awa", "old_mao"]
+            .iter().map(|x| x.to_string()).collect();
+        let n = sim.load_characters_selected(
+            CHARACTERS, Some(&ids)).unwrap();
+        assert_eq!(n, 3);
+        // pawn ids are 0..n-1 in selection order; char_index
+        // keeps pool positions (sprite identity)
+        let got: Vec<(u32, Option<u32>, &str)> = sim.pawns.iter()
+            .map(|p| (p.id, p.char_index,
+                      p.char_id.as_deref().unwrap())).collect();
+        assert_eq!(got, [(0, Some(6), "elena_voss"),
+                          (1, Some(4), "awa"),
+                          (2, Some(2), "old_mao")]);
+        assert_eq!(sim.pawns[0].name, "艾蓮娜·沃斯");
+        assert_eq!(sim.pawns[1].attr.as_ref().unwrap().species,
+                   Species::Robot);
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["char_index"], 6);
+        assert_eq!(snap["pawns"][0]["char_id"], "elena_voss");
+        assert_eq!(snap["character_pool"].as_array().unwrap().len(), 8);
+        // new_game command parsing: absent -> default, list -> ids
+        assert_eq!(character_selection_from_json(
+            &serde_json::json!({"seed": 1})).unwrap(), None);
+        assert_eq!(character_selection_from_json(
+            &serde_json::json!({"characters": ["awa"]})).unwrap(),
+            Some(vec!["awa".to_string()]));
+        assert!(character_selection_from_json(
+            &serde_json::json!({"characters": []})).is_err());
+        assert!(character_selection_from_json(
+            &serde_json::json!({"characters": "awa"})).is_err());
+        assert!(character_selection_from_json(
+            &serde_json::json!({"characters": [3]})).is_err());
+    }
+
+    #[test]
+    fn opening_selection_rejects_unknown_without_mutating() {
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters_selected(CHARACTERS, None).unwrap();
+        let before: Vec<Option<String>> = sim.pawns.iter()
+            .map(|p| p.char_id.clone()).collect();
+        for bad in [vec!["nobody".to_string()],
+                    vec!["awa".to_string(), "awa".to_string()],
+                    vec![]] {
+            assert!(sim.load_characters_selected(
+                CHARACTERS, Some(&bad)).is_err(), "{bad:?}");
+            // running roster + pool untouched on Err
+            assert_eq!(sim.pawns.iter()
+                .map(|p| p.char_id.clone()).collect::<Vec<_>>(),
+                before);
+            assert_eq!(sim.character_pool.len(), 8);
+        }
+    }
+
+    #[test]
+    fn eight_character_save_load_roundtrip() {
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters(CHARACTERS).unwrap();
+        assert_eq!(sim.pawns.len(), 8);
+        sim.run(120);
+        let saved = sim.save_json();
+        let mut loaded = sim_with_char_locale(7);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.pawns.len(), 8);
+        for (a, b) in sim.pawns.iter().zip(&loaded.pawns) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.char_index, b.char_index);
+            assert_eq!(a.char_id, b.char_id);
+            assert_eq!(a.name, b.name);
+        }
+        assert_eq!(loaded.character_pool.len(), 8);
+        assert_eq!(loaded.snapshot()["character_pool"]
+            .as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn old_save_without_char_fields_backfills_id_mod_pool() {
+        // Simulate a pre-selection 8-pawn save: strip
+        // char_index/char_id from every pawn and drop the pool.
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters(CHARACTERS).unwrap();
+        let mut v: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        v.as_object_mut().unwrap().remove("character_pool");
+        for p in v["pawns"].as_array_mut().unwrap() {
+            let o = p.as_object_mut().unwrap();
+            o.remove("char_index");
+            o.remove("char_id");
+        }
+        // host fresh start loads the stock pool (default 3 in
+        // play), then the old 8-pawn save lands on top of it
+        let mut loaded = sim_with_char_locale(42);
+        loaded.load_characters_selected(CHARACTERS, None).unwrap();
+        assert_eq!(loaded.pawns.len(), 3);
+        loaded.load_json(&v.to_string()).unwrap();
+        assert_eq!(loaded.pawns.len(), 8);
+        for p in &loaded.pawns {
+            assert_eq!(p.char_index, Some(p.id % 8), "pawn {}", p.id);
+            assert_eq!(p.char_id.as_deref(),
+                Some(loaded.character_pool[(p.id % 8) as usize]
+                    .id.as_str()));
+        }
+        // present-but-null (generated/refugee) must NOT backfill
+        let mut v2: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        v2["pawns"][0]["char_index"] = serde_json::Value::Null;
+        v2["pawns"][0]["char_id"] = serde_json::Value::Null;
+        let mut loaded2 = sim_with_char_locale(42);
+        loaded2.load_json(&v2.to_string()).unwrap();
+        assert_eq!(loaded2.pawns[0].char_index, None);
+        assert_eq!(loaded2.pawns[0].char_id, None);
+        assert_eq!(loaded2.pawns[1].char_index, Some(1));
     }
 
     #[test]
@@ -10356,13 +10538,15 @@ mod tests {
         let defs = prefab_defs();
         assert_eq!(defs[0]["total_needs"]["plank"], 77);
         assert!(defs[0]["total_needs"].get("parts").is_none(), "cabin must be buildable: parts have no source yet");
+        assert_eq!(defs[0]["total_needs"]["scrap_metal"], 5, "pre-wired cabin: 5 wire cells");
         sim.spawn_item("plank", 90, 50, 50);
         sim.spawn_item("parts", 4, 50, 50);
+        sim.spawn_item("scrap_metal", 10, 50, 50);
         sim.spawn_item("food", 60, 50, 50);
         let gid = sim.place_prefab("cabin2", 20, 20, 0).unwrap();
         let cells = sim.blueprints.iter()
             .filter(|b| b.group_id == Some(gid)).count();
-        assert_eq!(cells, 45, "15 floor + 19 wall + door + 8 furniture + 2 zone");
+        assert_eq!(cells, 50, "15 floor + 19 wall + door + 8 furniture + 2 zone + 5 wire");
         // overlapping placement: earlier blueprint wins, overlap
         // cells skip without charging (Hu 2026-12-29)
         let gid2 = sim.place_prefab("cabin2", 21, 20, 0).unwrap();
@@ -10392,6 +10576,20 @@ mod tests {
         assert_eq!(sim.object_at(24, 22), Some(ObjKind::Lamp));
         assert_eq!(sim.object_at(23, 21), Some(ObjKind::Heater));
         assert_eq!(sim.object_at(25, 22), Some(ObjKind::WaterTank));
+        // pre-wired: lamp and heater share one power network and
+        // the wire run reaches the south door cell (24,24)
+        for c in [(23, 21), (24, 21), (24, 22), (24, 23), (24, 24)] {
+            assert!(sim.wires.contains(&c), "cabin wire at {c:?}");
+        }
+        sim.recompute_power(false);
+        let snap = sim.snapshot();
+        let net_of = |x: i64, y: i64| snap["objects"].as_array()
+            .unwrap().iter()
+            .find(|o| o["x"] == x && o["y"] == y)
+            .map(|o| o["network_id"].clone());
+        assert!(net_of(24, 22).unwrap().is_number());
+        assert_eq!(net_of(24, 22), net_of(23, 21),
+            "lamp and heater share the pre-wired network");
         assert_eq!(sim.zone_at(21, 23), Some(ZoneKind::Stockpile));
         // room detection labels the enclosed cabin
         let rooms = sim.rooms();
@@ -14060,6 +14258,14 @@ mod tests {
     #[test]
     fn raid_incident_spawns_hostiles_and_resolves_with_loot() {
         let mut sim = Sim::new(42); seed_stock(&mut sim);
+        // pad to the scaling reference population (8) so the
+        // composition equals the base counts incl. a raider
+        while sim.pawns.iter().filter(|p| p.alive).count()
+            < sim.params.combat.raid_scale_reference_population {
+            let mut extra = sim.pawns[0].clone();
+            extra.id = sim.pawns.len() as u32;
+            sim.pawns.push(extra);
+        }
         let raid = sim.spawn_raid();
         let want = sim.params.combat.raid_wolf_count
             + sim.params.combat.raid_raider_count;
@@ -14122,6 +14328,43 @@ mod tests {
         sim.run(5);
         assert!(sim.incidents.iter().any(|i| i.kind == "raid"),
             "first raid at the grace boundary");
+    }
+
+    #[test]
+    fn raid_composition_scales_with_population() {
+        let mut sim = Sim::new(42);
+        let set_pop = |sim: &mut Sim, n: usize| {
+            while sim.pawns.len() < n {
+                let mut extra = sim.pawns[0].clone();
+                extra.id = sim.pawns.len() as u32;
+                sim.pawns.push(extra);
+            }
+            for (i, p) in sim.pawns.iter_mut().enumerate() {
+                p.alive = i < n;
+            }
+        };
+        // default params: base 2 wolves/1 raider at reference 8
+        for (pop, want) in [(1, (1, 0)), (3, (1, 0)), (4, (1, 0)),
+                            (8, (2, 1)), (12, (3, 1)),
+                            (16, (4, 2))] {
+            set_pop(&mut sim, pop);
+            assert_eq!(sim.raid_composition(), want,
+                "pop {pop}");
+        }
+        // dead pawns do not count; away pawns do
+        set_pop(&mut sim, 8);
+        sim.pawns[0].away = true;
+        assert_eq!(sim.raid_composition(), (2, 1));
+        sim.pawns[1].alive = false;
+        assert_eq!(sim.raid_composition(), (1, 0));
+        // spawn_raid at 3 pawns = single wolf, no raider
+        set_pop(&mut sim, 3);
+        sim.spawn_raid();
+        assert_eq!(sim.hostiles.len(), 1);
+        assert_eq!(sim.hostiles[0].kind, "wolf");
+        // scaling disabled -> fixed base counts
+        sim.params.combat.raid_scale_reference_population = 0;
+        assert_eq!(sim.raid_composition(), (2, 1));
     }
 
     #[test]
@@ -15098,7 +15341,39 @@ pub fn generate_attributes(rng: &mut Rng, species: Species) -> Attributes {
 }
 
 // ---------- character Defs (mod-loadable) ----------
-#[derive(Clone, Debug, Deserialize)]
+/// Opening roster size when no selection is given (Hu 2026-12-31:
+/// 開場 3 人選人; the pool itself stays the full Def list).
+pub const DEFAULT_STARTING_CHARACTERS: usize = 3;
+
+/// Parse a new_game command's optional character selection:
+/// absent / null -> Ok(None) (default opening roster);
+/// "characters": ["elena_voss", ...] -> Ok(Some(ids)) in order;
+/// anything else (non-array, non-string, empty) -> Err, so a
+/// malformed selection can never silently start the wrong roster.
+pub fn character_selection_from_json(
+    v: &serde_json::Value) -> Result<Option<Vec<String>>, String> {
+    match v.get("characters") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Array(a)) => {
+            if a.is_empty() {
+                return Err("characters selection is empty".into());
+            }
+            let mut ids = Vec::with_capacity(a.len());
+            for e in a {
+                match e.as_str() {
+                    Some(id) if !id.is_empty() => ids.push(id.to_string()),
+                    _ => return Err(
+                        "characters must be an array of character ids".into()),
+                }
+            }
+            Ok(Some(ids))
+        }
+        Some(_) => Err(
+            "characters must be an array of character ids".into()),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CharacterDef {
     pub id: String,
     pub name_key: String,
@@ -15115,18 +15390,76 @@ pub struct CharacterDef {
 }
 
 impl Sim {
-    /// Replace the pawn roster with characters from a mod Def file.
+    /// Replace the pawn roster with ALL characters from a mod Def
+    /// file (legacy / tests / perf probes that want the full pool
+    /// in play). New games go through load_characters_selected.
     pub fn load_characters(&mut self, json: &str) -> Result<usize, String> {
+        self.load_characters_inner(json, None, true)
+    }
+
+    /// Opening selection (Hu 2026-12-31): replace the pawn roster
+    /// with the chosen characters from a mod Def file.
+    /// `ids: None` -> the first DEFAULT_STARTING_CHARACTERS (3)
+    /// Defs. `Some(ids)` -> exactly those, in list order, pawn
+    /// ids 0..n-1 (char_index keeps the pool position for
+    /// sprites/UI). Unknown, duplicate or empty selection is an
+    /// Err and leaves pawns and character_pool untouched, so a
+    /// bad new_game never destroys the running colony. Either
+    /// way the full Def list is kept in character_pool for the
+    /// selection UI.
+    pub fn load_characters_selected(
+        &mut self, json: &str, ids: Option<&[String]>)
+        -> Result<usize, String> {
+        self.load_characters_inner(json, ids, false)
+    }
+
+    fn load_characters_inner(
+        &mut self, json: &str, ids: Option<&[String]>, all: bool)
+        -> Result<usize, String> {
         let defs: Vec<CharacterDef> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if defs.is_empty() {
+            return Err("character defs are empty".into());
+        }
+        // Resolve + validate the whole selection BEFORE mutating.
+        let chosen: Vec<usize> = if all {
+            (0..defs.len()).collect()
+        } else {
+            match ids {
+                None => (0..DEFAULT_STARTING_CHARACTERS.min(defs.len()))
+                    .collect(),
+                Some(ids) => {
+                    if ids.is_empty() {
+                        return Err(
+                            "characters selection is empty".into());
+                    }
+                    let mut out = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        let idx = defs.iter().position(|d| &d.id == id)
+                            .ok_or_else(|| format!(
+                                "unknown character id {id}"))?;
+                        if out.contains(&idx) {
+                            return Err(format!(
+                                "duplicate character id {id}"));
+                        }
+                        out.push(idx);
+                    }
+                    out
+                }
+            }
+        };
+        self.character_pool = defs.clone();
         self.pawns.clear();
-        for (i, d) in defs.iter().enumerate() {
+        for (i, &pool_idx) in chosen.iter().enumerate() {
+            let d = &defs[pool_idx];
             let mut skills = BTreeMap::new();
             for s in SKILLS {
                 let [level, passion] = d.skills.get(s).copied().unwrap_or([0, 0]);
                 skills.insert(s.to_string(), Skill { level: level.min(20), xp: 0.0, passion: passion.min(2) });
             }
             self.pawns.push(Pawn {
-                id: i as u32, name: self.locale.tr(&d.name_key),
+                id: i as u32, char_index: Some(pool_idx as u32),
+                char_id: Some(d.id.clone()),
+                name: self.locale.tr(&d.name_key),
                 x: (self.w / 2 - 3) + (i as i32 % 8), y: (self.h / 2 - 1) + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![],
@@ -15145,7 +15478,50 @@ impl Sim {
                 }),
             });
         }
-        Ok(defs.len())
+        Ok(chosen.len())
+    }
+
+    /// Selection-UI roster for the snapshot: every pool character
+    /// (not just the ones in play) with translated display text.
+    /// Built from the cached Defs in character_pool; only rides
+    /// the full snapshot (diffs drop it while unchanged, and the
+    /// Option D session resends it only when the locale flips).
+    pub fn character_pool_snapshot(&self) -> Vec<serde_json::Value> {
+        self.character_pool.iter().enumerate().map(|(i, d)| {
+            let mut top: Vec<(&String, &[u8; 2])> =
+                d.skills.iter().collect();
+            // level desc, passion desc, id asc: deterministic card
+            top.sort_by(|a, b| b.1[0].cmp(&a.1[0])
+                .then(b.1[1].cmp(&a.1[1])).then(a.0.cmp(b.0)));
+            top.truncate(4);
+            serde_json::json!({
+                "id": d.id, "char_index": i,
+                "name": self.locale.tr(&d.name_key),
+                "name_key": d.name_key,
+                "species": format!("{:?}", d.species),
+                "age": d.age,
+                "background": self.locale.tr(&d.background_key),
+                "background_key": d.background_key,
+                "origin": self.locale.tr(&d.origin_key),
+                "origin_key": d.origin_key,
+                "card": self.locale.tr(&d.card_key),
+                "card_key": d.card_key,
+                "quote": self.locale.tr(&d.quote_key),
+                "quote_key": d.quote_key,
+                "top_skills": top.iter().map(|(id, [level, passion])|
+                    serde_json::json!({"id": id, "level": level,
+                        "passion": passion})).collect::<Vec<_>>(),
+                "personality": {
+                    "extraversion": d.personality.extraversion,
+                    "bravery": d.personality.bravery,
+                    "diligence": d.personality.diligence,
+                    "compassion": d.personality.compassion,
+                    "caution": d.personality.caution,
+                    "curiosity": d.personality.curiosity,
+                    "summary": d.personality.summary()},
+                "traits": d.traits,
+            })
+        }).collect()
     }
 }
 
@@ -15639,6 +16015,12 @@ pub fn cabin_def() -> PrefabDef {
     cells.push((5, 2, "water_tank"));
     cells.push((1, 3, "stockpile"));
     cells.push((2, 3, "stockpile"));
+    // Pre-wired (Hu 2026-12-31): wire run heater(3,1)->lamp(4,2)
+    // and out through the south door cell so the cabin grid can
+    // join an external network; each wire cell costs scrap_metal.
+    for (x, y) in [(3, 1), (4, 1), (4, 2), (4, 3), (4, 4)] {
+        cells.push((x, y, "wire"));
+    }
     PrefabDef { id: "cabin2", name_key: "prefab.cabin2", w: 7, h: 5, cells }
 }
 /// Workshop prefab (Hu 2026-12-29): 9x7 enclosed workshop --
@@ -19591,7 +19973,7 @@ impl Sim {
                     }
                 };
                 self.pawns.push(Pawn {
-                    id: pid, name: name.clone(), x: 56, y: 56,
+                    id: pid, char_index: None, char_id: None, name: name.clone(), x: 56, y: 56,
                     hunger: 55.0, sleep: 70.0, belonging: 45.0,
                     entertainment: 50.0, hygiene: 60.0,
                     safety: 55.0, mood: 55.0, job: None,
@@ -20718,7 +21100,8 @@ impl Sim {
                 .filter_map(|(i, z)| z.map(|z| serde_json::json!({
                     "x": (i as i32) % self.w, "y": (i as i32) / self.w,
                     "kind": z.code() }))).collect::<Vec<_>>(),
-            "pawns": self.pawns, "items": self.items, "blueprints": self.blueprints,
+            "pawns": self.pawns, "character_pool": self.character_pool,
+            "items": self.items, "blueprints": self.blueprints,
             "bills": self.bills, "next_bill_id": self.next_bill_id,
             "demolish_orders": self.demolish_orders,
             "designations": self.designations,
@@ -20823,7 +21206,46 @@ impl Sim {
                 }
             }
         }
+        // Character pool: new saves carry the Defs; old saves
+        // keep whatever roster the host already loaded (fresh_sim
+        // loads the stock pool before any load), which is also
+        // what the char_index backfill below keys off.
+        if let Ok(pool) = serde_json::from_value::<Vec<CharacterDef>>(
+            v["character_pool"].clone()) {
+            if !pool.is_empty() { self.character_pool = pool; }
+        }
+        // Which pawns predate char_index/char_id? A present-but-
+        // null field means generated/refugee (keep None); a
+        // missing field means an old save, where pawn id WAS the
+        // pool index, so backfill id % pool_len (id % 8 stock).
+        let pawn_has_char: Vec<bool> = v["pawns"].as_array()
+            .map(|a| a.iter().map(|p| p.get("char_index").is_some()
+                || p.get("char_id").is_some()).collect())
+            .unwrap_or_default();
         self.pawns = serde_json::from_value(v["pawns"].clone()).map_err(|e| e.to_string())?;
+        for (i, p) in self.pawns.iter_mut().enumerate() {
+            if !pawn_has_char.get(i).copied().unwrap_or(true)
+                && !self.character_pool.is_empty() {
+                let idx = (p.id as usize) % self.character_pool.len();
+                p.char_index = Some(idx as u32);
+                p.char_id = Some(self.character_pool[idx].id.clone());
+            } else {
+                // keep the pair consistent if only one was stored
+                if p.char_id.is_none() {
+                    if let Some(idx) = p.char_index {
+                        p.char_id = self.character_pool
+                            .get(idx as usize).map(|d| d.id.clone());
+                    }
+                }
+                if p.char_index.is_none() {
+                    if let Some(id) = &p.char_id {
+                        p.char_index = self.character_pool.iter()
+                            .position(|d| &d.id == id)
+                            .map(|idx| idx as u32);
+                    }
+                }
+            }
+        }
         // old saves: night owls had no schedule field -> shifted preset
         for p in &mut self.pawns {
             if p.schedule.len() != 24 { p.schedule = default_schedule(); }
@@ -21685,6 +22107,23 @@ impl Sim {
             last_move_tick: self.tick });
         id
     }
+    /// Raid composition scaled by alive population (Hu
+    /// 2026-12-31): counts = floor(base * alive / reference),
+    /// wolves floored at raid_min_wolves. At the default
+    /// reference 8: 3 pawns -> 1 wolf/0 raiders, 8 -> 2/1
+    /// (unchanged), 16 -> 4/2. Away pawns still count (they
+    /// are colony strength); dead do not.
+    pub fn raid_composition(&self) -> (usize, usize) {
+        let c = &self.params.combat;
+        let alive = self.pawns.iter().filter(|p| p.alive).count();
+        if c.raid_scale_reference_population == 0 || alive == 0 {
+            return (c.raid_wolf_count, c.raid_raider_count);
+        }
+        let scale = |base: usize| base * alive
+            / c.raid_scale_reference_population;
+        (scale(c.raid_wolf_count).max(c.raid_min_wolves),
+         scale(c.raid_raider_count))
+    }
     /// Raid incident: wolves + raiders enter from one map edge
     /// (deterministic from world_seed + raid sequence) and head
     /// for the colony. Returns the incident id; the incident
@@ -21706,8 +22145,7 @@ impl Sim {
                 _ => (mw - 2, a),  // east
             }
         };
-        let wolves = self.params.combat.raid_wolf_count;
-        let raiders = self.params.combat.raid_raider_count;
+        let (wolves, raiders) = self.raid_composition();
         let (ix, iy) = edge(0);
         let id = self.next_incident_id;
         self.next_incident_id += 1;
@@ -22522,7 +22960,12 @@ mod wasm {
     static SIM: Mutex<Option<Sim>> = Mutex::new(None);
     static OUT: Mutex<String> = Mutex::new(String::new());
 
-    fn fresh_sim(seed: u64, keep: Option<&Sim>) -> Sim {
+    /// characters: None = default opening 3; Some(ids) = the
+    /// player's selection. Err (unknown/duplicate id) leaves the
+    /// caller's running sim untouched.
+    fn fresh_sim(seed: u64, keep: Option<&Sim>,
+                 characters: Option<&[String]>)
+        -> Result<Sim, String> {
         let mut sim = Sim::new(seed);
         sim.locale = Locale::new("zh-Hant");
         let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
@@ -22530,16 +22973,20 @@ mod wasm {
         let _ = sim.locale.load(include_str!("../../mods/tutorial/locales/zh-Hant.json"));
         let _ = sim.locale.load_fallback(include_str!("../locales/en.json"));
         let _ = sim.load_mod_actions(include_str!("../../mods/survival-workshop/actions.json"));
-        let _ = sim.load_characters(include_str!("../../mods/characters/characters.json"));
-        for i in 0..8 { let _ = sim.apply_l3_direction(i, &MockL3); }
+        sim.load_characters_selected(
+            include_str!("../../mods/characters/characters.json"),
+            characters)?;
+        for i in 0..sim.pawns.len() as u32 {
+            let _ = sim.apply_l3_direction(i, &MockL3);
+        }
         if let Some(old) = keep {
             sim.ai_config = old.ai_config.clone();
             sim.save_settings = old.save_settings.clone();
         }
-        sim
+        Ok(sim)
     }
     #[no_mangle] pub extern "C" fn nuwa_init() {
-        *SIM.lock().unwrap() = Some(fresh_sim(42, None));
+        *SIM.lock().unwrap() = fresh_sim(42, None, None).ok();
         *PREV_SNAP.lock().unwrap() = None;
     }
     #[no_mangle] pub extern "C" fn nuwa_step(n: u32) {
@@ -22738,18 +23185,34 @@ mod wasm {
                         {"ok": false, "error": e}).to_string(),
                 };
                 if let Some(seed) = imported {
-                    let new = fresh_sim(seed, Some(sim));
-                    *sim = new;
+                    if let Ok(new) = fresh_sim(seed, Some(sim), None) {
+                        *sim = new;
+                    }
                 }
             }
             Some("new_game") => {
+                // {"type":"new_game","seed":42,
+                //  "characters":["elena_voss","awa","old_mao"]}
+                // characters omitted = default opening 3.
                 let seed = v["seed"].as_u64().unwrap_or(42);
-                let new = fresh_sim(seed, Some(sim));
-                *sim = new;
-                *OUT.lock().unwrap() = serde_json::json!(
-                    {"ok": true, "result": {"world_seed": seed,
-                     "share_code": seed_share_code(seed)}})
-                    .to_string();
+                let r = character_selection_from_json(&v)
+                    .and_then(|sel| fresh_sim(
+                        seed, Some(sim), sel.as_deref()));
+                *OUT.lock().unwrap() = match r {
+                    Ok(new) => {
+                        *sim = new;
+                        serde_json::json!(
+                            {"ok": true, "result": {
+                                "world_seed": seed,
+                                "share_code": seed_share_code(seed),
+                                "characters": sim.pawns.iter()
+                                    .filter_map(|p| p.char_id.clone())
+                                    .collect::<Vec<_>>()}})
+                            .to_string()
+                    }
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
             }
             Some("draft") | Some("medical_policy") => {
                 let _ = sim.apply_pawn_cmd(&v); }
@@ -23068,6 +23531,9 @@ pub struct SyncSession {
     last_keyed: BTreeMap<String, Vec<serde_json::Value>>,
     last_top: serde_json::Map<String, serde_json::Value>,
     last_decisions_sig: (usize, u64, u32),
+    /// character_pool rides the full snapshot; in diffs it is
+    /// resent only when the locale flips (translated card text).
+    last_pool_lang: String,
     last_social_sig: (usize, u64, u32, String),
     last_dialogue_sig: (usize, u32),
     last_events_sig: (usize, u64, String),
@@ -23100,6 +23566,7 @@ impl SyncSession {
             last_keyed: BTreeMap::new(),
             last_top: serde_json::Map::new(),
             last_decisions_sig: (0, 0, 0),
+            last_pool_lang: String::new(),
             last_social_sig: (0, 0, 0, String::new()),
             last_dialogue_sig: (0, 0),
             last_events_sig: (0, 0, String::new()),
@@ -23500,6 +23967,12 @@ impl SyncSession {
         if room_changed {
             top_entries.push(("rooms", sim.rooms()));
         }
+        if sim.locale.lang != self.last_pool_lang {
+            top_entries.push(("character_pool",
+                serde_json::Value::Array(
+                    sim.character_pool_snapshot())));
+            self.last_pool_lang = sim.locale.lang.clone();
+        }
         let dec_sig = (
             sim.decisions.len(),
             sim.decisions.last().map_or(0, |d| d.tick),
@@ -23649,13 +24122,15 @@ impl SyncSession {
                       "zone_alerts", "demolish_orders", "designations",
                       "social_log", "player_dialogue", "player_commitments",
                       "ai", "maps", "outdoor_temp", "event_details",
-                      "leader_id", "leader", "save", "events"] {
+                      "leader_id", "leader", "save", "events",
+                      "character_pool"] {
                 if let Some(v) = obj.get(k) {
                     self.last_top.insert(k.into(), v.clone());
                 }
             }
         }
         self.last_top.insert("speed".into(), serde_json::json!(speed));
+        self.last_pool_lang = sim.locale.lang.clone();
         self.last_decisions_sig = (
             sim.decisions.len(),
             sim.decisions.last().map_or(0, |d| d.tick),
@@ -23774,6 +24249,14 @@ pub struct CombatParams {
     /// tick (default 7 days = 25200 ticks). 0 disables protection.
     pub raid_grace_ticks: u64,
     pub raid_wolf_count: usize, pub raid_raider_count: usize,
+    /// Population scaling (Hu 2026-12-31): raid_wolf/raider_count
+    /// are the composition at this many alive pawns; actual counts
+    /// scale linearly (floor) with alive population, so a 3-pawn
+    /// opening faces a survivable first wave and a 16-pawn colony
+    /// faces double. 0 disables scaling (fixed counts).
+    pub raid_scale_reference_population: usize,
+    /// Floor for wolves so a raid is never empty at low population.
+    pub raid_min_wolves: usize,
     /// Condition severity gained per point of damage taken.
     pub severity_per_damage: f32,
     /// Bleeding rate (severity/day) per severity gained.
@@ -23816,6 +24299,7 @@ impl Default for CombatParams { fn default() -> Self { CombatParams {
     raid_interval_ticks: 7200,
     raid_grace_ticks: 25_200,
     raid_wolf_count: 2, raid_raider_count: 1,
+    raid_scale_reference_population: 8, raid_min_wolves: 1,
     severity_per_damage: 0.01, bleeding_per_severity: 0.6,
     downed_severity: 0.65,
     wolf_meat_drop: 2, wolf_leather_drop: 1,
