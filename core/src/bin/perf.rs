@@ -50,7 +50,78 @@ fn normalize_keyed(mut v: serde_json::Value) -> serde_json::Value {
     v
 }
 
+
+/// Autonomous-survival probe (Hu 2026-12-31): 8 pawns, no player
+/// input, N days. Usage: `perf survival <seed> [days]`.
+/// Prints per-need minima, ticks spent below crisis thresholds,
+/// deaths/downed, and daily food/clean-water stock.
+fn survival(seed: u64, days: u64) {
+    let mut sim = fresh(seed, 100);
+    let tpd = sim.params.daynight.ticks_per_day.max(1);
+    let total = tpd * days;
+    let names = ["hunger","sleep","belonging","entertainment","hygiene","safety","mood"];
+    let mut mins = [f32::MAX; 7];
+    let mut crisis = [0u64; 7]; // ticks any pawn < 10 (mood < 25)
+    let mut downed_ticks = 0u64;
+    let mut zero_food = 0u64; let mut zero_water = 0u64;
+    let mut daily = Vec::new();
+    let mut job_ticks: std::collections::BTreeMap<String,u64> = Default::default();
+    for t in 0..total {
+        sim.step();
+        let stock = sim.stock_map();
+        let food: i64 = ["food","preserved_food","meal","egg","milk","meat","cheese","potato","rice"]
+            .iter().map(|k| stock.get(*k).copied().unwrap_or(0)).sum();
+        let water = stock.get("clean_water").copied().unwrap_or(0);
+        if food == 0 { zero_food += 1; }
+        if water == 0 { zero_water += 1; }
+        let mut any_crisis = [false; 7];
+        for p in &sim.pawns {
+            *job_ticks.entry(p.job.as_ref().map(|j| j.action_id.clone()).unwrap_or_else(|| "(none)".into())).or_insert(0) += 1;
+            if !p.alive { continue; }
+            let v = [p.hunger,p.sleep,p.belonging,p.entertainment,p.hygiene,p.safety,p.mood];
+            for i in 0..7 {
+                mins[i] = mins[i].min(v[i]);
+                let th = if i == 6 { 25.0 } else { 10.0 };
+                if v[i] < th { any_crisis[i] = true; }
+            }
+            if sim.pawn_downed(p) { downed_ticks += 1; }
+        }
+        for i in 0..7 { if any_crisis[i] { crisis[i] += 1; } }
+        if (t + 1) % tpd == 0 {
+            let alive = sim.pawns.iter().filter(|p| p.alive).count();
+            daily.push(format!("day{} alive={} food={} clean_water={} raw={} wood={}",
+                (t + 1) / tpd, alive, food, water,
+                stock.get("raw_water").copied().unwrap_or(0),
+                stock.get("wood").copied().unwrap_or(0)));
+        }
+    }
+    let alive = sim.pawns.iter().filter(|p| p.alive).count();
+    println!("SURVIVAL seed={seed} days={days} ticks={total} alive={alive}/{} downed_pawn_ticks={downed_ticks} zero_food_ticks={zero_food} zero_water_ticks={zero_water}",
+        sim.pawns.len());
+    for i in 0..7 {
+        println!("  {:<14} min={:6.1} crisis_ticks={}", names[i], mins[i], crisis[i]);
+    }
+    for d in daily { println!("  {d}"); }
+    println!("  jobs: {:?}", job_ticks);
+    for p in &sim.pawns {
+        println!("  pawn{} {} alive={} hunger={:.0} sleep={:.0} mood={:.0} job={:?} death={:?}",
+            p.id, p.name, p.alive, p.hunger, p.sleep, p.mood,
+            p.job.as_ref().map(|j| j.action_id.clone()), p.death_cause);
+    }
+    let ok = alive == sim.pawns.len() && downed_ticks == 0
+        && zero_food < tpd / 2 && zero_water < tpd / 2
+        && crisis.iter().all(|&c| c < tpd);
+    println!("SURVIVAL_RESULT seed={seed} {}", if ok { "PASS" } else { "FAIL" });
+    if !ok { std::process::exit(1); }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("survival") {
+        let seed: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(42);
+        let days: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(7);
+        survival(seed, days);
+        return;
+    }
     let map_sz: i32 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(100);
     let mut sim = fresh(42, map_sz);
     let obj_init = sim.object_state.len();

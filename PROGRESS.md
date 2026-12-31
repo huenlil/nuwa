@@ -39,7 +39,7 @@
 | `[x]` | `T-UI-04` | Phase 2：**Pawn Inspector v3 重構**：`360×440`、固定 Header `≤88px`、置頂 Status Banner（Now 進度條／Next／危急膠囊／大方向切換）、4 分頁（需求｜健康＋疾病免疫雙條｜裝備｜技能 2×6＋折疊 AI）（`P-01`–`P-07`） | 已完成 | `client/main.gd` | 符合 `Godot_spec.md` §6.2 第 1 點 |
 | `[x]` | `T-UI-05` | Phase 3：生產視窗補訂單 `ProgressBar`、圓角顏色 Badge、原料→產出雙邊 `item_*.png` 圖示、未解鎖 `0.55` 透明度（`PR-03`–`PR-05`, `R-05`） | 已完成 | `client/main.gd` | 無文字括號堆砌，進度可視化 |
 | `[x]` | `T-UI-06` | Phase 3：工作優先級矩陣補 `#EFE6D8` 隔行底色、頭像／情緒點、`1–4`/`✕` 視覺強弱層級，並整合 24h 日程表色帶拖曳刷塗（`M-02`, `M-03`） | 已完成 | `client/main.gd` | 數字 `1–4` 顏色層級分明、日程表支援點擊／拖曳刷塗 |
-| `[x]` | `T-UI-08` | 最終收尾修正規格（見 [docs/nuwa_ui_polish_spec_1230-2.md](docs/nuwa_ui_polish_spec_1230-2.md)）：全域 i18n 清內部 ID、深炭木標題列 `#F0E8DC` 對比、Pawn Inspector 4 分頁重組（狀態/裝備/技能/AI）、錨定物件資訊卡、小地圖復位與離線 AI Log 降噪 | 已完成 | `client/main.gd`, `client/i18n_data.gd`, `client/nuwa_window.gd`, `core/src/lib.rs` | `POL-01`–`POL-07` 全數達成（65/65 ✅） |
+| `[x]` | `T-UI-08` | 最終收尾修正規格（見 `Godot_spec.md` §4–§6（polish 規格已整併））：全域 i18n 清內部 ID、深炭木標題列 `#F0E8DC` 對比、Pawn Inspector 4 分頁重組（狀態/裝備/技能/AI）、錨定物件資訊卡、小地圖復位與離線 AI Log 降噪 | 已完成 | `client/main.gd`, `client/i18n_data.gd`, `client/nuwa_window.gd`, `core/src/lib.rs` | `POL-01`–`POL-07` 全數達成（65/65 ✅） |
 | `[x]` | `T-UI-07` | Phase 3：倉庫分類卡片＋`item_*.png` 圖示（`M-08`）、建築／預製卡片化、藍圖詳情卡（`M-09`）、確認設定選單渲染倍率與粒子密度（`S-03`） | 已完成 | `client/main.gd` | 倉庫／藍圖與設定對齊 `Godot_spec.md` §6.2 / §7.3 |
 
 ### P2 — 美術素材補齊（詳細表見 [docs/asset-object-matrix.md](docs/asset-object-matrix.md)）
@@ -50,10 +50,14 @@
 | `[x]` | `T-ART-02` | Phase B：核心高能見度建築／家具 PNG（`bed`, `sleeping_bag`, `campfire`, `chess_table`, `stove`, `crafting_bench`, `research_bench`, `well`, `water_tank`, `solar_panel`, `battery` 等 20 座＋`obj_caravan.png`＋`item_sleeping_bag.png`） | 已完成 | `client/assets/*`, `client/world_25d.gd`, `client/main.gd` | 2D / 2.5D 一致顯示並更新矩陣 |
 | `[x]` | `T-ART-03` | 微調：`item_milk.png` 重繪為無耳玻璃牛奶瓶，徹底移除白塊 | 已完成 | `client/assets/item_milk.png` | 綠底檢視無白塊、瓶身完整 |
 
+| `[x]` | `T-DOC-01` | 文件整理包 1+4+5：spec 升版 ADR-28、production-chains/asset matrix 更新、Godot_spec 補 12/31 規格 | Muse | `docs/spec.md`, `docs/production-chains.md`, `docs/asset-object-matrix.md`, `docs/Godot_spec.md`, `PROGRESS.md`, `session.md` | 過時敘述清零、殘留 spec 檔刪除清單列明 |
+
 ### P2 — 核心玩法與效能
 
 | 狀態 | ID | 任務 | Owner | 相關檔案 | 驗收標準 |
 |:---:|---|---|---|---|---|
+| `[x]` | `T-SURV-01` | 小人自主生存一週：8 人無干預 7 天需求不崩 | Muse | `core/src/lib.rs`, `core/src/bin/perf.rs`, `mods/core-params/params.json` | 兩 seed 7 天無死亡/倒地、需求不長期貼0、食物淨水不長期歸零 |
+| `[x]` | `T-UI-09` | Inspector 分頁實跑驗證/修正（§6.2.1）＋web 觸控（拖曳/pinch/長按） | Muse | `client/main.gd`, `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | 截圖狀態+技能頁、harness touch 斷言通過 |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 

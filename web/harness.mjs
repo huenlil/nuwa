@@ -54,7 +54,15 @@ function elStub(id) {
     id, style: {}, dataset: {}, children: [], options: [], value: '', checked: false,
     textContent: '', innerHTML: '', width: 1600, height: 900,
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
-    addEventListener() {}, removeEventListener() {},
+    _ls: {},
+    addEventListener(t, fn) { (this._ls[t] ||= []).push(fn); },
+    removeEventListener() {},
+    dispatchEvent(ev) {
+      for (const fn of this._ls[ev.type] || []) fn(ev);
+      const h = this['on' + ev.type];
+      if (typeof h === 'function') h(ev);
+      return true;
+    },
     appendChild(c) { this.children.push(c); return c; },
     querySelectorAll: () => [], querySelector: () => null,
     getContext: () => ctxStub(),
@@ -104,6 +112,10 @@ const sandbox = {
   localStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
   location: { href: 'http://127.0.0.1/' },
   navigator: {},
+  MouseEvent: class { constructor(type, o = {}) {
+    this.type = type; Object.assign(this, o);
+    this.offsetX = o.clientX; this.offsetY = o.clientY;
+    this.preventDefault = () => {}; } },
   alert() {},
 };
 sandbox.window = sandbox;
@@ -853,6 +865,80 @@ const batch4Ui = await vm.runInContext(`(async()=>{
 })()`, sandbox);
 
 
+
+// Touch input (2026-12-31): 1-finger drag pans without tap mis-fire,
+// pinch zooms anchored at midpoint, tap within 10px selects, long-press
+// opens the context menu, designate mode drag emulates the mouse.
+const touchTest = vm.runInContext(`
+  (() => {
+    const cvEl = document.getElementById('c');
+    const fire = (type, pts) => {
+      const ev = { touches: pts.map(([x, y], i) =>
+          ({ clientX: x, clientY: y, identifier: i })),
+        changedTouches: [], preventDefault() {} };
+      for (const fn of cvEl._ls[type] || []) fn(ev);
+    };
+    const out = {};
+    // capture timers so long-press can be fired manually
+    const timers = new Map(); let tid = 0;
+    const realST = setTimeout, realCT = clearTimeout;
+    setTimeout = (fn, ms) => { timers.set(++tid, { fn, ms }); return tid; };
+    clearTimeout = id => timers.delete(id);
+    try {
+      // pan: drag 60px right at T=20 -> camX -3, follow cleared, no select
+      bpMode = null; moveMode = null; sel = null; selSet = new Set();
+      camX = 50; camY = 50; T = 20; follow = 1;
+      fire('touchstart', [[800, 450]]);
+      fire('touchmove', [[860, 450]]);
+      out.panCamX = camX; out.panFollow = follow;
+      fire('touchend', []);
+      out.panNoSelect = sel === null;
+      // tap within threshold on pawn 0 selects it
+      const p0 = snap.pawns.find(p => p.alive && !p.away);
+      camX = p0.x + 0.5; camY = p0.y + 0.5; T = 20; sel = null;
+      fire('touchstart', [[800, 450]]);
+      fire('touchmove', [[804, 453]]);   // 5px jitter: still a tap
+      fire('touchend', []);
+      out.tapSelects = sel === p0.id;
+      // pinch: finger distance 100 -> 200 doubles T, midpoint anchored
+      camX = 50; camY = 50; T = 20; follow = 1;
+      fire('touchstart', [[750, 450], [850, 450]]);
+      fire('touchmove', [[700, 450], [900, 450]]);
+      out.pinchT = T; out.pinchCam = [camX, camY];
+      fire('touchmove', [[650, 450], [950, 450]]);  // clamp at 48
+      out.pinchClamp = T;
+      fire('touchend', [[650, 450]]);   // lift one: pan continues, no jump
+      const camAfterLift = camX;
+      fire('touchmove', [[670, 450]]);
+      out.liftPanDelta = camX - camAfterLift;
+      fire('touchend', []);
+      out.pinchNoSelect = sel === p0.id;
+      // long-press on pawn: context menu opens, release does not select
+      camX = p0.x + 0.5; camY = p0.y + 0.5; T = 20; sel = null;
+      hideCtx();
+      fire('touchstart', [[800, 450]]);
+      const lp = [...timers.values()].find(t => t.ms === 500);
+      out.longTimer = !!lp;
+      if (lp) lp.fn();
+      out.longMenu = document.getElementById('ctxmenu').style.display
+        === 'block';
+      fire('touchend', []);
+      out.longNoSelect = sel === null;
+      hideCtx();
+      // designate mode: 1-finger drag drives designateDrag, not camera
+      bpMode = 'designate:chop'; camX = 50; camY = 50; T = 20;
+      fire('touchstart', [[800, 450]]);
+      out.desigStart = !!designateDrag;
+      fire('touchmove', [[860, 490]]);
+      out.desigCam = camX;
+      fire('touchend', []);
+      out.desigDone = designateDrag === null;
+      bpMode = null;
+    } finally { setTimeout = realST; clearTimeout = realCT; }
+    return out;
+  })()
+`, sandbox);
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -1400,6 +1486,24 @@ const checks = [
     && batch4Ui.graceful4.exp.includes('戰利品')
     && batch4Ui.graceful4.surv.includes('人口')
     && batch4Ui.graceful4.acts.includes('武器：')],
+  ['touch 1-finger drag pans, no tap mis-select',
+    touchTest.panCamX === 47 && touchTest.panFollow === null
+    && touchTest.panNoSelect],
+  ['touch tap within 10px selects pawn', touchTest.tapSelects],
+  ['touch pinch zooms anchored + clamps, lift-to-pan no jump',
+    touchTest.pinchT === 40 && touchTest.pinchCam[0] === 50
+    && touchTest.pinchCam[1] === 50 && touchTest.pinchClamp === 48
+    && Math.abs(touchTest.liftPanDelta + 20 / 48) < 1e-9
+    && touchTest.pinchNoSelect],
+  ['touch long-press opens context menu, release no select',
+    touchTest.longTimer && touchTest.longMenu && touchTest.longNoSelect],
+  ['touch designate drag emulates mouse, camera still',
+    touchTest.desigStart && touchTest.desigCam === 50
+    && touchTest.desigDone],
+  ['touch wiring present in both clients',
+    html.includes("addEventListener('touchstart'")
+    && html.includes("addEventListener('touchmove'")
+    && html.includes('touch-action:none')],
   ['pages routes combat/seed/tutorial',
     !htmlPath.includes('pages')
     || (html.includes("'/combat':'combat'")

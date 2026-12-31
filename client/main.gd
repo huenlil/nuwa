@@ -368,7 +368,7 @@ var insp_alert_sig := ""
 var bar_job_prog: ProgressBar
 var lbl_sel_next: Label
 var btn_dir_chip: Button
-var mood_sources_box: VBoxContainer
+var mood_sources_box: GridContainer
 var mood_sources_sig := ""
 var lbl_gear_clothing: Label
 var icon_gear_clothing: TextureRect
@@ -561,6 +561,7 @@ var paper_mat: ShaderMaterial
 var force_weather := ""      # --force-weather=rain|snow|wind|clear (display only)
 var force_precip := -1.0     # --force-precip=0..1 (display only)
 var force_drafted := false   # --force-drafted (display only, selected pawn)
+var insp_tab_override := ""  # --insp-tab=status|gear|skills|ai (screenshots: select first pawn, press tab btn)
 var open_warehouse_on_start := false
 var open_sys_mode := ""  # --open-systems=production|expedition|... (screenshots)
 var exp_selected_members: Dictionary = {}  # pawn_id -> true (expedition picker)
@@ -742,6 +743,9 @@ func _ready() -> void:
 	world_25d.setup(self)
 	_setup_speech_overlay()
 	_setup_hud()
+	if insp_tab_override != "" and insp_tab_btns.has(insp_tab_override):
+		(insp_tab_btns[insp_tab_override] as Button).pressed.emit()
+		print("INSP_TAB pressed=", insp_tab_override, " active=", insp_active_tab)
 	_apply_settings(false)
 	_apply_render_mode()
 	_apply_font_size(ui_font_size)
@@ -1004,7 +1008,7 @@ func _layout_bottom_inspectors() -> void:
 	var bottom_bar_h := roundf(sz * 2.2 + 18.0)
 	var bottom_h := bottom_bar_h + 12.0
 	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
-	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)
+	var insp_h := clampf(roundf(520.0 * sc), 490.0, 700.0)  # spec 440 too short for its own status content at font 15
 	if tile_info_panel:
 		tile_info_panel.visible = false
 	if inspector_panel and not _win_has_custom(inspector_panel):
@@ -1069,7 +1073,7 @@ func _apply_font_size(sz: int) -> void:
 	var side_w := clampf(roundf(188.0 * sc), 180.0, 260.0)
 	var alert_w := clampf(roundf(300.0 * sc), 280.0, 420.0)
 	var insp_w := clampf(roundf(400.0 * sc), 380.0, 560.0)
-	var insp_h := clampf(roundf(460.0 * sc), 430.0, 640.0)  # v3 compact 4-tab layout (Godot_spec.md 6.2.1)
+	var insp_h := clampf(roundf(520.0 * sc), 490.0, 700.0)  # 4-tab layout (Godot_spec.md 6.2.1)
 	var bar_y := top_h + 12.0
 	var card_sz := _pawn_card_size(sz)
 	var card_bar_h := card_sz.y + 14.0
@@ -1279,6 +1283,16 @@ func _parse_user_args() -> void:
 		elif arg == "--force-drafted":
 			force_drafted = true
 			skip_main_menu = true
+		elif arg.begins_with("--insp-tab="):
+			var it := arg.substr(11).strip_edges().to_lower()
+			if it in ["status", "gear", "skills", "ai"]:
+				insp_tab_override = it
+				skip_main_menu = true
+		elif arg.begins_with("--lang="):
+			var lg := arg.substr(7).strip_edges()
+			if lg in ["zh-Hant", "en"]:
+				settings["language"] = lg
+				_load_locale()
 		elif arg.begins_with("--open-systems="):
 			open_sys_mode = arg.substr(15).strip_edges().to_lower()
 			skip_main_menu = true
@@ -2517,7 +2531,7 @@ func _setup_hud() -> void:
 			hud_dirty = true
 			queue_redraw(),
 		Color(COL_WASHI, 0.96), COL_WOOD, true)
-	insp_outer.add_theme_constant_override("separation", 5)
+	insp_outer.add_theme_constant_override("separation", 4)
 
 	# Fixed Header Row: rounded portrait + name/sub + draft & cancel buttons
 	var pn_hdr := HBoxContainer.new()
@@ -2619,6 +2633,7 @@ func _setup_hud() -> void:
 	lbl_sel_next.add_theme_color_override("font_color", COL_MUTED)
 	next_row.add_child(lbl_sel_next)
 	btn_dir_chip = Button.new()
+	btn_dir_chip.custom_minimum_size = Vector2(0, 28)
 	btn_dir_chip.text = tr_key("ui.s0011")
 	btn_dir_chip.focus_mode = Control.FOCUS_NONE
 	btn_dir_chip.pressed.connect(func() -> void:
@@ -2660,6 +2675,7 @@ func _setup_hud() -> void:
 	for td in [["status", tr_key("ui.s0016")], ["gear", tr_key("ui.s0017")], ["skills", tr_key("ui.s0018")], ["ai", "AI"]]:
 		var tid: String = td[0]
 		var tb := Button.new()
+		tb.custom_minimum_size = Vector2(0, 30)
 		tb.text = td[1]
 		tb.focus_mode = Control.FOCUS_NONE
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2684,34 +2700,33 @@ func _setup_hud() -> void:
 	# -- Tab 1: Status (Health 2x2 + Needs 2-col + Mood Modifiers) --
 	var page_status := VBoxContainer.new()
 	page_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_status.add_theme_constant_override("separation", 6)
+	page_status.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(page_status)
 	insp_tab_pages["status"] = page_status
 
 	var health_grid := GridContainer.new()
 	health_grid.columns = 2
-	health_grid.add_theme_constant_override("h_separation", 8)
-	health_grid.add_theme_constant_override("v_separation", 6)
+	health_grid.add_theme_constant_override("h_separation", 6)
+	health_grid.add_theme_constant_override("v_separation", 4)
 	health_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_status.add_child(health_grid)
 	for hd in [["overall", tr_key("ui.s0019")], ["mobility", tr_key("ui.s0020")],
 			["consciousness", tr_key("ui.s0021")], ["manipulation", tr_key("ui.s0022")]]:
-		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 5)
-		var hv_box := VBoxContainer.new()
-		hv_box.add_theme_constant_override("separation", 2)
-		hcard.add_child(hv_box)
+		var hcard := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 6, 3)
 		var hh := HBoxContainer.new()
-		hv_box.add_child(hh)
+		hh.add_theme_constant_override("separation", 5)
+		hcard.add_child(hh)
 		var hl := Label.new()
 		hl.text = hd[1]
-		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hh.add_child(hl)
+		var hb := _make_bar(COL_MOSS)
+		hb.custom_minimum_size = Vector2(0, 7)
+		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hh.add_child(hb)
 		var hv := Label.new()
 		hv.text = "—"
 		hh.add_child(hv)
-		var hb := _make_bar(COL_MOSS)
-		hb.custom_minimum_size = Vector2(0, 7)
-		hv_box.add_child(hb)
 		health_grid.add_child(hcard)
 		health_bars[hd[0]] = hb
 		health_vals[hd[0]] = hv
@@ -2721,22 +2736,24 @@ func _setup_hud() -> void:
 	lbl_bleeding.visible = false
 	page_status.add_child(lbl_bleeding)
 
+	var cond_med_row := HBoxContainer.new()
+	cond_med_row.add_theme_constant_override("separation", 6)
+	page_status.add_child(cond_med_row)
 	conditions_box = VBoxContainer.new()
-	conditions_box.add_theme_constant_override("separation", 4)
-	page_status.add_child(conditions_box)
+	conditions_box.add_theme_constant_override("separation", 3)
+	conditions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cond_med_row.add_child(conditions_box)
 
-	var med_row := HBoxContainer.new()
-	med_row.add_theme_constant_override("separation", 6)
-	page_status.add_child(med_row)
 	var med_lbl := Label.new()
 	med_lbl.text = tr_key("ui.s0023")
-	med_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	med_lbl.add_theme_color_override("font_color", COL_MUTED)
-	med_row.add_child(med_lbl)
+	med_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cond_med_row.add_child(med_lbl)
 	opt_medical = OptionButton.new()
 	for pid_k in MEDICAL_POLICIES:
 		opt_medical.add_item(I18n.medical_policy_name(pid_k))
 	opt_medical.focus_mode = Control.FOCUS_NONE
+	opt_medical.custom_minimum_size = Vector2(96, 26)
 	opt_medical.item_selected.connect(func(idx: int) -> void:
 		var policy: String = MEDICAL_POLICIES[clampi(idx, 0, 2)]
 		medical_override[selected] = policy
@@ -2744,33 +2761,32 @@ func _setup_hud() -> void:
 				"pawn_id": selected, "policy": policy}):
 			_show_toast(tr_key("ui.s0024"), true)
 		hud_dirty = true)
-	med_row.add_child(opt_medical)
+	cond_med_row.add_child(opt_medical)
 
-	var mood_card := _make_insp_card()
+	var mood_card := _make_insp_card(Color(0.937, 0.902, 0.847, 0.96), Color(0.835, 0.784, 0.710, 0.95), 8, 4)
 	page_status.add_child(mood_card)
-	var mood_v := VBoxContainer.new()
-	mood_v.add_theme_constant_override("separation", 3)
-	mood_card.add_child(mood_v)
 	var mood_hdr := HBoxContainer.new()
-	mood_v.add_child(mood_hdr)
+	mood_hdr.add_theme_constant_override("separation", 6)
+	mood_card.add_child(mood_hdr)
 	var mood_lbl := Label.new()
 	mood_lbl.text = tr_key("ui.hud.need_mood")
-	mood_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mood_hdr.add_child(mood_lbl)
+	var mood_bar := _make_bar(COL_MOSS)
+	mood_bar.custom_minimum_size = Vector2(0, 9)
+	mood_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mood_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mood_hdr.add_child(mood_bar)
 	var mood_val := Label.new()
 	mood_val.text = "—"
 	mood_hdr.add_child(mood_val)
-	var mood_bar := _make_bar(COL_MOSS)
-	mood_bar.custom_minimum_size = Vector2(0, 9)
-	mood_v.add_child(mood_bar)
 	need_labels["mood"] = mood_lbl
 	need_vals["mood"] = mood_val
 	need_bars["mood"] = mood_bar
 
 	var needs_grid := GridContainer.new()
 	needs_grid.columns = 2
-	needs_grid.add_theme_constant_override("h_separation", 8)
-	needs_grid.add_theme_constant_override("v_separation", 6)
+	needs_grid.add_theme_constant_override("h_separation", 6)
+	needs_grid.add_theme_constant_override("v_separation", 4)
 	needs_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_status.add_child(needs_grid)
 	var need_defs := [
@@ -2783,23 +2799,22 @@ func _setup_hud() -> void:
 	]
 	for nd in need_defs:
 		var nk: String = nd[0]
-		var ncell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 7, 5)
-		var nv := VBoxContainer.new()
-		nv.add_theme_constant_override("separation", 2)
-		ncell.add_child(nv)
+		var ncell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 3)
 		var nh := HBoxContainer.new()
-		nv.add_child(nh)
+		nh.add_theme_constant_override("separation", 5)
+		ncell.add_child(nh)
 		var nl := Label.new()
 		nl.text = tr_key(nd[1])
-		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nh.add_child(nl)
+		var nb := _make_bar(nd[2])
+		nb.custom_minimum_size = Vector2(0, 7)
+		nb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		nh.add_child(nb)
 		var nvl := Label.new()
 		nvl.text = "—"
 		nvl.add_theme_color_override("font_color", COL_MUTED)
 		nh.add_child(nvl)
-		var nb := _make_bar(nd[2])
-		nb.custom_minimum_size = Vector2(0, 7)
-		nv.add_child(nb)
 		needs_grid.add_child(ncell)
 		need_labels[nk] = nl
 		need_vals[nk] = nvl
@@ -2809,36 +2824,40 @@ func _setup_hud() -> void:
 	ms_hdr.text = tr_key("ui.s0025")
 	ms_hdr.add_theme_color_override("font_color", COL_WOOD)
 	page_status.add_child(ms_hdr)
-	mood_sources_box = VBoxContainer.new()
-	mood_sources_box.add_theme_constant_override("separation", 3)
+	mood_sources_box = GridContainer.new()
+	mood_sources_box.columns = 2
+	mood_sources_box.add_theme_constant_override("h_separation", 6)
+	mood_sources_box.add_theme_constant_override("v_separation", 4)
 	page_status.add_child(mood_sources_box)
 
 	# -- Tab 3: Gear --
 	var page_gear := VBoxContainer.new()
 	page_gear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_gear.add_theme_constant_override("separation", 6)
+	page_gear.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(page_gear)
 	insp_tab_pages["gear"] = page_gear
 
-	var load_card := _make_insp_card()
+	var load_card := _make_insp_card(Color(0.937, 0.902, 0.847, 0.96), Color(0.835, 0.784, 0.710, 0.95), 8, 4)
 	page_gear.add_child(load_card)
-	var load_v := VBoxContainer.new()
-	load_v.add_theme_constant_override("separation", 3)
-	load_card.add_child(load_v)
+	var load_h := HBoxContainer.new()
+	load_h.add_theme_constant_override("separation", 6)
+	load_card.add_child(load_h)
 	lbl_load = Label.new()
 	lbl_load.text = tr_key("ui.s0026")
-	load_v.add_child(lbl_load)
+	load_h.add_child(lbl_load)
 	bar_load = _make_bar(Color(0.831, 0.604, 0.227))
 	bar_load.custom_minimum_size = Vector2(0, 8)
-	load_v.add_child(bar_load)
+	bar_load.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar_load.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	load_h.add_child(bar_load)
 
 	var make_gear_card := func(title_t: String) -> Array:
-		var gc := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 6)
+		var gc := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 4)
 		var gv := VBoxContainer.new()
-		gv.add_theme_constant_override("separation", 4)
+		gv.add_theme_constant_override("separation", 3)
 		gc.add_child(gv)
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 6)
 		gv.add_child(row)
 		var ic := TextureRect.new()
 		ic.custom_minimum_size = Vector2(22, 22)
@@ -2846,18 +2865,15 @@ func _setup_hud() -> void:
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.visible = false
 		row.add_child(ic)
-		var col_v := VBoxContainer.new()
-		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col_v.add_theme_constant_override("separation", 1)
-		row.add_child(col_v)
 		var t := Label.new()
 		t.text = title_t
 		t.add_theme_color_override("font_color", COL_MUTED)
-		col_v.add_child(t)
+		row.add_child(t)
 		var val := Label.new()
 		val.text = "—"
+		val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		col_v.add_child(val)
+		row.add_child(val)
 		page_gear.add_child(gc)
 		return [ic, val, gv]
 
@@ -2874,7 +2890,7 @@ func _setup_hud() -> void:
 	icon_gear_carry = gc_carry[0]
 	lbl_gear_carry = gc_carry[1]
 
-	var pros_card := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 6)
+	var pros_card := _make_insp_card(Color(0.937, 0.902, 0.847), Color(0.835, 0.784, 0.710), 8, 4)
 	page_gear.add_child(pros_card)
 	var pros_v := VBoxContainer.new()
 	pros_v.add_theme_constant_override("separation", 4)
@@ -2890,7 +2906,7 @@ func _setup_hud() -> void:
 	# -- Tab 3: Skills (2x6 bars + trait chips, no duplicate occupation chip) --
 	var page_skills := VBoxContainer.new()
 	page_skills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_skills.add_theme_constant_override("separation", 6)
+	page_skills.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(page_skills)
 	insp_tab_pages["skills"] = page_skills
 
@@ -2906,35 +2922,34 @@ func _setup_hud() -> void:
 
 	var skills_grid := GridContainer.new()
 	skills_grid.columns = 2
-	skills_grid.add_theme_constant_override("h_separation", 8)
-	skills_grid.add_theme_constant_override("v_separation", 6)
+	skills_grid.add_theme_constant_override("h_separation", 6)
+	skills_grid.add_theme_constant_override("v_separation", 4)
 	skills_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_skills.add_child(skills_grid)
 	skill_bars.clear()
 	skill_lvls.clear()
 	skill_passions.clear()
 	for sk_id in I18n.SKILL_ORDER:
-		var scell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 4)
-		var sv := VBoxContainer.new()
-		sv.add_theme_constant_override("separation", 2)
-		scell.add_child(sv)
+		var scell := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 3)
 		var sh := HBoxContainer.new()
-		sv.add_child(sh)
+		sh.add_theme_constant_override("separation", 4)
+		scell.add_child(sh)
 		var sn := Label.new()
 		sn.text = I18n.skill_name(sk_id)
-		sn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sh.add_child(sn)
 		var sp_l := Label.new()
 		sp_l.text = ""
 		sp_l.add_theme_color_override("font_color", COL_VERMILION)
 		sh.add_child(sp_l)
+		var sbar := _make_bar(Color(0.357, 0.498, 0.651))
+		sbar.custom_minimum_size = Vector2(0, 6)
+		sbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sh.add_child(sbar)
 		var slv := Label.new()
 		slv.text = "0"
 		slv.add_theme_color_override("font_color", COL_INK)
 		sh.add_child(slv)
-		var sbar := _make_bar(Color(0.357, 0.498, 0.651))
-		sbar.custom_minimum_size = Vector2(0, 6)
-		sv.add_child(sbar)
 		skills_grid.add_child(scell)
 		skill_passions[sk_id] = sp_l
 		skill_lvls[sk_id] = slv
@@ -2943,14 +2958,14 @@ func _setup_hud() -> void:
 	# -- Tab 4: AI (dedicated tab: direction, 3x3 commands, dialogue) --
 	var page_ai := VBoxContainer.new()
 	page_ai.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page_ai.add_theme_constant_override("separation", 6)
+	page_ai.add_theme_constant_override("separation", 4)
 	insp_pawn_box.add_child(page_ai)
 	insp_tab_pages["ai"] = page_ai
 
 	btn_ai_orders_toggle = null
 	ai_orders_detail_box = VBoxContainer.new()
 	ai_orders_detail_box.visible = true
-	ai_orders_detail_box.add_theme_constant_override("separation", 6)
+	ai_orders_detail_box.add_theme_constant_override("separation", 4)
 	page_ai.add_child(ai_orders_detail_box)
 	lbl_sel_dir = Label.new()
 	lbl_sel_dir.text = tr_key("ui.hud.direction_none")
@@ -2984,6 +2999,7 @@ func _setup_hud() -> void:
 	ai_orders_detail_box.add_child(qa_grid)
 	for aid in QUICK_ACTIONS:
 		var ab := Button.new()
+		ab.custom_minimum_size = Vector2(0, 30)
 		ab.text = I18n.action_name(aid)
 		ab.tooltip_text = aid
 		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4417,7 +4433,7 @@ func _make_table_panel() -> Array:
 func _style_filter_btn(b: Button, active: bool) -> void:
 	var sb := StyleBoxFlat.new()
 	if active:
-		sb.bg_color = Color(0.72, 0.34, 0.24, 0.95)
+		sb.bg_color = COL_VERMILION
 		sb.border_color = Color(0.46, 0.19, 0.12, 1.0)
 		b.add_theme_color_override("font_color", Color(0.99, 0.97, 0.92))
 		b.add_theme_color_override("font_hover_color", Color(0.99, 0.97, 0.92))
@@ -8822,7 +8838,7 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 			pawn_vis_path.erase(old_id)
 			pawn_vis_t.erase(old_id)
 			pawn_last_trail_tick.erase(old_id)
-	if force_drafted and selected < 0 and not pawns.is_empty():
+	if (force_drafted or insp_tab_override != "") and selected < 0 and not pawns.is_empty():
 		selected = int(pawns[0].get("id", -1))
 	elif selected >= 0:
 		var found := false
@@ -10320,7 +10336,7 @@ func _refresh_pawn_inspector() -> void:
 			for ch in mood_sources_box.get_children():
 				ch.queue_free()
 			if ms_arr.is_empty():
-				var ec := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 5)
+				var ec := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 3)
 				var el := Label.new()
 				el.text = tr_key("ui.s0569")
 				el.add_theme_font_size_override("font_size", maxi(13, ui_font_size - 2))
@@ -10332,7 +10348,7 @@ func _refresh_pawn_inspector() -> void:
 					if not (m is Dictionary): continue
 					var mk := str(m.get("key", ""))
 					var mv := float(m.get("value", 0.0))
-					var mcard := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 8, 4)
+					var mcard := _make_insp_card(Color(0.955, 0.930, 0.890), Color(0.84, 0.79, 0.72), 6, 3)
 					var mh := HBoxContainer.new()
 					mh.add_theme_constant_override("separation", 6)
 					mcard.add_child(mh)
@@ -10617,7 +10633,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 		elif conds.is_empty():
 			var good_card := _make_insp_card(
 				Color(0.89, 0.94, 0.87, 0.96) if not health.is_empty() else Color(0.955, 0.930, 0.890),
-				COL_MOSS if not health.is_empty() else Color(0.84, 0.79, 0.72), 8, 6)
+				COL_MOSS if not health.is_empty() else Color(0.84, 0.79, 0.72), 8, 3)
 			var none_lbl := Label.new()
 			none_lbl.text = tr_key("ui.s0589") if not health.is_empty() \
 				else tr_key("ui.s0590")
@@ -10631,7 +10647,7 @@ func _refresh_health_gear(sel_p: Dictionary) -> void:
 			var kind := str(c.get("kind", ""))
 			var sev := _pct(c.get("severity", null))
 			var treated := c.get("treated_quality", null) != null
-			var ccard := _make_insp_card(Color(0.97, 0.92, 0.90), Color(0.84, 0.62, 0.56), 8, 6)
+			var ccard := _make_insp_card(Color(0.97, 0.92, 0.90), Color(0.84, 0.62, 0.56), 8, 4)
 			var cv := VBoxContainer.new()
 			cv.add_theme_constant_override("separation", 3)
 			ccard.add_child(cv)
@@ -10903,6 +10919,57 @@ func _refresh_weapon_box(sel_p: Dictionary) -> void:
 			hud_dirty = true)
 		btn_flow.add_child(b)
 
+# WaterTank (kind 13) level from snapshot: stored_item /
+# stored_amount (litres) / tank_capacity / tank_level_pct.
+# Older cores may only send stored_count (and no capacity):
+# amount falls back to it and pct stays -1 (unknown, no bar).
+# An empty tank sends no stored_* fields but keeps
+# tank_capacity, so it reads as 0 / capacity (0%).
+func _tank_level(obj: Dictionary) -> Dictionary:
+	var item := str(obj.get("stored_item", ""))
+	if item == "<null>":
+		item = ""
+	var capacity := maxf(0.0, float(obj.get("tank_capacity", 0.0)))
+	var amount := 0.0
+	if obj.get("stored_amount", null) != null:
+		amount = maxf(0.0, float(obj["stored_amount"]))
+	elif obj.get("stored_count", null) != null:
+		amount = maxf(0.0, float(obj["stored_count"]))
+	var pct := -1.0
+	if obj.get("tank_level_pct", null) != null:
+		pct = clampf(float(obj["tank_level_pct"]), 0.0, 100.0)
+	elif capacity > 0.0:
+		pct = clampf(amount / capacity * 100.0, 0.0, 100.0)
+	return {"item": item, "amount": amount,
+		"capacity": capacity, "pct": pct}
+
+func _tank_color(item: String) -> Color:
+	match item:
+		"clean_water":
+			return Color(0.22, 0.52, 0.84)
+		"raw_water":
+			return Color(0.42, 0.58, 0.44)
+		_:
+			return Color(0.80, 0.58, 0.24)
+
+# Thin level strip along the tile's bottom edge (2D map):
+# readable at a glance without covering the tank sprite.
+func _draw_tank_level_bar(canvas: Node2D, r: Rect2, obj: Dictionary) -> void:
+	var tl := _tank_level(obj)
+	var pct := float(tl["pct"])
+	if pct < 0.0:
+		return
+	var bw := TILE * 0.72
+	var bh := maxf(3.0, TILE * 0.11)
+	var bx := r.position.x + (TILE - bw) * 0.5
+	var by := r.position.y + TILE * 0.97 - bh
+	canvas.draw_rect(Rect2(bx, by, bw, bh), Color(0.10, 0.09, 0.07, 0.72))
+	if pct > 0.0:
+		canvas.draw_rect(Rect2(bx, by, bw * pct / 100.0, bh),
+			_tank_color(str(tl["item"])))
+	canvas.draw_rect(Rect2(bx, by, bw, bh),
+		Color(0.95, 0.92, 0.85, 0.55), false, 1.0)
+
 func _refresh_cell_inspector() -> void:
 	for ch in cell_actions_box.get_children():
 		ch.queue_free()
@@ -11114,6 +11181,75 @@ func _refresh_cell_inspector() -> void:
 		if regrow != null and int(regrow) > 0:
 			lines.append(tr_key("ui.s0662") % int(regrow))
 		var cx := inspect_cell.x; var cy := inspect_cell.y
+		if ok == 3 or ok == 19:
+			# Bed / sleeping bag assignment (core assign_bed):
+			# snapshot bed_owner is the owning pawn id, absent
+			# when unassigned. Clear must name the owner pawn.
+			var owner_v = o.get("bed_owner", null)
+			var owner_id := int(owner_v) if owner_v != null else -1
+			var owner_p := _find_pawn(owner_id) if owner_id >= 0 else {}
+			var owner_name := str(owner_p.get("name",
+				"#%d" % owner_id)) if owner_id >= 0 \
+				else tr_key("ui.bed.unassigned")
+			lines.append(tr_key("ui.bed.owner", {"name": owner_name}))
+			var sel_p := _find_pawn(selected) if selected >= 0 else {}
+			var sel_ok := not sel_p.is_empty() \
+				and bool(sel_p.get("alive", true))
+			if not sel_ok:
+				lines.append(tr_key("ui.bed.select_pawn_hint"))
+			var cap_pid := selected
+			var cap_sel_name := str(sel_p.get("name", ""))
+			add_cbtn.call(tr_key("ui.bed.assign_selected"), func() -> void:
+				if _send_json_line({"type": "assign", "op": "bed",
+						"pawn_id": cap_pid, "x": cx, "y": cy}):
+					_show_toast(tr_key("ui.bed.assigned_toast",
+						{"name": cap_sel_name})),
+				not sel_ok or not live_connected or cap_pid == owner_id)
+			var cap_owner := owner_id
+			add_cbtn.call(tr_key("ui.bed.clear"), func() -> void:
+				if _send_json_line({"type": "assign", "op": "bed",
+						"pawn_id": cap_owner, "x": cx, "y": cy,
+						"clear": true}):
+					_show_toast(tr_key("ui.bed.cleared_toast")),
+				owner_id < 0 or not live_connected)
+		if ok == 13:
+			var tl := _tank_level(o)
+			var tl_item := str(tl["item"])
+			lines.append(tr_key("ui.tank.contents", {"item":
+				I18n.item_name(tl_item) if tl_item != "" \
+				else tr_key("ui.tank.empty")}))
+			if float(tl["capacity"]) > 0.0:
+				var tl_card := _make_insp_card(
+					Color(0.937, 0.902, 0.847),
+					Color(0.835, 0.784, 0.710), 8, 6)
+				var tl_v := VBoxContainer.new()
+				tl_v.add_theme_constant_override("separation", 4)
+				tl_card.add_child(tl_v)
+				var tl_hdr := HBoxContainer.new()
+				tl_v.add_child(tl_hdr)
+				var tl_lbl := Label.new()
+				tl_lbl.text = tr_key("ui.tank.level", {
+					"amount": _fmt_num(tl["amount"]),
+					"capacity": _fmt_num(tl["capacity"])})
+				tl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				tl_lbl.add_theme_font_size_override("font_size",
+					maxi(13, ui_font_size - 2))
+				tl_hdr.add_child(tl_lbl)
+				var tl_pct := Label.new()
+				tl_pct.text = "%d%%" % int(round(float(tl["pct"])))
+				tl_pct.add_theme_font_size_override("font_size",
+					maxi(13, ui_font_size - 2))
+				tl_hdr.add_child(tl_pct)
+				var tl_bar := _make_bar(_tank_color(tl_item))
+				tl_bar.max_value = 100.0
+				tl_bar.value = float(tl["pct"])
+				tl_bar.custom_minimum_size = Vector2(0, 7)
+				tl_v.add_child(tl_bar)
+				cell_actions_box.add_child(tl_card)
+			else:
+				# Fallback: no capacity in snapshot, count only.
+				lines.append(tr_key("ui.tank.level_count",
+					{"count": _fmt_num(tl["amount"])}))
 		if ok == 1:
 			add_cbtn.call(tr_key("ui.s0663"), func() -> void: _send_json_line({"type": "designate", "kind": "chop", "x": cx, "y": cy}))
 		elif ok == 17:
@@ -12644,7 +12780,9 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 		var odw := TILE * ow_sc
 		var odh := odw / oar
 		canvas.draw_texture_rect(otex_2d, Rect2(c.x - odw * 0.5, r.position.y + TILE * 0.92 - odh, odw, odh), false)
-		if kind == 25:
+		if kind == 13:
+			_draw_tank_level_bar(canvas, r, obj)
+		elif kind == 25:
 			var st_o := _sprinkler_state(obj)
 			if bool(st_o["active"]):
 				var srad_o := float(st_o["radius"]) * TILE
@@ -12885,6 +13023,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 		13: # WaterTank
 			canvas.draw_circle(c, TILE * 0.38, Color(0.28, 0.54, 0.72))
 			canvas.draw_arc(c, TILE * 0.38, 0.0, TAU, 16, Color(0.72, 0.86, 0.96), 1.5)
+			_draw_tank_level_bar(canvas, r, obj)
 		14: # ResearchBench (screen flicker + scan while operating)
 			canvas.draw_rect(r.grow(-2.5), Color(0.28, 0.34, 0.54))
 			canvas.draw_rect(r.grow(-2.5), Color(0.18, 0.22, 0.34), false, 1.0)

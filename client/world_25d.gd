@@ -795,6 +795,22 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.45, cz), Vector3(0.76, 0.90, 0.76), Color(0.28, 0.54, 0.72))
 						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.92, cz), Vector3(0.80, 0.08, 0.80), Color(0.68, 0.82, 0.92))
 						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.05, 0.85, 0.32)
+					# Level strip at the tank's front foot: thin
+					# track + fill, below the sprite body so it
+					# never covers the tank itself.
+					var tl_frac := _tank_level_frac(o)
+					if tl_frac >= 0.0:
+						_add_box(box_xforms, box_cols,
+							Vector3(cx, 0.05, cz + 0.44),
+							Vector3(0.72, 0.10, 0.05),
+							Color(0.10, 0.09, 0.07))
+						if tl_frac > 0.005:
+							var fill_w := 0.68 * tl_frac
+							_add_box(box_xforms, box_cols,
+								Vector3(cx - 0.34 + fill_w * 0.5,
+									0.05, cz + 0.475),
+								Vector3(fill_w, 0.07, 0.02),
+								_tank_color(str(o.get("stored_item", ""))))
 				14: # ResearchBench
 					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_research_bench", cx, float(oy), ox, th, 1.22, 0.76, 1.12, 0.66, 0.30):
 						_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.86, 0.56, 0.76), Color(0.28, 0.34, 0.54))
@@ -962,6 +978,33 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 	stat_walls = wall_xforms.size()
 	stat_props = box_xforms.size() + cyl_xforms.size()
 	stat_shadows = sh_xforms.size()
+
+
+# WaterTank level fraction 0..1, or -1 when the snapshot has
+# no capacity/level fields (older core: stored_count only).
+# Mirrors main.gd _tank_level; empty tank reads 0.
+func _tank_level_frac(obj: Dictionary) -> float:
+	if obj.get("tank_level_pct", null) != null:
+		return clampf(float(obj["tank_level_pct"]) / 100.0, 0.0, 1.0)
+	var capacity := float(obj.get("tank_capacity", 0.0))
+	if capacity <= 0.0:
+		return -1.0
+	var amount := 0.0
+	if obj.get("stored_amount", null) != null:
+		amount = maxf(0.0, float(obj["stored_amount"]))
+	elif obj.get("stored_count", null) != null:
+		amount = maxf(0.0, float(obj["stored_count"]))
+	return clampf(amount / capacity, 0.0, 1.0)
+
+
+func _tank_color(item: String) -> Color:
+	match item:
+		"clean_water":
+			return Color(0.22, 0.52, 0.84)
+		"raw_water":
+			return Color(0.42, 0.58, 0.44)
+		_:
+			return Color(0.80, 0.58, 0.24)
 
 
 func _add_box(xforms: Array[Transform3D], cols: Array[Color], pos: Vector3, scale_v: Vector3, col: Color) -> void:

@@ -414,6 +414,12 @@ fn main() {
                             notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "work", r);
                         }
+                        "assign" | "schedule" | "crop" => {
+                            let r = sim_r.lock().unwrap()
+                                .apply_assign_cmd(&v).map(|_| ());
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "assign", r);
+                        }
                         "tech" => {
                             let r = sim_r
                                 .lock()

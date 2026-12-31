@@ -59,7 +59,7 @@ impl Terrain {
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
     ResearchBench, Stove, CraftingBench, BerryBush, Well, SleepingBag,
     SolarPanel, WindTurbine, WoodGenerator, Battery, Relay, Sprinkler,
-    Campfire, ChessTable }
+    Campfire, ChessTable, WashBasin, Shower, Toilet }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -72,7 +72,8 @@ impl ObjKind {
         ObjKind::SolarPanel=>20, ObjKind::WindTurbine=>21,
         ObjKind::WoodGenerator=>22, ObjKind::Battery=>23,
         ObjKind::Relay=>24, ObjKind::Sprinkler=>25,
-        ObjKind::Campfire=>26, ObjKind::ChessTable=>27 } }
+        ObjKind::Campfire=>26, ObjKind::ChessTable=>27,
+        ObjKind::WashBasin=>28, ObjKind::Shower=>29, ObjKind::Toilet=>30 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
@@ -85,7 +86,8 @@ impl ObjKind {
         24=>Some(ObjKind::Relay),
         25=>Some(ObjKind::Sprinkler),
         26=>Some(ObjKind::Campfire),
-        27=>Some(ObjKind::ChessTable), _=>None } }
+        27=>Some(ObjKind::ChessTable), 28=>Some(ObjKind::WashBasin),
+        29=>Some(ObjKind::Shower), 30=>Some(ObjKind::Toilet), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
@@ -99,7 +101,8 @@ impl ObjKind {
         | ObjKind::SolarPanel | ObjKind::WindTurbine
         | ObjKind::WoodGenerator | ObjKind::Battery
         | ObjKind::Relay | ObjKind::Sprinkler
-        | ObjKind::Campfire | ObjKind::ChessTable => None } }
+        | ObjKind::Campfire | ObjKind::ChessTable
+        | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -119,6 +122,8 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
         "stove" => Some(ObjKind::Stove),
         "crafting_bench" => Some(ObjKind::CraftingBench),
         "wall" => Some(ObjKind::Wall), "well" => Some(ObjKind::Well),
+        "wash_basin" => Some(ObjKind::WashBasin),
+        "shower" => Some(ObjKind::Shower), "toilet" => Some(ObjKind::Toilet),
         _ => None,
     }
 }
@@ -707,6 +712,10 @@ pub struct ObjectState {
     /// params.water.tank_capacity.
     #[serde(default)] pub stored_item: Option<String>,
     #[serde(default)] pub stored_count: i64,
+    /// Continuous liquid volume in litres (Hu 2026-12-31: tank is
+    /// a reservoir with a level, not integer portions). Old saves
+    /// carry only stored_count; load migrates it into this field.
+    #[serde(default)] pub stored_amount: f32,
     /// Fault accumulation (Hu 2026-12-29): every use rolls against
     /// a probability that grows with uses since maintenance;
     /// maintenance/repair resets it. Fire (stove/heater/lamp/
@@ -766,12 +775,15 @@ impl ObjectState {
             ObjKind::Sprinkler => (80, 1, None, 0),
             ObjKind::Campfire => (80, 1, None, 0),
             ObjKind::ChessTable => (80, 1, None, 0),
+            ObjKind::WashBasin => (80, 1, None, 0),
+            ObjKind::Shower => (100, 1, None, 0),
+            ObjKind::Toilet => (80, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
             material: if k == ObjKind::Wall {
                 Some("wood".into()) } else { None },
-            stored_item: None, stored_count: 0, uses: 0,
+            stored_item: None, stored_count: 0, stored_amount: 0.0, uses: 0,
             uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, charge: 0.0,
             species: None, footprint: 1, anchor: None }
     }
@@ -892,12 +904,14 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:sow", "Sow the assigned crop in a growing zone cell.", 30, "any", &[], &[]),
         mk("core:harvest", "Harvest a mature crop in a growing zone.", 30, "any", &[], &[]),
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
-        mk("core:wash", "Wash up with clean water; restores hygiene.", 15, "stockpile", &[("clean_water", 1)], &[]),
+        mk("core:wash", "Wash at a basin/shower/toilet; uses clean water by volume.", 15, "hygiene", &[], &[]),
+        mk("core:wash_river", "Wash in the river; no facility needed, weaker effect.", 20, "water_source", &[], &[]),
+        mk("core:drink_raw", "Drink raw water at a river/well; illness risk.", 10, "water_source", &[], &[]),
         mk("core:relax", "Rest and entertain yourself; restores entertainment.", 20, "stockpile", &[], &[]),
         mk("core:fetch_water", "Fetch raw water from a river bank or a well; hauled back, then purified at a stove.", 25, "water_source", &[], &[("raw_water", 4)]),
         mk("core:extinguish", "Beat out a fire on a burning object.", 30, "any", &[], &[]),
         mk("core:repair_object", "Maintain or repair an object; resets fault risk, fixes tank leaks.", 50, "any", &[], &[]),
-        mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[("clean_water", 1)], &[]),
+        mk("core:drink_water", "Drink clean water to restore mood and safety.", 10, "stockpile", &[], &[]),
         mk("core:treat", "Tend a sick or injured settler; medicine use follows their medical policy.", 60, "any", &[], &[]),
         mk("core:tame", "Tame a wild animal with food and patience.", 60, "any", &[], &[]),
         mk("core:hunt", "Hunt a designated wild animal for meat and leather.", 45, "any", &[], &[]),
@@ -2133,8 +2147,9 @@ impl Sim {
         for (x, y) in self.tank_cells() {
             if let Some(st) = self.object_state_at(x, y) {
                 if let Some(item) = &st.stored_item {
-                    if st.stored_count > 0 {
-                        *m.entry(item.clone()).or_insert(0) += st.stored_count;
+                    if st.stored_amount > 0.0 {
+                        *m.entry(item.clone()).or_insert(0) +=
+                            st.stored_amount.floor() as i64;
                     }
                 }
             }
@@ -2142,30 +2157,9 @@ impl Sim {
         m
     }
     fn deduct(&mut self, item: &str, mut n: i64) {
-        // water is drawn from tanks first (drink/wash/purify input),
-        // then loose stacks; other items only exist as stacks
         if item == "raw_water" || item == "clean_water" {
-            let mut used_cells = vec![];
-            for (x, y) in self.tank_cells() {
-                if n <= 0 { break; }
-                if let Some(st) = self.object_state
-                    .get_mut(&(x, y)) {
-                    if st.stored_item.as_deref() == Some(item)
-                        && st.stored_count > 0 {
-                        let take = st.stored_count.min(n);
-                        st.stored_count -= take; n -= take;
-                        if take > 0 { used_cells.push((x, y)); }
-                        if st.stored_count <= 0 {
-                            st.stored_count = 0;
-                            st.stored_item = None; // empty: type unlocks
-                        }
-                    }
-                }
-            }
-            for (x, y) in used_cells {
-                self.record_object_dirty(x, y);
-                self.use_object(x, y);
-            }
+            self.deduct_water(item, n as f32);
+            return;
         }
         for s in &mut self.items {
             if s.item == item && n > 0 {
@@ -2192,10 +2186,89 @@ impl Sim {
         self.tank_cells().len() as i64 * self.tank_capacity()
     }
     pub fn tank_stored(&self, item: &str) -> i64 {
+        self.tank_litres(item).floor() as i64
+    }
+    /// Continuous liquid volume in tanks (litres).
+    pub fn tank_litres(&self, item: &str) -> f32 {
         self.tank_cells().iter()
             .filter_map(|&(x, y)| self.object_state_at(x, y))
             .filter(|st| st.stored_item.as_deref() == Some(item))
-            .map(|st| st.stored_count.max(0)).sum()
+            .map(|st| st.stored_amount.max(0.0)).sum()
+    }
+    /// Total water volume incl. loose stacks (1 stack unit = 1 L).
+    pub fn water_litres(&self, item: &str) -> f32 {
+        self.items.iter().filter(|s| s.item == item)
+            .map(|s| s.count as f32).sum::<f32>() + self.tank_litres(item)
+    }
+    /// Draw liquid by volume: tanks first, then stacks.
+    /// Returns litres actually drawn.
+    pub fn deduct_water(&mut self, item: &str, mut litres: f32) -> f32 {
+        let want = litres;
+        let mut used = vec![];
+        for (x, y) in self.tank_cells() {
+            if litres <= 0.0 { break; }
+            if let Some(st) = self.object_state.get_mut(&(x, y)) {
+                if st.stored_item.as_deref() == Some(item)
+                    && st.stored_amount > 0.0 {
+                    let take = st.stored_amount.min(litres);
+                    st.stored_amount -= take; litres -= take;
+                    st.stored_count = st.stored_amount.floor() as i64;
+                    if st.stored_amount <= 0.001 {
+                        st.stored_amount = 0.0; st.stored_count = 0;
+                        st.stored_item = None;
+                    }
+                    used.push((x, y));
+                }
+            }
+        }
+        for (x, y) in used { self.record_object_dirty(x, y); self.use_object(x, y); }
+        if litres > 0.0 {
+            // stacks are whole litres; draw ceil, keep change in tank
+            let units = litres.ceil() as i64;
+            let have: i64 = self.items.iter()
+                .filter(|s| s.item == item).map(|s| s.count).sum();
+            let take = units.min(have);
+            let mut n = take;
+            for s in &mut self.items {
+                if s.item == item && n > 0 {
+                    let t = s.count.min(n); s.count -= t; n -= t;
+                }
+            }
+            self.items.retain(|s| s.count > 0);
+            litres -= take as f32;
+            if litres < 0.0 { // change back into a tank
+                let _ = self.deposit_water_litres(item, -litres, (self.w/2, self.h/2));
+                litres = 0.0;
+            }
+        }
+        want - litres.max(0.0)
+    }
+    /// Deposit liquid by volume; returns leftover litres.
+    pub fn deposit_water_litres(&mut self, item: &str, mut litres: f32,
+                                from: (i32, i32)) -> f32 {
+        if item != "raw_water" && item != "clean_water" { return litres; }
+        while litres > 0.001 {
+            let Some((x, y)) = self.nearest_tank_for(item, from)
+                else { break };
+            let cap = self.tank_capacity() as f32;
+            let put = {
+                let st = self.object_state.entry((x, y))
+                    .or_insert_with(|| ObjectState::for_kind(
+                        ObjKind::WaterTank, self.params.objects.berry_charges));
+                let put = litres.min((cap - st.stored_amount.max(0.0)).max(0.0));
+                if put > 0.0 {
+                    st.stored_item = Some(item.to_string());
+                    st.stored_amount += put;
+                    st.stored_count = st.stored_amount.floor() as i64;
+                }
+                put
+            };
+            if put <= 0.0 { break; }
+            litres -= put;
+            self.record_object_dirty(x, y);
+            self.use_object(x, y);
+        }
+        litres
     }
     /// Free space that would accept this fluid (same-type tanks +
     /// empty tanks; a raw tank never accepts clean and vice versa).
@@ -2204,8 +2277,8 @@ impl Sim {
             .filter_map(|&(x, y)| self.object_state_at(x, y))
             .filter(|st| st.stored_item.as_deref()
                 .map_or(true, |k| k == item))
-            .map(|st| (self.tank_capacity()
-                - st.stored_count.max(0)).max(0)).sum()
+            .map(|st| (self.tank_capacity() as f32
+                - st.stored_amount.max(0.0)).max(0.0)).sum::<f32>().floor() as i64
     }
     /// Nearest tank accepting this fluid (same-type first, then
     /// empty -- keeps one fluid consolidated instead of splitting).
@@ -2219,7 +2292,7 @@ impl Sim {
                 None => 1,
                 _ => continue,
             };
-            if st.stored_count >= self.tank_capacity() { continue; }
+            if st.stored_amount >= self.tank_capacity() as f32 { continue; }
             let d = (x - from.0).abs() + (y - from.1).abs();
             if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
                 best = Some((rank, d, x, y));
@@ -2229,33 +2302,9 @@ impl Sim {
     }
     /// Deposit water into tanks (same-type first). Returns the
     /// leftover that did not fit (caller drops it at the stockpile).
-    pub fn deposit_water(&mut self, item: &str, mut count: i64,
+    pub fn deposit_water(&mut self, item: &str, count: i64,
                          from: (i32, i32)) -> i64 {
-        if item != "raw_water" && item != "clean_water" { return count; }
-        while count > 0 {
-            let Some((x, y)) = self.nearest_tank_for(item, from)
-                else { break };
-            let cap = self.tank_capacity();
-            let put = {
-                let st = self.object_state
-                    .entry((x, y))
-                    .or_insert_with(|| ObjectState::for_kind(
-                        ObjKind::WaterTank,
-                        self.params.objects.berry_charges));
-                let put = count.min(
-                    (cap - st.stored_count.max(0)).max(0));
-                if put > 0 {
-                    st.stored_item = Some(item.to_string());
-                    st.stored_count += put;
-                }
-                put
-            };
-            if put <= 0 { break; }
-            count -= put;
-            self.record_object_dirty(x, y);
-            self.use_object(x, y);
-        }
-        count
+        self.deposit_water_litres(item, count as f32, from).ceil() as i64
     }
 
     /// A fetchable water source cell: a well (groundwater), or a
@@ -2304,6 +2353,24 @@ impl Sim {
         if station == "water_source" {
             return self.find_water_source(from, pawn_id);
         }
+        if station == "hygiene" {
+            // shower > wash basin > toilet, nearest within rank
+            let mut best: Option<(u8, i32, i32, i32)> = None;
+            for &(y, x) in &self.structure_cells {
+                let rank = match self.object_at(x, y) {
+                    Some(ObjKind::Shower) => 0,
+                    Some(ObjKind::WashBasin) => 1,
+                    Some(ObjKind::Toilet) => 2,
+                    _ => continue,
+                };
+                if self.target_claimed(x, y, pawn_id) { continue; }
+                let d = (x - from.0).abs() + (y - from.1).abs();
+                if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
+                    best = Some((rank, d, x, y));
+                }
+            }
+            return best.map(|(_, _, x, y)| (x, y));
+        }
         if action_id == "core:charge" {
             return self.find_charge_station(from);
         }
@@ -2315,7 +2382,7 @@ impl Sim {
             for (x, y) in self.tank_cells() {
                 let holds = self.object_state_at(x, y).map_or(false, |st|
                     st.stored_item.as_deref() == Some("clean_water")
-                    && st.stored_count > 0);
+                    && st.stored_amount > 0.0);
                 if !holds { continue; }
                 let d = (x - from.0).abs() + (y - from.1).abs();
                 if best.map_or(true, |(bd, _, _)| d < bd) {
@@ -2474,6 +2541,16 @@ impl Sim {
             for (k, v) in &def.consumes {
                 if self.stock_of(k) < *v { return Err(format!("insufficient {k}")); }
             }
+        }
+        // Liquid-volume actions draw by actual use (litres).
+        let liquid_litres: f32 = match intent.action_id.as_str() {
+            "core:drink_water" => self.params.water.drink_litres,
+            "core:wash" => self.params.water.shower_litres, // max; refined at deduct
+            _ => 0.0,
+        };
+        if liquid_litres > 0.0
+            && self.water_litres("clean_water") < self.params.water.drink_litres {
+            return Err("insufficient clean_water".into());
         }
         let from = (self.pawns[pi].x, self.pawns[pi].y);
         let is_animal_action = matches!(
@@ -2652,7 +2729,16 @@ impl Sim {
         }
         if let Some(item) = &eat_item { self.deduct(item, 1); }
         else if let Some((item, n)) = &tame_food { self.deduct(item, *n); }
-        else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
+        else if def.id == "core:drink_water" {
+            self.deduct_water("clean_water", self.params.water.drink_litres);
+        } else if def.id == "core:wash" {
+            let litres = match self.object_at(tx, ty) {
+                Some(ObjKind::Shower) => self.params.water.shower_litres,
+                Some(ObjKind::Toilet) => self.params.water.toilet_litres,
+                _ => self.params.water.wash_litres,
+            };
+            self.deduct_water("clean_water", litres);
+        } else { for (k, v) in &def.consumes { self.deduct(k, *v); } }
         let work_ticks = if def.id == "core:fetch_water" {
             self.params.water.fetch_work
         } else if def.id == "core:hunt" {
@@ -3506,9 +3592,19 @@ impl Sim {
                     "example.survival_workshop:purify_water").is_some() {
                 return Some(("example.survival_workshop:purify_water".into(), false, None));
             }
+            // Standing by a river still thirsty (Hu 2026-12-31):
+            // critical thirst drinks raw on the spot (illness risk)
+            // instead of waiting for the purify chain.
+            if p.safety < self.params.water.raw_drink_safety_threshold
+                && self.find_water_source((p.x, p.y), p.id).is_some() {
+                return Some(("core:drink_raw".into(), false, None));
+            }
             if self.stock_of("raw_water") < 2
                 && self.find_water_source((p.x, p.y), p.id).is_some() {
                 return Some(("core:fetch_water".into(), false, None));
+            }
+            if self.find_water_source((p.x, p.y), p.id).is_some() {
+                return Some(("core:drink_raw".into(), false, None));
             }
         }
         // Priority #3: Sleep / exhaustion (0.0 threshold for robots)
@@ -3545,9 +3641,18 @@ impl Sim {
         if !crisis && p.belonging < social_floor
             && p.work_priority("social") > 0 {
             return Some(("core:socialize".into(), false, None)); }
-        if p.hygiene < self.params.thresholds.hygiene_wash
-            && self.stock_of("clean_water") > 0 {
-            return Some(("core:wash".into(), false, None)); }
+        if p.hygiene < self.params.thresholds.hygiene_wash {
+            if self.find_station("hygiene", (p.x, p.y), p.id, "core:wash").is_some()
+                && self.water_litres("clean_water") >= self.params.water.toilet_litres {
+                return Some(("core:wash".into(), false, None));
+            }
+            // no facility yet: river wash only when critical --
+            // the trip isolates the pawn and tanks safety/mood
+            if p.hygiene < self.params.thresholds.hygiene_wash * 0.5
+                && self.find_water_source((p.x, p.y), p.id).is_some() {
+                return Some(("core:wash_river".into(), false, None));
+            }
+        }
         let ent_threshold = self.params.thresholds.entertainment_relax
             - p.attr.as_ref().map(|a| a.personality.diligence as f32)
                 .unwrap_or(0.0) / 100.0
@@ -4498,14 +4603,15 @@ impl Sim {
                 .into_iter().filter(|&(x, y)|
                     self.object_state_at(x, y)
                         .map_or(false, |st| st.broken
-                            && st.stored_count > 0))
+                            && st.stored_amount > 0.0))
                 .collect();
             for (x, y) in leaking {
                 if let Some(st) = self.object_state
                     .get_mut(&(x, y)) {
-                    st.stored_count -= 1;
-                    if st.stored_count <= 0 {
-                        st.stored_count = 0;
+                    st.stored_amount -= 1.0;
+                    st.stored_count = st.stored_amount.floor() as i64;
+                    if st.stored_amount <= 0.001 {
+                        st.stored_amount = 0.0; st.stored_count = 0;
                         st.stored_item = None;
                     }
                 }
@@ -4919,6 +5025,7 @@ impl Sim {
         self.assign_logistics(); // deterministic logistics: runs in replay too
         self.ensure_blueprint_material_bills();
         self.ensure_water_chain(); // 缺淨水 -> 自動取水 + 淨化訂單
+        self.ensure_hygiene_facility(); // 無衛生設施 -> 自動藍圖洗手台
         self.ensure_animal_product_bills();
         self.ensure_hunt_chain(); // 狩獵方向 -> 自動裝備/製作武器 + 箭矢
         self.equip_clothing();
@@ -5766,10 +5873,10 @@ impl Sim {
                         // stacks (never silently destroyed)
                         if kind == ObjKind::WaterTank {
                             if let Some(st) = self.object_state_at(job.tx, job.ty).cloned() {
-                                if let Some(item) = st.stored_item {
-                                    if st.stored_count > 0 {
-                                        self.spawn_item(&item,
-                                            st.stored_count, px, py);
+                                if let Some(item) = &st.stored_item {
+                                    if st.stored_amount >= 1.0 {
+                                        self.spawn_item(item,
+                                            st.stored_amount.floor() as i64, px, py);
                                     }
                                 }
                             }
@@ -5903,7 +6010,30 @@ impl Sim {
                 self.emit("pawn_charged", Some(pid), &[("species", sp)]);
             }
             "core:socialize" => { self.socialize_completed(pi); }
-            "core:wash" => { self.pawns[pi].hygiene = (self.pawns[pi].hygiene + self.params.recovery.wash_hygiene).min(100.0); }
+            "core:wash" => {
+                let gain = match self.object_at(job.tx, job.ty) {
+                    Some(ObjKind::Shower) => self.params.water.shower_hygiene,
+                    Some(ObjKind::Toilet) => self.params.water.toilet_hygiene,
+                    Some(ObjKind::WashBasin) => self.params.water.basin_hygiene,
+                    _ => self.params.recovery.wash_hygiene,
+                };
+                self.pawns[pi].hygiene = (self.pawns[pi].hygiene + gain).min(100.0);
+                self.use_object(job.tx, job.ty);
+            }
+            "core:wash_river" => {
+                let gain = self.params.recovery.wash_hygiene
+                    * self.params.water.river_wash_factor;
+                self.pawns[pi].hygiene = (self.pawns[pi].hygiene + gain).min(100.0);
+            }
+            "core:drink_raw" => {
+                self.pawns[pi].safety = (self.pawns[pi].safety
+                    + self.params.recovery.drink_safety).min(100.0);
+                let pid = self.pawns[pi].id;
+                if (self.rng.below(1000) as f32) / 1000.0
+                    < self.params.water.raw_drink_illness_chance {
+                    self.inflict_condition(pid, "illness", 0.25, "raw_water");
+                }
+            }
             "core:relax" => {
                 let base = self.params.recovery.relax_entertainment;
                 match self.object_at(job.tx, job.ty) {
@@ -6513,7 +6643,7 @@ impl Sim {
             if let Some(m) = &st.stored_item {
                 for b in m.bytes() { mix(b); }
             }
-            for b in st.stored_count.to_le_bytes() { mix(b); }
+            for b in st.stored_amount.to_bits().to_le_bytes() { mix(b); }
             for b in st.uses.to_le_bytes() { mix(b); }
             for b in st.uses_since_maintenance.to_le_bytes() { mix(b); }
             for b in ((st.fuel * 1000.0) as i64).to_le_bytes() { mix(b); }
@@ -8586,7 +8716,10 @@ impl Sim {
             }
             if let Some(v) = &st.stored_item {
                 put(&mut m, "stored_item", v.clone().into());
-                put(&mut m, "stored_count", st.stored_count.into());
+                put(&mut m, "stored_count", (st.stored_amount.floor() as i64).into());
+                put(&mut m, "stored_amount", (st.stored_amount as f64).into());
+                put(&mut m, "tank_level_pct",
+                    ((st.stored_amount / self.tank_capacity().max(1) as f32 * 100.0) as f64).into());
             }
             if st.uses > 0 {
                 put(&mut m, "uses", st.uses.into());
@@ -10098,8 +10231,10 @@ mod tests {
         assert!((sim.move_cost_at(20, 20).unwrap() - 0.9).abs() < 0.001);
         // wall on top of the floor: object layer, terrain untouched
         sim.place_blueprint("wall", 20, 20).unwrap();
-        for _ in 0..3000 { sim.step(); if sim.blueprints[1].done { break; } }
-        assert!(sim.blueprints[1].done, "wall blueprint not built");
+        for _ in 0..3000 { sim.step();
+            if sim.blueprints.iter().any(|b| b.structure == "wall" && b.done) { break; } }
+        assert!(sim.blueprints.iter().any(|b| b.structure == "wall" && b.done),
+            "wall blueprint not built");
         assert_eq!(sim.object_at(20, 20), Some(ObjKind::Wall));
         assert_eq!(sim.terrain_at(20, 20), Terrain::Floor,
             "building a wall must not erase the floor");
@@ -11534,6 +11669,68 @@ mod tests {
         let snap = sim.snapshot();
         assert!(snap["pawns"][0]["trail"].as_array().map_or(false, |a| !a.is_empty()),
             "snapshot exposes trail for smooth client interpolation");
+    }
+
+    #[test]
+    fn tank_liquid_volume_fractional_draw_and_migration() {
+        let mut sim = Sim::new(42);
+        sim.set_object(47, 52, Some(ObjKind::WaterTank));
+        let left = sim.deposit_water_litres("clean_water", 10.5, (50, 50));
+        assert!(left < 0.01);
+        assert!((sim.tank_litres("clean_water") - 10.5).abs() < 0.01);
+        let drawn = sim.deduct_water("clean_water", 0.5);
+        assert!((drawn - 0.5).abs() < 0.01);
+        assert!((sim.tank_litres("clean_water") - 10.0).abs() < 0.01,
+            "drink draws 0.5L, not a whole portion");
+        let snap = sim.snapshot();
+        let tank = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["x"] == 47 && o["y"] == 52).unwrap();
+        assert_eq!(tank["stored_amount"], 10.0);
+        assert_eq!(tank["tank_level_pct"], 20.0);
+        // old save: integer stored_count migrates to litres
+        let mut v: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        for (_, st) in v["object_state"].as_object_mut().unwrap() {
+            st.as_object_mut().unwrap().remove("stored_amount");
+            st["stored_count"] = 7.into();
+        }
+        let mut sim2 = Sim::new(42);
+        sim2.load_json(&v.to_string()).unwrap();
+        assert!((sim2.tank_litres("clean_water") - 7.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn thirsty_at_river_drinks_raw_and_hygiene_facilities() {
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters(
+            include_str!("../../mods/characters/characters.json")).unwrap();
+        // no clean water, raw stock present but stove chain not
+        // instantly available: critical thirst -> drink at source
+        sim.pawns[0].safety = 10.0;
+        sim.pawns[0].hunger = 95.0;
+        sim.pawns[0].sleep = 95.0;
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert_eq!(choice.as_deref(), Some("core:drink_raw"),
+            "thirsty pawn drinks raw instead of waiting thirsty");
+        // hygiene: facility preferred, river fallback without one
+        sim.pawns[0].safety = 95.0;
+        sim.pawns[0].hygiene = 10.0;
+        sim.pawns[0].belonging = 95.0;
+        sim.pawns[0].entertainment = 95.0;
+        sim.pawns[0].direction = None;
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert_eq!(choice.as_deref(), Some("core:wash_river"),
+            "no facility: river wash fallback");
+        sim.set_object(48, 52, Some(ObjKind::WashBasin));
+        sim.deposit_water_litres("clean_water", 0.0, (50, 50));
+        sim.spawn_item("clean_water", 5, 50, 50);
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert_eq!(choice.as_deref(), Some("core:wash"),
+            "facility + clean water: basin wash");
+        assert!(BUILDABLE.contains(&"wash_basin"));
+        assert!(BUILDABLE.contains(&"shower"));
+        assert!(BUILDABLE.contains(&"toilet"));
     }
 
     #[test]
@@ -15259,6 +15456,9 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "table" => m(&[("plank", 3)]),
         "chair" => m(&[("plank", 1)]),
         "campfire" => m(&[("wood", 4)]),
+        "wash_basin" => m(&[("plank", 3)]),
+        "shower" => m(&[("parts", 2), ("plank", 2)]),
+        "toilet" => m(&[("plank", 2), ("stone_block", 2)]),
         "chess_table" => m(&[("plank", 4)]),
         "lamp" => m(&[("plank", 2)]),
         "heater" => m(&[("plank", 3)]),
@@ -15286,6 +15486,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "campfire" => 40, "chess_table" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "sleeping_bag" => 30, "heater" => 80, "water_tank" => 80, "stove" => 80,
+        "wash_basin" => 60, "shower" => 100, "toilet" => 80,
         "well" => 120,
         "wire" => 20,
         "solar_panel" | "battery" | "relay" | "sprinkler" => 100,
@@ -15306,7 +15507,7 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "floor", "road", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
     "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
-    "campfire", "chess_table",
+    "campfire", "chess_table", "wash_basin", "shower", "toilet",
     "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler", "wire",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
@@ -15332,6 +15533,9 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "sprinkler" => Some(ObjKind::Sprinkler),
         "campfire" => Some(ObjKind::Campfire),
         "chess_table" => Some(ObjKind::ChessTable),
+        "wash_basin" => Some(ObjKind::WashBasin),
+        "shower" => Some(ObjKind::Shower),
+        "toilet" => Some(ObjKind::Toilet),
         _ => None,
     }
 }
@@ -15357,6 +15561,8 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Sprinkler => "sprinkler",
         ObjKind::Campfire => "campfire",
         ObjKind::ChessTable => "chess_table",
+        ObjKind::WashBasin => "wash_basin",
+        ObjKind::Shower => "shower", ObjKind::Toilet => "toilet",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -15378,7 +15584,8 @@ pub fn blueprint_category(structure: &str) -> &'static str {
     match structure {
         "wall_wood" | "wall_stone" | "wall_metal" | "door"
         | "floor" | "road" => "structure",
-        "bed" | "sleeping_bag" | "table" | "chair" => "furniture",
+        "bed" | "sleeping_bag" | "table" | "chair"
+        | "wash_basin" | "shower" | "toilet" => "furniture",
         "campfire" | "chess_table" => "recreation",
         "workbench" | "research_bench" | "stove" | "crafting_bench"
         | "water_tank" | "well" | "sprinkler" => "production",
@@ -17336,6 +17543,32 @@ impl Sim {
     /// raw water those batches need. A suspended purify bill is
     /// respected (player choice), a deleted auto bill is recreated
     /// while the shortage lasts (same rule as blueprint materials).
+    /// Autonomous hygiene: with no basin/shower/toilet (and no
+    /// pending blueprint), place a wash-basin blueprint near the
+    /// stockpile so the colony builds one itself (materials flow
+    /// through the normal auto-bill chain).
+    fn ensure_hygiene_facility(&mut self) {
+        if self.tick % 600 != 0 { return; }
+        let has = self.structure_cells.iter().any(|&(y, x)| matches!(
+            self.object_at(x, y),
+            Some(ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet)));
+        let pending = self.blueprints.iter().any(|b| matches!(
+            b.structure.as_str(), "wash_basin" | "shower" | "toilet"));
+        if has || pending { return; }
+        let Some((sx, sy)) = self.nearest_stockpile((self.w / 2, self.h / 2))
+            else { return };
+        for r in 2..8 {
+            for dy in -r..=r { for dx in -r..=r {
+                let (x, y) = (sx + dx, sy + dy);
+                if self.in_bounds(x, y) && self.object_at(x, y).is_none()
+                    && self.zone_at(x, y).is_none()
+                    && self.walkable_at(x, y) {
+                    let _ = self.place_blueprint("wash_basin", x, y);
+                    return;
+                }
+            } }
+        }
+    }
     fn ensure_water_chain(&mut self) {
         let target = self.params.production.clean_water_target;
         let clean = self.stock_of("clean_water");
@@ -20659,6 +20892,15 @@ impl Sim {
         self.object_state = serde_json::from_value::<BTreeMap<String, ObjectState>>(
             v["object_state"].clone()).unwrap_or_default().into_iter()
             .filter_map(|(k, st)| parse_cell_key(&k).map(|c| (c, st))).collect();
+        // Liquid migration: old saves stored integer portions.
+        for st in self.object_state.values_mut() {
+            if st.stored_amount <= 0.0 && st.stored_count > 0 {
+                st.stored_amount = st.stored_count as f32;
+            }
+            if st.stored_item.as_deref() == Some("dirty_water") {
+                st.stored_item = Some("raw_water".into());
+            }
+        }
         // Tree species/footprint (Hu 2026-12-29): old saves have
         // no species -> assign deterministically from the world
         // seed (visual variety; no footprint is invented in an
@@ -21312,6 +21554,7 @@ impl Sim {
             | ObjKind::WoodGenerator | ObjKind::Battery
             | ObjKind::Relay | ObjKind::Sprinkler
             | ObjKind::Campfire | ObjKind::ChessTable
+            | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet
             | ObjKind::Door => c.cover_furniture,
         }
     }
@@ -24047,11 +24290,22 @@ pub struct WaterParams {
     /// is tanks x this; overflow stays as stockpile item stacks.
     #[serde(default = "default_tank_capacity")]
     pub tank_capacity: i64,
+    /// Liquid volumes (litres): drink/wash draw by actual use.
+    pub drink_litres: f32, pub wash_litres: f32,
+    pub shower_litres: f32, pub toilet_litres: f32,
+    pub river_wash_factor: f32,
+    pub raw_drink_safety_threshold: f32,
+    pub raw_drink_illness_chance: f32,
+    pub basin_hygiene: f32, pub shower_hygiene: f32,
+    pub toilet_hygiene: f32,
 }
 fn default_tank_capacity() -> i64 { 50 }
 impl Default for WaterParams { fn default() -> Self { WaterParams {
     fetch_work: 25, fetch_yield: 4, raw_water_target: 8,
-    tank_capacity: 50 } } }
+    tank_capacity: 50, drink_litres: 0.5, wash_litres: 1.0,
+    shower_litres: 5.0, toilet_litres: 1.0, river_wash_factor: 0.5,
+    raw_drink_safety_threshold: 25.0, raw_drink_illness_chance: 0.15,
+    basin_hygiene: 35.0, shower_hygiene: 70.0, toilet_hygiene: 25.0 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct DayNightParams { pub ticks_per_day: u64, pub night_start_hour: f32,
     pub night_end_hour: f32, pub night_sleep_threshold: f32,
@@ -24118,7 +24372,7 @@ impl Default for Params { fn default() -> Self {
 // Sub-defaults are literals matching mods/core-params/params.json;
 // partial mod overrides fall back to these, never recurse.
 impl Default for NeedParams { fn default() -> Self { NeedParams { hunger_decay: 0.045, sleep_decay: 0.05,
-    belonging_decay: 0.04, entertainment_decay: 0.015, hygiene_decay: 0.035,
+    belonging_decay: 0.04, entertainment_decay: 0.015, hygiene_decay: 0.008,
     safety_decay_isolated: 0.02, safety_recover_near: 0.03, belonging_recover_near: 0.02,
     social_radius: 4 } } }
 impl Default for ThresholdParams { fn default() -> Self { ThresholdParams { hunger_eat: 35.0,
@@ -24128,7 +24382,7 @@ impl Default for MoodWeights { fn default() -> Self { MoodWeights { hunger: 0.25
     belonging: 0.20, safety: 0.15, entertainment: 0.10, hygiene: 0.10 } } }
 impl Default for RecoveryParams { fn default() -> Self { RecoveryParams { eat_hunger: 55.0,
     sleep_per_tick: 2.0, socialize_belonging: 35.0, socialize_other_belonging: 15.0,
-    wash_hygiene: 45.0, relax_entertainment: 50.0, drink_safety: 10.0 } } }
+    wash_hygiene: 45.0, relax_entertainment: 50.0, drink_safety: 25.0 } } }
 impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
     extraversion_belonging: 0.3, curiosity_entertainment: 0.2, bravery_safety: 0.45,
     diligence_entertainment_threshold: 12.0 } } }

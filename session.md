@@ -66,3 +66,9 @@
    - `T-CORE-01`：食物等級與飲食喜好
 
 - 2026-12-31 minimap/UI 解析度：minimap 預設 216x242→340x404、標題 11px→content font、+/- 按鈕與滾輪縮放（200-520，存 ui_settings minimap_w）；project.godot 設計基準 1920x1080 + stretch canvas_items/expand（720p x0.67、1080p x1、1440p x1.33、4K x2）。四解析度截圖驗證無 script error，未 push。
+
+- 2026-12-31 文件整理包 T-DOC-01（Muse）：spec v1.7 同步 ADR-28、production-chains/asset matrix 更新、Godot_spec §8.5/8.6；本地刪 docs/nuwa_ui_polish_spec_1230-2.md、docs/nuwa_ui_visual_animation_sync_specification_option_d.md（遠端需 Hu 手動 git rm）。未 push。
+
+- 2026-12-31 T-SURV-01 自主生存一週（Muse，未 push）：perf survival 量測模式；儲水桶液體量 stored_amount 公升（喝0.5/洗1/淋浴5/廁所1L，舊存檔 stored_count 遷移，snapshot stored_amount/tank_level_pct）；河邊缺水 core:drink_raw（生水疾病風險參數）；衛生設施 wash_basin/shower/toilet 藍圖+自動藍圖洗手台+河邊洗滌危急替代；hygiene_decay 0.035->0.008、drink_safety 10->25；serve 補 assign/schedule/crop 通道（Godot 床位指定 UI 已接）；7天 seed42/2026/7/999 全 PASS 無死亡倒地；cargo test --lib 129 全套（修 layers test 後單跑過，全套重跑待確認）。
+
+- 2026-12-31 T-UI-09 Inspector 分頁＋web 觸控（Muse，未 push）：實跑證實 4 分頁存在且可切換，原問題是每頁內容垂直堆疊溢出需捲動（狀態需求/心情修飾、技能只見 4/6 列、裝備攜帶物以下被切）；健康/需求/技能改單行列、心情修飾 2 欄格、醫療下拉併健康列、裝備單行卡、選中分頁朱紅 #C85A44、面板 400×520（spec 360×440 容不下其自身狀態內容，待 Hu 拍板），四頁全可見截圖 your_files/nuwa-inspector-tabs.png；新增 --insp-tab=/--lang= 截圖參數。web 兩檔加 touch（單指平移、雙指 pinch 中點錨定、10px/500ms 點選門檻、長按 500ms 右鍵選單、藍圖/指定模式拖曳模擬滑鼠）＋touch-action:none，harness 加 6 項 touch 斷言兩檔 ALL OK；順修兩檔既有 JS 語法錯誤（ob.(...) 與 &&/?? 混用，node --check 通過）。
