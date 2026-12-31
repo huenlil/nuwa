@@ -1015,8 +1015,8 @@ const touchTest = vm.runInContext(`
       fire('touchstart', [[800, 450]]);
       fire('touchmove', [[840, 470]]);
       fire('touchend', [], [[880, 510]]);   // preview locked (54,53)
-      synthMouse('mousemove', { cx: 800, cy: 450 }); // hover -> (50,50)
-      out.bpConfirmHoverMoved = hoverCell.x === 50 && hoverCell.y === 50
+      synthMouse('mousemove', { cx: 800, cy: 450 }); // T-WEB-62 hover locked, preview must not jump
+      out.bpConfirmHoverMoved = hoverCell.x === 54 && hoverCell.y === 53
         && placeConfirmCell.x === 54 && placeConfirmCell.y === 53;
       confirmPlace();
       out.bpConfirmDeployPreviewCell = sent.length === 1
@@ -1078,6 +1078,26 @@ const touchTest = vm.runInContext(`
         && parseFloat(pcEl.style.top) === 528;
       cvEl.getBoundingClientRect = realRect;
       hidePlaceConfirm();
+      // T-WEB-62 preview jump on confirm: locked preview must not
+      // follow hover toward the confirm button, and a stale
+      // placeMouseDown + mouseup on the confirm button must not
+      // reposition/deploy at the button cell.
+      bpMode = 'bed'; camX = 50; camY = 50; T = 20;
+      showPlaceConfirm({ x: 54, y: 53 });
+      fire('mousemove', [[900, 500]]); // toward confirm button area
+      out.bp62HoverLocked = hoverCell.x === 54 && hoverCell.y === 53
+        && placeConfirmCell.x === 54 && placeConfirmCell.y === 53
+        && previewCell().x === 54 && previewCell().y === 53;
+      placeMouseDown = true; // stale from touch synth path
+      placeMouseUp({ clientX: 900, clientY: 500,
+        target: { closest: sel => sel === '#placeconfirm' ? {} : null } });
+      out.bp62ConfirmNoReposition = placeConfirmCell.x === 54
+        && placeConfirmCell.y === 53 && placeMouseDown === false;
+      sent.length = 0; window._lastPlace = null;
+      confirmPlace();
+      out.bp62DeployLocked = sent.some(q => q[0] === '/blueprint'
+        && q[1].x === 54 && q[1].y === 53);
+      bpMode = null; hidePlaceConfirm();
       post = realPost;
       bpMode = null;
     } finally { setTimeout = realST; clearTimeout = realCT; }
@@ -2238,6 +2258,11 @@ const checks = [
     && html.includes('function placeMouseUp')
     && html.includes('function startMove')
     && html.includes('closePanels();follow=null;')],
+  ['T-WEB-62 preview locked on confirm (no jump to button)',
+    touchTest.bp62HoverLocked && touchTest.bp62ConfirmNoReposition
+    && touchTest.bp62DeployLocked
+    && html.includes('function previewCell()')
+    && html.includes("closest('#placeconfirm')")],
   ['touch wiring present in both clients',
     html.includes("addEventListener('touchstart'")
     && html.includes("addEventListener('touchmove'")

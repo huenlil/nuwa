@@ -1483,7 +1483,7 @@ cv.addEventListener('mousedown',e=>{
    const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
   if(typeof bpMode==='string'&&bpMode.startsWith('allowed:')){
    const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
-  if(isPlacementMode())placeMouseDown=true; // T-WEB-61 release may land on a panel/bar
+  if(isPlacementMode()){placeMouseDown=true;hidePlaceConfirm();} // T-WEB-61 release may land on a panel/bar; T-WEB-62 new press = reposition, unlock
   if(bpMode||moveMode)return; // placement click handled in onclick
   selBox={x:pos.x,y:pos.y,x2:pos.x,y2:pos.y,
           shift:e.shiftKey,moved:false};});
@@ -1528,6 +1528,7 @@ cv.addEventListener('mouseup',e=>{
 // preview was lost. Position on document mouseup instead (real
 // mouse only; touch synth path already positions in touchEnd).
 function placeMouseUp(e){if(!placeMouseDown)return;placeMouseDown=false;
+ if(e.target&&e.target.closest&&e.target.closest('#placeconfirm'))return; // T-WEB-62 pressing confirm must not move the locked preview to the button
  if(!isPlacementMode())return;
  const pos=eventPos(e),c=clampCell(screenCell(pos.x,pos.y).x,
    screenCell(pos.x,pos.y).y);
@@ -1616,7 +1617,7 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
   // (designate/erase/allowed box drags still post on mouseup).
   const dragged=!postsOnUp&&(st.moved
    ||Math.hypot(rel.x-st.x,rel.y-st.y)>TOUCH_TAP_PX);
-  synthMouse('mousemove',rel);synthMouse('mouseup',rel);
+  synthMouse('mousemove',rel);synthMouse('mouseup',rel);placeMouseDown=false; // T-WEB-62 synth mouseup untrusted, document handler skipped it; stale flag made the confirm tap reposition
   if(dragged){suppressClick=true;
    setTimeout(()=>{suppressClick=false;},350);
    // T-WEB-45 (Hu): after drag-positioning, deploy from the
@@ -1640,6 +1641,10 @@ cv.addEventListener('touchcancel',e=>{e.preventDefault();
  touchClearTimer();touchSt=null;},{passive:false});
 cv.addEventListener('mousemove',e=>{
   if(!snap)return;
+  // T-WEB-62 (Hu): once positioned, preview is LOCKED; moving the
+  // mouse/finger toward the confirm button must not drag the
+  // preview range to the button. Reposition by pressing the map.
+  if(placeConfirmCell&&isPlacementMode()&&!eraseDrag&&!designateDrag)return;
   const pos=eventPos(e),c=screenCell(pos.x,pos.y);
   hoverCell=c;const x=c.x,y=c.y; if(eraseDrag){eraseDrag.x2=x;eraseDrag.y2=y;}
   if(designateDrag){designateDrag.x2=x;designateDrag.y2=y;}
@@ -1673,12 +1678,14 @@ function deployAt(x,y){
   if(bpMode){post('/blueprint',{x,y,structure:bpMode});
     hidePlaceConfirm();return true;}
   return false;}
-function showPlaceConfirm(cell){placeConfirmCell=cell;syncPlaceConfirm();}
+function previewCell(){return placeConfirmCell||hoverCell;} // T-WEB-62 draw locked cell, not hover
+function showPlaceConfirm(cell){placeConfirmCell=cell;hoverCell={x:cell.x,y:cell.y};syncPlaceConfirm();}
 function hidePlaceConfirm(){placeConfirmCell=null;
  const el=document.getElementById('placeconfirm');
  if(el)el.style.display='none';}
-function cancelPlaceConfirm(){hidePlaceConfirm();} // keep mode+preview
-function confirmPlace(){if(!placeConfirmCell||!isPlacementMode()){
+function cancelPlaceConfirm(){placeMouseDown=false;hidePlaceConfirm();} // keep mode+preview
+function confirmPlace(){placeMouseDown=false;
+ if(!placeConfirmCell||!isPlacementMode()){
    hidePlaceConfirm();return;}
  const c=placeConfirmCell; // locked preview cell, never the tap cell
  deployAt(c.x,c.y);}
@@ -3006,11 +3013,12 @@ function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
  if(rot===1)return[h-1-dy,dx]; if(rot===2)return[w-1-dx,h-1-dy];
  if(rot===3)return[dy,w-1-dx]; return[dx,dy];}
 function drawCabinPreview(){
+ const pc=previewCell();
  if(typeof bpMode!=='string'||!bpMode.startsWith('prefab:')
-   ||!snap||!hoverCell||!snap.prefabs)return;
+   ||!snap||!pc||!snap.prefabs)return;
  const d=snap.prefabs.find(q=>q.id===bpMode.slice(7));if(!d)return;
  const w=cabinRot%2?d.h:d.w,h=cabinRot%2?d.w:d.h;
- const ox=hoverCell.x-Math.floor(w/2),oy=hoverCell.y-Math.floor(h/2);
+ const ox=pc.x-Math.floor(w/2),oy=pc.y-Math.floor(h/2);
  const objMap=new Map((snap.objects||[]).map(o=>[o.x+','+o.y,o.kind]));
  const bpSet=new Set((snap.blueprints||[]).filter(b=>!b.done)
   .map(b=>b.x+','+b.y+','+bpLayer(b.structure)));
@@ -3696,8 +3704,9 @@ async function loopOnce(){
    ctx.strokeStyle='#e5484d';ctx.lineWidth=2;ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);
    ctx.fillStyle='#ffb0b0';ctx.font='bold 12px sans-serif';ctx.textAlign='left';
    ctx.fillText('刪除工具：區域／取消藍圖／拆除物件',xa*T+4,ya*T-6);}
-  if(hoverCell&&((bpMode&&bpMode!=='cabin'&&bpMode!=='erase')||moveMode)){
-   const hx=hoverCell.x,hy=hoverCell.y;
+  const _pc=previewCell();
+  if(_pc&&((bpMode&&bpMode!=='cabin'&&bpMode!=='erase')||moveMode)){
+   const hx=_pc.x,hy=_pc.y;
    const occupied=(snap.objects||[]).some(o=>o.x===hx&&o.y===hy&&o.kind!==1&&o.kind!==17);
    ctx.fillStyle=moveMode&&occupied?'rgba(230,70,70,0.4)':'rgba(110,220,120,0.35)';
    ctx.fillRect(hx*T,hy*T,T,T);
