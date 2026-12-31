@@ -1415,6 +1415,32 @@ const checks = [
   ['T-WEB-38 wall thickness by material wood .30/metal .40/stone .50',
     html.includes('const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30')
     && html.includes('const a=(1-th)/2,b=(1+th)/2')],
+  ['T-WEB-39 blueprint colour+icon, label hover/select only; caravan pill avoids blueprint',
+    html.includes('BP_STYLE') && html.includes('showLabel')
+    && html.includes('bpNear') && html.includes("ctx.fillText('商隊',lx,ly)")],
+  ['T-WEB-40 sleep aspect no squash; cedar sprite, bamboo muted',
+    html.includes('let len=maxLen,wid=len*ar') && !html.includes('wid=len/ar')
+    && html.includes("cedar:'pine'") && html.includes('#4a6b3a')],
+  ['T-WEB-41 caravan merchant+pack goat, no lone camel',
+    html.includes('function drawCaravan(c)')
+    && html.includes("animalSprite('goat','idle')")
+    && html.includes('SPRITES.male')
+    && html.includes('fn:()=>drawCaravan(c)')
+    && !html.includes('🐪')],
+  ['T-WEB-42 sleep presentation: bed-aligned blanket+Zzz, core-arrived lying',
+    html.includes('blanket over the lower body')
+    && html.includes("ctx.fillText('Z',cx+bedW*0.32")
+    && html.includes('core pawn on the bed = lying')
+    && html.includes('Zzz replaces icon/bubble')
+    && html.includes('const bedW=T*(bag?0.7:0.85), bedH=T*(bag?1.25:1.5)')],
+  ['T-WEB-43 door thin panel wall-aligned; popup data-only, desc in help',
+    html.includes('function drawDoor(x,y,wallSet)')
+    && html.includes('const th=T*0.14, len=T*0.82')
+    && html.includes('drawDoor(x,y,wallSet)')
+    && html.includes('popup = data only')
+    && !html.includes('<div>${desc}</div>')
+    && html.includes('function renderHelpList()')
+    && html.includes("sec('物件說明',OBJ_INFO)")],
   ['T-WEB-11 no world seed in topbar/pop detail (settings seed tab only)',
     !html.includes("'<br>種子 '+String(snap.share_code")
     && !surv.survHtml.includes('種子')
@@ -1524,7 +1550,7 @@ const checks = [
     && waterUi.wellActs.includes('取水')
     && html.includes("well:'井'")],
   ['deep water card + fetch buttons',
-    waterUi.deepInfo.includes('深水') && waterUi.deepInfo.includes('取水點')
+    waterUi.deepInfo.includes('深水') && waterUi.deepInfo.includes('取水：生水')
     && waterUi.deepActs.includes('取水')
     && html.includes('data-order="fetch_water"')],
   ['production blockage alerts rendered',
