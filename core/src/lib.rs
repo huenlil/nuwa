@@ -2150,6 +2150,23 @@ impl Sim {
             && q.job.as_ref().map_or(false, |j|
                 j.tx == x && j.ty == y && self.job_is_exclusive(j)))
     }
+    /// Effective production stock target for an item, scaled per capita
+    /// (Hu 2026-12-31): clamp(ceil(per_capita * alive), base, base*cap).
+    /// Base targets remain the floor, so small colonies keep the old
+    /// buffer and large ones stop sharing an 8-pawn target.
+    pub fn production_target(&self, item: &str) -> i64 {
+        let pr = &self.params.production;
+        let (base, per) = match item {
+            "clean_water" => (pr.clean_water_target, pr.clean_water_per_capita),
+            "preserved_food" => (pr.preserved_food_target, pr.preserved_food_per_capita),
+            "food" => (pr.food_target, pr.food_per_capita),
+            "wood" => (pr.wood_target, pr.wood_per_capita),
+            _ => return 0,
+        };
+        let alive = self.pawns.iter().filter(|p| p.alive).count().max(1) as f32;
+        let scaled = (per * alive).ceil() as i64;
+        scaled.clamp(base, base * pr.target_cap_multiplier.max(1))
+    }
     fn stock_of(&self, k: &str) -> i64 {
         // ground/stockpile stacks + water tank contents: tank water
         // IS stock (production targets, known_stock, alerts, top bar
@@ -3074,7 +3091,7 @@ impl Sim {
         }
         let mult = self.params.ai.direction_target_multiplier.max(1);
         self.stock_of("food") + self.stock_of("meat")
-            >= self.params.production.food_target * mult
+            >= self.production_target("food") * mult
     }
     fn find_hunt_animal(&self, p: &Pawn) -> Option<u32> {
         self.animals
@@ -3183,7 +3200,7 @@ impl Sim {
         // clean-water gap -> this pawn does something else instead
         // of the whole directed colony fetching at once
         let fetch_bounded = {
-            let clean_gap = self.params.production.clean_water_target
+            let clean_gap = self.production_target("clean_water")
                 - self.stock_of("clean_water");
             let need = if clean_gap > 0 { clean_gap }
                 else { self.params.water.raw_water_target };
@@ -3206,7 +3223,7 @@ impl Sim {
             // 取水方向: enough raw + clean still low -> purify next
             if self.stock_of("raw_water") >= 2
                 && self.stock_of("clean_water")
-                    < self.params.production.clean_water_target {
+                    < self.production_target("clean_water") {
                 if let Some(pu) = purify { return Some((pu, None)); }
             }
             return if fetch_bounded { None } else { Some((a, None)) };
@@ -3390,12 +3407,12 @@ impl Sim {
                 let mut all_full = true;
                 for k in def.produces.keys() {
                     let t = match k.as_str() {
-                        "food" => Some(self.params.production.food_target),
-                        "wood" => Some(self.params.production.wood_target),
+                        "food" => Some(self.production_target("food")),
+                        "wood" => Some(self.production_target("wood")),
                         "clean_water" =>
-                            Some(self.params.production.clean_water_target),
+                            Some(self.production_target("clean_water")),
                         "preserved_food" =>
-                            Some(self.params.production.preserved_food_target),
+                            Some(self.production_target("preserved_food")),
                         // raw water is a buffer: no multiplier,
                         // else fetchers hoard 4x the buffer
                         "raw_water" => Some(
@@ -3413,7 +3430,7 @@ impl Sim {
             }
             if a == "core:hunt" {
                 let mult = self.params.ai.direction_target_multiplier.max(1);
-                let food_goal = self.params.production.food_target * mult;
+                let food_goal = self.production_target("food") * mult;
                 let cur_food = self.stock_of("food") + self.stock_of("meat");
                 target = Some(food_goal);
                 stock = Some(cur_food);
@@ -3704,7 +3721,7 @@ impl Sim {
         }
         // mod actions discovered purely through the registry (production)
         if self.registry.get("example.survival_workshop:purify_water").is_some()
-            && self.stock_of("raw_water") >= 2 && p.known_stock.get("clean_water").copied().unwrap_or(0) < self.params.production.clean_water_target {
+            && self.stock_of("raw_water") >= 2 && p.known_stock.get("clean_water").copied().unwrap_or(0) < self.production_target("clean_water") {
             push_cand(p.work_priority("production"), 1,
                       "example.survival_workshop:purify_water", &mut cands);
         }
@@ -3714,7 +3731,7 @@ impl Sim {
             // only fetch while stock + trips already underway do
             // not yet cover the raw water the clean-water gap needs
             // (otherwise the whole colony fetches at once)
-            let clean_gap = self.params.production.clean_water_target
+            let clean_gap = self.production_target("clean_water")
                 - self.stock_of("clean_water");
             let fetching = self.pawns.iter().filter(|q| q.alive
                 && q.job.as_ref().map_or(false, |j|
@@ -3722,7 +3739,7 @@ impl Sim {
             if clean_gap > 0
                 && p.known_stock.get("clean_water").copied()
                     .unwrap_or(0)
-                    < self.params.production.clean_water_target
+                    < self.production_target("clean_water")
                 && self.stock_of("raw_water")
                     + fetching * self.params.water.fetch_yield.max(1)
                     < clean_gap {
@@ -3731,14 +3748,14 @@ impl Sim {
             }
         }
         if self.registry.get("example.survival_workshop:preserve_food").is_some()
-            && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.params.production.preserved_food_target {
+            && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.production_target("preserved_food") {
             push_cand(p.work_priority("production"), 2,
                       "example.survival_workshop:preserve_food", &mut cands);
         }
-        if p.known_stock.get("food").copied().unwrap_or(0) < self.params.production.food_target && self.stock_of("food") < self.params.production.food_target * 3 {
+        if p.known_stock.get("food").copied().unwrap_or(0) < self.production_target("food") && self.stock_of("food") < self.production_target("food") * 3 {
             push_cand(p.work_priority("gathering"), 3, "core:gather", &mut cands);
         }
-        if p.known_stock.get("wood").copied().unwrap_or(0) < self.params.production.wood_target && self.stock_of("wood") < self.params.production.wood_target * 3 {
+        if p.known_stock.get("wood").copied().unwrap_or(0) < self.production_target("wood") && self.stock_of("wood") < self.production_target("wood") * 3 {
             push_cand(p.work_priority("gathering"), 4, "core:chop", &mut cands);
         }
         if is_bot {
@@ -5156,13 +5173,29 @@ impl Sim {
                 self.pawns[i].entertainment = (self.pawns[i].entertainment - entertainment_decay).max(0.0);
             }
             self.pawns[i].hygiene = (self.pawns[i].hygiene - self.params.needs.hygiene_decay).max(0.0);
-            // safety recovers near others / walls, decays when isolated
+            // Safety (Hu 2026-12-31, 3-pawn stability): near others
+            // (safety_radius, wider than social) recovers fastest; inside
+            // camp (near stockpile) or indoors does not decay and recovers
+            // slowly, so normal work spread at low population no longer
+            // collapses safety. Only truly isolated pawns far from camp
+            // decay, at the reduced isolated rate.
             let (px0, py0) = (self.pawns[i].x, self.pawns[i].y);
             let near = self.pawns.iter().enumerate()
                 .any(|(j, q)| j != i && q.alive && (q.x - px0).abs() + (q.y - py0).abs() <= self.params.needs.social_radius);
+            let near_safety = self.pawns.iter().enumerate()
+                .any(|(j, q)| j != i && q.alive && (q.x - px0).abs() + (q.y - py0).abs() <= self.params.needs.safety_radius);
+            let in_camp = self.nearest_stockpile((px0, py0))
+                .map_or(false, |(sx, sy)| (px0 - sx).abs() + (py0 - sy).abs()
+                    <= self.params.needs.safety_camp_radius);
+            let indoor = self.is_indoor(px0, py0);
             let bravery = self.pawns[i].attr.as_ref()
                 .map(|a| a.personality.bravery as f32).unwrap_or(0.0);
-            self.pawns[i].safety = if near { (self.pawns[i].safety + self.params.needs.safety_recover_near).min(100.0) }
+            self.pawns[i].safety = if near_safety {
+                    (self.pawns[i].safety + self.params.needs.safety_recover_near).min(100.0) }
+                else if indoor {
+                    (self.pawns[i].safety + self.params.needs.safety_recover_indoor).min(100.0) }
+                else if in_camp {
+                    (self.pawns[i].safety + self.params.needs.safety_recover_camp).min(100.0) }
                 else { (self.pawns[i].safety - self.params.needs.safety_decay_isolated * (1.0 - bravery / 100.0 * self.params.personality.bravery_safety)).max(0.0) };
             // belonging also recovers passively near others
             if near { self.pawns[i].belonging = (self.pawns[i].belonging + self.params.needs.belonging_recover_near).min(100.0); }
@@ -6364,17 +6397,17 @@ impl Sim {
             ("topic.work", 1), ("topic.season", 1)];
         let known = |k: &str| p.known_stock.get(k).copied().unwrap_or(0);
         if p.hunger < 50.0
-            || known("food") < self.params.production.food_target {
+            || known("food") < self.production_target("food") {
             cands.push(("topic.food_shortage", 3));
         }
-        if known("food") >= self.params.production.food_target * 3 {
+        if known("food") >= self.production_target("food") * 3 {
             cands.push(("topic.good_meal", 2));
         }
-        if known("wood") < self.params.production.wood_target {
+        if known("wood") < self.production_target("wood") {
             cands.push(("topic.wood_shortage", 2));
         }
         if known("clean_water")
-            < self.params.production.clean_water_target {
+            < self.production_target("clean_water") {
             cands.push(("topic.water_shortage", 5));
         }
         if p.sleep < 45.0 { cands.push(("topic.tired", 3)); }
@@ -9018,7 +9051,7 @@ impl Sim {
                 "tank_capacity": self.tank_capacity(),
                 "tank_capacity_total": self.tank_capacity_total(),
                 "clean_target":
-                    self.params.production.clean_water_target,
+                    self.production_target("clean_water"),
                 "fetch_yield": self.params.water.fetch_yield,
                 "river_cells": self.river_cells_count,
                 "wells": self.structure_cells.iter()
@@ -9138,7 +9171,7 @@ impl Sim {
             "tanks": self.tank_cells().len(),
             "tank_capacity": self.tank_capacity(),
             "tank_capacity_total": self.tank_capacity_total(),
-            "clean_target": self.params.production.clean_water_target,
+            "clean_target": self.production_target("clean_water"),
             "fetch_yield": self.params.water.fetch_yield,
             "river_cells": self.river_cells_count,
             "wells": self.structure_cells.iter()
@@ -14330,7 +14363,56 @@ mod tests {
             "first raid at the grace boundary");
     }
 
+        #[test]
+    fn production_targets_scale_per_capita() {
+        let mut sim = Sim::new(42);
+        let set_pop = |sim: &mut Sim, n: usize| {
+            while sim.pawns.len() < n {
+                let mut extra = sim.pawns[0].clone();
+                extra.id = sim.pawns.len() as u32;
+                sim.pawns.push(extra);
+            }
+            sim.pawns.truncate(n);
+        };
+        set_pop(&mut sim, 3);
+        // floor = base targets at opening size
+        assert_eq!(sim.production_target("clean_water"), 6);
+        assert_eq!(sim.production_target("food"), 9);
+        assert_eq!(sim.production_target("wood"), 12);
+        set_pop(&mut sim, 8);
+        assert_eq!(sim.production_target("clean_water"), 12);
+        assert_eq!(sim.production_target("food"), 16);
+        set_pop(&mut sim, 16);
+        assert_eq!(sim.production_target("clean_water"), 24);
+        assert_eq!(sim.production_target("food"), 32);
+        assert_eq!(sim.production_target("wood"), 24);
+        set_pop(&mut sim, 64);
+        // cap = base * target_cap_multiplier
+        assert_eq!(sim.production_target("clean_water"), 24);
+        assert_eq!(sim.production_target("food"), 36);
+    }
+
     #[test]
+    fn safety_does_not_decay_in_camp() {
+        let mut sim = Sim::new(42);
+        sim.pawns.truncate(1);
+        let (sx, sy) = sim.nearest_stockpile((sim.pawns[0].x, sim.pawns[0].y))
+            .expect("stockpile exists");
+        // alone but inside camp radius: safety recovers, never decays
+        sim.pawns[0].x = sx + 10; sim.pawns[0].y = sy;
+        sim.pawns[0].safety = 50.0;
+        for _ in 0..200 { sim.step(); sim.pawns[0].x = sx + 10; sim.pawns[0].y = sy; }
+        assert!(sim.pawns[0].safety >= 50.0,
+            "camp safety decayed to {}", sim.pawns[0].safety);
+        // far from camp and alone: decays at the reduced rate
+        sim.pawns[0].x = sx - 40; sim.pawns[0].y = sy - 40;
+        sim.pawns[0].safety = 50.0;
+        for _ in 0..200 { sim.step(); sim.pawns[0].x = sx - 40; sim.pawns[0].y = sy - 40; }
+        assert!(sim.pawns[0].safety < 50.0 && sim.pawns[0].safety > 40.0,
+            "isolated safety {}", sim.pawns[0].safety);
+    }
+
+#[test]
     fn raid_composition_scales_with_population() {
         let mut sim = Sim::new(42);
         let set_pop = |sim: &mut Sim, n: usize| {
@@ -17952,7 +18034,7 @@ impl Sim {
         }
     }
     fn ensure_water_chain(&mut self) {
-        let target = self.params.production.clean_water_target;
+        let target = self.production_target("clean_water");
         let clean = self.stock_of("clean_water");
         if clean >= target { return; }
         let batches = ((target - clean) + 1) / 2; // 2 raw -> 2 clean
@@ -18443,10 +18525,10 @@ impl Sim {
                     format!("報告指揮官：我心情 {}，飢餓 {}，睡眠 {}。{}",
                         p.mood as i32, p.hunger as i32, p.sleep as i32,
                         if known("clean_water")
-                            < self.params.production.clean_water_target {
+                            < self.production_target("clean_water") {
                             "我知道的淨水不多了，這點要留意。"
                         } else if known("food")
-                            < self.params.production.food_target {
+                            < self.production_target("food") {
                             "我知道的食物偏少。"
                         } else { "我知道的庫存還算夠用。" })
                 } else {
@@ -20698,7 +20780,7 @@ impl Sim {
         }
         if self.blueprint_demand("plank") > self.stock_of("plank")
             || self.stock_of("wood")
-                < self.params.production.wood_target {
+                < self.production_target("wood") {
             return Some(("core:chop", "wood_shortage"));
         }
         if self.current_tech.is_some() {
@@ -24806,7 +24888,11 @@ impl Default for TerrainParams { fn default() -> Self { TerrainParams {
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct NeedParams { pub hunger_decay: f32, pub sleep_decay: f32, pub belonging_decay: f32,
     pub entertainment_decay: f32, pub hygiene_decay: f32, pub safety_decay_isolated: f32,
-    pub safety_recover_near: f32, pub belonging_recover_near: f32, pub social_radius: i32 }
+    pub safety_recover_near: f32, pub belonging_recover_near: f32, pub social_radius: i32,
+    /// Safety (Hu 2026-12-31, 3-pawn stability): wider near radius than
+    /// social, camp (near stockpile) / indoor do not decay.
+    pub safety_radius: i32, pub safety_camp_radius: i32,
+    pub safety_recover_camp: f32, pub safety_recover_indoor: f32 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct ThresholdParams { pub hunger_eat: f32, pub sleep_rest: f32, pub belonging_socialize: f32,
     pub hygiene_wash: f32, pub entertainment_relax: f32, pub mood_drink: f32,
@@ -24823,7 +24909,12 @@ pub struct PersonalityParams { pub extraversion_belonging: f32, pub curiosity_en
     pub bravery_safety: f32, pub diligence_entertainment_threshold: f32 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct ProductionParams { pub clean_water_target: i64, pub preserved_food_target: i64,
-    pub food_target: i64, pub wood_target: i64 }
+    pub food_target: i64, pub wood_target: i64,
+    /// Per-capita production targets (Hu 2026-12-31): effective target =
+    /// clamp(ceil(per_capita * alive), base_target, base_target * cap_mult).
+    pub clean_water_per_capita: f32, pub preserved_food_per_capita: f32,
+    pub food_per_capita: f32, pub wood_per_capita: f32,
+    pub target_cap_multiplier: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct SocialParams { pub commitment_fulfill_trust: i16,
     pub commitment_breach_trust: i16, pub commitment_breach_affection: i16,
@@ -24857,8 +24948,9 @@ impl Default for Params { fn default() -> Self {
 // partial mod overrides fall back to these, never recurse.
 impl Default for NeedParams { fn default() -> Self { NeedParams { hunger_decay: 0.045, sleep_decay: 0.05,
     belonging_decay: 0.04, entertainment_decay: 0.015, hygiene_decay: 0.008,
-    safety_decay_isolated: 0.02, safety_recover_near: 0.03, belonging_recover_near: 0.02,
-    social_radius: 4 } } }
+    safety_decay_isolated: 0.008, safety_recover_near: 0.03, belonging_recover_near: 0.02,
+    social_radius: 4, safety_radius: 8, safety_camp_radius: 16,
+    safety_recover_camp: 0.01, safety_recover_indoor: 0.02 } } }
 impl Default for ThresholdParams { fn default() -> Self { ThresholdParams { hunger_eat: 35.0,
     sleep_rest: 25.0, belonging_socialize: 35.0, hygiene_wash: 30.0, entertainment_relax: 22.0,
     mood_drink: 35.0, mood_critical: 25.0, hunger_eat_late: 60.0 } } }
@@ -24871,7 +24963,9 @@ impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
     extraversion_belonging: 0.3, curiosity_entertainment: 0.2, bravery_safety: 0.45,
     diligence_entertainment_threshold: 12.0 } } }
 impl Default for ProductionParams { fn default() -> Self { ProductionParams {
-    clean_water_target: 6, preserved_food_target: 6, food_target: 9, wood_target: 12 } } }
+    clean_water_target: 6, preserved_food_target: 6, food_target: 9, wood_target: 12,
+    clean_water_per_capita: 1.5, preserved_food_per_capita: 0.75,
+    food_per_capita: 2.0, wood_per_capita: 1.5, target_cap_multiplier: 4 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct ObjectParams {
     // legacy names kept so old mod params still parse; berry_* win

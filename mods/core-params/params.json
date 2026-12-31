@@ -5,10 +5,14 @@
     "belonging_decay": 0.04,
     "entertainment_decay": 0.015,
     "hygiene_decay": 0.008,
-    "safety_decay_isolated": 0.02,
+    "safety_decay_isolated": 0.008,
     "safety_recover_near": 0.03,
     "belonging_recover_near": 0.02,
-    "social_radius": 4
+    "social_radius": 4,
+    "safety_radius": 8,
+    "safety_camp_radius": 16,
+    "safety_recover_camp": 0.01,
+    "safety_recover_indoor": 0.02
   },
   "thresholds": {
     "hunger_eat": 35,
@@ -47,7 +51,12 @@
     "clean_water_target": 6,
     "preserved_food_target": 6,
     "food_target": 9,
-    "wood_target": 12
+    "wood_target": 12,
+    "clean_water_per_capita": 1.5,
+    "preserved_food_per_capita": 0.75,
+    "food_per_capita": 2.0,
+    "wood_per_capita": 1.5,
+    "target_cap_multiplier": 4
   },
   "social": {
     "commitment_fulfill_trust": 10,

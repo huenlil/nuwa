@@ -80,11 +80,12 @@ fn survival(seed: u64, days: u64, pop: Option<&str>) {
         Some(arg) => match arg.parse::<usize>() {
             Ok(n) => {
                 let ids = character_ids();
-                if n == 0 || n > ids.len() {
-                    eprintln!("pop must be 1..={} or comma-separated character ids", ids.len());
+                if n == 0 || n > 32 {
+                    eprintln!("pop must be 1..=32 or comma-separated character ids");
                     std::process::exit(2);
                 }
-                Some(ids[..n].to_vec())
+                // pop > pool: load full pool, clone pawns after fresh()
+                Some(ids[..n.min(ids.len())].to_vec())
             }
             Err(_) => Some(arg.split(',')
                 .map(|x| x.trim().to_string())
@@ -98,6 +99,21 @@ fn survival(seed: u64, days: u64, pop: Option<&str>) {
             std::process::exit(2);
         }
     };
+    // pop beyond the 8-character pool: clone pawns (new ids, offset
+    // positions) for scale measurement only.
+    if let Some(n) = pop.and_then(|a| a.parse::<usize>().ok()) {
+        let base = sim.pawns.len();
+        let mut next_id = sim.pawns.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        let mut k = 0usize;
+        while sim.pawns.len() < n {
+            let mut c = sim.pawns[k % base].clone();
+            c.id = next_id; next_id += 1;
+            c.x += (k as i32 % 5) - 2; c.y += (k as i32 / 5) - 1;
+            c.job = None; c.job_queue.clear();
+            sim.pawns.push(c);
+            k += 1;
+        }
+    }
     let tpd = sim.params.daynight.ticks_per_day.max(1);
     let total = tpd * days;
     let names = ["hunger","sleep","belonging","entertainment","hygiene","safety","mood"];
