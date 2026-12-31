@@ -1287,6 +1287,15 @@ const checks = [
     && batchUi.i18n.cloth === '布料' && batchUi.i18n.clothing === '衣物'
     && batchUi.i18n.hunt === '狩獵' && batchUi.i18n.slaughter === '屠宰'
     && batchUi.i18n.rescue === '救援' && batchUi.i18n.irrigate === '灌溉'],
+  ['inspector tabs 狀態/裝備/技能/AI + panels',
+    ['status','gear','skills','ai'].every(t =>
+      html.includes(`data-insptab="${t}"`) || html.includes("data-insptab=\"${t}\"")
+      || html.includes(`tabBtn('${t}'`))
+    && html.includes('insptabs') && html.includes('data-insppanel')
+    && html.includes('function inspTab')],
+  ['iPad layout: viewport meta + dvh + safe-area',
+    html.includes('name="viewport"') && html.includes('100dvh')
+    && html.includes('safe-area-inset-bottom')],
   ['inspector clothing + needs_rescue rescue button',
     htmlPath.includes('pages')
       ? html.includes("sysCmd('/rescue',{pawn_id:")

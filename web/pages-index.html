@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Nuwa — browser prototype</title>
 <style>
 /* Design tokens: docs/Godot_spec.md section 4 (washi theme), shared
@@ -19,37 +20,43 @@
  --pad:14px; --track:rgba(90,74,58,.28);
 }
 body{font-family:system-ui,sans-serif;background:var(--charcoal);color:var(--ink);margin:0;overflow:hidden}
-#stage{position:relative;width:100vw;height:100vh}
+html,body{height:100%}
+#stage{position:relative;width:100vw;height:100vh;height:100dvh}
 canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch-action:none}
 #wxfx{background:transparent;pointer-events:none;z-index:4}
 .hud{position:absolute;background:var(--washi-92);color:var(--ink);border:var(--border);border-radius:var(--radius-lg);padding:12px var(--pad);box-shadow:var(--shadow);backdrop-filter:blur(3px);z-index:5}
 .hud h3{margin:2px 0 8px;border-bottom:2px solid rgba(90,74,58,.35);padding-bottom:6px}
 .hud::-webkit-scrollbar{width:10px;height:10px}
 .hud::-webkit-scrollbar-thumb{background:var(--wood);border-radius:5px}
-#survivalbar{top:0;left:0;right:0;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-bottom:var(--border);border-radius:0;display:flex;align-items:center;gap:6px;padding:6px 12px;min-height:36px;box-sizing:border-box;overflow-x:auto;white-space:nowrap;z-index:8}
+#survivalbar{top:0;left:0;right:0;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-bottom:var(--border);border-radius:0;display:flex;align-items:center;gap:6px;padding:6px 12px;min-height:36px;box-sizing:border-box;overflow-x:auto;white-space:nowrap;z-index:8}
 #survivalbar .brand{font-weight:700;margin-right:2px;letter-spacing:.04em}
+#survivalbar .brand,#survivalbar .surv{flex:none}
 #survivalbar .surv{display:inline-flex;gap:4px;align-items:center;padding:3px 10px;border:1.5px solid rgba(240,232,220,.38);border-radius:999px;background:rgba(240,232,220,.09);font-size:13px}
 #survivalbar .surv.warn{color:#F2C879;border-color:var(--warn);background:rgba(185,127,46,.28)}
 #survivalbar .surv.crit{color:#FFE0D4;border-color:var(--vermillion);background:rgba(200,90,68,.38);font-weight:700}
-#topbar{top:58px;left:10px;font-size:14px;line-height:1.7;max-height:58vh;overflow:auto}
-#events{top:58px;right:10px;max-width:340px;max-height:44vh;overflow:auto;font-size:12px;color:var(--ink)}
+#topbar{top:152px;left:10px;max-width:190px;font-size:14px;line-height:1.7;max-height:58vh;overflow:auto}
+#events{top:58px;right:10px;width:min(360px,38vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
 #clockbar{bottom:58px;right:10px;font-size:13px;text-align:right;line-height:1.6}
 #clockbar #tick{font-weight:600}
 #clockbar button.sel{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #terraininfo{bottom:58px;left:10px;font-size:12px;pointer-events:none;min-width:150px}
-#bottombar{bottom:0;left:0;right:0;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-top:var(--border);border-radius:0;display:flex;gap:2px;justify-content:center;padding:8px 12px;overflow-x:auto}
+#bottombar{bottom:0;left:0;right:0;box-sizing:border-box;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-top:var(--border);border-radius:0;display:flex;gap:2px;justify-content:flex-start;padding:8px 12px calc(8px + env(safe-area-inset-bottom));overflow-x:auto}
 #bottombar button{padding:6px 14px;white-space:nowrap}
 #archmenu{bottom:58px;left:10px;display:none;max-width:520px}
 #ctxmenu{position:absolute;display:none;z-index:20;background:var(--washi-95);color:var(--ink);border:var(--border);border-radius:var(--radius);padding:6px;min-width:190px;font-size:13px;box-shadow:var(--shadow)}
 #ctxmenu .ctx-head{padding:4px 8px;opacity:.75;font-size:12px}
 #ctxmenu button{display:block;width:100%;text-align:left;margin:1px 0;background:transparent;border-color:transparent;box-sizing:border-box}
-#pawnbar{top:58px;left:50%;transform:translateX(-50%);display:flex;gap:6px;padding:10px 12px}
-#pawnbar button{display:flex;flex-direction:column;align-items:center;width:92px;height:64px;box-sizing:border-box;padding:6px;overflow:hidden}
+#pawnbar{top:58px;left:10px;max-width:calc(100vw - min(360px,38vw) - 40px);overflow-x:auto;scrollbar-width:none;display:flex;gap:6px;padding:10px 12px;box-sizing:border-box}
+#pawnbar button{flex:none;display:flex;flex-direction:column;align-items:center;width:92px;height:64px;box-sizing:border-box;padding:6px;overflow:hidden}
 #pawnbar .pname,#pawnbar small{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 #pawnbar small{font-size:11px;line-height:1.35}
 #pawnbar .mood{width:100%;height:6px;background:var(--track);border-radius:3px;overflow:hidden}
 #pawnbar .mood i{display:block;height:100%;background:var(--moss)}
-#inspector{bottom:150px;right:10px;width:330px;max-height:72vh;overflow:auto;font-size:13px;line-height:1.5}
+#inspector{top:calc(58px + 17vh + 22px);bottom:150px;right:10px;width:min(360px,38vw);box-sizing:border-box;overflow:auto;font-size:13px;line-height:1.5}
+.insptabs{display:flex;gap:4px;margin:8px 0 4px;position:sticky;top:-12px;background:var(--washi-95);padding:6px 0;z-index:2}
+.insptabs button{flex:1;padding:7px 2px;font-size:14px}
+.insptabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+@media (max-width:1200px){#survivalbar .surv{font-size:12px;padding:2px 7px}#bottombar button{padding:6px 9px;font-size:12px}#pawnbar button{width:80px}}
 #research{top:64px;right:10px;font-size:13px;text-align:left}
 .panel{max-width:360px;font-size:14px;line-height:1.5}
 button{margin:2px;padding:5px 11px;border-radius:var(--radius-sm);border:2px solid var(--wood);background:var(--washi-bright);color:var(--ink);cursor:pointer;font-family:inherit;font-size:13px}
@@ -3077,9 +3084,13 @@ async function loopOnce(){
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
      const expName=expObj?(expObj.name||expObj.destination||''):'';
+    window._inspTab=window._inspTab||'status';
+    const tabBtn=(id,label)=>`<button data-insptab="${id}" class="${window._inspTab===id?'on':''}" onclick="inspTab('${id}',this)">${label}</button>`;
+    const panel=(id,body)=>`<div data-insppanel="${id}" style="display:${window._inspTab===id?'block':'none'}">${body}</div>`;
     document.getElementById('info').innerHTML=
      `<b>${p.away?'🧭 ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
-     sec('狀態',
+     `<div class="insptabs">${tabBtn('status','狀態')}${tabBtn('gear','裝備')}${tabBtn('skills','技能')}${tabBtn('ai','AI')}</div>`+
+     panel('status',sec('狀態',
        bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
        bar('歸屬',p.belonging)+bar('娛樂',p.entertainment)+
        bar('衛生',p.hygiene)+bar('安全',p.safety)+
@@ -3093,18 +3104,21 @@ async function loopOnce(){
          (p.leader_assignment?`<div style="font-size:12px">${esc(leaderAssignmentText(p.leader_assignment))}</div>`:'')+
        (p.speech?`<div>${p.speech.source==='ai'?'🤖':'💬'}「${esc(p.speech.text)}」</div>`:'')+
        `<div style="font-size:12px">${p.indoor?'🏠 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):'🌳 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
-       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+
-     sec('方向與決策',
+       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:'')))+panel('ai',sec('方向與決策',
        `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${p.job_target&&p.job_target.via_direction?' 🧭（方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):'（依方向/需求）'}</div>`+
        `<ul style="margin:4px 0 0 16px;padding:0">${decisionBullets}</ul>`+
-       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${e.source==='ai'?'🤖':'💬'}${esc(e.text)}</li>`).join('')}</ul></div>`:''))+
-     fold('skills','技能（★熱情，指向看說明）',`<div>${skills}</div>`)+
-     fold('attrs','屬性／性格／特質',
+       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${e.source==='ai'?'🤖':'💬'}${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（★熱情，指向看說明）',`<div>${skills}</div>`)+
+     sec('屬性／性格／特質',
        `<div>性格：${(p.personality||'').split(', ').map(t=>I18N.personality[t]||t).join('、')}</div>`+
        `<div>特質：${(p.traits||[]).map(t=>TRAIT_ZH[t]||t).join('、')||'無'}</div>`+
-       `<div>已知話題：${(p.knowledge||[]).length} 項</div>`)+
+       `<div>已知話題：${(p.knowledge||[]).length} 項</div>`))+
+     panel('gear',sec('裝備',
+       `<div>👕 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
+       `<div>⚔️ 武器：${esc(weaponLabel(pawnWeapon(p)))}${esc(weaponDetailText(p))}</div>`+
+       `<div>🦾 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`+
+       `<div style="font-size:12px;opacity:.85">裝備/安裝按鈕在下方操作區。</div>`)+
      sec('作息／指派',
-       `<div>作息：${I18N.sched[p.schedule_now]||p.schedule_now||'任意'}　床位：${p.bed?'('+p.bed.x+','+p.bed.y+')':'未指派'}　飲食：${{anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'}[p.diet_policy]||p.diet_policy}　允許區：${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'}</div>`);
+       `<div>作息：${I18N.sched[p.schedule_now]||p.schedule_now||'任意'}　床位：${p.bed?'('+p.bed.x+','+p.bed.y+')':'未指派'}　飲食：${{anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'}[p.diet_policy]||p.diet_policy}　允許區：${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'}</div>`));
   }
   if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
     window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
@@ -3534,6 +3548,7 @@ function renderWork(){
 // and save never contain it). Transport differs per client:
 // server = core worker thread calls the model; Pages = browser
 // fetch direct to the local model (CORS must allow this origin).
+function inspTab(name,btn){window._inspTab=name;const root=btn.closest('#inspector');root.querySelectorAll('[data-insptab]').forEach(b=>b.classList.toggle('on',b.dataset.insptab===name));root.querySelectorAll('[data-insppanel]').forEach(p=>p.style.display=p.dataset.insppanel===name?'block':'none');}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,
  c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let aiSettings={enabled:false,endpoint:'http://localhost:11434/v1',

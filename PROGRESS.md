@@ -64,6 +64,8 @@
 | `[x]` | `T-WEB-01` | web 兩版內嵌 base64 圖拆至 `web/assets-js/` 多檔（每檔 <800KB）script src 載入；web.rs serve 靜態檔；pages.yml 複製 assets-js（本地改＋完整新檔交 Hu 手動上傳） | Muse | `web/index.html`, `web/pages-index.html`, `web/assets-js/*`, `web/harness.mjs`, `core/src/bin/web.rs`, `.github/workflows/pages.yml`, `PROGRESS.md`, `session.md` | 128 char frames 數量不變、harness 兩版 ALL OK、HTML/assets-js 大小量測 |
 | `[x]` | `T-CORE-03` | raid 依存活人數縮放（Hu 拍板）：params.combat 縮放參數、spawn_raid 依 alive 人數計算 wolves/raiders、3 人 survival 7 天兩 seed 無倒地 | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `PROGRESS.md`, `session.md` | 不同人數波次組成 test；perf survival 3 人兩 seed；cargo test --lib |
 
+| `[x]` | `T-CORE-04` | 修 3 人平穩（Hu 核准）：safety 模型（營地/室內不衰減、半徑/衰減參數化）＋生產目標 per-capita | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `PROGRESS.md`, `session.md` | perf survival 1/3/4/8/16 人 7 天；3 人 mood crisis 大幅下降、淨水歸零下降、8 人不退步；cargo test --lib 全套 |
+| `[x]` | `T-WEB-02` | web inspector 分頁（狀態/裝備/技能/AI，同 Godot）＋iPad HUD 全顯示（viewport/dvh/safe-area、pawnbar/庫存/事件/inspector 不重疊） | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | harness 兩版 ALL OK（含分頁/viewport 斷言）；node --check |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 
