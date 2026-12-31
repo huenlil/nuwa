@@ -1587,6 +1587,24 @@ const checks = [
     && html.includes('depth colour gradient')
     && html.includes('drawWaterField(); // continuous river/sand under terrain tiles')
     && html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+  ['T-WEB-56 style unified: growing frame no per-cell text, crop stage sprites, facility scale',
+    html.includes('T-WEB-56: frame + furrows only, no per-cell text')
+    && !html.includes("fillText('種'")
+    && html.includes('T-WEB-56 crop stage sprites')
+    && html.includes("CROPSPRITES[(c.crop||'potato')+'_'+stage]")
+    && html.includes('const stage=g<0.25?0:g<0.55?1:g<0.9?2:3;')
+    && html.includes('const s=T*(OBJ_SCALE[t]||1.14); // T-WEB-56')
+    && html.includes('T-WEB-56 angular faceted rocks, not round balls')],
+  ['T-WEB-55 wall corner plank post + furniture grounding shadow',
+    html.includes('T-WEB-55 corner post')
+    && html.includes('const corner=(E&&S&&!N&&!W)?[0,0,b,b]')
+    && html.includes('if(corner)arms.push(corner);')
+    && html.includes('top face as continuous runs')
+    && html.includes('exposed edges from the 3x3 zone grid')
+    && html.includes('T-WEB-55 grounding')
+    && html.includes('const botpad=(t===19)?0.224:0.062, baseY=y*T+T*0.97;')
+    && html.includes('ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);')
+    && html.includes("ctx.fillStyle='rgba(0,0,0,0.38)';")],
   ['T-WEB-54 close buttons small, resource tab sel same hover/non-hover',
     html.includes('#objpopupx{float:right;width:28px;height:28px')
     && html.includes('.panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px')
