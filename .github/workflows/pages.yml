@@ -20,6 +20,7 @@ jobs:
       - run: |
           mkdir -p _site
           cp web/pages-index.html _site/index.html
+          cp -r web/assets-js _site/assets-js
           sed -i "s/__NUWA_VERSION__/${GITHUB_SHA::7}/" _site/index.html
           cp core/target/wasm32-unknown-unknown/release/nuwa_core.wasm _site/
       - uses: actions/upload-pages-artifact@v3
