@@ -10,13 +10,13 @@
 
 | 類別 | 項目數 | 已有獨立 PNG（`client/assets/`） | 僅程式繪製（2D 向量 / 2.5D 幾何 / 程式貼圖） | 音效素材狀態 |
 |---|---:|---:|---:|---|
-| **人物角色（Pawns）** | 8 位（×13 狀態） | ✅ 8 / 8（104 PNG） | 0 | ⏳ `[DEFERRED / 最後製作]` |
+| **人物角色（Pawns）** | 8 位（×16 狀態） | ✅ 8 / 8（128 PNG） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **動物（Animals）** | 6 種（×5 狀態） | ✅ 6 / 6（30 PNG） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **敵對生物（Hostiles）** | 2 種（`wolf` / `raider`） | ✅ 2 / 2（`wolf` 共用動物圖＋`hostile_raider.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **樹木／灌木（自然物件）** | 6 樹種＋漿果叢 | ✅ 7 / 7（含 `tree_bamboo.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **礦物節點（Resources）** | 7 種 | ✅ 7 / 7（含 `res_stone.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **農作物（Crops）** | 3 種 | ✅ 3 / 3（`crop_*_2/3.png` 成熟與成長期＋0/1 階段程式發芽圖） | 0 | ⏳ `[DEFERRED / 最後製作]` |
-| **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ✅ 21 / 25（全部 20 座建築／家具＋商隊 `obj_caravan.png`） | 4（`wall`、`door`、`wind_turbine` 保留 3D 動畫網格＋`wire` 線條） | ⏳ `[DEFERRED / 最後製作]` |
+| **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ✅ 21 / 25（全部 20 座建築／家具＋商隊 `obj_caravan.png`） | 4（結構類例外：`wall`、`door`、`wire` 程式繪製——需鄰格連接/開門動畫/拓撲線條；`wind_turbine` 保留 3D 旋轉葉片） | ⏳ `[DEFERRED / 最後製作]` |
 | **可搬移資源／地面物品（Items）** | 40 種實作物品鍵 | ✅ 40 / 40（新增 `item_sleeping_bag.png` 並更新去白版 `item_milk.png`） | 0（僅未知物品 fallback 色塊） | ⏳ `[DEFERRED / 最後製作]` |
 | **UI / 環境音 / BGM** | — | — | —（僅有 `Ambient` / `BGM` / `UI` bus 音量滑桿） | ⏳ `[DEFERRED / 最後製作]` |
 
@@ -28,8 +28,8 @@
 |---:|---|---|:---:|---|---|---|
 | 1 | `tree` 樹（oak/pine/birch/cedar/dead/bamboo） | 自然 | ✅ | 砍伐→ `wood`（單樹×3、大樹×6） | ✅ 6 種 PNG（含 `tree_bamboo.png`） | ⏳ `sfx.chop_hit`, `sfx.tree_fall` |
 | 17 | `berry_bush` 漿果叢 | 自然 | ✅ | 採集→ `food`（×2，可再生） | ✅ `tree_berry.png` | ⏳ `sfx.gather_bush` |
-| 2 | `wall` 牆（wood/stone/metal） | 結構 | ✅ | 拆除退料→ `wood` / `stone_block` / `steel` | ❌ 程式繪製（2D 矩形 / 2.5D 3D 牆體） | ⏳ `sfx.build_wall`, `sfx.demolish` |
-| 8 | `door` 門 | 結構 | ✅ | 拆除退料→ `plank` | ❌ 程式繪製（含開門動畫） | ⏳ `sfx.door_open`, `sfx.door_close` |
+| 2 | `wall` 牆（wood/stone/metal） | 結構 | ✅ | 拆除退料→ `wood` / `stone_block` / `steel` | ◐ 程式繪製（結構類例外，見 §0） | ⏳ `sfx.build_wall`, `sfx.demolish` |
+| 8 | `door` 門 | 結構 | ✅ | 拆除退料→ `plank` | ◐ 程式繪製（含開門動畫，結構類例外） | ⏳ `sfx.door_open`, `sfx.door_close` |
 | 3 | `bed` 床 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_bed.png` | ⏳ `sfx.build_wood`, `sfx.move_object` |
 | 19 | `sleeping_bag` 睡袋 | 家具 | ✅ | 打包→ `sleeping_bag`（可整件搬移 `move_object` / `deploy`） | ✅ `obj_sleeping_bag.png`＋`item_sleeping_bag.png` | ⏳ `sfx.cloth_rustle` |
 | 9 | `table` 桌子 | 家具 | ✅ | 拆除退料→ `plank`（可整件搬移 `move_object`） | ✅ `obj_table.png` | ⏳ `sfx.build_wood` |
@@ -51,7 +51,7 @@
 | 22 | `wood_generator` 燃木發電機 | 電力 | ✅ | 耗 `wood` 發電；拆除退還剩餘 `wood`＋半數 `parts`/`steel` | ✅ `obj_wood_generator.png` | ⏳ `amb.generator_run` |
 | 23 | `battery` 電池 | 電力 | ✅ | 儲電（供機器人／義體人 `core:charge`）；拆除退還半數 `parts`/`steel` | ✅ `obj_battery.png` | ⏳ `sfx.power_charge`, `sfx.power_outage` |
 | 24 | `relay` 中繼站 | 電力 | ✅ | 延伸電網／通訊；拆除退還半數 `parts`/`steel` | ✅ `obj_relay.png` | ⏳ `sfx.relay_ping` |
-| — | `wire` 電線（wire 層） | 電力 | ✅ | 拆除退還 `scrap_metal` | ❌ 程式繪製線條 | ⏳ `sfx.wire_place` |
+| — | `wire` 電線（wire 層） | 電力 | ✅ | 拆除退還 `scrap_metal` | ◐ 程式繪製線條（結構類例外） | ⏳ `sfx.wire_place` |
 
 ---
 

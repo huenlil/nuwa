@@ -280,6 +280,17 @@
 - **建造藍圖**：未完工前呈半透明和紙線稿，材料送達時微亮，完工瞬間執行「落定微縮放 + 塵煙擴散」動畫。
 - **水域與地形**：流動 UV 偏移或波紋下游漂移動畫，夜晚反射燈籠暖光。
 
+### 8.5 角色 16 frames 動作規格（2026-12-31）
+- 每角色 16 frames：`idle/blink/walk1/walk2/work/carry/sleep/happy/angry/sad/talk/tired/eat/attack/downed/sit`，透明底、等比不變形，web `CHARFRAMES` 同步 128 frames。
+- 選擇邏輯：`eat/drink_water→eat`、`attack/shoot→attack`、`relax→sit`、倒地/死亡→`downed`（不再用 sleep）。
+- **sleep 統一姿勢**：仰躺、頭北腳南、垂直軸、閉眼、無被無枕無 Zzz；client 不旋轉，等比 fit 床/睡袋格。downed 同軸雙臂張開躺原地。
+
+### 8.6 UI 解析度規劃與 minimap（2026-12-31）
+- 設計基準 **1920×1080**，`stretch/mode="canvas_items"`、`aspect="expand"`；UI 等比縮放：720p ×0.67、1080p ×1、1440p ×1.33、4K ×2。四種解析度截圖驗證無重疊裁切。
+- minimap 預設 **340×404**（設計單位），標題用 content font；−/+ 按鈕與滾輪縮放（200–520，存 `ui_settings.json` `minimap_w`），點擊跳轉/viewport 框/pawn 點隨尺寸正確。
+
+> UI Polish（POL-01～07）規格已整併：驗收狀態見 `docs/ui-spec-progress-matrix.md`，主題/視窗/Inspector 規範見本檔 §4–§6；獨立 polish/option-D 規格檔已刪除（2026-12-31）。
+
 ---
 
 ## 9. 驗收清單 (Acceptance Criteria)
