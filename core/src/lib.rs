@@ -4099,11 +4099,16 @@ impl Sim {
     pub fn fault_probability(&self, x: i32, y: i32) -> f32 {
         let Some(kind) = self.object_at(x, y) else { return 0.0 };
         let e = &self.params.events;
+        // Fault risk is equipment-only: natural objects (tree,
+        // berry bush) and plain furniture never "break down"
+        // (Hu: berry bushes must not show a failure rate).
+        // Flammability (fire spread) is a separate system.
         let (base, per) = if kind == ObjKind::WaterTank
             || Self::is_power_equipment(kind) {
             (e.tank_break_base_prob, e.tank_break_prob_per_use)
-        } else if Self::is_flammable(kind)
-            || is_station_kind(kind) {
+        } else if is_station_kind(kind)
+            || matches!(kind, ObjKind::Lamp | ObjKind::Heater
+                | ObjKind::Turret) {
             (e.fire_base_prob, e.fire_prob_per_use)
         } else { return 0.0 };
         let uses = self.object_state_at(x, y)
@@ -12491,6 +12496,15 @@ mod tests {
         assert!(p1 > p0, "risk accumulates: {p0} -> {p1}");
         assert_eq!(sim.object_state_at(51, 50).unwrap()
             .uses_since_maintenance, 50);
+        // natural objects have no failure rate (Hu 2026-12-31)
+        let mut berry = None;
+        for y in 0..sim.h { for x in 0..sim.w {
+            if sim.object_at(x, y) == Some(ObjKind::BerryBush) {
+                berry = Some((x, y)); break;
+            }
+        } if berry.is_some() { break; } }
+        let (bx, by) = berry.expect("berry bush on map");
+        assert_eq!(sim.fault_probability(bx, by), 0.0);
         // fire: ignite (may already have caught during the 50
         // uses above -- that IS the accumulation working)
         sim.ignite(51, 50);

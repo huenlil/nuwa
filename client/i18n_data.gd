@@ -42,8 +42,6 @@ const MENU_DEFS := [
 	{"id": "history", "impl": false},
 	{"id": "factions", "impl": true},
 	{"id": "expedition", "impl": true},
-	{"id": "ai", "impl": true},
-	{"id": "debug", "impl": true},
 	{"id": "menu", "impl": true},
 ]
 

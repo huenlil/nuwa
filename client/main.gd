@@ -596,7 +596,7 @@ var btn_tutorial_skip: Button
 var btn_tutorial_reset: Button
 var tutorial_local_state := ""  # "" | "skipped" (optimistic, until core agrees)
 var tutorial_dismissed := false
-var open_settings_tab := ""  # --open-settings=video|audio|controls|gameplay
+var open_settings_tab := ""  # --open-settings=game|display|audio|controls|ai|save|seed|tutorial|menu|debug
 var warehouse_win: PanelContainer
 var warehouse_box: VBoxContainer
 var sys_win: PanelContainer
@@ -2351,6 +2351,14 @@ func _setup_hud() -> void:
 	for k in SURVIVAL_KEYS:
 		var l := Label.new()
 		l.text = "%s 0" % I18n.item_name(k)
+		# T-UI-12: no resident warehouse button; clicking a resource
+		# label expands the warehouse (first-layer principle).
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		l.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		l.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed \
+					and ev.button_index == MOUSE_BUTTON_LEFT:
+				_toggle_modal(warehouse_win))
 		top_h.add_child(l)
 		surv_labels[k] = l
 
@@ -2367,40 +2375,12 @@ func _setup_hud() -> void:
 	lbl_surv_season.add_theme_color_override("font_color", Color(0.30, 0.42, 0.28))
 	top_h.add_child(lbl_surv_season)
 
-	var btn_warehouse := Button.new()
-	btn_warehouse.text = tr_key("ui.s0005")
-	btn_warehouse.focus_mode = Control.FOCUS_NONE
-	btn_warehouse.tooltip_text = tr_key("ui.s0006")
-	btn_warehouse.pressed.connect(func() -> void: _toggle_modal(warehouse_win))
-	top_h.add_child(btn_warehouse)
-
-	var tsp := Control.new()
-	tsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_h.add_child(tsp)
-
-	var btn_dec := Button.new()
-	btn_dec.text = "A-"
-	btn_dec.focus_mode = Control.FOCUS_NONE
-	btn_dec.pressed.connect(func() -> void:
-		_set_font_size(ui_font_size - 2, false)
-		_set_content_font_size(content_font_size - 2, true)
-	)
-	top_h.add_child(btn_dec)
-
-	var btn_inc := Button.new()
-	btn_inc.text = "A+"
-	btn_inc.focus_mode = Control.FOCUS_NONE
-	btn_inc.pressed.connect(func() -> void:
-		_set_font_size(ui_font_size + 2, false)
-		_set_content_font_size(content_font_size + 2, true)
-	)
-	top_h.add_child(btn_inc)
-
 	# 2. Top-left: Other Stock
 	other_stock_panel = _make_nuwa_window("other_stock", "br", Vector2(140, 80), true)
 	other_stock_panel.anchor_left = 0.0; other_stock_panel.anchor_right = 0.0
 	other_stock_panel.anchor_top = 0.0; other_stock_panel.anchor_bottom = 0.0
 	other_stock_panel.offset_left = 6.0
+	other_stock_panel.visible = false  # T-UI-12: not resident; warehouse on resource click
 	root.add_child(other_stock_panel)
 
 	var os_v: VBoxContainer = other_stock_panel.setup_chrome(
@@ -3335,7 +3315,7 @@ func _on_menu_button(mid: String, mlabel: String) -> void:
 		"expedition": _open_systems("expedition")
 		"research": _toggle_modal(research_win)
 		"ai": _open_settings("ai")
-		"debug": _toggle_modal(debug_win)
+		"debug": _open_settings("debug")
 		"menu": _toggle_modal(menu_win)
 		_: _show_toast(tr_key("ui.hud.placeholder_msg").format({"name": mlabel}))
 
@@ -3479,6 +3459,8 @@ func _rebuild_build_bar() -> void:
 			for d in defs:
 				if not (d is Dictionary):
 					continue
+				if not bool(d.get("unlocked", true)):
+					continue  # locked/unimplemented: hidden, not greyed
 				if str(d.get("category", "misc")) != build_category:
 					continue
 				var st := str(d.get("structure", ""))
@@ -6236,6 +6218,8 @@ func _rebuild_architect_window() -> void:
 		for d in by_cat[cat]:
 			var st := str(d.get("structure", ""))
 			var locked := not bool(d.get("unlocked", true))
+			if locked:
+				continue  # locked/unimplemented: hidden, not greyed
 			var cost_parts: Array[String] = []
 			var needs = d.get("needs", {})
 			if needs is Dictionary:
@@ -7187,7 +7171,8 @@ func _apply_settings(persist: bool) -> void:
 func _open_settings(tab: String) -> void:
 	_show_modal(menu_win)
 	if settings_tabs:
-		var idx := ["video", "audio", "controls", "gameplay", "ai"].find(tab)
+		var canon: String = str({"video": "display", "gameplay": "game"}.get(tab, tab))
+		var idx := ["game", "display", "controls", "ai", "save", "seed", "tutorial", "debug"].find(canon)
 		if idx >= 0:
 			settings_tabs.current_tab = idx
 
@@ -7423,12 +7408,6 @@ func _setup_menu_window(root: Control) -> void:
 	lbl_menu_hint.add_theme_color_override("font_color", COL_MUTED)
 	video.add_child(lbl_menu_hint)
 
-	# --- Audio ---
-	var audio := _settings_tab_page(tr_key("ui.s0386"))
-	_add_set_slider(audio, "master_volume", tr_key("ui.s0387"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(audio, "ambient_volume", tr_key("ui.s0388"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(audio, "bgm_volume", "BGM", 0.0, 1.0, 0.05, "%.0f%%", 100.0)
-	_add_set_slider(audio, "ui_volume", tr_key("ui.s0389"), 0.0, 1.0, 0.05, "%.0f%%", 100.0)
 
 	# --- Controls ---
 	var controls := _settings_tab_page(tr_key("ui.s0022"))
@@ -7457,26 +7436,31 @@ func _setup_menu_window(root: Control) -> void:
 	_add_set_slider(controls, "edge_scroll_speed", tr_key("ui.s0405"), 0.3, 3.0, 0.1, "%.1fx")
 
 	# --- Gameplay (+ AI merged in) ---
-	var gameplay := _settings_tab_page(tr_key("ui.s0406"))
+	var gameplay := _settings_tab_page(tr_key("ui.settings.tab.game"))
+	var game_note := Label.new()
+	game_note.text = tr_key("ui.settings.game.note")
+	game_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	game_note.add_theme_color_override("font_color", COL_MUTED)
+	gameplay.add_child(game_note)
 	_add_set_option(gameplay, "autosave", tr_key("ui.s0407"),
 		[tr_key("ui.s0408"), tr_key("ui.s0409"), tr_key("ui.s0410"), tr_key("ui.s0036")], ["daily", "half_daily", "event", "off"])
 	_add_set_option(gameplay, "language", tr_key("ui.s0411"),
 		[tr_key("ui.s0412"), tr_key("ui.s0413"), "English"], ["system", "zh-Hant", "en"])
 	_add_set_check(gameplay, "speech_show_speaker", tr_key("ui.s0414"))
-	gameplay.add_child(HSeparator.new())
-	# World seed share/import (snapshot.share_code / world_seed).
+	# World seed share/import (canonical seed tab)
+	var seed_tab := _settings_tab_page(tr_key("ui.settings.tab.seed"))
 	var seed_hdr := Label.new()
 	seed_hdr.text = tr_key("ui.s0415")
 	seed_hdr.add_theme_color_override("font_color",
 		Color(0.62, 0.28, 0.20))
-	gameplay.add_child(seed_hdr)
+	seed_tab.add_child(seed_hdr)
 	lbl_seed_code = Label.new()
 	lbl_seed_code.text = tr_key("ui.s0416")
 	lbl_seed_code.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gameplay.add_child(lbl_seed_code)
+	seed_tab.add_child(lbl_seed_code)
 	var seed_copy_row := HBoxContainer.new()
 	seed_copy_row.add_theme_constant_override("separation", 6)
-	gameplay.add_child(seed_copy_row)
+	seed_tab.add_child(seed_copy_row)
 	btn_seed_copy = Button.new()
 	btn_seed_copy.text = tr_key("ui.s0417")
 	btn_seed_copy.focus_mode = Control.FOCUS_NONE
@@ -7497,7 +7481,7 @@ func _setup_menu_window(root: Control) -> void:
 	seed_copy_row.add_child(seed_hint)
 	var seed_import_row := HBoxContainer.new()
 	seed_import_row.add_theme_constant_override("separation", 6)
-	gameplay.add_child(seed_import_row)
+	seed_tab.add_child(seed_import_row)
 	edt_seed_import = LineEdit.new()
 	edt_seed_import.placeholder_text = tr_key("ui.s0421")
 	edt_seed_import.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7524,6 +7508,39 @@ func _setup_menu_window(root: Control) -> void:
 	# --- Dedicated AI Model Tab ---
 	var ai_tab := _settings_tab_page(tr_key("ui.s0426"))
 	_build_ai_section(ai_tab)
+
+	# Canonical tabs shared with web (docs/ui-spec.md):
+	# game/display/audio/controls/ai/save/seed/tutorial/menu/debug
+	var save_tab := _settings_tab_page(tr_key("ui.settings.tab.save"))
+	var b_save := Button.new()
+	b_save.text = tr_key("ui.settings.save.open")
+	b_save.focus_mode = Control.FOCUS_NONE
+	b_save.pressed.connect(func() -> void:
+		_hide_modal(menu_win)
+		_open_save_window())
+	save_tab.add_child(b_save)
+	var tutorial_tab := _settings_tab_page(tr_key("ui.settings.tab.tutorial"))
+	var b_tut := Button.new()
+	b_tut.text = tr_key("ui.settings.tutorial.open")
+	b_tut.focus_mode = Control.FOCUS_NONE
+	b_tut.pressed.connect(func() -> void:
+		tutorial_dismissed = false
+		if tutorial_panel:
+			tutorial_panel.visible = true)
+	tutorial_tab.add_child(b_tut)
+	var debug_tab := _settings_tab_page(tr_key("ui.settings.tab.debug"))
+	var b_dbg := Button.new()
+	b_dbg.text = tr_key("ui.settings.debug.open")
+	b_dbg.focus_mode = Control.FOCUS_NONE
+	b_dbg.pressed.connect(func() -> void:
+		_hide_modal(menu_win)
+		_toggle_modal(debug_win))
+	debug_tab.add_child(b_dbg)
+	# Reorder to canonical tab order (creation order differs).
+	var _tab_order: Array = [gameplay, video, controls, ai_tab,
+		save_tab, seed_tab, tutorial_tab, debug_tab]
+	for i in _tab_order.size():
+		settings_tabs.move_child(_tab_order[i].get_parent(), i)
 
 	# --- Footer: Version + Apply / Reset / Close (spec 7.3) ---
 	var foot := HBoxContainer.new()
@@ -9770,7 +9787,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 		var val := dw if k == "dirty_water" else _stock_val(stock, k)
 		lbl.text = "%s %d%s" % [I18n.item_name(k), val, _trend_suffix(k, val)]
 		var td := _trend_delta(k, val)
-		lbl.tooltip_text = tr_key("ui.s0494") % (tr_key("ui.s0495") if td == 999999 else ("%+d" % td))
+		lbl.tooltip_text = (tr_key("ui.s0494") % (tr_key("ui.s0495") if td == 999999 else ("%+d" % td))) + "\n" + tr_key("ui.s0006")
 		var col := COL_INK
 		match k:
 			"clean_water":
@@ -9995,9 +10012,9 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 			cards.append({"level": "info", "text": "• " + s,
 				"x": -1.0, "y": -1.0})
 			shown += 1
-	if cards.is_empty():
-		cards.append({"level": "info",
-			"text": tr_key("ui.hud.events_empty"), "x": -1.0, "y": -1.0})
+	# T-UI-12: no resident empty alerts panel; show only with cards.
+	if alerts_panel:
+		alerts_panel.visible = cards.any(func(c: Dictionary) -> bool: return str(c.get("level", "info")) != "info")
 	var cards_sig := ""
 	for card in cards:
 		cards_sig += str(card["level"]) + ":" + str(card["text"]) + ":" \
@@ -10140,8 +10157,7 @@ func _refresh_hud(force_heavy: bool = false) -> void:
 	elif phase == "day": p_icon = tr_key("ui.s0523")
 	elif phase == "dusk": p_icon = tr_key("ui.s0524")
 	lbl_clock_time.text = "%s %02d:%02d  %s" % [p_icon, hh, mm, I18n.phase_name(phase)]
-	lbl_clock_sub.text = tr_key("ui.s0525") % [day_n, seas_str,
-		int(snap.get("tick", 0)), _weather_label()]
+	lbl_clock_sub.text = tr_key("ui.s0525") % [day_n, seas_str, _weather_label()]
 
 	btn_follow.text = tr_key("ui.hud.btn_following" if follow_selected else "ui.hud.btn_follow")
 	for sp_val in speed_buttons.keys():
