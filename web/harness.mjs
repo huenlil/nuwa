@@ -275,7 +275,7 @@ const tankSaveUi = vm.runInContext(`
   renderObjInfo(); renderObjActs();
   const tankInfo=document.getElementById('objinfo').innerHTML;
   const tankActs=document.getElementById('objacts').innerHTML;
-  const surv2=document.getElementById('survival').innerHTML;
+  const surv2=document.getElementById('resources').innerHTML; // T-WEB-29 tank total here
   ({tankInfo,tankActs,surv2,
     saveMode:snap.save&&snap.save.mode,
     saveAutosave:snap.save&&snap.save.autosave,
@@ -536,7 +536,7 @@ if (!htmlPath.includes('pages')) {
     loop()`, sandbox);
   inspectorHtml = els.get('info')?.innerHTML || '';
   inspectorActs = els.get('acts')?.innerHTML || '';
-  evHtml2 = els.get('ev')?.innerHTML || '';
+  evHtml2 = els.get('trackerlines')?.innerHTML || ''; // T-WEB-29
   pawnbar2 = els.get('pawnbar')?.innerHTML || '';
 }
 
@@ -616,8 +616,9 @@ const batch2Ui = await vm.runInContext(`(async()=>{
   const expMembers=document.getElementById('expmembers').innerHTML;
   const expList=document.getElementById('explist').innerHTML;
   // install button (stock + not yet installed) in inspector acts
-  sel=p0.id;selObj=null;renderActs();
+  sel=p0.id;selObj=null;window._inspTab='gear';renderActs();
   const installActs=document.getElementById('acts').innerHTML;
+  window._inspTab='status';
   // capture payloads
   window._sent=[];
   postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
@@ -660,8 +661,9 @@ const batch3Ui = await vm.runInContext(`(async()=>{
   renderSurvival();
   const survHostile=document.getElementById('survival').innerHTML;
   sel=p0.id;selSet=new Set([p0.id]);selObj=null;selHostile=null;
-  renderActs();
+  window._inspTab='gear';renderActs();
   const combatActs=document.getElementById('acts').innerHTML;
+  window._inspTab='status';
   selHostile=11;renderHostileInfo(snap.hostiles[0]);
   const hostileInfo=document.getElementById('objinfo').innerHTML;
   const hostileActs=document.getElementById('objacts').innerHTML;
@@ -752,8 +754,8 @@ let combatLoopHtml = '', combatEvHtml = '', combatSurvHtml = '';
 if (!htmlPath.includes('pages')) {
   await vm.runInContext(
     'fetch=async()=>({json:async()=>snap}); loop()', sandbox);
-  combatLoopHtml = els.get('info')?.innerHTML || '';
-  combatEvHtml = els.get('ev')?.innerHTML || '';
+  combatLoopHtml = (els.get('info')?.innerHTML || '')+(els.get('acts')?.innerHTML || '');
+  combatEvHtml = els.get('trackerlines')?.innerHTML || ''; // T-WEB-29 tracker only
   combatSurvHtml = els.get('survival')?.innerHTML || '';
 }
 
@@ -805,7 +807,8 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   const collect=el=>[el.textContent||'',
     ...(el.children||[]).flatMap(collect)].join(' ');
   const archPower=collect(document.getElementById('archbtns'));
-  sel=p0.id;selSet=new Set([p0.id]);selHostile=null;renderActs();
+  sel=p0.id;selSet=new Set([p0.id]);selHostile=null;
+  window._inspTab='gear';renderActs(); // T-WEB-28 equip acts gear-tab only
   const bowActs=document.getElementById('acts').innerHTML;
   const weaponText=weaponDetailText(p0);
   snap.hostiles=[{id:21,kind:'raider',x:52,y:48,hp:30,max_hp:50,
@@ -865,6 +868,7 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   renderSurvival();renderActs();
   graceful4.surv=document.getElementById('survival').innerHTML;
   graceful4.acts=document.getElementById('acts').innerHTML;
+  window._inspTab='status';renderActs();
   snap.wires=savedWires;snap.power=savedPower;
   p0.ammo=3;p0.weapon_detail={ammo:3,quiver:12};
   p0.combat={ammo:3,quiver:12,cover:0.4};
@@ -883,10 +887,12 @@ const batch4Ui = await vm.runInContext(`(async()=>{
 const touchTest = vm.runInContext(`
   (() => {
     const cvEl = document.getElementById('c');
-    const fire = (type, pts) => {
+    const fire = (type, pts, changed) => {
       const ev = { touches: pts.map(([x, y], i) =>
           ({ clientX: x, clientY: y, identifier: i })),
-        changedTouches: [], preventDefault() {} };
+        changedTouches: (changed || []).map(([x, y], i) =>
+          ({ clientX: x, clientY: y, identifier: i })),
+        preventDefault() {} };
       for (const fn of cvEl._ls[type] || []) fn(ev);
     };
     const out = {};
@@ -973,6 +979,33 @@ const touchTest = vm.runInContext(`
       // designate tap: mouseup posts once, synth click must not double
       bpMode = 'designate:chop'; sent.length = 0; tapMap();
       out.desigOnce = sent.filter(([pp]) => pp === '/designate').length === 1;
+      // T-WEB-30 single tap (no drag) deploys at the tapped cell:
+      // cam 50,50 T=20, tap (860,490) -> cell (53,52) exactly.
+      bpMode = 'bed'; sent.length = 0; suppressClick = true;
+      camX = 50; camY = 50; T = 20;
+      fire('touchstart', [[860, 490]]);
+      fire('touchend', [], [[860, 490]]);
+      out.bpTapCell = sent.length === 1 && sent[0][0] === '/blueprint'
+        && sent[0][1].x === 53 && sent[0][1].y === 52
+        && hoverCell.x === 53 && hoverCell.y === 52;
+      // Drag: release point (changedTouches) wins over last move.
+      sent.length = 0; suppressClick = false;
+      fire('touchstart', [[800, 450]]);
+      fire('touchmove', [[840, 470]]);
+      fire('touchend', [], [[880, 510]]);
+      out.bpReleaseCell = sent.length === 1
+        && sent[0][1].x === 54 && sent[0][1].y === 53;
+      // CSS/backing mismatch (canvas displayed at half size):
+      // client (450,265) -> backing (900,530) -> cell (55,54).
+      const realRect = cvEl.getBoundingClientRect;
+      cvEl.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 800, height: 450 });
+      sent.length = 0; suppressClick = false;
+      fire('touchstart', [[450, 265]]);
+      fire('touchend', [], [[450, 265]]);
+      cvEl.getBoundingClientRect = realRect;
+      out.bpScaledCell = sent.length === 1
+        && sent[0][1].x === 55 && sent[0][1].y === 54;
       post = realPost;
       bpMode = null;
     } finally { setTimeout = realST; clearTimeout = realCT; }
@@ -1176,6 +1209,36 @@ const checks = [
     && html.includes('border-top:2px solid #9A7A52')
     && !html.includes("background:${v<30?'var(--vermillion)'")
     && html.includes('#objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}')],
+  ['T-WEB-28 screenshot audit 2: chip text/settings contrast, gear-only equip, bubble placement',
+    html.includes('#survivalbar .surv{color:#F0E8DC;background:#3A332C')
+    && html.includes('#survivalbar .surv b{color:#F0E8DC}')
+    && html.includes('#bottombar button[data-menu="settings"]{background:#FBF6EC;color:#3B322A')
+    && html.includes('#inspector{background:#F3ECE1;color:#3B322A')
+    && html.includes('#inspector .insptabs button.on{background:#9E3B28;color:#F0E8DC')
+    && html.includes("window._inspTab==='gear'?weaponActsHtml(p):''")
+    && html.includes("window._inspTab==='gear'?installBtns:''")
+    && !html.includes('裝備/安裝按鈕在本分頁下方') // T-WEB-29 dedup
+    && !html.includes("return inStock.length?inStock:Object.keys(WEAPON_ZH)")
+    && !html.includes("nm!==id?' ('+id+')'")
+    && html.includes('class="equipbtn"')
+    && html.includes('庫存無其他可裝備武器')
+    && html.includes('const cands=[[bx,by]')
+    && html.includes('if(!placed){ctx.restore();return;}')
+    && html.includes('_bubbleCount||0)+1)>3')],
+  ['T-WEB-29 full-UI dedup audit + debug embedded in settings',
+    !html.includes('Debug console（決策反查）')
+    && html.includes('class="hud embedded" id="debugwin"')
+    && !html.includes("'charselwin','debugwin'")
+    && !html.includes('id="matalert"') && !html.includes('<pre id="ev">')
+    && !html.includes('AI 原始回應')
+    && !html.includes('全體庫存：')
+    && !html.includes('全聚落水缸：')
+    && !html.includes('敵對細節')
+    && !html.includes("['chop','🪓 指定砍樹']")
+    && html.includes("['maintain','🔧 指定維修保養']")
+    && html.includes('el.innerHTML=(ms.length?') // missions no leader dup
+    && html.includes('組成見下方資源清單')
+    && html.includes('const showTerrain=')],
   ['T-WEB-24 screenshot audit: inspector/reason/touch/bubble/minimap/brand/contrast',
     html.includes('#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1')
     && html.includes("b.textContent=c?'▸ 展開':'收合 ✕'")
@@ -1184,7 +1247,7 @@ const checks = [
     && html.includes('reasonZh(a.reason)')
     && !html.includes("理由：'+a.reason")
     && html.includes('const IS_TOUCH=')
-    && html.includes('長按空地＝移動')
+    && html.includes('const IS_TOUCH=') // T-WEB-29: controls hint only in settings
     && html.includes('zone={x:mm.mx-14-ox')
     && html.includes('bx=cx-w-T*0.3')
     && html.includes('mx:cv.width-mw-10,my:56')
@@ -1274,7 +1337,7 @@ const checks = [
     && html.includes('#topbar{display:none;z-index:18}')
     && html.includes('#inspector.collapsed{display:none}')
     && html.includes('window._bubbleRects=[];window._bubbleCount=0;')
-    && html.includes('_bubbleCount=(window._bubbleCount||0)+1)>4')
+    && html.includes('_bubbleCount=(window._bubbleCount||0)+1)>3')
     && html.includes('lines.length>2')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
@@ -1327,8 +1390,7 @@ const checks = [
     && html.includes('bar.querySelector(') && html.includes('[data-submenu=')],
   ['T-WEB-12 events resident -> alert badge only',
     html.includes('id="alertbadge"')
-    && html.includes('id="alertcount"')
-    && html.includes("document.getElementById('alertcount').textContent=alertN")
+    && !html.includes('id="alertcount"') // T-WEB-29: tracker lines are the alert display
     && html.includes("document.getElementById('events').style.display=alertN?'block':'none'")
     && html.includes('#events{width:auto;max-height:none')
     && html.includes('#pawnbar{max-width:calc(100vw - 170px)}')],
@@ -1416,7 +1478,7 @@ const checks = [
   ['deep water card + fetch buttons',
     waterUi.deepInfo.includes('深水') && waterUi.deepInfo.includes('取水點')
     && waterUi.deepActs.includes('取水')
-    && html.includes('指定取水（河邊／井）')],
+    && html.includes('data-order="fetch_water"')],
   ['production blockage alerts rendered',
     Array.isArray(snap.material_alerts)
     && html.includes('生產阻塞') && html.includes('bill_station')],
@@ -1433,10 +1495,10 @@ const checks = [
     && !html.includes('y:1e9')
     && html.includes('overlayDraws.forEach')
     && html.includes('postDraws.forEach')],
-  ['water tank card level + total capacity',
+  ['water tank card level (total in resources, T-WEB-29)',
     tankSaveUi.tankInfo.includes('水缸')
     && tankSaveUi.tankInfo.includes('30') && tankSaveUi.tankInfo.includes('50')
-    && tankSaveUi.tankInfo.includes('總容量')
+    && !tankSaveUi.tankInfo.includes('總容量')
     && !tankSaveUi.surv2.includes('🛢 水缸 <b>') && tankSaveUi.surv2.includes('水缸 30/50')
     && html.includes('drawWaterTank') && html.includes('stored_item')],
   ['save system UI + snapshot save block',
@@ -1478,7 +1540,7 @@ const checks = [
     && html.includes('renderResearch') && html.includes('需研究')],
   ['commander missions + social capital + autoload UI',
     missionUi.missionHtml.includes('建造可住 4 人的房子')
-    && missionUi.missionHtml.includes('組長')
+    && !missionUi.missionHtml.includes('組長（') // leader in factions only
     && missionUi.missionHtml.includes('不給實體物資')
     && html.includes('missionwin') && html.includes('openMissions')
     && html.includes('建造四個工作間的工作室')
@@ -1591,15 +1653,14 @@ const checks = [
     && batchUi.tradeRemote.includes('取消訂單')
     && html.includes("sysCmd('/trade',{op:'order'")
     && html.includes("op:'cancel_order'")],
-  ['leader appointed mode/votes/appoint buttons (factions+missions)',
+  ['leader appointed mode/votes/appoint buttons (factions only, T-WEB-29)',
     batchUi.factionLeader.includes('組長（指定）')
     && batchUi.factionLeader.includes('得票')
     && batchUi.factionLeader.includes('指定組長')
     && batchUi.factionLeader.includes('恢復推選')
     && batchUi.factionLeader.includes('立即推選')
     && batchUi.factionLeader.includes('工作加成')
-    && batchUi.missionLeader.includes('組長（指定）')
-    && batchUi.missionLeader.includes('指定組長')
+    && !batchUi.missionLeader.includes('組長（指定）')
     && html.includes("sysCmd('/leader',{op:'appoint'")
     && html.includes("op:'clear_appointment'")
     && html.includes("op:'elect'")],
@@ -1628,7 +1689,7 @@ const checks = [
     return st.length > 0 && gr.length > 0
       && !st.includes('衣物：') && !st.includes('武器：') && !st.includes('義肢／植入：')
       && gr.includes('衣物：') && gr.includes('武器：') && gr.includes('義肢／植入：')
-      && gr.includes('作息／指派');
+      && !gr.includes('作息／指派'); // T-WEB-29: assign panel owns it
   })()],
   ['iPad layout: viewport meta + dvh + safe-area',
     html.includes('name="viewport"') && html.includes('100dvh')
@@ -1675,9 +1736,8 @@ const checks = [
         && html.includes('leader_assignment')
         && html.includes('義肢／植入') && html.includes('遠征中')
       : inspectorHtml.includes('義肢／植入：義肢腿')
-        && inspectorHtml.includes('組長分工')
-        && inspectorHtml.includes('食物短缺')
-        && inspectorActs.includes('安裝義肢手臂')
+        && !inspectorHtml.includes('組長分工') // factions panel owns assignments
+        && !inspectorActs.includes('安裝義肢手臂') // gear-tab only (T-WEB-28)
         && pawnbar2.includes('🧭') && pawnbar2.includes('遠征中')],
   ['expedition panel maps/members/list render',
     batch2Ui.expMaps.includes('本營地')
@@ -1745,7 +1805,7 @@ const checks = [
       && html.includes("'/trade':'trade'")
       && html.includes("'/leader':'leader'")
       && html.includes("'/rescue':'rescue'"))],
-  ['hostiles draw raider/wolf + pick + alert links + top chip',
+  ['hostiles draw raider/wolf + pick + alert links (no top chip, T-WEB-29)',
     batch3Ui.labels.join(' ').includes('襲擊者')
     && batch3Ui.labels.join(' ').includes('狼')
     && batch3Ui.pickedId === 11
@@ -1753,25 +1813,24 @@ const checks = [
     && batch3Ui.alerts[0].includes('警報：襲擊者')
     && batch3Ui.alerts[0].includes('HP 30/50')
     && batch3Ui.alerts[0].includes('focusCamera(52,48)')
-    && batch3Ui.survHostile.includes('⚔️ 敵對')
-    && batch3Ui.survHostile.includes('crit')
+    && !batch3Ui.survHostile.includes('⚔️ 敵對') // T-WEB-29 tracker owns hostile alert
     && html.includes('drawHostile') && html.includes('hostilesNow')
     && html.includes('pickHostile(fx,fy)')],
   ['weapon acts equip buttons (stock only) + drafted hint',
-    batch3Ui.combatActs.includes('武器：')
-    && batch3Ui.combatActs.includes('步槍 (rifle)')
-    && batch3Ui.combatActs.includes('裝備短刀 (knife)（庫存 1）')
+    !batch3Ui.combatActs.includes('武器：') // T-WEB-29 gear panel owns weapon line
+    && !batch3Ui.combatActs.includes('(rifle)')
+    && batch3Ui.combatActs.includes('裝備 短刀') && batch3Ui.combatActs.includes('庫存 1') && !batch3Ui.combatActs.includes('(knife)')
     && !batch3Ui.combatActs.includes('裝備步槍')
     && batch3Ui.combatActs.includes('徵召中')
     && batch3Ui.combatActs.includes('右鍵點敵對')
-    && batch3Ui.gearWeapon === '弓 (bow)'
+    && batch3Ui.gearWeapon === '弓'
     && html.includes('weaponActsHtml') && html.includes('isDrafted')
     && html.includes('pawnWeapon')],
   ['hostile info card + attack button',
     batch3Ui.hostileInfo.includes('襲擊者')
     && batch3Ui.hostileInfo.includes('HP 30／50')
     && batch3Ui.hostileActs.includes('attackHostile(11)')
-    && batch3Ui.hostileActs.includes('攻擊襲擊者')],
+    && batch3Ui.hostileActs.includes('攻擊（')],
   ['combat equip/attack payloads',
     JSON.stringify(batch3Ui.sent[0]) === JSON.stringify(
       ['/combat',{op:'equip',pawn_id:batch3Ui.p0id,weapon:'knife'}])
@@ -1835,13 +1894,13 @@ const checks = [
       ? html.includes('weaponLabel(pawnWeapon(p))')
         && html.includes('hostileAlertsHtml()')
         && html.includes('maybeAutoTutorial')
-      : combatLoopHtml.includes('武器：步槍 (rifle)')
-        && combatLoopHtml.includes('徵召中（右鍵敵對攻擊）')
+      : combatLoopHtml.includes('武器：步槍') && !combatLoopHtml.includes('(rifle)')
+        && combatLoopHtml.includes('徵召中：右鍵點敵對')
         && combatEvHtml.includes('警報：襲擊者')
         && combatEvHtml.includes('背景：流浪醫師')
         && combatEvHtml.indexOf('背景：流浪醫師')
            < combatEvHtml.indexOf('接受難民')
-        && combatSurvHtml.includes('⚔️ 敵對')
+        && !combatSurvHtml.includes('⚔️ 敵對')
         && !combatSurvHtml.includes('🌱 種子')],
   ['wires draw + power networks topbar/outage summary',
     batch4Ui.wireDrawn === 4
@@ -1903,7 +1962,7 @@ const checks = [
     && batch4Ui.graceful4.nodes === 0
     && batch4Ui.graceful4.exp.includes('戰利品')
     && batch4Ui.graceful4.surv.includes('人口')
-    && batch4Ui.graceful4.acts.includes('武器：')],
+    && !batch4Ui.graceful4.acts.includes('武器：')],
   ['touch 1-finger drag pans, no tap mis-select',
     touchTest.panCamX === 47 && touchTest.panFollow === null
     && touchTest.panNoSelect],
@@ -1918,11 +1977,14 @@ const checks = [
   ['touch designate drag emulates mouse, camera still',
     touchTest.desigStart && touchTest.desigCam === 50
     && touchTest.desigDone],
-  ['T-WEB-26 touch blueprint/prefab/move deploy + rotate btn, designate once',
+  ['T-WEB-26/30 touch deploy exact cell (tap/release/scaled) + rotate btn',
     touchTest.bpDeploy && touchTest.bpDoubleTapOnce && touchTest.prefabDeploy && touchTest.moveDeploy
     && touchTest.desigOnce && touchTest.rotateBtn
+    && touchTest.bpTapCell && touchTest.bpReleaseCell && touchTest.bpScaledCell
     && html.includes('id="rotatebtn"') && html.includes('rotatePrefab()')
-    && html.includes("synthMouse('click',st.last)")
+    && html.includes("synthMouse('click',rel)")
+    && html.includes('changedTouches') && html.includes('function eventPos')
+    && !html.includes('.offsetX')
     && html.includes('if(bpMode||moveMode){closePanels();return;}')],
   ['touch wiring present in both clients',
     html.includes("addEventListener('touchstart'")

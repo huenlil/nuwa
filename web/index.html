@@ -212,16 +212,40 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #trackerlines a,#trackerlines span{color:#FFE9A8!important;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000}
 #trackerlines a{pointer-events:auto;text-decoration:none}
 #trackerlines button{background:#2E2924;color:#FFF8EC;border:1px solid #FFF8EC;min-height:32px;padding:2px 8px;font-size:11px;pointer-events:auto}
+
+/* T-WEB-28 screenshot audit 2 (Hu c5b7b94): spec palette enforced
+   with explicit fg/bg pairs -- generic button{color:ink} on dark
+   chips/bars made topbar text invisible and settings look disabled;
+   inspector washi/ink, selected tab vermillion-ink/on-dark. */
+#survivalbar .surv{color:#F0E8DC;background:#3A332C;border-color:#9A7A52}
+#survivalbar .surv b{color:#F0E8DC}
+#survivalbar .surv.warn{color:#F2C879;background:#5C4A2A;border-color:#D49A3A}
+#survivalbar .surv.warn b{color:#F2C879}
+#survivalbar .surv.crit{color:#FFE0D4;background:#6E3B30;border-color:#C85A44}
+#survivalbar .surv.crit b{color:#FFE0D4}
+#clockbar{color:#F0E8DC}
+#clockbar button{background:#FBF6EC;color:#3B322A;border-color:#5A4A3A}
+#clockbar button.sel{background:#9E3B28;color:#F0E8DC;border-color:#9E3B28}
+#bottombar button{background:#FBF6EC;color:#3B322A;border-color:#5A4A3A}
+#bottombar button[data-menu="settings"]{background:#FBF6EC;color:#3B322A;border-color:#5A4A3A;opacity:1}
+#bottombar button.on,#bottombar .orderbtn.sel,#bottombar .groupbtn.on{background:#9E3B28;color:#F0E8DC;border-color:#9E3B28}
+#inspector{background:#F3ECE1;color:#3B322A;border-color:#5A4A3A}
+#inspector .insptabs{background:#F3ECE1}
+#inspector button{background:#FBF6EC;color:#3B322A;border-color:#5A4A3A}
+#inspector .insptabs button.on{background:#9E3B28;color:#F0E8DC;border-color:#9E3B28}
+#inspector #insphead button{background:#9E3B28;color:#F0E8DC;border-color:#9E3B28}
+#acts button{min-height:34px;padding:4px 8px;font-size:12px}
+#acts .equipbtn{display:flex;justify-content:space-between;align-items:center;width:100%;box-sizing:border-box;min-height:32px;padding:3px 8px;margin:2px 0;font-size:12px;text-align:left}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
 <div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock()">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">▶</button><button data-speed="3" onclick="setSpeed(3)" title="3x">⏩</button><button data-speed="6" onclick="setSpeed(6)" title="6x">⏭</button></span></div>
 <div class="hud" id="topbar"><b>資源</b><button id="stocktoggle" onclick="toggleStock()" title="關閉">✕</button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
-<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">配方依工作站：爐灶（淨水／保存食物／煮馬鈴薯餐／煮米飯餐）、加工台（鋸木板／工具／義肢／神經植入體／維修），通用工作台可代工；研究只在研究台。缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
-<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">通訊覆蓋：無終端時只能聯絡營地附近（儲物區 12 格內）；終端半徑 25 格、中繼半徑 40 格，停電/故障失效。AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
-<div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史">⚠ 警示 <span id="alertcount">0</span></button><div id="trackerlines"></div></div>
-<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="matalert" style="color:var(--warn-ink);font-weight:bold;white-space:pre-wrap"></div><pre id="ev"></pre><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
+<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
+<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
+<div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史">⚠ 警示</button><div id="trackerlines"></div></div>
+<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
 <div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉">✕</button><div id="objinfo"></div><div id="objacts"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:60px;height:60px;border-radius:50%;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
@@ -234,7 +258,6 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div id="missionmsg" style="font-size:12px;min-height:16px;margin:6px 0"></div><div id="missionlist"></div>
 <button onclick="document.getElementById('missionwin').style.display='none'">關閉</button></div>
 <div class="hud" id="syswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0" id="systitle">系統</h3>
-<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button onclick="openSystems('animals')">動物</button><button onclick="openSystems('wildlife')">野生</button><button onclick="openSystems('trade')">貿易商隊</button><button onclick="openSystems('factions')">派系訴求</button></div>
 <div id="sysmsg" style="font-size:12px;min-height:16px"></div><div id="sysbody"></div>
 <button onclick="document.getElementById('syswin').style.display='none'">關閉</button></div>
 <div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0">🧭 遠征（多地圖）</h3>
@@ -251,7 +274,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div id="expmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div>
 <h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
 <button onclick="document.getElementById('expeditionwin').style.display='none'">關閉</button></div>
-<div class="hud" id="savewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw"><h3 style="margin:4px 0">存檔</h3>
+<div class="hud" id="savewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw">
 <div style="font-size:13px;line-height:2">模式 <select id="savemode"><option value="free">自由（多槽位、隨時讀檔）</option><option value="ironman">鐵人（承諾：單槽、自動存檔覆寫）</option></select>
 自動存檔 <select id="saveautosave"><option value="off">關閉</option><option value="daily">每日</option><option value="half_daily">半日</option><option value="event">事件（建成／科技／死亡）</option></select>
 <button onclick="applySaveSettings()">套用設定</button></div>
@@ -261,13 +284,13 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <label style="border:2px solid var(--wood);border-radius:var(--radius-sm);padding:5px 9px;cursor:pointer;background:var(--washi-bright)">匯入 JSON<input type="file" accept=".json,application/json" style="display:none" onchange="importSaveFile(this)"></label></div>
 <div id="savelist"></div><div id="savemsg" style="font-size:12px;opacity:.9;min-height:16px"></div>
 <div style="font-size:12px;opacity:.8">自動存檔槽位：自由模式 autosave、鐵人模式 ironman。開機自動載入最近存檔；自動存檔啟用時至少每 60 秒寫入一次。</div>
-<button onclick="document.getElementById('savewin').style.display='none'">關閉</button></div>
-<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><h3 style="margin:4px 0">選單自訂（底部選單顯示／順序）</h3><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「設定」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button><button onclick="document.getElementById('menuwin').style.display='none'">關閉</button></div>
+</div>
+<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「設定」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button></div>
 <div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button><div style="font-size:12px;opacity:.85">開始新聚落會進入選人畫面；確認開始後目前未存進度會消失，建議先到「存檔」分頁存檔。</div></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button><div style="font-size:12px;opacity:.85">字級存本機，重新整理保留。</div></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div style="font-size:12px;opacity:.85">教學面板獨立顯示，不蓋設定。</div></div></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後，✕ 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→✕。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
 <div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><div style="font-size:12px;opacity:.85">睡眠時段去睡、工作時段不放鬆、娛樂時段不派工；夜貓子有夜間作息預設。</div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
 <div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><div style="font-size:12px;opacity:.85">床位專屬主人；飲食政策決定進食吃什麼；允許區限制自主工作目標（玩家直接命令不受限）；服裝政策影響穿著偏好（保暖優先皮衣）。</div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
-<div class="hud" id="aiwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:94vw"><h3 style="margin:4px 0">AI 接口（L3 方向層）</h3>
+<div class="hud" id="aiwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:94vw">
 <div style="font-size:13px;line-height:2">
 <label><input type="checkbox" id="aienabled" style="width:auto"> 啟用 AI 方向（本地模型）</label><br>
 Endpoint <input id="aiendpoint" placeholder="http://localhost:11434/v1"><br>
@@ -278,33 +301,33 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <button onclick="aiManualBtn(false)">選中角色更新方向</button><button onclick="aiManualBtn(true)">全體更新方向</button>
 <div id="aistatus" style="line-height:1.5"></div><div id="aiinfo" style="line-height:1.5;opacity:.85"></div>
 <div style="line-height:1.5;opacity:.8;font-size:12px">Ollama 預設 http://localhost:11434/v1；LM Studio http://localhost:1234/v1。AI 只決定方向，失敗自動 fallback 預設方向；決策反查在除錯視窗。</div>
-</div><button onclick="document.getElementById('aiwin').style.display='none'">關閉</button></div>
+</div></div>
 <div class="hud" id="charselwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:1020px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0">選擇開局成員</h3>
 <div id="charselhint" style="font-size:13px;margin-bottom:8px"></div>
 <div class="charsel-grid" id="charselgrid"></div>
 <div class="charsel-actions" style="display:flex;gap:8px;justify-content:center;margin-top:10px"><button onclick="charSelRandom()">隨機選 3 人</button><button id="charselconfirm" onclick="confirmCharSelect()">確認開始</button><button onclick="closeCharSelect()">取消</button></div>
 <div id="charselmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink);text-align:center"></div></div>
-<div class="hud" id="seedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:440px;max-width:94vw"><h3 style="margin:4px 0">🌱 世界種子</h3>
+<div class="hud" id="seedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:440px;max-width:94vw">
 <div style="font-size:13px;line-height:2">世界種子 world_seed：<b id="worldseed">（尚未載入）</b> <button onclick="copySeed('world_seed')">複製種子</button><br>
-分享碼 share_code：<b id="sharecode">（尚未載入）</b><br>
+分享碼 share_code：<br>
 <input id="sharecodeinput" readonly style="width:250px"> <button onclick="copySeed('share_code')">複製分享碼</button></div>
 <div style="margin-top:8px;font-size:13px">匯入 seed／分享碼<br><input id="seedimport" placeholder="貼上分享碼或種子" style="width:250px" onkeydown="if(event.key==='Enter')importSeed()"> <button onclick="importSeed()">匯入 seed</button>
 <div style="font-size:12px;opacity:.85">相同種子＝同一張世界地圖，可分享給別人重現。匯入會依核心規則生成／切換世界，未存進度可能消失。</div>
 <div id="seedmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div></div>
-<button onclick="document.getElementById('seedwin').style.display='none'">關閉</button></div>
+</div>
 <div class="hud" id="tutorialwin" style="display:none;bottom:150px;left:10px;width:310px;max-width:92vw;max-height:62vh;overflow:auto"><h3 style="margin:4px 0">🎓 教學</h3><div id="tutbody">（尚未載入）</div>
 <div><button onclick="tutorialCmd('skip')">跳過教學</button><button onclick="tutorialCmd('reset')">重置教學</button><button onclick="closeTutorial()">關閉</button></div></div>
 <div class="hud" id="pawnbar"></div>
 <div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸ 展開</button></div><div id="inspbody"><div id="info">點角色看方向與決策；點地形／物件彈出資訊卡。</div>
 <div id="acts"></div></div></div>
-<div class="hud" id="debugwin"><div class="dbg-head"><b>Debug console（決策反查）</b>
+<div class="hud embedded" id="debugwin" style="display:none"><div class="dbg-head">
 <select id="dbgpawn" onchange="renderDebug()"><option value="">全部角色</option></select>
 <select id="dbgsrc" onchange="renderDebug()"><option value="">全部來源</option><option value="l2">L2 模擬</option><option value="l3">L3 AI 方向</option><option value="player">玩家</option></select>
 <label><input type="checkbox" id="dbgauto" checked> 自動捲動</label>
 <label><input type="checkbox" id="dbgcollision" onchange="dbgCollision=this.checked"> 角色碰撞框</label>
 <label><input type="checkbox" id="dbganchor" onchange="dbgAnchor=this.checked"> 錨點</label>
 <button onclick="clearDebug()">清空</button>
-<button onclick="document.getElementById('debugwin').style.display='none'">關閉</button></div>
+</div>
 <pre id="debuglog"></pre></div>
 </div>
 <script src="assets-js/tiles-assets.js"></script>
@@ -346,7 +369,26 @@ let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementBy
 const THEME={washi:'#F3ECE1',charcoal:'#2E2924',wood:'#5A4A3A',
  vermillion:'#C85A44',vermillionInk:'#9E3B28',moss:'#6B8E63',
  mossInk:'#425C3B',ink:'#3B322A',inkOnDark:'#F0E8DC',warn:'#B97F2E'};
-function fit(){cv.width=innerWidth;cv.height=innerHeight} addEventListener('resize',fit); fit();
+function fit(){const r=cv.getBoundingClientRect();
+ cv.width=Math.max(1,Math.round(r.width||innerWidth));
+ cv.height=Math.max(1,Math.round(r.height||innerHeight));}
+addEventListener('resize',fit);
+if(window.visualViewport)visualViewport.addEventListener('resize',fit);
+fit();
+// T-WEB-30 (Hu iPad: blueprint needed a long drag and landed away
+// from the release point): ONE coordinate conversion for every
+// pointer path. Never use offsetX -- on synthetic (touch-derived)
+// MouseEvents Safari reports it unreliably, so the hover preview
+// cell and the click cell diverged. clientX/Y -> canvas backing px
+// via the rect ratio also absorbs CSS/backing size mismatch
+// (Safari chrome, split view, page zoom); drawing, preview and
+// placement then share camX/T in the same units.
+function eventPos(e){const r=cv.getBoundingClientRect();
+ const kx=r.width?cv.width/r.width:1,ky=r.height?cv.height/r.height:1;
+ return {x:(e.clientX-r.left)*kx,y:(e.clientY-r.top)*ky};}
+function screenCell(sx,sy){return {
+ x:Math.floor(camX+(sx-cv.width/2)/T),
+ y:Math.floor(camY+(sy-cv.height/2)/T)};}
 // TILES/ASSETS images: web/assets-js/tiles-assets.js (T-WEB-01)
 
 let decor=[];{let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
@@ -591,8 +633,10 @@ function hostileAlertsHtml(){
 // Terrain/item/object/hostile cards are a floating popup near the
 // click, not a resident column; pawn inspector stays left-column tabs.
 let objPopupPos=null,objPopupKey=null;
-function cellScreen(x,y){return {x:cv.width/2+((x+0.5)-camX)*T,
- y:cv.height/2+((y+0.5)-camY)*T};}
+function cellScreen(x,y){const r=cv.getBoundingClientRect();
+ const kx=r.width?r.width/cv.width:1,ky=r.height?r.height/cv.height:1;
+ return {x:(cv.width/2+((x+0.5)-camX)*T)*kx,
+  y:(cv.height/2+((y+0.5)-camY)*T)*ky};}
 function showObjPopup(x,y,sx,sy){
  const el=document.getElementById('objpopup');if(!el)return;
  const key=selHostile!=null?'h'+selHostile
@@ -625,11 +669,10 @@ function renderHostileInfo(h){
   `<b>${HOSTILE_ICON[h.kind]||'⚔️'} ${esc(hostileLabel(h))}</b> `
   +`<span style="opacity:.7">座標 ${h.x},${h.y}</span>`
   +`<div>HP ${h.hp??'—'}${h.max_hp!=null?'／'+h.max_hp:''}${coverPct(h.cover)!=null?'　🛡 掩體 '+coverPct(h.cover)+'%':''}</div>`
-  +'<div style="color:var(--vermillion-ink)">敵對單位：選小人'
-  +'（徵召）後右鍵點它下攻擊命令。</div>';
+  +'';
  if(acts){const ps=selectedPawns();
   acts.innerHTML=ps.length
-   ?`<button onclick="attackHostile(${JSON.stringify(h.id)})">⚔️ 攻擊${esc(hostileLabel(h))}（${ps.map(p=>esc(p.name.split('（')[0])).join('、')}）</button>`
+   ?`<button onclick="attackHostile(${JSON.stringify(h.id)})">⚔️ 攻擊（${ps.map(p=>esc(p.name.split('（')[0])).join('、')}）</button>`
    :'<div style="font-size:12px">先選一名小人，再右鍵敵對攻擊。</div>';}}
 const WEAPON_ZH={knife:'短刀',club:'木棒',spear:'長矛',axe:'斧',
  sword:'劍',bow:'弓',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍'};
@@ -639,7 +682,7 @@ function weaponLabel(w){
  const id=weaponId(w);if(!id)return '無（徒手）';
  const nm=WEAPON_ZH[id]
   ||(w&&typeof w==='object'&&w.name)||itemZh(id);
- return nm+(nm!==id?' ('+id+')':'');}
+ return nm;}
 function pawnWeapon(p){ // contract pawn.weapon; current core
  // snapshots carry it as pawn.gear.weapon -- accept both.
  return p?(p.weapon??(p.gear&&p.gear.weapon)):null;}
@@ -650,12 +693,13 @@ function availableWeapons(p){
  const stock=(snap&&snap.stock)||{};
  const listed=snap&&(snap.weapons||snap.weapon_defs
   ||snap.available_weapons);
- if(Array.isArray(listed)&&listed.length)
-  return [...new Set(listed.map(weaponId).filter(Boolean))];
  const inStock=Object.keys(WEAPON_ZH).filter(k=>(stock[k]||0)>0);
- // No stock/list info yet (core parallel): offer the catalogue and
- // let the core validate; with stock info, only stocked weapons.
- return inStock.length?inStock:Object.keys(WEAPON_ZH);}
+ // T-WEB-28: only weapons actually held in stock are equippable;
+ // never list the whole catalogue (Hu screenshot: 8 unowned rows).
+ if(Array.isArray(listed)&&listed.length){
+  const listedIds=new Set(listed.map(weaponId).filter(Boolean));
+  return inStock.filter(k=>listedIds.has(k));}
+ return inStock;}
 async function equipWeapon(pawnId,weapon){
  const r=await postJson('/combat',
   {op:'equip',pawn_id:pawnId,weapon});
@@ -685,10 +729,11 @@ function combatHintHtml(p){
 function weaponActsHtml(p){
  if(!p||p.away)return'';
  const cur=weaponId(pawnWeapon(p));
- return `<div style="font-size:12px">⚔️ 武器：<b>${esc(weaponLabel(pawnWeapon(p)))}</b>${esc(weaponDetailText(p))}</div>`
-  +(cur==='bow'?`<button onclick="reloadWeapon(${p.id})">🏹 補箭（箭袋→箭矢）</button>`:'')
-  +availableWeapons(p).filter(w=>w!==cur).map(w=>
-   `<button onclick="equipWeapon(${p.id},'${esc(w)}')">裝備${esc(weaponLabel(w))}${(snap&&snap.stock&&snap.stock[w])?'（庫存 '+snap.stock[w]+'）':''}</button>`).join('');}
+ return ''+(cur==='bow'?`<button onclick="reloadWeapon(${p.id})">🏹 補箭（箭袋→箭矢）</button>`:'')
+  +(availableWeapons(p).filter(w=>w!==cur).length
+   ?availableWeapons(p).filter(w=>w!==cur).map(w=>
+     `<button class="equipbtn" onclick="equipWeapon(${p.id},'${esc(w)}')"><span>裝備 ${esc(weaponLabel(w))}</span><span>庫存 ${snap.stock[w]}</span></button>`).join('')
+   :'<div style="font-size:12px;color:var(--ink-soft)">庫存無其他可裝備武器。</div>');}
 
 // ---- wires / power networks / ammo+cover / expedition detail ----
 // Contract (core parallel): snap.wires[{x,y,network_id,powered}],
@@ -1214,10 +1259,10 @@ let drag=null;
 cv.addEventListener('wheel',e=>{e.preventDefault();
   T=Math.max(8,Math.min(48,T*(e.deltaY<0?1.15:0.87)));},{passive:false});
 cv.addEventListener('mousedown',e=>{
-  const cell=()=>({x:Math.floor(camX+(e.offsetX-cv.width/2)/T),
-                  y:Math.floor(camY+(e.offsetY-cv.height/2)/T)});
+  const pos=eventPos(e);
+  const cell=()=>screenCell(pos.x,pos.y);
   if(e.button===1){e.preventDefault(); // middle-drag pans camera
-    drag={x:e.offsetX,y:e.offsetY,cx:camX,cy:camY,moved:false};return;}
+    drag={x:pos.x,y:pos.y,cx:camX,cy:camY,moved:false};return;}
   if(e.button!==0)return;
   if(bpMode==='erase'){const c=cell();
    eraseDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};drag=null;return;}
@@ -1226,14 +1271,15 @@ cv.addEventListener('mousedown',e=>{
   if(typeof bpMode==='string'&&bpMode.startsWith('allowed:')){
    const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
   if(bpMode||moveMode)return; // placement click handled in onclick
-  selBox={x:e.offsetX,y:e.offsetY,x2:e.offsetX,y2:e.offsetY,
+  selBox={x:pos.x,y:pos.y,x2:pos.x,y2:pos.y,
           shift:e.shiftKey,moved:false};});
 cv.addEventListener('mousemove',e=>{
-  if(selBox){selBox.x2=e.offsetX;selBox.y2=e.offsetY;
+  const pos=eventPos(e);
+  if(selBox){selBox.x2=pos.x;selBox.y2=pos.y;
     if(Math.abs(selBox.x2-selBox.x)+Math.abs(selBox.y2-selBox.y)>6)
       selBox.moved=true;return;}
   if(!drag)return;
-  const dx=e.offsetX-drag.x,dy=e.offsetY-drag.y;
+  const dx=pos.x-drag.x,dy=pos.y-drag.y;
   if(Math.abs(dx)+Math.abs(dy)>4){drag.moved=true;follow=null;
     camX=drag.cx-dx/T;camY=drag.cy-dy/T;}});
 cv.addEventListener('mouseup',e=>{
@@ -1271,8 +1317,10 @@ cv.addEventListener('mouseup',e=>{
 const TOUCH_TAP_PX=10, TOUCH_LONG_MS=500;
 let touchSt=null;
 function touchPts(e){const r=cv.getBoundingClientRect();
- return [...e.touches].map(t=>({x:t.clientX-r.left,y:t.clientY-r.top,
-   cx:t.clientX,cy:t.clientY,id:t.identifier}));}
+ const kx=r.width?cv.width/r.width:1,ky=r.height?cv.height/r.height:1;
+ return [...e.touches].map(t=>({x:(t.clientX-r.left)*kx,
+   y:(t.clientY-r.top)*ky,cx:t.clientX,cy:t.clientY,
+   id:t.identifier}));}
 function synthMouse(type,p,button){cv.dispatchEvent(new MouseEvent(type,
  {clientX:p.cx,clientY:p.cy,button:button||0,bubbles:true,cancelable:true}));}
 function touchClearTimer(){if(touchSt&&touchSt.timer){
@@ -1321,15 +1369,26 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
    camX0:camX,camY0:camY,moved:true,longFired:true,timer:null};return;}
  if(pts.length>0)return;
  const st=touchSt;touchClearTimer();touchSt=null;
- if(st.mode==='mouse'){synthMouse('mouseup',st.last);
-  // T-WEB-26: placement (blueprint/prefab/move) lives in cv.onclick;
-  // touch must synth click too or iPad can never deploy. Designate/
-  // erase mouseup sets suppressClick, so this click is swallowed there.
-  synthMouse('click',st.last);
+ // T-WEB-30: the release point is changedTouches[0], NOT the last
+ // touchmove (Safari coalesces/drops the final move segment, so
+ // st.last lagged the finger and placement landed off-release).
+ const rel=e.changedTouches&&e.changedTouches.length
+  ?touchPts({touches:[e.changedTouches[0]]})[0]:st.last;
+ if(st.mode==='mouse'){
+  // Single tap deploys at the tapped cell: move (hover=release
+  // cell), up, click -- all at the release point, no drag needed.
+  // Designate/erase/allowed post on mouseup; their click stays
+  // suppressed. Placement must not be eaten by a stale
+  // suppressClick from an earlier tap.
+  const postsOnUp=bpMode==='erase'||(typeof bpMode==='string'
+   &&(bpMode.startsWith('designate:')||bpMode.startsWith('allowed:')));
+  synthMouse('mousemove',rel);synthMouse('mouseup',rel);
+  if(!postsOnUp)suppressClick=false;
+  synthMouse('click',rel);
   suppressClick=true;setTimeout(()=>{suppressClick=false;},350);return;}
  if(st.mode==='tap'&&!st.moved&&!st.longFired
     &&Date.now()-st.t0<TOUCH_LONG_MS){
-  synthMouse('click',st.last);
+  synthMouse('click',rel);
   // swallow the native click some browsers still fire after touchend
   suppressClick=true;setTimeout(()=>{suppressClick=false;},350);}}
 cv.addEventListener('touchend',touchEnd,{passive:false});
@@ -1338,20 +1397,19 @@ cv.addEventListener('touchcancel',e=>{e.preventDefault();
  touchClearTimer();touchSt=null;},{passive:false});
 cv.addEventListener('mousemove',e=>{
   if(!snap)return;
-  const x=Math.floor(camX+(e.offsetX-cv.width/2)/T), y=Math.floor(camY+(e.offsetY-cv.height/2)/T);
-  hoverCell={x,y}; if(eraseDrag){eraseDrag.x2=x;eraseDrag.y2=y;}
+  const pos=eventPos(e),c=screenCell(pos.x,pos.y);
+  hoverCell=c;const x=c.x,y=c.y; if(eraseDrag){eraseDrag.x2=x;eraseDrag.y2=y;}
   if(designateDrag){designateDrag.x2=x;designateDrag.y2=y;}
 });
 cv.onclick=e=>{
   if(suppressClick){suppressClick=false;return;}
-  const r=cv.getBoundingClientRect();
-  const sx=e.clientX-r.left, sy=e.clientY-r.top;
+  const pos=eventPos(e),sx=pos.x,sy=pos.y;
   // minimap click jumps camera
   const {mw,mx,my}=minimapRect();
   if(sx>=mx&&sx<=mx+mw&&sy>=my&&sy<=my+mw&&snap){
     camX=(sx-mx)/mw*snap.w; camY=(sy-my)/mw*snap.h; follow=null; closeObjPopup(); return;}
   if(drag&&drag.moved)return;
-  const x=Math.floor(camX+(sx-cv.width/2)/T), y=Math.floor(camY+(sy-cv.height/2)/T);
+  const _c=screenCell(sx,sy),x=_c.x,y=_c.y;
   if(moveMode){post('/move',{from_x:moveMode.x,from_y:moveMode.y,x,y});
     moveMode=null;return}
   // T-WEB-26 double-tap deploy (Hu: originally double-click deployed):
@@ -1389,9 +1447,9 @@ cv.onclick=e=>{
 };
 
 cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
-  const r=cv.getBoundingClientRect();
-  const fx=camX+(e.clientX-r.left-cv.width/2)/T,
-        fy=camY+(e.clientY-r.top-cv.height/2)/T;
+  const pos=eventPos(e);
+  const fx=camX+(pos.x-cv.width/2)/T,
+        fy=camY+(pos.y-cv.height/2)/T;
   const x=Math.floor(fx),y=Math.floor(fy);
   const inView=(ox,oy)=>Math.abs(ox+0.5-camX)<=cv.width/2/T
     &&Math.abs(oy+0.5-camY)<=cv.height/2/T;
@@ -1465,20 +1523,13 @@ function renderSurvival(){
  const lvl=(v,warn,crit)=>v<=crit?'crit':v<warn?'warn':'';
  const perDay=(total,per)=>per>0?(total/(pop*per)).toFixed(1):'—';
  _chipDetail={
-  food:'<b>🍖 食物細節</b><br>鮮食 '+(st.food||0)+'／保存食物 '+(st.preserved_food||0)
-   +'／熟食 '+(st.meal||0)+'／肉 '+(st.meat||0)+'／蛋 '+(st.egg||0)
-   +'／奶 '+(st.milk||0)+'／起司 '+(st.cheese||0)
-   +'<br>合計（鮮+保存）'+food+'，約可撐 '+perDay(food,2.9)+' 天（人均 2.9 份/日）'
+  food:'<b>🍖 食物細節</b><br>約可撐 '+perDay(food,2.9)+' 天（人均 2.9 份/日；組成見下方資源清單）'
    +'<br>警示：合計 &lt; 人口×2 黃色、&lt; 人口 紅色',
-  drink:'<b>💧 飲水細節</b><br>淨水 '+(st.clean_water||0)+'／生水 '+(st.raw_water||0)
-   +(snap.water&&snap.water.tanks>0?'<br>水缸 '+((snap.water.tank_clean||0)+(snap.water.tank_raw||0))
-     +'/'+snap.water.tank_capacity_total+'（缸內淨水 '+(snap.water.tank_clean||0)
-     +'、生水 '+(snap.water.tank_raw||0)+'，已含在上方數字）':'')
-   +'<br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天（人均 1.5L/日含衛生）'
+  drink:'<b>💧 飲水細節</b><br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天（人均 1.5L/日含衛生；生水／水缸見下方資源清單）'
    +'<br>警示：淨水 0 紅色、&lt; 人口 黃色；生水需爐灶淨化',
   pop:'<b>👥 人口細節</b><br>存活 '+pop+' 人'
    +((snap.pawns||[]).filter(p=>p.away).length?'，遠征中 '+(snap.pawns||[]).filter(p=>p.away).length+' 人':'')
-   +(snap.season?'<br>'+(I18N.season[snap.season.name]||snap.season.name)+'季第 '+snap.season.day+' 天（第 '+(Math.floor(snap.tick/3600)+1)+' 天）':''),
+,
  };
  const chip=(key,label,val,cls)=>`<button class="surv ${cls||''}" title="${chipDetailHtml(key).replace(/<br>/g,'\n').replace(/<[^>]+>/g,'')}" onclick="showChipDetail('${key}')">${label} <b>${val}</b></button>`;
  let h='';
@@ -1497,9 +1548,6 @@ function renderSurvival(){
    outage?'crit':net<0?'warn':'');}
  const awayN=(snap.pawns||[]).filter(p=>p.away).length;
  h+=chip('pop','👥 人口',pop+(awayN?'（🧭'+awayN+'）':''));
- const hsN=hostilesNow().length;
- if(hsN){_chipDetail.hostile='<b>⚔️ 敵對細節</b><br>'+hsN+' 個敵對接近中<br>選小人（徵召）後右鍵敵對攻擊；砲塔/陷阱/沙包在建築防禦分類';
-  h+=chip('hostile','⚔️ 敵對',hsN,'crit');}
  setHtmlCached('survival',h);
  // Resource popup: secondary survival + all other stock.
  const sec=[['🥫 保存食物',st.preserved_food||0],['🪣 生水',st.raw_water||0],
@@ -1525,16 +1573,16 @@ const OBJ_INFO={
  8:{name:'門',desc:'木門：小人可穿越，靠近時自動開啟；與牆共同圍合房間。',move:'移動成本 ×1.1（可穿越）'},
  9:{name:'桌子',desc:'餐桌／工作桌，搭配椅子使用。',move:'不可穿越'},
  10:{name:'椅子',desc:'椅子，搭配桌子使用。',move:'可穿越'},
- 11:{name:'燈',desc:'照明燈：夜間發光（耗電 1）。',move:'可穿越'},
- 12:{name:'暖爐',desc:'暖爐：室內供暖（耗電 3）；停電或故障時不供暖。',move:'不可穿越'},
- 13:{name:'水缸',desc:'儲水水缸（ONI 式）：容量 50，單缸只存一種水（生水或淨水，空缸才可換）；取水／淨水優先入缸，喝水／清洗／淨化從缸取，缸滿溢出儲物區。拆除退還存水。',move:'不可穿越'},
+ 11:{name:'燈',desc:'照明燈：夜間發光。',move:'可穿越'},
+ 12:{name:'暖爐',desc:'暖爐：室內供暖；停電或故障時不供暖。',move:'不可穿越'},
+ 13:{name:'水缸',desc:'儲水水缸（ONI 式）：單缸只存一種水（空缸才可換）；取水／淨水優先入缸，缸滿溢出儲物區，拆除退還存水。',move:'不可穿越'},
  18:{name:'井',desc:'地下水井：取水來源（與河邊二選一，自動最近）。指定取水取得生水，搬回後在爐灶用鍋具淨化。成本石磚×4＋木板×2，不可搬移。',move:'不可穿越'},
  20:{name:'太陽能板',desc:'依日照發電（滿日照 30）。開局舊太陽能板可直接用；新建需研究「太陽能」。故障時停發電，需維修。',move:'不可穿越'},
  21:{name:'風車',desc:'風力發電（最高 18，隨風況波動）。需研究「基礎電力」。故障時停發電，需維修。',move:'不可穿越'},
  22:{name:'燃木發電機',desc:'燃燒木材發電 25；會自動從庫存補木材，沒木材就停機。需研究「基礎電力」。使用累積故障/起火風險，定期維修。',move:'不可穿越'},
  23:{name:'電池',desc:'儲電容量 200／顆。開局舊電池可直接用；新建需研究「電池」。無電池容量為 0，夜間容易停電。',move:'不可穿越'},
  24:{name:'通訊中繼',desc:'通訊覆蓋半徑 40（耗電 3）。需研究「中繼網路」；停電或故障時失效。',move:'不可穿越'},
- 25:{name:'灑水器',desc:'自動灌溉：供電且未故障時週期性灑水，提升半徑內種植區土壤濕度（耗電、耗淨水）。成本零件×2＋木板×2；使用累積故障風險，定期維修保養。指向或選取時顯示灌溉半徑圈。',move:'不可穿越'},
+ 25:{name:'灑水器',desc:'自動灌溉：供電且未故障時週期性灑水，提升半徑內種植區土壤濕度（耗電、耗淨水）。成本零件×2＋木板×2。',move:'不可穿越'},
  26:{name:'營火',desc:'營火：取暖與社交聚集點。',move:'不可穿越'},
  27:{name:'棋桌',desc:'娛樂設施：下棋恢復娛樂需求。',move:'不可穿越'},
  28:{name:'洗手台',desc:'衛生設施：洗手恢復衛生（耗淨水）。',move:'不可穿越'},
@@ -1752,11 +1800,11 @@ function objEnvHtml(o){
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
  const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'';
  const wtxt=(typeof weatherText==='function'&&snap.weather)?weatherText(snap.weather):'';
+ const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
  return '<div class="objenv"><h4>地形／環境</h4>'
-  +'<div>地形：'+ti.name+'（'+ti.move+'）　肥力：'+fert.toFixed(2)+'</div>'
+  +(showTerrain?'<div>地形：'+ti.name+'（'+ti.move+'）　肥力：'+fert.toFixed(2)+'</div>':'')
   +(ob?'<div>'+(ob.indoor?'🏠 室內':'🌳 室外')+'</div>':'')
   +(snap.outdoor_temp!=null?'<div>室外溫度：'+snap.outdoor_temp.toFixed(0)+'°C</div>':'')
-  +((season||wtxt)?'<div>'+[season,wtxt].filter(Boolean).join('　')+'</div>':'')
   +'</div>';}
 function renderObjInfo(){
  if(!selObj||!snap)return;
@@ -1764,27 +1812,25 @@ function renderObjInfo(){
  const o=selObj;let extra='';
  if(o.type==='zone'&&o.kind===5){
   const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
-  extra='<div>此格物品：'+(here.length?here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'無')
-   +'<br>全體庫存：<br>'+Object.entries({...Object.fromEntries(SURVIVAL_KEYS.map(k=>[k,0])),...snap.stock}).map(([k,v])=>'　'+(STOCK_ZH[k]||k)+' '+v).join('<br>')
-   +'<br>刪除區域只移除標記，物品保留在地面並改搬到其他儲物區；無儲物區時搬運暫停。</div>';
+  extra='<div>此格物品：'+(here.length?here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'無')+'</div>';
  }else if(o.type==='zone'&&o.kind===7){
    const z=(snap.zones||[]).find(z=>z.x===o.x&&z.y===o.y)||{};
    const cr=(snap.crops||[]).find(c=>c.x===o.x&&c.y===o.y)||{};
    const def=(snap.crop_defs||[]).find(c=>c.id===z.crop);
    const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'—';
    extra=`<div>作物：${I18N.crop[z.crop]||z.crop||'馬鈴薯'}${def?'（生長 '+def.grow_days+' 天，適季 '+def.seasons.map(sn=>I18N.season[sn]).join('／')+'，最低肥力 '+def.min_fertility+'）':''}<br>`
-    +`肥力：${(z.fertility??0).toFixed(2)}　季節：${season}<br>`
+    +`肥力：${(z.fertility??0).toFixed(2)}<br>`
     +((z.moisture??cr.moisture)!=null||z.irrigated!=null
       ?`土壤濕度：${(z.moisture??cr.moisture)!=null?Math.round((z.moisture??cr.moisture)*100)+'%':'—'}${cr.moisture!=null&&z.moisture!=null?'（作物 '+Math.round(cr.moisture*100)+'%）':''}　灌溉狀態：${z.irrigated?'💧 已灌溉':'未灌溉'}<br>`:'')
     +(z.plant_crop?`生長進度：${Math.round((z.growth||0)*100)}%${z.mature?'（已成熟，可收穫）':''}`:'尚未播種（小人會自動播種；非適季或肥力不足不播）')
-    +'<br>刪除區域只移除種植標記，已種作物保留可收穫。</div>';
+    +'</div>';
  }else if(o.type==='object'&&o.kind===6){
   const n=(snap.objects||[]).filter(t=>t.kind===6).length;
-  extra=`<div>查庫存/通訊覆蓋半徑：25 格（耗電 5；停電或故障失效）<br>終端數量：${n}<br>電力：${snap.power?Math.floor(snap.power.stored)+'/'+Math.floor(snap.power.cap)+'（發電 '+snap.power.gen.toFixed(0)+'／耗電 '+snap.power.use.toFixed(0)+(snap.power.outage?'；⚠ 停電':'')+'）':'—'}</div>`;
+  extra=`<div>查庫存/通訊覆蓋半徑：25 格<br>終端數量：${n}</div>`;
  }else if(o.type==='object'&&o.kind===14){
-  extra=`<div>研究點：${snap.research?Math.floor(snap.research.points):0}　目前研究：${(snap.research&&snap.research.current?techZh(snap.research.current):'無')}<br>已解鎖：${((snap.research&&snap.research.unlocked)||[]).map(techZh).join('、')||'無'}</div>`;
+  extra='';
  }else if(o.type==='object'&&(o.kind===15||o.kind===16)){
-  extra=`<div>${o.kind===15?'配方：淨水／保存食物／煮馬鈴薯餐（馬鈴薯×3→熟食×2）／煮米飯餐（稻米×2＋淨水×1→熟食×3）':'配方：鋸木板／製作工具／義肢手臂・義肢腿／神經植入體／維修機器'}（生產佇列下單，同一工作站 1 人）</div>`;
+  extra='<div>配方在生產佇列下單（同一工作站 1 人）。</div>';
  }else if(o.type==='object'&&o.kind===4){
   extra='<div>通用生產站（專屬站優先）；研究請用研究台。</div>';
  }else if(o.type==='object'&&(o.kind===3||o.kind===19)){
@@ -1815,37 +1861,31 @@ function renderObjInfo(){
     extra+=`<div>砍伐產量：🪵 木材 ×${big?6:3}${big?'（大樹 2×2，產量與砍伐工時加倍，佔地不可通行）':''}（樹不產食物）`
     +(ob.species==='bamboo'?'<br>竹叢：多格相鄰成叢，移動成本 ×2.0；竹材生產鏈未接，砍伐先產木材。':'')+'</div>';}
    else if(o.kind===18)extra+=`<div>地下水取水：每次生水 ×${ob.yield_count||4}（無限）<br>淨化：爐灶＋鍋具，生水×2→淨水×2</div>`;
-   else if(o.kind===13){const cap=ob.tank_capacity||50,cnt=(o.stored_amount??o.stored_count)||0;
+   else if(o.kind===13){const cap=ob.tank_capacity||50,cnt=(ob.stored_amount??ob.stored_count)||0;
     const pc=Math.max(0,Math.min(100,cnt/cap*100));
     extra+=`<div>存水：${ob.stored_item?(STOCK_ZH[ob.stored_item]||ob.stored_item):'（空缸，可存生水或淨水）'} ${cnt}／${cap} `
      +`<span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${ob.stored_item==='raw_water'?'#8a9a5b':'#4db8e8'}"></span></span>`
-     +`<br>全聚落水缸：${(snap.water&&snap.water.tanks)||0} 缸，總容量 ${(snap.water&&snap.water.tank_capacity_total)||0}（缸內淨水 ${(snap.water&&snap.water.tank_clean)||0}／生水 ${(snap.water&&snap.water.tank_raw)||0}）`
-     +'<br>單缸一種水（分缸）；取水／淨水優先入缸，缸滿溢出儲物區；拆除退還存水。</div>';}
+     +'</div>';}
     else if(o.kind===31)extra+=`<div>掩體值：${Math.round((ob.cover??0.55)*100)}%（躲後方降低被命中率）</div>`;
    else if(o.kind===32)extra+=`<div>狀態：${ob.armed?'🪤 已佈置（敵對踩上觸發）':'⏸ 已觸發，重置中'+(ob.rearm_in!=null?'（還需 '+fmtDur(ob.rearm_in)+'）':'')}</div>`;
-   else if(o.kind===33)extra+=`<div>狀態：${ob.powered===false?'⚠ 未供電（接電網才會射擊）':'供電中'}<br>彈藥（箭）：${ob.ammo??0}／${ob.ammo_capacity??40}${(ob.ammo??0)<=0?' ⚠ 無彈藥（自動從庫存補箭）':''}<br>射程：${ob.turret_range??14} 格</div>`;
+   else if(o.kind===33)extra+=`<div>彈藥（箭）：${ob.ammo??0}／${ob.ammo_capacity??40}${(ob.ammo??0)<=0?' ⚠ 無彈藥（自動從庫存補箭）':''}<br>射程：${ob.turret_range??14} 格</div>`;
    else if(o.kind===25){const rad=ob.sprinkler_radius??3;
      const active=ob.sprinkler_active!=null?!!ob.sprinkler_active:(ob.powered!==false&&!ob.broken);
-     extra+=`<div>狀態：${ob.broken?'⚠ 故障停機，需維修':active?'💧 灑水運作中':'⏸ 未運作（未供電或缺水）'}<br>`
-      +`電力：${ob.powered===false?'未供電':'供電中'}${(ob.power_use||0)>0?'（耗電 '+ob.power_use.toFixed(1)+'）':''}<br>`
-      +`灌溉半徑：${rad} 格（指向／選取顯示半徑圈）<br>`
-      +`故障風險：每次使用 ${(100*(ob.fault_risk||0)).toFixed(2)}%（使用累積，維修重置）</div>`;}
-   else extra+=`<div>數量：${ob.quantity}</div>`;
+     extra+=`<div>狀態：${active?'💧 灑水運作中':'⏸ 未運作'}<br>灌溉半徑：${rad} 格</div>`;}
    if([6,11,12,20,21,22,23,24].includes(o.kind)){
     extra+=`<div>${ob.broken?'⚠ <b style="color:var(--warn-ink)">故障停機，需維修</b><br>':''}`
      +(snap.power&&snap.power.outage&&[6,11,12,24].includes(o.kind)?'⚠ <b style="color:var(--vermillion-ink)">停電中：此裝置失效</b><br>':'')
      +((ob.power_output||0)>0?'發電：'+ob.power_output.toFixed(1)+'<br>':'')
      +((ob.power_use||0)>0?'耗電：'+ob.power_use.toFixed(1)+'<br>':'')
      +(o.kind===22?'燃料（木材）：'+(ob.fuel||0).toFixed(2)+'（自動補木材，沒木材停機）<br>':'')
-     +(o.kind===23?'儲電容量：'+(ob.battery_capacity||200)+'／顆；全聚落 '+(snap.power?Math.floor(snap.power.stored)+'/'+Math.floor(snap.power.cap):'—')+'<br>':'')
-     +(o.kind===24?'通訊覆蓋半徑：40 格<br>':'')
+     +(o.kind===23?'儲電容量：'+(ob.battery_capacity||200)+'／顆<br>':'')
      +'</div>';}
    if(([4,6,11,12,13,14,15,16,20,21,22,23,24,25,33].includes(o.kind)&&ob.fault_risk>0)||ob.burning||ob.broken)
     extra+=`<div>${ob.burning?'🔥 <b style="color:var(--vermillion-ink)">起火中！小人會自動滅火</b><br>':''}`
      +(ob.broken?(o.kind===13?'💧 <b style="color:var(--warn-ink)">水缸破損漏水中，需維修</b><br>':'⚠ <b style="color:var(--warn-ink)">設備故障，需維修</b><br>'):'')
      +`使用次數：${ob.uses||0}（維修後 ${ob.uses_since_maintenance||0} 次）<br>`
      +`故障風險：每次使用 ${(100*(ob.fault_risk||0)).toFixed(2)}%（使用累積，維修重置）</div>`;
-    +(o.kind===2?`<div>材質：${{wood:'木牆（耐久 100，成本木材×2）',stone:'石牆（耐久 300，成本石磚×2）',metal:'金屬牆（耐久 250，成本鋼材×2）'}[ob.material||'wood']}</div>`:'');
+    +(o.kind===2?`<div>材質：${{wood:'木牆（成本木材×2）',stone:'石牆（成本石磚×2）',metal:'金屬牆（成本鋼材×2）'}[ob.material||'wood']}</div>`:'');
   }
  }else if(o.type==='decor'){
   const d=decor.find(d=>d.k===o.kind&&Math.floor(d.x)===o.x&&Math.floor(d.y)===o.y);
@@ -1867,8 +1907,7 @@ function renderObjInfo(){
    +mats
    +`<div>施工進度：${prog}%（剩 ${bp.work_left}/${bp.work_total} 工作量，建造技能越高越快）</div>`
    +`<div>${worker?'施工者：'+worker.name+'（'+jobZh(worker.job)+'）':'目前無人施工（右鍵藍圖→施工，或等自主派工）'}</div>`
-   +objEnvHtml(o)
-   +'<div style="opacity:.7">取消藍圖會全額退還已交付材料；Esc 關閉此卡。</div>';
+   +objEnvHtml(o);
   return;
  }
  const desc=o.type==='decor'?DECOR_INFO[o.kind].desc
@@ -1880,8 +1919,7 @@ function renderObjInfo(){
  document.getElementById('objinfo').innerHTML=
   '<div class="objsel">'
   +`<b>${objTitle(o)}</b> <span style="opacity:.7">座標 ${o.x},${o.y}</span><div>${desc}</div>${move}${extra}`
-  +'</div>'+objEnvHtml(o)
-  +'<div style="opacity:.7">✕／Esc／再點同一格關閉此卡。</div>';
+  +'</div>'+objEnvHtml(o);
 }
 function pickObject(x,y,fx,fy){
  // pending blueprint on the exact cell wins (施工/取消 from its card)
@@ -1954,14 +1992,14 @@ function renderActs(){
     .filter(k=>(stock[k]||0)>0&&!installed.includes(k))
     .map(k=>`<button onclick="installProsthetic(${p.id},'${k}')">🦾 安裝${itemLabel(k)}（庫存 ${stock[k]}）</button>`).join(''):'';
    document.getElementById('acts').innerHTML=
-    (IS_TOUCH?`<div style="opacity:.8;font-size:12px">已選 ${n} 人。長按空地＝移動；長按敵對＝攻擊；長按目標＝優先指派。</div>`:`<div style="opacity:.8;font-size:12px">已選 ${n} 人。右鍵空地＝移動；右鍵敵對＝攻擊；右鍵目標＝優先指派（Shift＝排入佇列）；未選人右鍵目標＝發布指定給全體，依工作優先表派工。</div>`)
+    `<div style="opacity:.8;font-size:12px">已選 ${n} 人。</div>`
     +(p&&p.away?'<div style="color:var(--warn-ink);font-size:12px">🧭 遠征中：不在營地，無法下命令；返回後恢復（遠征面板可召回）。</div>':'')
-    +weaponActsHtml(p)+combatHintHtml(p)
+    +(window._inspTab==='gear'?weaponActsHtml(p):'')+combatHintHtml(p)
     +`<button ${p&&!p.away&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
     +`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`
     +`<button ${p&&!p.away?'':'disabled'} onclick="aiManualBtn(false)">AI 更新方向</button>`
     +`<button ${p&&!p.away?'':'disabled'} onclick="openDialogue(${sel})">📡 指揮官對話</button>`
-    +installBtns;
+    +(window._inspTab==='gear'?installBtns:'');
  }
 
 
@@ -1980,8 +2018,7 @@ function renderDialogue(){
  if(!p){title.textContent='指揮官對話（先選角色）';status.textContent='';log.innerHTML='';return;}
  const cov={camp:'營地通訊覆蓋內',terminal:'終端通訊覆蓋內',relay:'中繼通訊覆蓋內',none:'⚠ 通訊未覆蓋（回營地附近或蓋終端/中繼；停電時終端/中繼失效）'}[p.comm_coverage]||p.comm_coverage||'';
  title.textContent='📡 指揮官對話 — '+p.name;
- status.textContent=cov+'　關係：好感 '+(p.player_affection??0).toFixed(0)+'／信任 '+(p.player_trust??0).toFixed(0)
-  +'　心情 '+p.mood.toFixed(0)+'　目前：'+(p.job?jobZh(p.job):'閒置');
+ status.textContent=cov;
  const entries=(snap.player_dialogue||[]).filter(e=>e.pawn_id===p.id).slice().reverse();
  log.innerHTML=entries.length?entries.map(e=>
   e.role==='player'
@@ -2731,10 +2768,10 @@ function focusCamera(x,y){camX=x+0.5;camY=y+0.5;follow=null;}
 function drawSpeech(p,cx,topY){
  const text=p.speech&&p.speech.text;
  if(!text&&p.job!=='core:socialize')return;
- if((window._bubbleCount=(window._bubbleCount||0)+1)>4)return;
+ if((window._bubbleCount=(window._bubbleCount||0)+1)>3)return;
  const fs=Math.max(11,Math.min(13,T*0.5));
  ctx.save();ctx.font='bold '+fs+'px sans-serif';
- const maxW=130,lines=[];let line='';
+ const maxW=110,lines=[];let line='';
  for(const ch of (text||'💬')){
   if(ctx.measureText(line+ch).width>maxW&&line){lines.push(line);line=ch;}
   else line+=ch;}
@@ -2753,9 +2790,18 @@ function drawSpeech(p,cx,topY){
  bx=Math.max(6-ox,Math.min(bx,cv.width-w-6-ox));
  by=Math.max(52-oy,by);
  const rects=window._bubbleRects||(window._bubbleRects=[]);
- for(let tries=0;tries<3;tries++){
-  if(!rects.some(r=>bx<r.x+r.w&&bx+w>r.x&&by<r.y+r.h&&by+h>r.y))break;
-  by-=h+4;}
+ // T-WEB-28: try right/left/above/below candidates; if every spot
+ // overlaps another bubble, skip this bubble instead of stacking
+ // over the house/pawns (Hu screenshot).
+ const cands=[[bx,by],[bx,by-h-6],[cx-w-T*0.3,by],[cx-w-T*0.3,by-h-6],
+  [bx,by-2*(h+6)],[cx-w/2,by-h-6]];
+ let placed=false;
+ for(const [px,py] of cands){
+  const qx=Math.max(6-ox,Math.min(px,cv.width-w-6-ox));
+  const qy=Math.max(52-oy,py);
+  if(rects.some(r=>qx<r.x+r.w+4&&qx+w+4>r.x&&qy<r.y+r.h+4&&qy+h+4>r.y))continue;
+  bx=qx;by=qy;placed=true;break;}
+ if(!placed){ctx.restore();return;}
  rects.push({x:bx,y:by,w,h});
  const ai=p.speech&&p.speech.source==='ai';
  ctx.shadowColor='rgba(26,20,13,0.25)';ctx.shadowBlur=8;
@@ -3245,7 +3291,6 @@ async function loopOnce(){
       `<li>社會資本：地位 ${(p.social_status??0).toFixed(0)}／影響 ${(p.social_influence??0).toFixed(0)}／嫉妒 ${(p.jealousy??0).toFixed(0)}／抗命 ${(p.defiance??0).toFixed(0)}　派系 ${factionZh(p.faction)}${p.is_leader?'　👑 組長':''}</li>`,
       `<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`,
       p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
-      rawBullets?`<li>AI 原始回應：<ul style="margin:2px 0 2px 16px;padding:0">${rawBullets}</ul></li>`:'',
     ].join('');
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
@@ -3263,10 +3308,6 @@ async function loopOnce(){
        (p.health&&p.health.conditions&&p.health.conditions.length?
          `<div style="font-size:12px;color:var(--vermillion-ink)">🩺 ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b>🆘 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
-       (isDrafted(p)?`<div style="font-size:12px"><b style="color:var(--vermillion-ink)">徵召中（右鍵敵對攻擊）</b></div>`:'')+
-         (p.away?`<div style="color:var(--warn-ink)"><b>🧭 遠征中</b>${p.expedition_id!=null?'（遠征 #'+p.expedition_id+(expName?'：'+esc(expName):'')+'）':''}：不在營地地圖上，暫停派工／需求／社交；遠征面板可召回。</div>`:'')+
-         (p.leader_assignment?`<div style="font-size:12px">${esc(leaderAssignmentText(p.leader_assignment))}</div>`:'')+
-       (p.speech?`<div>${p.speech.source==='ai'?'🤖':'💬'}「${esc(p.speech.text)}」</div>`:'')+
        `<div style="font-size:12px">${p.indoor?'🏠 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):'🌳 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
        ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:'')))+panel('ai',sec('方向與決策',
        `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${p.job_target&&p.job_target.via_direction?' 🧭（方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):'（依方向/需求）'}</div>`+
@@ -3280,9 +3321,7 @@ async function loopOnce(){
        `<div>👕 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
        `<div>⚔️ 武器：${esc(weaponLabel(pawnWeapon(p)))}${esc(weaponDetailText(p))}</div>`+
        `<div>🦾 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`+
-       `<div style="font-size:12px;opacity:.85">裝備/安裝按鈕在下方操作區。</div>`)+
-     sec('作息／指派',
-       `<div>作息：${I18N.sched[p.schedule_now]||p.schedule_now||'任意'}　床位：${p.bed?'('+p.bed.x+','+p.bed.y+')':'未指派'}　飲食：${{anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'}[p.diet_policy]||p.diet_policy}　允許區：${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'}</div>`));
+       ``));
   }
   if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
     window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
@@ -3291,14 +3330,14 @@ async function loopOnce(){
   else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
   renderResearch(false);
   const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|建成|藍圖|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/;
-  document.getElementById('matalert').textContent=[
+  const matArr=[
    ...(snap.zone_alerts||[]).map(a=>'⚠ 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
    ...(snap.material_alerts||[]).map(a=>
      a.kind==='bill'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+(a.auto?'（自動訂單）':'')
      :a.kind==='bill_tool'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工具 '+(STOCK_ZH[a.item]||a.item)
      :a.kind==='bill_station'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
      :'⚠ 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+'（'+({cabin2:'小木屋',workshop:'工作間'}[a.label]||BP_ZH[a.label]||a.label)+'）')
-  ].join('\n');
+  ];
   const inc=(snap.incidents||[]).filter(i=>i.status!=='resolved').map(i=>{
      const label=INCIDENT_ZH[i.kind]||('⚠ '+i.kind);
      const jump=i.x!=null?`<a href="#" onclick="focusCamera(${i.x},${i.y});return false" style="color:var(--vermillion-ink);font-weight:bold">${label}${i.name?'：'+esc(i.name):''} (${i.x},${i.y}) 點此跳轉</a>`
@@ -3313,14 +3352,10 @@ async function loopOnce(){
     e.x!=null?`<a href="#" onclick="focusCamera(${e.x},${e.y});return false" style="color:var(--ink);text-decoration:none">${esc(e.text)}</a>`
     :esc(e.text));
   const evAll=[...hostileAlertsHtml(),...inc,...evHtml];
-  setHtmlCached('ev',evAll.join('<br>')||'（無重要事件）');
   feedHistory(snap);
   // T-WEB-12: resident events list -> alert-count badge only;
   // clicking it opens the history panel (events tab).
-  const matArr=document.getElementById('matalert').textContent
-   .split('\n').filter(Boolean);
   const alertN=evAll.length+matArr.length;
-  document.getElementById('alertcount').textContent=alertN;
   document.getElementById('events').style.display=alertN?'block':'none';
   // T-WEB-25 WoW quest tracker: current alerts as shadowed text
   // lines under the minimap, no panel/background; header and
@@ -3343,7 +3378,7 @@ async function loopOnce(){
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
      ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
-  :bpMode?'點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖'+(archCostText(bpMode)?'，材料：'+archCostText(bpMode):'（免費）')+'；Esc 取消':'';
+  :bpMode?'點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
   if(document.getElementById('prodwin').style.display==='block'&&winRenderDue('prodwin'))renderBills();
   if(document.getElementById('dialoguewin').style.display==='block'&&winRenderDue('dialoguewin'))renderDialogue();
   if(document.getElementById('workwin').style.display==='block'&&winRenderDue('workwin'))renderWork();
@@ -3366,9 +3401,6 @@ function renderResearch(force){
  const r=snap.research||{},defs=r.defs||[];
  const pw=snap.power;
  let h='<div>研究點 <b>'+Math.floor(r.points||0)+'</b>'
-  +(pw?'　電力 '+Math.floor(pw.stored)+'/'+Math.floor(pw.cap)
-    +'（發電 '+pw.gen.toFixed(0)+'／耗電 '+pw.use.toFixed(0)
-    +(pw.outage?'；<b style="color:var(--vermillion-ink)">停電</b>':'')+'）':'')
   +'　目前研究：<b>'+(r.current?techZh(r.current):'無')+'</b></div>'
   +'<div style="font-size:12px;opacity:.85;margin:4px 0">研究台累積研究點；先研究前置科技才能選後續。開局舊太陽能板＋電池可直接用，研究是解鎖新建。</div>';
  const cats=[['power','⚡ 電力'],['comms','📡 通訊'],['medicine','💊 醫療'],['agriculture','🌱 農業']];
@@ -3445,17 +3477,14 @@ function buildArchMenu(){
    mkBtn(r,'小木屋（2人）',e=>setBpMode('prefab:cabin2',e.target),bpMode==='prefab:cabin2');
    mkBtn(r,'工作間（工作站＋儲物＋燈）',e=>setBpMode('prefab:workshop',e.target),bpMode==='prefab:workshop');
    const note=row('');note.innerHTML='<span style="opacity:.75;font-size:12px">'
-     +'預製藍圖獨立於建造之外：整組放置、逐格交付施工、右鍵藍圖可優先施工／取消整組。R 旋轉。與既有藍圖/建築重疊的格子跳過不收費；地面樹/漿果/礦/物品先採集搬走再施工。</span>';
+     +'整組放置、逐格交付施工；重疊格跳過不收費，地面資源先清除再施工。</span>';
    return;}
  const cats=row('分類');
  for(const [c,label] of ARCH_CATS)
    mkBtn(cats,label,()=>setArchCat(c),archCat===c);
  const items=row('');
  if(archCat==='orders'){ // RW Orders: designations for everyone
-   for(const [kind,label] of [['chop','🪓 指定砍樹'],['gather','🧺 指定採集（漿果叢）'],
-       ['mine','⛏️ 指定開採'],['sow','🌱 指定播種'],
-        ['harvest','🌾 指定收穫'],['demolish','🧨 指定拆除'],
-       ['haul','📦 指定搬運'],['fetch_water','🪣 指定取水（河邊／井）'],['maintain','🔧 指定維修保養'],['extinguish','🧯 指定滅火'],['cancel','✕ 取消指定']])
+   for(const [kind,label] of [['maintain','🔧 指定維修保養'],['extinguish','🧯 指定滅火']])
      mkBtn(items,label,e=>setBpMode('designate:'+kind,e.target),
        bpMode==='designate:'+kind);
    return;}
@@ -3502,7 +3531,7 @@ cv.addEventListener('contextmenu',e=>{
  if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;
    designateDrag=null;return;} // right-click cancels placement (RW)
  const r=cv.getBoundingClientRect();
- const sx=e.clientX-r.left, sy=e.clientY-r.top;
+ const _p=eventPos(e),sx=_p.x,sy=_p.y;
  const fx=camX+(sx-cv.width/2)/T, fy=camY+(sy-cv.height/2)/T;
  const x=Math.floor(fx), y=Math.floor(fy);
  if(x<0||y<0||x>=snap.w||y>=snap.h)return;
@@ -3743,7 +3772,7 @@ function renderWork(){
 // and save never contain it). Transport differs per client:
 // server = core worker thread calls the model; Pages = browser
 // fetch direct to the local model (CORS must allow this origin).
-function inspTab(name,btn){window._inspTab=name;const root=btn.closest('#inspector');root.querySelectorAll('[data-insptab]').forEach(b=>b.classList.toggle('on',b.dataset.insptab===name));root.querySelectorAll('[data-insppanel]').forEach(p=>p.style.display=p.dataset.insppanel===name?'block':'none');}
+function inspTab(name,btn){window._inspTab=name;if(typeof renderActs==='function')renderActs();const root=btn.closest('#inspector');root.querySelectorAll('[data-insptab]').forEach(b=>b.classList.toggle('on',b.dataset.insptab===name));root.querySelectorAll('[data-insppanel]').forEach(p=>p.style.display=p.dataset.insppanel===name?'block':'none');}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,
  c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let aiSettings={enabled:false,endpoint:'http://localhost:11434/v1',
@@ -3883,7 +3912,7 @@ document.addEventListener('pointerdown',()=>{window._uiPointerDown=true;},true);
  ()=>{setTimeout(()=>{window._uiPointerDown=false;},60);},true));
 const PANEL_IDS=['research','prodwin','dialoguewin','missionwin','syswin',
  'expeditionwin','savewin','menuwin','workwin','schedwin','assignwin',
- 'aiwin','seedwin','settingswin','charselwin','debugwin','archmenu',
+ 'aiwin','seedwin','settingswin','charselwin','archmenu',
  'historywin'];
 function panelOpen(id){const el=document.getElementById(id);
  return el&&el.style.display==='block'&&!el.classList.contains('embedded');}
@@ -4259,8 +4288,7 @@ async function cancelMissionUI(id){
 function renderMissions(){
  const el=document.getElementById('missionlist');if(!el)return;
  const ms=(snap&&snap.missions)||[];
- el.innerHTML=leaderHtml()
-  +(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:12px;margin:6px 0;background:var(--washi-bright)">
+ el.innerHTML=(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:12px;margin:6px 0;background:var(--washi-bright)">
    <b>${esc(m.title)}</b>　${{active:'進行中',completed:'✅ 已完成',cancelled:'已取消'}[m.status]||m.status}
    <div style="height:10px;background:var(--track);border-radius:5px;margin:6px 0"><div style="height:10px;width:${m.progress_pct||0}%;background:${m.status==='completed'?'var(--moss-ink)':'var(--warn-ink)'};border-radius:5px"></div></div>
    <div style="font-size:12px;opacity:.9">藍圖 ${m.blueprint_done}/${m.blueprint_total}（${m.progress_pct||0}%）　目標 ${m.goal_current}/${m.target_count}
