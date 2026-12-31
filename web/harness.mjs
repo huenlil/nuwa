@@ -158,8 +158,8 @@ vm.runInContext(`
 `, sandbox);
 const schedHtml = els.get('schedgrid')?.innerHTML || '';
 const assignHtml = els.get('assigngrid')?.innerHTML || '';
-const objInfo = els.get('info')?.innerHTML || '';
-const objActs = els.get('acts')?.innerHTML || '';
+const objInfo = els.get('objinfo')?.innerHTML || '';
+const objActs = els.get('objacts')?.innerHTML || '';
 const aiInfo = els.get('aiinfo')?.textContent || '';
 const state = vm.runInContext(
   '({camX,camY,dbgLogLen:(typeof dbgLog!=="undefined"?dbgLog.length:-1),loopErr:window._loopErr||null})',
@@ -248,16 +248,16 @@ const waterUi = vm.runInContext(`
     yield_count:4,material:null,bed_owner:null,regrow_in:null});
   selObj={type:'object',x:47,y:50,kind:18};
   renderObjInfo(); renderObjActs();
-  const wellInfo=document.getElementById('info').innerHTML;
-  const wellActs=document.getElementById('acts').innerHTML;
+  const wellInfo=document.getElementById('objinfo').innerHTML;
+  const wellActs=document.getElementById('objacts').innerHTML;
   const deepIdx=snap.terrain.indexOf(6);
   const dx=deepIdx%snap.w, dy=Math.floor(deepIdx/snap.w);
   selObj={type:'terrain',x:dx,y:dy,kind:6};
   renderObjInfo(); renderObjActs();
   drawTerrainTile(dx,dy,6); drawTerrainTile(dx,dy,5); drawWell(47,50);
   ({wellInfo,wellActs,
-    deepInfo:document.getElementById('info').innerHTML,
-    deepActs:document.getElementById('acts').innerHTML})
+    deepInfo:document.getElementById('objinfo').innerHTML,
+    deepActs:document.getElementById('objacts').innerHTML})
 `, sandbox);
 // Water tanks + save UI (2026-12-29): tank card level, top-bar tank
 // chip, save window renders slots/settings for both backends.
@@ -272,8 +272,8 @@ const tankSaveUi = vm.runInContext(`
   renderSurvival(); drawWaterTank(47,52,snap.objects[snap.objects.length-1]);
   selObj={type:'object',x:47,y:52,kind:13};
   renderObjInfo(); renderObjActs();
-  const tankInfo=document.getElementById('info').innerHTML;
-  const tankActs=document.getElementById('acts').innerHTML;
+  const tankInfo=document.getElementById('objinfo').innerHTML;
+  const tankActs=document.getElementById('objacts').innerHTML;
   const surv2=document.getElementById('survival').innerHTML;
   ({tankInfo,tankActs,surv2,
     saveMode:snap.save&&snap.save.mode,
@@ -288,8 +288,8 @@ const extraUi = vm.runInContext(`
     broken:false});
   selObj={type:'object',x:48,y:48,kind:19};
   renderObjInfo(); renderObjActs();
-  const bagInfo=document.getElementById('info').innerHTML;
-  const bagActs=document.getElementById('acts').innerHTML;
+  const bagInfo=document.getElementById('objinfo').innerHTML;
+  const bagActs=document.getElementById('objacts').innerHTML;
   drawSleepingBag(48,48);
   snap.incidents=[{id:0,kind:'fire',x:51,y:50,status:'active'}];
   snap.event_details=[{tick:1,kind:'incident_fire',x:51,y:50,
@@ -313,10 +313,10 @@ const powerResearchUi = vm.runInContext(`
   let solarInfo='',batteryInfo='';
   if(solar){selObj={type:'object',x:solar.x,y:solar.y,kind:20};
     renderObjInfo();renderObjActs();drawSolarPanel(solar.x,solar.y,solar);
-    solarInfo=document.getElementById('info').innerHTML;}
+    solarInfo=document.getElementById('objinfo').innerHTML;}
   if(battery){selObj={type:'object',x:battery.x,y:battery.y,kind:23};
     renderObjInfo();renderObjActs();drawBattery(battery.x,battery.y,battery);
-    batteryInfo=document.getElementById('info').innerHTML;}
+    batteryInfo=document.getElementById('objinfo').innerHTML;}
   drawWindTurbine(55,48,{kind:21,broken:false,power_output:10});
   drawWoodGenerator(55,50,{kind:22,broken:false,power_output:25,fuel:1.5});
   drawRelay(56,50,{kind:24,broken:false,powered:true});
@@ -489,7 +489,7 @@ const batchUi = vm.runInContext(`
   snap.crops.push({x:43,y:43,crop:'rice',growth:0.5,moisture:0.6});
   selObj={type:'zone',x:43,y:43,kind:7};
   renderObjInfo();
-  const zoneMoisture=document.getElementById('info').innerHTML;
+  const zoneMoisture=document.getElementById('objinfo').innerHTML;
   selObj=null;
   const i18n={meal:itemZh('meal'),cheese:itemZh('cheese'),
    meat:itemZh('meat'),leather:itemZh('leather'),cloth:itemZh('cloth'),
@@ -584,8 +584,8 @@ const batch2Ui = await vm.runInContext(`(async()=>{
     sprinkler_active:false});
   drawSprinkler(54,52,{...sprinklerObj,powered:false,
     sprinkler_active:false});
-  const sprinklerInfo=document.getElementById('info').innerHTML;
-  const sprinklerActs=document.getElementById('acts').innerHTML;
+  const sprinklerInfo=document.getElementById('objinfo').innerHTML;
+  const sprinklerActs=document.getElementById('objacts').innerHTML;
   // pawn away / prosthetics / leader assignment (both clients:
   // pages snap is the WASM snapshot object, still mutable here)
   const p0=snap.pawns[0],p1=snap.pawns[1];
@@ -662,8 +662,8 @@ const batch3Ui = await vm.runInContext(`(async()=>{
   renderActs();
   const combatActs=document.getElementById('acts').innerHTML;
   selHostile=11;renderHostileInfo(snap.hostiles[0]);
-  const hostileInfo=document.getElementById('info').innerHTML;
-  const hostileActs=document.getElementById('acts').innerHTML;
+  const hostileInfo=document.getElementById('objinfo').innerHTML;
+  const hostileActs=document.getElementById('objacts').innerHTML;
   selHostile=null;
   const refugee={id:3,kind:'refugee',status:'pending',preview:{
     name:'阿禾',background:'流浪醫師',
@@ -791,10 +791,10 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   const powerText=powerSummaryText();
   selObj={type:'object',x:26,y:25,kind:11};
   renderObjInfo();renderObjActs();
-  const lampInfo=document.getElementById('info').innerHTML;
+  const lampInfo=document.getElementById('objinfo').innerHTML;
   selObj={type:'terrain',x:25,y:25,kind:0};
   renderObjInfo();
-  const wireCellInfo=document.getElementById('info').innerHTML;
+  const wireCellInfo=document.getElementById('objinfo').innerHTML;
   selObj=null;
   snap.blueprint_defs=[...(snap.blueprint_defs||[]).filter(
       d=>d.structure!=='wire'),
@@ -810,7 +810,7 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   snap.hostiles=[{id:21,kind:'raider',x:52,y:48,hp:30,max_hp:50,
     cover:0.25}];
   renderHostileInfo(snap.hostiles[0]);
-  const hostileCoverInfo=document.getElementById('info').innerHTML;
+  const hostileCoverInfo=document.getElementById('objinfo').innerHTML;
   selHostile=null;
   p1.away=true;p1.expedition_id=8;
   snap.expeditions=[{id:8,name:'東丘採集遠征',seed:777,
@@ -1011,6 +1011,24 @@ const charSelTest = await vm.runInContext(`
   })()
 `, sandbox);
 
+const popupTest = vm.runInContext(`(()=>{
+  sel=snap.pawns[0].id;selSet=new Set([sel]);
+  selObj={type:'terrain',x:44,y:44,kind:0};
+  showObjPopup(44,44,400,300);renderObjInfo();renderObjActs();
+  const el=document.getElementById('objpopup');
+  const open=el.style.display==='block'
+    && document.getElementById('objinfo').innerHTML.includes('草地');
+  const nearClick=el.style.left==='414px'&&el.style.top==='314px';
+  showObjPopup(44,44,1590,890);
+  const clamped=parseInt(el.style.left)<=1600-320
+    && parseInt(el.style.top)<=900-220;
+  const pawnKept=sel===snap.pawns[0].id;
+  closeObjPopup();
+  return {open,nearClick,clamped,pawnKept,
+    closed:el.style.display==='none',
+    cleared:selObj===null
+      && document.getElementById('objinfo').innerHTML==='' };
+})()`, sandbox);
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -1072,7 +1090,7 @@ const checks = [
   ['T-WEB-04 minimap clear of inspector/events',
     html.includes('function minimapRect()')
     && html.includes('my:196')
-    && html.includes('#inspector{top:152px;bottom:132px;left:10px')
+    && html.includes('#inspector{top:122px;bottom:132px;left:10px')
     && html.includes('#events{max-height:118px}')],
   ['T-WEB-05 inspector compact/collapsible/exclusive',
     html.includes('width:min(300px,32vw)')
@@ -1083,12 +1101,31 @@ const checks = [
     && html.includes("if(except!=='inspector')setInspCollapsed(true)")
     && html.includes('id="insptoggle"')],
   ['T-WEB-06 left/right HUD balance',
-    html.includes('#inspector{top:152px;bottom:132px;left:10px;width:min(300px,32vw)')
+    html.includes('#inspector{top:122px;bottom:132px;left:10px;width:min(300px,32vw)')
     && html.includes('#topbar{top:346px;bottom:132px;right:10px')
     && html.includes('#events{top:58px;right:10px')
     && html.includes('#clockbar{bottom:58px;right:10px')
-    && html.includes('#terraininfo{bottom:58px;left:10px')
     && html.includes('mx:cv.width-mw-10,my:196')],
+  ['T-WEB-07 terrain/object info is click popup, no resident bar',
+    !html.includes('terraininfo')
+    && html.includes('id="objpopup"')
+    && html.includes('id="objpopupx" onclick="closeObjPopup()"')
+    && html.includes('#objpopup{display:none;z-index:18;width:min(320px,92vw)')
+    && html.includes('function showObjPopup(x,y,sx,sy)')
+    && html.includes('function closeObjPopup()')
+    && html.includes("document.getElementById('objinfo')")
+    && html.includes("document.getElementById('objacts')")
+    && html.includes('closeObjPopup();return;} // click same target')
+    && html.includes('if(selObj||selHostile!=null){closeObjPopup();return;}')
+    && popupTest.open && popupTest.nearClick && popupTest.clamped
+    && popupTest.closed && popupTest.cleared
+    && popupTest.pawnKept],
+  ['T-WEB-07 pawnbar compact single row',
+    html.includes('width:76px;height:44px')
+    && !html.includes('width:92px;height:64px')
+    && html.includes('#pawnbar .pname{font-size:12px')
+    && html.includes('#pawnbar small{font-size:10px')
+    && html.includes('#inspector{top:122px;bottom:132px;left:10px')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
@@ -1113,7 +1150,7 @@ const checks = [
   ['left stock excludes top-bar items, keeps others',
     surv.resHtml.includes('鋸子') && !surv.resHtml.includes('食物')],
   ['pawn cards fixed size + ellipsis',
-    html.includes('width:92px;height:64px')
+    html.includes('width:76px;height:44px')
     && html.includes('text-overflow:ellipsis')],
   ['debug AI audit bullets, no &quot;',
     surv.dbgText.includes('• 目標：補水')

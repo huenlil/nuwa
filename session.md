@@ -96,3 +96,5 @@
 - 2026-12-31 T-WEB-05：web inspector 縮至 min(300px,32vw)/12px/top346 bottom132（events 同寬），可收合標題列，與面板互斥（開面板收合 inspector、選人/物件展開並關面板）；harness 兩版 ALL OK，未 push。
 
 - 2026-12-31 T-WEB-06（Hu「左側空間要利用」）：web 兩版 inspector 移左欄（top152/bottom132/left10/300px），其他庫存移右欄 minimap 下（top346/bottom132/right10/170px），events/minimap/時鐘右欄、地形資訊左下；harness 定位斷言＋兩版 ALL OK、node --check 通過；未 push、未真機 iPad 驗證。
+
+- 2026-12-31 T-WEB-07（Hu「地形跟物品應該是在點擊時候pop up」＋「上方人物資訊空間也佔太多了」）：web 兩版移除常駐 #terraininfo hover 欄；地形/物品/物件/藍圖/區域/敵對資訊改 #objpopup 浮動卡（showObjPopup 近點擊定位+viewport clamp、寬 min(320px,92vw)、限高捲動、✕ 鈕），renderObjInfo/renderObjActs/renderHostileInfo 改寫 objinfo/objacts，不再覆寫左欄小人 inspector（分頁維持、loop 獨立刷新 pawn info/acts）；關閉：再點同一目標、Esc（階層 ctx>mode>popup>selection）、✕、選小人、開任何面板（closePanels）、minimap 跳轉、刪區域；點擊物件保留小人選取（popup 優先指派鈕可用）。pawnbar 卡 92×64→76×44、名字 12px/心情條 4px/動作 10px、容器 padding 縮，inspector top 152→122 回收空間。harness：物件/敵對斷言改讀 objinfo/objacts、新增 T-WEB-07 popup 功能測試（開啟/近點擊 414,314/clamp/關閉清空/小人選取保留）＋pawnbar 尺寸斷言；node --check harness+兩版 inline JS；real snapshot harness 兩版 ALL OK。未 push、未真機 iPad 驗證。
