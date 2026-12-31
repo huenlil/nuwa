@@ -37,7 +37,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #topbar{top:346px;bottom:66px;right:10px;width:min(170px,20vw);box-sizing:border-box;font-size:13px;line-height:1.6;overflow:auto}
 #events{top:58px;right:10px;width:min(300px,32vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
 #clockbar{margin-left:auto;display:inline-flex;align-items:center;gap:2px;flex:none;font-size:13px}
-#clockbar #tick{font-weight:600}
+#clockbar #tick{font-weight:700;font-size:15px;white-space:nowrap;padding:3px 10px;margin-right:4px;border:1.5px solid #9A7A52;border-radius:999px;background:#3A332C;color:#F0E8DC;font-variant-numeric:tabular-nums}
 #clockbar button.sel{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #objpopup{display:none;z-index:18;width:min(320px,92vw);max-height:calc(100dvh - 140px);overflow:auto;overscroll-behavior:contain;font-size:12px;line-height:1.45;padding:8px 10px;box-sizing:border-box}
 #objpopup .objsel{border-bottom:2px solid var(--vermillion,#c85a44);padding-bottom:6px;margin-bottom:6px}
@@ -256,6 +256,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉">✕</button><div id="objinfo"></div><div id="objacts"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:60px;height:60px;border-radius:50%;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
+<div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:60px;height:60px;border-radius:50%;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:60px;height:60px;border-radius:50%;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
 <div id="ctxmenu"></div>
 <div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">🪓</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">🧺</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">⛏️</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">🪣</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">📦</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">🌱</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">🌾</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">🧨</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals',true)" data-menu="animals">Animals</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">Wildlife</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">Research</button><button onclick="openMissions(true)" data-menu="mission">Missions</button><button onclick="openSystems('trade',true)" data-menu="world">World</button><button onclick="openExpeditions(true)" data-menu="expedition">Expedition</button><button onclick="openHistory()" data-menu="history">History</button><button onclick="openSystems('factions',true)" data-menu="factions">Factions</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">指揮官任務</h3>
@@ -1279,6 +1280,7 @@ function drawTargetLine(){
 const pawnPos={};
 let snap=null, sel=null, bpMode=false, snapW=32, snapH=32;
 let hoverCell=null, cabinRot=0, lampGlow=[], moveMode=null, eraseDrag=null, suppressClick=false;
+let placeConfirmCell=null; // T-WEB-45 locked preview cell for ✓ deploy
 // RimWorld controls state: multi-select set (sel = primary), same-type
 // object selection, Architect tab/category, debug overlays, speed keys
 let selSet=new Set(), selObjs=[], archTab='build', archCat='structure';
@@ -1564,8 +1566,16 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
    ||Math.hypot(rel.x-st.x,rel.y-st.y)>TOUCH_TAP_PX);
   synthMouse('mousemove',rel);synthMouse('mouseup',rel);
   if(dragged){suppressClick=true;
-   setTimeout(()=>{suppressClick=false;},350);return;}
+   setTimeout(()=>{suppressClick=false;},350);
+   // T-WEB-45 (Hu): after drag-positioning, deploy from the
+   // preview itself via ✓/✕ -- never tap beside it on the map
+   // (that deployed at the tap cell and the position was lost).
+   // Lock the preview cell NOW; confirm uses this cell only.
+   showPlaceConfirm(hoverCell?{x:hoverCell.x,y:hoverCell.y}
+     :screenCell(rel.x,rel.y));
+   return;}
   if(!postsOnUp)suppressClick=false;
+  hidePlaceConfirm();
   synthMouse('click',rel);
   suppressClick=true;setTimeout(()=>{suppressClick=false;},350);return;}
  if(st.mode==='tap'&&!st.moved&&!st.longFired
@@ -1583,6 +1593,53 @@ cv.addEventListener('mousemove',e=>{
   hoverCell=c;const x=c.x,y=c.y; if(eraseDrag){eraseDrag.x2=x;eraseDrag.y2=y;}
   if(designateDrag){designateDrag.x2=x;designateDrag.y2=y;}
 });
+// T-WEB-45: single deploy path shared by tap/click and the ✓
+// confirm button. Confirm passes the LOCKED preview cell, so the
+// deployed cell always equals the preview cell (Hu: tapping beside
+// the preview deployed at the tap cell and the position was lost).
+function isPlacementMode(){return !!(moveMode||(bpMode&&bpMode!=='erase'
+ &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
+   ||bpMode.startsWith('allowed:')))));}
+function deployAt(x,y){
+  if(moveMode){post('/move',{from_x:moveMode.x,from_y:moveMode.y,x,y});
+    moveMode=null;hidePlaceConfirm();return true;}
+  // T-WEB-26 double-tap deploy (Hu: originally double-click deployed):
+  // first tap/click places, the second of a double-tap on the same
+  // cell+mode within 500ms must not double-post.
+  if(bpMode&&bpMode!=='erase'
+     &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
+        ||bpMode.startsWith('allowed:')))){
+    const pk=bpMode+'@'+x+','+y,now=Date.now();
+    if(window._lastPlace&&window._lastPlace.k===pk
+       &&now-window._lastPlace.t<500)return false;
+    window._lastPlace={k:pk,t:now};}
+  if(typeof bpMode==='string'&&bpMode.startsWith('prefab:')){
+    const d=snap&&snap.prefabs&&snap.prefabs.find(q=>q.id===bpMode.slice(7));
+    if(d){const w=cabinRot%2?d.h:d.w,h=cabinRot%2?d.w:d.h;
+      post('/blueprint',{prefab:d.id,x:x-Math.floor(w/2),y:y-Math.floor(h/2),rotation:cabinRot});}
+    hidePlaceConfirm();return true;}
+  if(bpMode==='erase')return false; // mouseup already erased the box
+  if(bpMode){post('/blueprint',{x,y,structure:bpMode});
+    hidePlaceConfirm();return true;}
+  return false;}
+function showPlaceConfirm(cell){placeConfirmCell=cell;syncPlaceConfirm();}
+function hidePlaceConfirm(){placeConfirmCell=null;
+ const el=document.getElementById('placeconfirm');
+ if(el)el.style.display='none';}
+function cancelPlaceConfirm(){hidePlaceConfirm();} // keep mode+preview
+function confirmPlace(){if(!placeConfirmCell||!isPlacementMode()){
+   hidePlaceConfirm();return;}
+ const c=placeConfirmCell; // locked preview cell, never the tap cell
+ deployAt(c.x,c.y);}
+function syncPlaceConfirm(){
+ const el=document.getElementById('placeconfirm');if(!el)return;
+ if(!placeConfirmCell||!isPlacementMode()){el.style.display='none';return;}
+ const p=cellScreen(placeConfirmCell.x,placeConfirmCell.y);
+ const vw=(typeof innerWidth!=='undefined'&&innerWidth)||cv.width;
+ const vh=(typeof innerHeight!=='undefined'&&innerHeight)||cv.height;
+ el.style.display='flex';
+ el.style.left=Math.max(6,Math.min(vw-140,p.x-65))+'px';
+ el.style.top=Math.max(6,Math.min(vh-140,p.y+18))+'px';}
 cv.onclick=e=>{
   if(suppressClick){suppressClick=false;return;}
   const pos=eventPos(e),sx=pos.x,sy=pos.y;
@@ -1592,24 +1649,8 @@ cv.onclick=e=>{
     camX=(sx-mx)/mw*snap.w; camY=(sy-my)/mw*snap.h; follow=null; closeObjPopup(); return;}
   if(drag&&drag.moved)return;
   const _c=screenCell(sx,sy),x=_c.x,y=_c.y;
-  if(moveMode){post('/move',{from_x:moveMode.x,from_y:moveMode.y,x,y});
-    moveMode=null;return}
-  // T-WEB-26 double-tap deploy (Hu: originally double-click deployed):
-  // first tap/click places, the second of a double-tap on the same
-  // cell+mode within 500ms must not double-post.
-  if(bpMode&&bpMode!=='erase'
-     &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
-        ||bpMode.startsWith('allowed:')))){
-    const pk=bpMode+'@'+x+','+y,now=Date.now();
-    if(window._lastPlace&&window._lastPlace.k===pk
-       &&now-window._lastPlace.t<500)return;
-    window._lastPlace={k:pk,t:now};}
-  if(typeof bpMode==='string'&&bpMode.startsWith('prefab:')){
-    const d=snap&&snap.prefabs&&snap.prefabs.find(q=>q.id===bpMode.slice(7));
-    if(d){const w=cabinRot%2?d.h:d.w,h=cabinRot%2?d.w:d.h;
-      post('/blueprint',{prefab:d.id,x:x-Math.floor(w/2),y:y-Math.floor(h/2),rotation:cabinRot});}return}
+  if(deployAt(x,y))return;
   if(bpMode==='erase')return; // mouseup already erased the box
-  if(bpMode){post('/blueprint',{x,y,structure:bpMode});return}
   if(!snap)return;
   const fx=camX+(sx-cv.width/2)/T, fy=camY+(sy-cv.height/2)/T;
   const hostile=pickHostile(fx,fy);
@@ -2016,12 +2057,13 @@ function objEnvHtml(o){
  const ti=TERRAIN_INFO[tc]||TERRAIN_INFO[0];
  const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0}[tc]??0;
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
+ const room=(snap.rooms||[]).find(r=>o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
  const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'';
  const wtxt=(typeof weatherText==='function'&&snap.weather)?weatherText(snap.weather):'';
  const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
  return '<div class="objenv"><h4>地形／環境</h4>'
   +(showTerrain?'<div>地形：'+ti.name+'（'+ti.move+'）　肥力：'+fert.toFixed(2)+'</div>':'')
-  +(ob?'<div>'+(ob.indoor?'🏠 室內':'🌳 室外')+'</div>':'')
+  +(ob?'<div>'+(ob.indoor?'🏠 室內'+(room?'（'+(ROOM_ZH[room.label_key]||room.purpose)+'）':''):'🌳 室外')+'</div>':'')
   +(snap.outdoor_temp!=null?'<div>室外溫度：'+snap.outdoor_temp.toFixed(0)+'°C</div>':'')
   +'</div>';}
 function renderObjInfo(){
@@ -2193,7 +2235,7 @@ addEventListener('keydown',e=>{
   if(m&&m.style.display==='block'){hideCtx();return;}
   if(document.querySelector('.menugroup.open')){closeSubmenus();return;}
   if(anyPanelOpen()){closePanels();return;}
-  if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;
+  if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;hidePlaceConfirm();
     designateDrag=null;return;}
   if(selObj||selHostile!=null){closeObjPopup();return;}
   sel=null;selSet=new Set();follow=null;
@@ -2329,6 +2371,92 @@ function drawSparks(cx,cy,seed){
   ctx.stroke();}
  ctx.globalAlpha=1;}
 
+// T-WEB-44 organic shoreline (Hu: river still square): autotile blob
+// path per water tile instead of a square fillRect. Land-facing edges
+// inset by a continuous sine wave in global coords (neighbouring shore
+// tiles line up, shoreline undulates instead of running straight),
+// convex corners round off, concave corners (diagonal land) cut in,
+// sand underlay + foam line along the shore. Deep tiles also inset
+// slightly against shallow neighbours for a blended depth step.
+function waterPath(x,y,tc,expand){ // builds path, returns foam segments
+ const px=x*T,py=y*T;
+ const code=(dx,dy)=>{const xx=x+dx,yy=y+dy;
+  if(xx<0||yy<0||xx>=snap.w||yy>=snap.h)return 6; // river exits map flush
+  return (snap.terrain||[])[yy*snap.w+xx]||0;};
+ const isW=c=>c===5||c===6;
+ // edge kind: 0 same/deeper water (flush seam), 1 shallow neighbour of a
+ // deep tile (soft step), 2 land (shoreline)
+ const kind=c=>!isW(c)?2:(tc===6&&c===5)?1:0;
+ const K={n:kind(code(0,-1)),e:kind(code(1,0)),
+          s:kind(code(0,1)),w:kind(code(-1,0))};
+ const D={nw:isW(code(-1,-1)),ne:isW(code(1,-1)),
+          se:isW(code(1,1)),sw:isW(code(-1,1))};
+ const inset=(dir,t)=>{const k=K[dir];if(!k)return 0;
+  if(k===1){const g=(dir==='n'||dir==='s')?x+t:y+t;
+   return Math.max(0,0.06+0.035*Math.sin(g*2.1+{n:1.3,s:4.0,w:2.6,e:5.3}[dir])-expand);}
+  const g=(dir==='n'||dir==='s')?x+t:y+t;
+  const ph={n:1.3,s:4.0,w:2.6,e:5.3}[dir];
+  return Math.max(expand?-0.04:0.03,
+    0.10+0.055*Math.sin(g*2.1+ph)-expand);};
+ // point on edge dir at clockwise distance `along` from its start corner
+ // (n: left->right, e: top->bottom, s: right->left, w: bottom->top);
+ // inset t is the unit coord along the edge so the wave is continuous
+ const pt=(dir,along)=>{
+  if(dir==='n')return [along,inset('n',along)];
+  if(dir==='e')return [1-inset('e',along),along];
+  if(dir==='s')return [1-along,1-inset('s',1-along)];
+  return [inset('w',1-along),1-along];};
+ // corners clockwise: [diag, inDir, outDir, cx, cy, sx, sy]
+ const corners=[['nw','w','n',0,0,1,1],['ne','n','e',1,0,-1,1],
+                ['se','e','s',1,1,-1,-1],['sw','s','w',0,1,1,-1]];
+ const cps=corners.map(([d,inD,outD,cx,cy,sx,sy])=>{
+  const concave=K[inD]===0&&K[outD]===0&&!D[d];
+  const convex=K[inD]===2&&K[outD]===2;
+  const r=concave?0.30:convex?0.42:0.04;
+  const ctrl=concave?[cx+sx*0.13,cy+sy*0.13]
+   :[cx?1-inset('e',cy):inset('w',cy),
+     cy?1-inset('s',cx):inset('n',cx)];
+  return {a:pt(inD,1-r),b:pt(outD,r),ctrl};});
+ const P=p=>[px+p[0]*T,py+p[1]*T];
+ const foam=[];
+ ctx.beginPath();
+ ctx.moveTo(...P(cps[0].a));
+ corners.forEach((c,i)=>{
+  const cp=cps[i],next=cps[(i+1)%4],dir=c[2];
+  ctx.quadraticCurveTo(...P(cp.ctrl),...P(cp.b)); // rounded corner
+  const mid=pt(dir,0.5); // edge midpoint (wave inset at centre)
+  const ec=[2*mid[0]-(cp.b[0]+next.a[0])/2,
+            2*mid[1]-(cp.b[1]+next.a[1])/2];
+  ctx.quadraticCurveTo(...P(ec),...P(next.a)); // wavy shoreline edge
+  if(K[dir]===2)foam.push([P(cp.b),P(ec),P(next.a)]);});
+ ctx.closePath();
+ return foam;}
+function drawWaterTile(x,y,tc){
+ const px=x*T,py=y*T;
+ const hsh=((x*31+y*17)%97)/97;
+ const foam=waterPath(x,y,tc,0.13); // probe shore for sand underlay
+ if(foam.length){ctx.fillStyle='rgba(205,182,128,0.55)';ctx.fill();}
+ const shore=waterPath(x,y,tc,0);
+ ctx.fillStyle=tc===6?'rgba(32,74,118,0.92)':'rgba(70,120,160,0.75)';
+ ctx.fill();
+ if(shore.length){ // foam line just inside the shoreline
+  ctx.strokeStyle='rgba(235,248,255,0.55)';
+  ctx.lineWidth=Math.max(1,T*0.045);ctx.lineCap='round';
+  for(const [a,c,b] of shore){ctx.beginPath();ctx.moveTo(...a);
+   ctx.quadraticCurveTo(...c,...b);ctx.stroke();}}
+ ctx.save();waterPath(x,y,tc,0);ctx.clip(); // crests stay in the water
+ const flow=performance.now()/(tc===6?700:800);
+ ctx.strokeStyle=tc===6?'rgba(150,205,240,0.55)':'rgba(180,220,245,0.6)';
+ ctx.lineWidth=1.2;
+ const rows=tc===6?[0.28,0.58,0.85]:[0.35+hsh*0.3];
+ for(const f of rows){
+  const wy=py+T*f+Math.sin(flow*2+x*0.8+y*1.3+f*7)*T*0.03;
+  const off=((flow*0.22+hsh+f)%0.5)*T;
+  for(let seg=-1;seg<2;seg++){const sx=px+off+seg*T*0.5;
+   ctx.beginPath();ctx.moveTo(sx,wy);
+   ctx.quadraticCurveTo(sx+T*0.14,wy-T*0.09,sx+T*0.3,wy);
+   ctx.stroke();}}
+ ctx.restore();}
 function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
  // codes: 1 dirt, 2 floor, 3 road, 4 sand, 5 shallow water (core Terrain)
  // NOTE: this function was called but never defined until 2026-12-29;
@@ -2349,27 +2477,7 @@ function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
  else if(tc===4){ctx.fillStyle='rgba(205,182,128,0.8)';ctx.fillRect(px,py,T,T);
   ctx.fillStyle='rgba(180,155,100,0.6)';
   ctx.beginPath();ctx.ellipse(px+T*(0.35+hsh*0.3),py+T*0.6,T*0.3,T*0.16,0,0,7);ctx.fill();}
- else if(tc===6){ctx.fillStyle='rgba(32,74,118,0.92)';ctx.fillRect(px,py,T,T);
-  // flowing water: wave crests drift downstream (+x/+y phase)
-  const flow=performance.now()/700;
-  ctx.strokeStyle='rgba(150,205,240,0.55)';ctx.lineWidth=1.2;
-  for(const f of [0.28,0.58,0.85]){
-   const wy=py+T*f+Math.sin(flow*2+x*0.8+y*1.3+f*7)*T*0.03;
-   const off=((flow*0.22+hsh+f)%0.5)*T;
-   for(let seg=-1;seg<2;seg++){
-    const sx=px+off+seg*T*0.5;
-    ctx.beginPath();ctx.moveTo(sx,wy);
-    ctx.quadraticCurveTo(sx+T*0.14,wy-T*0.09,sx+T*0.3,wy);
-    ctx.stroke();}}}
- else if(tc===5){ctx.fillStyle='rgba(70,120,160,0.75)';ctx.fillRect(px,py,T,T);
-  const flow=performance.now()/800;
-  ctx.strokeStyle='rgba(180,220,245,0.6)';ctx.lineWidth=1.2;
-  const wy=py+T*(0.35+hsh*0.3)+Math.sin(flow*2+x+y*1.7)*T*0.03;
-  const off=((flow*0.18+hsh)%0.6)*T;
-  for(let seg=-1;seg<2;seg++){const sx=px+off+seg*T*0.6;
-   ctx.beginPath();ctx.moveTo(sx,wy);
-   ctx.quadraticCurveTo(sx+T*0.16,wy-T*0.08,sx+T*0.34,wy);
-   ctx.stroke();}}
+ else if(tc===6||tc===5){drawWaterTile(x,y,tc);}
 }
 function drawStockpile(x,y,set){ // ground zone, not an object sprite (RimWorld stockpile zone)
  const px=x*T,py=y*T;
@@ -2718,7 +2826,7 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.strokeStyle='#d8c690';ctx.lineWidth=Math.max(1,T*0.04);ctx.beginPath();
  ctx.moveTo(px+T*0.5,py+T*0.15);ctx.lineTo(px+T*0.5,py+T*0.44);ctx.stroke();
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
-// ---- prefab preview + room labels + production queue UI ----
+// ---- prefab preview + production queue UI ----
 const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣'};
 const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
@@ -2757,15 +2865,6 @@ function drawCabinPreview(){
  ctx.fillStyle='#0A0C10';ctx.fillRect(ox*T,oy*T-24,tw,20);
  ctx.fillStyle=ok?'#bff0bf':'#ffb0b0';ctx.textAlign='left';
  ctx.fillText(({cabin2:'小木屋（2人）',workshop:'工作間'}[d.id]||d.id)+' '+cost+'　R 旋轉（重疊格跳過不收費）',ox*T+8,oy*T-10);}
-function drawRooms(){
- for(const r of (snap.rooms||[])){
-  ctx.font='bold '+Math.max(11,T*0.55)+'px sans-serif';
-  const label=ROOM_ZH[r.label_key]||r.label_key;
-  const tw=ctx.measureText(label).width+14;
-  ctx.fillStyle='#0A0C10';
-  ctx.fillRect((r.cx+0.5)*T-tw/2,(r.cy+0.5)*T-11,tw,22);
-  ctx.fillStyle='#ffe9a8';ctx.textAlign='center';
-  ctx.fillText(label,(r.cx+0.5)*T,(r.cy+0.5)*T+5);}}
 const RECIPE_ZH={make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
 const RECIPE_EN={cook_potato_meal:'Cook potato meal',cook_rice_meal:'Cook rice meal',make_prosthetic_arm:'Make prosthetic arm',make_prosthetic_leg:'Make prosthetic leg',make_neural_implant:'Make neural implant',make_plank:'Saw planks',purify_water:'Purify water',preserve_food:'Preserve food',make_medicine:'Make medicine',make_advanced_medicine:'Make advanced medicine'};
 function recipeZh(id){return (RECIPE_ZH[id]||id)+(RECIPE_EN[id]?' · '+RECIPE_EN[id]:'')}
@@ -2816,8 +2915,8 @@ function dayInfo(){const t=snap&&snap.time;
  return{hour,daylight,phase,isNight:phase==='night'};}
 const PHASE_ZH={dawn:'🌅 清晨',day:'☀️ 白天',dusk:'🌇 黃昏',night:'🌙 夜晚'};
 const PHASE_ICON={dawn:'🌅',day:'☀️',dusk:'🌇',night:'🌙'};
-// T-WEB-13: resident clock = phase icon + day only; season/weather/
-// temperature/clock time live in the hover title, tick not shown.
+// T-WEB-46 (Hu): resident clock = HH:MM + phase + day, always
+// visible in topbar; season/weather in hover title, tick not shown.
 // Weather: snapshot.weather {kind,temperature_c,precipitation,
 // wind_speed} from core. Absent until core lands -> fallback label
 // and no fx. Unknown kind tags are shown as-is so a new core kind
@@ -3134,7 +3233,7 @@ async function loopOnce(){
   const clock=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
   const di=dayInfo();
   const tickEl=document.getElementById('tick');
-  tickEl.textContent=(PHASE_ICON[di.phase]||'☀️')+' 第 '+(Math.floor(snap.tick/3600)+1)+' 天';
+  tickEl.textContent=clock+' '+(PHASE_ZH[di.phase]||'☀️ 白天')+' 第 '+(Math.floor(snap.tick/3600)+1)+' 天';
   tickEl.title=PHASE_ZH[di.phase]+' '+clock+(snap.season?'　'+I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'')+'　'+weatherText(snap.weather);
   renderSurvival();
   updateWeatherFx(snap.weather);
@@ -3376,7 +3475,8 @@ async function loopOnce(){
   }});}
   drawables.sort((a,b)=>a.y-b.y).forEach(d=>d.fn());
   postDraws.forEach(d=>d()); // designation/demolish over objects
-  drawRooms();
+  // T-WEB-47 (Hu): no room/blueprint name labels on the map;
+  // the room name lives in the click popup (objEnvHtml) only.
   drawCabinPreview();
   if(bpMode==='erase'&&(eraseDrag||hoverCell)){
    const a=eraseDrag||{x1:hoverCell.x,y1:hoverCell.y,x2:hoverCell.x,y2:hoverCell.y};
@@ -3491,18 +3591,7 @@ async function loopOnce(){
     ctx.strokeStyle=THEME.inkOnDark;ctx.lineWidth=1;ctx.stroke();}
   ctx.strokeStyle=THEME.vermillion;ctx.lineWidth=2;
   ctx.strokeRect(mx+(camX-cv.width/2/T)*ms,my+(camY-cv.height/2/T)*ms,cv.width/T*ms,cv.height/T*ms);
-  // sun/moon track above minimap: dot traverses 24h, icon by phase
-  {const ty=my+12;
-   ctx.fillStyle='#F3ECE1';
-   rr(mx,ty-10,mw,20,6);ctx.fill();
-   ctx.strokeStyle=THEME.wood;ctx.lineWidth=2;ctx.stroke();
-   ctx.strokeStyle='rgba(90,74,58,0.55)';ctx.lineWidth=2;
-   ctx.beginPath();ctx.moveTo(mx,ty);ctx.lineTo(mx+mw,ty);ctx.stroke();
-   ctx.fillStyle='rgba(90,74,58,0.7)';
-   for(const hmark of [6,12,18])ctx.fillRect(mx+mw*hmark/24-0.5,ty-3,1,6);
-   const sx=mx+mw*(di.hour/24);
-   ctx.font='15px sans-serif';ctx.textAlign='center';
-   ctx.fillText(di.phase==='night'?'🌙':di.phase==='day'?'☀️':di.phase==='dawn'?'🌅':'🌇',sx,ty-5);}
+  // T-WEB-46: no sun track above minimap; time is in topbar clock
   setHtmlCached('pawnbar',snap.pawns.map(p=>
     `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?'🧭 遠征中':(p.job?jobZh(p.job):'閒置'))+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?'🧭 ':''}${esc(p.name.split('（')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':(p.job?jobZh(p.job):'閒置')+(p.direction&&p.direction.focus?' 🧭'+jobZh(p.direction.focus):''))}</small></button>`).join(''));
   const hostileSel=selHostile!=null
@@ -3641,13 +3730,14 @@ async function loopOnce(){
   const rb=document.getElementById('rotatebtn');
   if(rb)rb.style.display=(typeof bpMode==='string'
     &&bpMode.startsWith('prefab:'))?'block':'none';
+  syncPlaceConfirm();
   const ah=document.getElementById('archhint');
   if(ah)ah.textContent=moveMode?'搬移模式：點新位置，小人會把物件搬過去（免材料，保留耐久）；Esc 取消'
-   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'拖曳預覽、點地圖放置預製（中心對齊），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
+   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'拖曳定位後點 ✓ 部署於預覽格（✕ 取消確認），或點地圖直接放置預製（中心對齊），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
      ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
-  :bpMode?'拖曳預覽、點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
+  :bpMode?'拖曳定位後點 ✓ 部署於預覽格（✕ 取消確認），或點地圖直接放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
   if(document.getElementById('prodwin').style.display==='block'&&winRenderDue('prodwin'))renderBills();
   if(document.getElementById('dialoguewin').style.display==='block'&&winRenderDue('dialoguewin'))renderDialogue();
   if(document.getElementById('workwin').style.display==='block'&&winRenderDue('workwin'))renderWork();
@@ -3709,7 +3799,7 @@ function syncOrderBtns(){const m=typeof bpMode==='string'?bpMode:'';
  document.querySelectorAll('.orderbtn').forEach(b=>
   b.classList.toggle('sel',m==='designate:'+b.dataset.order));}
 function rotatePrefab(){cabinRot=(cabinRot+1)%4;}
-function setBpMode(st,btn){moveMode=null;
+function setBpMode(st,btn){moveMode=null;hidePlaceConfirm();
  bpMode=bpMode===st?null:st;
  document.querySelectorAll('#archbtns button,.orderbtn').forEach(b=>b.classList.remove('sel'));
  if(bpMode&&btn)btn.classList.add('sel');}
@@ -3797,7 +3887,7 @@ function targeted(pawn,action,x,y){post('/intent',
  {pawn_id:pawn.id,action_id:action,params:{x,y}});}
 cv.addEventListener('contextmenu',e=>{
  e.preventDefault(); if(!snap)return;
- if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;
+ if(bpMode||moveMode){bpMode=null;moveMode=null;eraseDrag=null;hidePlaceConfirm();
    designateDrag=null;return;} // right-click cancels placement (RW)
  const r=cv.getBoundingClientRect();
  const _p=eventPos(e),sx=_p.x,sy=_p.y;

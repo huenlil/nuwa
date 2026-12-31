@@ -998,6 +998,30 @@ const touchTest = vm.runInContext(`
       fire('touchend', [], [[880, 510]]);
       out.bpDragNoDeploy = sent.length === 0 && bpMode === 'bed'
         && hoverCell.x === 54 && hoverCell.y === 53;
+      // T-WEB-45 (Hu): drag-positioning shows ✓/✕ locked to the
+      // preview cell; ✕ cancels confirm only (mode+preview kept,
+      // nothing deployed); ✓ deploys at the PREVIEW cell even if
+      // hover has since moved elsewhere (never the tap cell).
+      out.bpConfirmShown = placeConfirmCell
+        && placeConfirmCell.x === 54 && placeConfirmCell.y === 53
+        && document.getElementById('placeconfirm').style.display === 'flex';
+      cancelPlaceConfirm();
+      out.bpConfirmCancel = sent.length === 0 && bpMode === 'bed'
+        && placeConfirmCell === null
+        && document.getElementById('placeconfirm').style.display === 'none';
+      suppressClick = false;
+      fire('touchstart', [[800, 450]]);
+      fire('touchmove', [[840, 470]]);
+      fire('touchend', [], [[880, 510]]);   // preview locked (54,53)
+      synthMouse('mousemove', { cx: 800, cy: 450 }); // hover -> (50,50)
+      out.bpConfirmHoverMoved = hoverCell.x === 50 && hoverCell.y === 50
+        && placeConfirmCell.x === 54 && placeConfirmCell.y === 53;
+      confirmPlace();
+      out.bpConfirmDeployPreviewCell = sent.length === 1
+        && sent[0][0] === '/blueprint' && sent[0][1].structure === 'bed'
+        && sent[0][1].x === 54 && sent[0][1].y === 53
+        && placeConfirmCell === null;
+      sent.length = 0; window._lastPlace = null;
       // tap (small displacement) after drag deploys at tapped cell
       suppressClick = false;
       fire('touchstart', [[882, 512]]);
@@ -1126,8 +1150,9 @@ const histTest = vm.runInContext(`(()=>{
   return {opened,dedup,decShown,toggledClosed};
 })()`, sandbox);
 const checks = [
-  ['clock slim: phase icon + day, no tick/season/weather resident',
-    /第 \d+ 天/.test(tick) && !/tick \d+/.test(tick)
+  ['clock: HH:MM + phase + day resident, no tick/season/weather',
+    /^\d{2}:\d{2} /.test(tick) && /(清晨|白天|黃昏|夜晚)/.test(tick)
+    && /第 \d+ 天/.test(tick) && !/tick \d+/.test(tick)
     && !tick.includes('季') && !tick.includes('天氣：')
     && tickTitle.includes('天氣：')],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -1441,6 +1466,13 @@ const checks = [
     && !html.includes('<div>${desc}</div>')
     && html.includes('function renderHelpList()')
     && html.includes("sec('物件說明',OBJ_INFO)")],
+  ['T-WEB-44 organic shoreline autotile, no square water tiles',
+    html.includes('function drawWaterTile(x,y,tc)')
+    && html.includes('function waterPath(x,y,tc,expand)')
+    && html.includes('organic shoreline')
+    && html.includes('else if(tc===6||tc===5){drawWaterTile(x,y,tc);}')
+    && !html.includes("tc===6){ctx.fillStyle='rgba(32,74,118,0.92)';ctx.fillRect")
+    && !html.includes("tc===5){ctx.fillStyle='rgba(70,120,160,0.75)';ctx.fillRect")],
   ['T-CORE-10 wasm cache-bust by VERSION (no stale core)',
     !html.includes("fetch('nuwa_core.wasm')")
     && (!html.includes('nuwa_core.wasm')
@@ -1533,6 +1565,14 @@ const checks = [
   ['T-WEB-16 popup two sections: selected item + terrain/env',
     html.includes('class="objsel"') && html.includes('objEnvHtml')
     && html.includes('地形／環境') && html.includes('#objpopup .objenv')],
+  ['T-WEB-46 topbar clock HH:MM+phase+day, no sun track on minimap',
+    html.includes("tickEl.textContent=clock+' '+(PHASE_ZH[di.phase]")
+    && !html.includes('sun/moon track')
+    && html.includes('#clockbar #tick{font-weight:700;font-size:15px')],
+  ['T-WEB-47 no room/blueprint name labels on map, name in popup only',
+    !html.includes('drawRooms')
+    && html.includes('ROOM_ZH[room.label_key]')
+    && html.includes('snap.rooms||[]).find(r=>o.x>=r.x')],
   ['T-WEB-13 clock hover detail: season/weather in title only',
     html.includes('PHASE_ICON') && html.includes('tickEl.title=')
     && !html.includes("'　tick '+snap.tick")
@@ -1658,7 +1698,7 @@ const checks = [
   ['object animation tree sway/water flow/door/flames/smoke/station',
     html.includes('drawFlames') && html.includes('drawSmokePuffs')
     && html.includes('DOOR_OPEN') && html.includes('stationActive')
-    && html.includes('windAmt') && html.includes('flowing water')
+    && html.includes('windAmt') && html.includes('crests stay in the water')
     && typeof systemsUi.doorOpenAmt==='number'],
   ['mineral sparkle glints gold>coal, stone faint, all kinds draw',
     systemsUi.goldGlint>0.6 && systemsUi.coalGlint>0.1
@@ -2065,6 +2105,13 @@ const checks = [
     && html.includes('changedTouches') && html.includes('function eventPos')
     && !html.includes('.offsetX')
     && html.includes('if(bpMode||moveMode){closePanels();return;}')],
+  ['T-WEB-45 drag confirm ✓ deploys preview cell, ✕ cancels, tap kept',
+    touchTest.bpConfirmShown && touchTest.bpConfirmCancel
+    && touchTest.bpConfirmHoverMoved && touchTest.bpConfirmDeployPreviewCell
+    && touchTest.bpTapAfterDrag
+    && html.includes('id="placeconfirm"') && html.includes('id="placeok"')
+    && html.includes('confirmPlace()') && html.includes('cancelPlaceConfirm()')
+    && html.includes('showPlaceConfirm(hoverCell')],
   ['touch wiring present in both clients',
     html.includes("addEventListener('touchstart'")
     && html.includes("addEventListener('touchmove'")
