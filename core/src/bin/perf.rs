@@ -199,6 +199,11 @@ fn schedule_audit(seed: u64, days: u64) {
     let mut dist: Vec<std::collections::BTreeMap<(String, &'static str), u64>> =
         vec![Default::default(); n];
     let mut episodes: Vec<Vec<String>> = vec![vec![]; n];
+    // T-CORE-13: per-pawn work-block action ticks + research
+    // share, so idle concentration / bench monopoly is visible
+    let mut work_actions: Vec<std::collections::BTreeMap<String, u64>> =
+        vec![Default::default(); n];
+    let mut research_ticks: Vec<u64> = vec![0; n];
     let mut sleep_start: Vec<Option<u64>> = vec![None; n];
     let mut prev_sleep: Vec<bool> = vec![false; n];
     for _ in 0..total {
@@ -208,6 +213,16 @@ fn schedule_audit(seed: u64, days: u64) {
             if !p.alive { continue; }
             let block = sim.current_schedule(p).to_string();
             let c = cat(p.job.as_ref().map(|j| j.action_id.as_str()));
+            if block == "work" {
+                *work_actions[i].entry(p.job.as_ref()
+                    .map(|j| j.action_id.clone())
+                    .unwrap_or_else(|| "(idle)".into()))
+                    .or_insert(0) += 1;
+            }
+            if p.job.as_ref().map_or(false,
+                |j| j.action_id == "core:research") {
+                research_ticks[i] += 1;
+            }
             *dist[i].entry((block, c)).or_insert(0) += 1;
             let sleeping = c == "sleep";
             if sleeping && !prev_sleep[i] {
@@ -242,6 +257,24 @@ fn schedule_audit(seed: u64, days: u64) {
             println!("  {block:<10} {c:<9} {t:>6}t {:5.1}h",
                 *t as f64 / (tpd as f64 / 24.0));
         }
+        let work_total: u64 = work_actions[i].values().sum();
+        let idle = work_actions[i].get("(idle)").copied().unwrap_or(0);
+        println!("  work idle {:.1}% ({idle}/{work_total}t) actions={:?}",
+            if work_total > 0 {
+                idle as f64 * 100.0 / work_total as f64
+            } else { 0.0 },
+            work_actions[i]);
+    }
+    let research_total: u64 = research_ticks.iter().sum();
+    for i in 0..n {
+        let p = &sim.pawns[i];
+        println!("research pawn{} {} skill={} prio={} {}t share={:.1}%",
+            p.id, p.name, p.skill_level("research"),
+            p.work_priority("research"), research_ticks[i],
+            if research_total > 0 {
+                research_ticks[i] as f64 * 100.0
+                    / research_total as f64
+            } else { 0.0 });
     }
 }
 

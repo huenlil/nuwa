@@ -291,6 +291,11 @@ pub struct Pawn {
     /// map, excluded from dispatch/needs/social until return.
     #[serde(default)] pub away: bool,
     #[serde(default)] pub expedition_id: Option<u32>,
+    /// Border departure (T-CORE-12): while walking to this
+    /// edge cell the pawn is still on the home map (visible,
+    /// not away); away flips only at the border.
+    #[serde(default)] pub expedition_exit: Option<(i32, i32)>,
+    #[serde(default)] pub expedition_last_move_tick: u64,
     /// Current foreman assignment (組長主動分工), if accepted.
     #[serde(default)] pub leader_assignment: Option<LeaderAssignment>,
     /// Equipped weapon item id: None | "club" | "bow" (combat).
@@ -472,8 +477,31 @@ pub struct RemoteOrder {
     #[serde(default)] pub fee: i64,
     pub placed_tick: u64,
     pub eta_tick: u64,
-    /// pending | delivered | cancelled
+    /// pending | courier | delivered | cancelled
     pub status: String,
+}
+
+/// Remote-order courier (T-CORE-12): when an order comes due a
+/// courier entity spawns on the map edge carrying the goods,
+/// walks into camp and drops them at the stockpile (haul takes
+/// it from there when there is no stockpile cell), then walks
+/// back to the border and disappears. Goods are never conjured
+/// into the stockpile and never lost: a courier that cannot
+/// reach camp drops them where it stands.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Courier {
+    pub order_id: u32,
+    pub item: String,
+    pub count: i64,
+    pub x: i32, pub y: i32,
+    /// arriving | leaving
+    pub state: String,
+    #[serde(default)] pub dest_x: i32,
+    #[serde(default)] pub dest_y: i32,
+    #[serde(default)] pub exit_x: i32,
+    #[serde(default)] pub exit_y: i32,
+    #[serde(default)] pub last_move_tick: u64,
+    #[serde(default)] pub spawn_tick: u64,
 }
 
 /// Emergent-faction demand (訴求): a faction asks the commander
@@ -571,7 +599,8 @@ pub struct Expedition {
     #[serde(default)] pub supplies: BTreeMap<String, i64>,
     pub depart_tick: u64,
     pub eta_tick: u64,
-    /// travelling | exploring | returning | completed | recalled
+    /// departing | travelling | exploring | returning |
+    /// completed | cancelled
     pub status: String,
     #[serde(default)] pub findings: Vec<String>,
     /// Recall anchor for the live map_preview party position:
@@ -586,7 +615,8 @@ pub struct Expedition {
     /// Loot already unloaded at the expedition camp.
     #[serde(default)] pub loot: BTreeMap<String, i64>,
     #[serde(default)] pub log: Vec<ExpeditionLogEntry>,
-    /// travelling | exploring | returning | completed
+    /// departing | travelling | exploring | returning |
+    /// completed | cancelled
     #[serde(default)] pub phase: String,
 }
 pub fn default_medical_policy() -> String { "herbal".into() }
@@ -667,6 +697,38 @@ pub fn default_work_priorities() -> BTreeMap<String, u8> {
      ("animals", 3), ("social", 4)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
+/// Initial work priorities seeded from skills (T-CORE-13): the
+/// flat default made every pawn identical, so dispatch fell back
+/// to pawn order and pawn0 (research skill 0) monopolised the
+/// research bench while the actual researcher stood idle.
+/// Level >=12 (or >=8 with burning passion) -> 1, >=8 -> 2,
+/// >=4 -> 3, else 4. Hauling/animals have no single skill and
+/// keep the flat default (everyone hauls). Player edits in the
+/// Work panel override this from then on; old saves keep theirs.
+pub fn seeded_work_priorities(
+    skills: &BTreeMap<String, Skill>) -> BTreeMap<String, u8> {
+    let lvl = |names: &[&str]| names.iter()
+        .filter_map(|n| skills.get(*n))
+        .map(|sk| (sk.level, sk.passion)).max()
+        .unwrap_or((0, 0));
+    let prio = |names: &[&str]| {
+        let (level, passion) = lvl(names);
+        if level >= 12 || (level >= 8 && passion >= 2) { 1 }
+        else if level >= 8 { 2 }
+        else if level >= 4 { 3 }
+        else { 4 }
+    };
+    let mut m = default_work_priorities();
+    m.insert("construction".into(),
+        prio(&["construction", "engineering"]));
+    m.insert("gathering".into(), prio(&["gathering", "farming"]));
+    m.insert("production".into(),
+        prio(&["crafting", "cooking", "engineering"]));
+    m.insert("research".into(), prio(&["research"]));
+    m.insert("medical".into(), prio(&["medical"]));
+    m.insert("social".into(), prio(&["social"]));
+    m
+}
 /// Which work group an action belongs to (None = survival / direct order,
 /// never gated by priorities).
 pub fn action_work_group(action_id: &str) -> Option<&'static str> {
@@ -691,6 +753,11 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
     })
 }
 impl Pawn {
+    /// Walking to the map edge to leave on an expedition
+    /// (T-CORE-12): still home, still visible, not away yet.
+    pub fn departing(&self) -> bool {
+        self.expedition_id.is_some() && !self.away
+    }
     /// 1..=4 priority, 0 = disabled (missing entry = default 3).
     pub fn work_priority(&self, group: &str) -> u8 {
         self.work_priorities.get(group).copied().unwrap_or(3).min(4)
@@ -1291,6 +1358,7 @@ pub struct Sim {
     pub appointed_leader_id: Option<u32>,
     pub remote_orders: Vec<RemoteOrder>,
     pub next_remote_order_id: u32,
+    pub couriers: Vec<Courier>,
     pub expeditions: Vec<Expedition>,
     pub next_expedition_id: u32,
     pub maps: Vec<MapSite>,
@@ -1463,7 +1531,7 @@ impl Sim {
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0,
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0, couriers: vec![],
             expeditions: vec![], next_expedition_id: 0,
             maps: vec![MapSite { id: 0, name: "home".into(), seed,
                 biome: "temperate".into(),
@@ -1595,7 +1663,7 @@ impl Sim {
                 id: i as u32, char_index: None, char_id: None, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -1604,6 +1672,8 @@ impl Sim {
             if a.traits.iter().any(|t| t == "night_owl") {
                 sim.pawns[i].schedule = schedule_preset("night_owl").unwrap();
             }
+            sim.pawns[i].work_priorities =
+                seeded_work_priorities(&a.skills);
             sim.pawns[i].attr = Some(a);
         }
         sim.rebuild_spatial_indexes();
@@ -2268,7 +2338,8 @@ impl Sim {
             | "core:fetch_water"
             | "core:sleep" | "core:demolish"
             | "core:build_wall" | "core:build_blueprint" | "core:deliver" | "core:bill"
-            | "core:move_object" | "core:treat" | "core:tame")
+            | "core:move_object" | "core:treat" | "core:tame"
+            | "core:repair_object")
         || self.registry.get(&j.action_id)
             .map_or(false, |d| matches!(d.station.as_str(),
                 "tree" | "berry_bush" | "bed" | "workbench" | "research_bench"
@@ -2655,6 +2726,11 @@ impl Sim {
             return self.order_goto(intent.pawn_id,
                 intent.params["x"].as_i64().unwrap_or(-1) as i32,
                 intent.params["y"].as_i64().unwrap_or(-1) as i32);
+        }
+        if self.pawns.iter().any(|p| p.id == intent.pawn_id
+            && p.departing()) {
+            return Err("pawn is departing on an expedition; \
+                        recall the expedition to cancel".into());
         }
         // T-CORE-09: autonomous intents never yank a running
         // job (sleep included); only player orders interrupt
@@ -3739,11 +3815,293 @@ impl Sim {
             || colony_shortage
             || Self::pawn_max_severity(p) >= 0.3
     }
+
+    /// Free research bench cell (T-CORE-13): capacity is counted
+    /// per bench, not colony-wide. The old boolean bench_claimed
+    /// blocked every other researcher whenever ONE pawn was at
+    /// ANY bench, so a second bench could never be used in
+    /// parallel. A bench is claimed by an exclusive job whose
+    /// target is that cell (research and other bench-station
+    /// actions alike).
+    fn free_research_bench(&self, pawn_id: u32)
+        -> Option<(i32, i32)> {
+        let from = self.pawns.iter().find(|q| q.id == pawn_id)
+            .map(|q| (q.x, q.y)).unwrap_or((self.w / 2, self.h / 2));
+        self.structure_cells.iter().map(|&(y, x)| (x, y))
+            .filter(|&(x, y)| self.object_at(x, y)
+                == Some(ObjKind::ResearchBench)
+                && !self.target_claimed(x, y, pawn_id))
+            .min_by_key(|&(x, y)| ((x - from.0).abs()
+                + (y - from.1).abs(), y, x))
+    }
+    /// Research jobs this pawn started inside the rotation
+    /// window (decision audit is the ledger; no extra state).
+    fn research_recent_starts(&self, pawn_id: u32) -> usize {
+        let window = self.params.production
+            .research_rotation_window_ticks.max(1);
+        let cutoff = self.tick.saturating_sub(window);
+        let mut n = 0;
+        for d in self.decisions.iter().rev() {
+            if d.tick < cutoff { break; }
+            if d.pawn_id == pawn_id
+                && d.action_id == "core:research" { n += 1; }
+        }
+        n
+    }
+    /// Who gets a free bench (T-CORE-13): among idle eligible
+    /// pawns, lowest score wins -- work priority and research
+    /// skill pull a pawn in, recent research starts push them
+    /// back so the bench rotates instead of being re-claimed by
+    /// whoever the L2 loop visits first (pawn0, skill 0, held
+    /// it 79% of research time). Score = priority*6 - skill
+    /// + recent_starts*6: a priority-1 skill-14 researcher
+    /// yields to a priority-2 skill-9 colleague after ~2 net
+    /// starts in the window; a skill-0 priority-4 pawn only
+    /// researches when nobody better is idle. Ties: higher
+    /// skill, then lower id (deterministic).
+    fn research_designated(&self, p: &Pawn) -> bool {
+        if p.work_priority("research") == 0
+            || self.free_research_bench(p.id).is_none() {
+            return false;
+        }
+        let score = |q: &Pawn| (
+            q.work_priority("research") as i32 * 6
+                - q.skill_level("research") as i32
+                + self.research_recent_starts(q.id) as i32 * 6,
+            std::cmp::Reverse(q.skill_level("research")), q.id);
+        let mine = score(p);
+        !self.pawns.iter().any(|q| q.id != p.id && q.alive
+            && !q.away && !q.drafted && !q.departing()
+            && q.job.is_none() && !self.pawn_downed(q)
+            && !self.needs_bed_rest(q)
+            && q.hunger >= self.params.thresholds.hunger_eat
+            && q.sleep >= self.sleep_threshold_for(q)
+            && self.current_schedule(q) != "recreation"
+            && q.work_priority("research") > 0
+            && score(q) < mine)
+    }
+    /// Can this action actually start for this pawn right now
+    /// (station cell free, inputs in stock)? Leader/direction
+    /// assignment used to return the action unconditionally:
+    /// when its station was claimed/missing, submit_intent
+    /// failed every tick and the pawn stood idle for the whole
+    /// assignment instead of falling through to discretionary
+    /// work (T-CORE-13).
+    fn action_available(&self, p: &Pawn, action: &str,
+        target: Option<(i32, i32)>) -> bool {
+        if let Some((x, y)) = target {
+            if self.target_claimed(x, y, p.id) { return false; }
+            // pinned chain steps (harvest/sow/build/hunt/mine)
+            // were picked from live world state by the caller
+            if matches!(action, "core:harvest" | "core:sow"
+                | "core:build_blueprint" | "core:hunt"
+                | "core:mine") {
+                return p.in_allowed_area(x, y);
+            }
+        }
+        match action {
+            "core:research" =>
+                return self.free_research_bench(p.id).is_some(),
+            "core:mine" => return self.resources.iter().any(|r|
+                r.quantity > 0
+                && p.in_allowed_area(r.x.floor() as i32,
+                                     r.y.floor() as i32)
+                && !self.target_claimed(r.x.floor() as i32,
+                                        r.y.floor() as i32, p.id)),
+            "core:repair_object" =>
+                return self.filler_repair_target(p).is_some(),
+            _ => {}
+        }
+        let Some(def) = self.registry.get(action) else {
+            return false };
+        if !def.consumes.iter()
+            .all(|(k, v)| self.stock_of(k) >= *v) {
+            return false;
+        }
+        match def.station.as_str() {
+            "any" => true,
+            "stockpile" => self.has_stockpile(),
+            "water_source" =>
+                self.find_water_source((p.x, p.y), p.id).is_some(),
+            station => self.find_station(station, (p.x, p.y),
+                p.id, action).is_some(),
+        }
+    }
+    /// Preventive-maintenance target: equipment at half the
+    /// auto-maintain threshold (incident dispatch already
+    /// claims broken / fully-due objects before L2 runs).
+    fn filler_repair_target(&self, p: &Pawn)
+        -> Option<(i32, i32)> {
+        let due = (self.params.events.auto_maintain_uses / 2).max(1);
+        self.structure_cells.iter().map(|&(y, x)| (x, y))
+            .filter(|&(x, y)| p.in_allowed_area(x, y)
+                && !self.target_claimed(x, y, p.id)
+                && self.fault_probability(x, y) > 0.0
+                && self.object_state_at(x, y).map_or(false, |st|
+                    !st.burning
+                    && (st.broken
+                        || st.uses_since_maintenance >= due)))
+            .min_by_key(|&(x, y)| ((x - p.x).abs()
+                + (y - p.y).abs(), y, x))
+    }
+    /// Work-block filler ladder (T-CORE-13): production targets
+    /// met does not mean the work block is over. Surplus
+    /// gather/chop (bounded by filler multiplier, camp radius
+    /// and reserves), preserve/purify surplus, preventive
+    /// repair, then mining -- chosen by the pawn's work
+    /// priorities like discretionary work. Returns None only
+    /// when every rung is exhausted/capped/disabled, and the
+    /// caller then falls back to relax/socialize instead of
+    /// standing idle.
+    fn filler_choice(&self, p: &Pawn)
+        -> Option<(String, Option<(i32, i32)>)> {
+        let pr = &self.params.production;
+        let mult = pr.filler_target_multiplier.max(1);
+        let radius = pr.filler_radius.max(1);
+        let (cx, cy) = (self.w / 2, self.h / 2);
+        let in_radius = |x: i32, y: i32|
+            (x - cx).abs() + (y - cy).abs() <= radius
+            && p.in_allowed_area(x, y);
+        // bad weather pauses outdoor filler like discretionary
+        // gathering; indoor rungs (preserve/purify/repair) stay
+        let outdoor_ok = self.survival_critical(p)
+            || !self.shelter_needed(p);
+        let mut cands: Vec<(u8, usize, String,
+                            Option<(i32, i32)>)> = vec![];
+        let mut push = |prio: u8, order: usize, action: &str,
+                        target: Option<(i32, i32)>| {
+            if prio > 0 {
+                cands.push((prio, order, action.into(), target));
+            }
+        };
+        // surplus gather: berries within camp radius, leaving
+        // low-charge bushes to regrow
+        if outdoor_ok && self.stock_of("food")
+            < self.production_target("food") * mult {
+            let mut best: Option<(i32, i32, i32)> = None;
+            for y in (cy - radius).max(0)..=(cy + radius).min(self.h - 1) {
+                for x in (cx - radius).max(0)..=(cx + radius).min(self.w - 1) {
+                    if !in_radius(x, y)
+                        || self.object_at(x, y)
+                            != Some(ObjKind::BerryBush)
+                        || self.target_claimed(x, y, p.id)
+                        || self.object_state_at(x, y).map_or(true,
+                            |st| st.quantity
+                                < pr.filler_berry_min_charges) {
+                        continue;
+                    }
+                    let d = (x - p.x).abs() + (y - p.y).abs();
+                    if best.map_or(true, |(bd, _, _)| d < bd) {
+                        best = Some((d, x, y));
+                    }
+                }
+            }
+            if let Some((_, x, y)) = best {
+                push(p.work_priority("gathering"), 10,
+                     "core:gather", Some((x, y)));
+            }
+        }
+        // surplus chop: only while trees in radius stay above
+        // the reserve (filler must not deforest the camp)
+        if outdoor_ok && self.stock_of("wood")
+            < self.production_target("wood") * mult {
+            let mut trees = 0usize;
+            let mut best: Option<(i32, i32, i32)> = None;
+            for y in (cy - radius).max(0)..=(cy + radius).min(self.h - 1) {
+                for x in (cx - radius).max(0)..=(cx + radius).min(self.w - 1) {
+                    if !in_radius(x, y)
+                        || self.object_at(x, y) != Some(ObjKind::Tree)
+                        || self.tree_anchor(x, y) != (x, y) {
+                        continue;
+                    }
+                    trees += 1;
+                    if self.target_claimed(x, y, p.id) { continue; }
+                    let d = (x - p.x).abs() + (y - p.y).abs();
+                    if best.map_or(true, |(bd, _, _)| d < bd) {
+                        best = Some((d, x, y));
+                    }
+                }
+            }
+            if trees > pr.filler_tree_reserve {
+                if let Some((_, x, y)) = best {
+                    push(p.work_priority("gathering"), 11,
+                         "core:chop", Some((x, y)));
+                }
+            }
+        }
+        // preserve surplus: keep a fresh-food reserve of one
+        // production target untouched
+        if self.registry.get(
+                "example.survival_workshop:preserve_food").is_some()
+            && self.stock_of("preserved_food")
+                < self.production_target("preserved_food") * mult
+            && self.stock_of("food")
+                > self.production_target("food") + 3
+            && self.find_station("stove", (p.x, p.y), p.id,
+                "example.survival_workshop:preserve_food").is_some() {
+            push(p.work_priority("production"), 12,
+                 "example.survival_workshop:preserve_food", None);
+        }
+        // purify surplus (+ fetch to feed it, bounded by trips
+        // already underway like the discretionary water chain)
+        if self.stock_of("clean_water")
+            < self.production_target("clean_water") * mult {
+            if self.registry.get(
+                    "example.survival_workshop:purify_water").is_some()
+                && self.stock_of("raw_water") >= 2
+                && self.find_station("stove", (p.x, p.y), p.id,
+                    "example.survival_workshop:purify_water")
+                    .is_some() {
+                push(p.work_priority("production"), 13,
+                     "example.survival_workshop:purify_water", None);
+            } else if outdoor_ok
+                && self.stock_of("raw_water")
+                    < self.params.water.raw_water_target {
+                let fetching = self.pawns.iter().filter(|q| q.alive
+                    && q.job.as_ref().map_or(false, |j|
+                        j.action_id == "core:fetch_water"))
+                    .count() as i64;
+                if self.stock_of("raw_water")
+                    + fetching * self.params.water.fetch_yield.max(1)
+                    < self.params.water.raw_water_target
+                    && self.find_water_source((p.x, p.y), p.id)
+                        .is_some() {
+                    push(p.work_priority("gathering"), 13,
+                         "core:fetch_water", None);
+                }
+            }
+        }
+        // preventive repair
+        if let Some(cell) = self.filler_repair_target(p) {
+            push(p.work_priority("construction"), 14,
+                 "core:repair_object", Some(cell));
+        }
+        // mining: nearest node in radius whose yield is not
+        // already stockpiled past the generic material cap
+        if outdoor_ok {
+            let cap = pr.filler_mine_stock_cap.max(1);
+            let node = self.resources.iter()
+                .filter(|r| r.quantity > 0
+                    && self.stock_of(&r.yield_item) < cap)
+                .map(|r| (r.x.floor() as i32, r.y.floor() as i32))
+                .filter(|&(x, y)| in_radius(x, y)
+                    && !self.target_claimed(x, y, p.id))
+                .min_by_key(|&(x, y)| ((x - p.x).abs()
+                    + (y - p.y).abs(), y, x));
+            if let Some(cell) = node {
+                push(p.work_priority("gathering"), 15,
+                     "core:mine", Some(cell));
+            }
+        }
+        cands.sort_by_key(|(prio, order, _, _)| (*prio, *order));
+        cands.into_iter().next()
+            .map(|(_, _, action, target)| (action, target))
+    }
     fn utility_choice_ex(&self, p: &Pawn)
         -> Option<(String, bool, Option<(i32, i32)>)> {
         // drafted: no autonomous work/social/sleep, whatever the
         // schedule or needs say (player orders only)
-        if p.drafted || p.away { return None; }
+        if p.drafted || p.away || p.departing() { return None; }
         let is_bot = Self::is_robot(p);
         let is_cyb = Self::is_cyborg(p);
         if is_bot {
@@ -3833,7 +4191,13 @@ impl Sim {
         // a directed pawn does not socially collapse.
         if p.belonging >= 15.0 && p.entertainment >= 10.0 {
             if let Some((a, target)) = self.direction_drives(p) {
-                return Some((a, true, target));
+                // station claimed/missing or input gone: fall
+                // through to discretionary work instead of
+                // failing submit_intent every tick and standing
+                // idle under an active direction (T-CORE-13)
+                if self.action_available(p, &a, target) {
+                    return Some((a, true, target));
+                }
             }
         }
         // Foreman assignment (組長主動分工): accepted assignment
@@ -3842,7 +4206,12 @@ impl Sim {
             if a.status == "accepted"
                 && self.tick < a.expires_tick
                 && action_work_group(&a.action_id)
-                    .map_or(true, |g| p.work_priority(g) > 0) {
+                    .map_or(true, |g| p.work_priority(g) > 0)
+                // capacity-aware: if the assignment's station
+                // is claimed/missing (e.g. the one research
+                // bench), do discretionary work until it frees
+                // instead of standing locked to the assignment
+                && self.action_available(p, &a.action_id, None) {
                 return Some((a.action_id.clone(), false, None));
             }
         }
@@ -3955,12 +4324,13 @@ impl Sim {
         } else if p.hunger < self.params.thresholds.hunger_eat_late && self.edible_stock(p) > 0 {
             return Some(("core:eat".into(), false, None));
         }
-        let bench_claimed = self.pawns.iter().any(|q| q.id != p.id && q.alive
-            && q.job.as_ref().map_or(false, |j| self.registry.get(&j.action_id)
-                .map_or(false, |d| d.station == "research_bench")))
-            || !self.structure_cells.iter().any(|&(y, x)|
-                self.object_at(x, y) == Some(ObjKind::ResearchBench));
-        if self.current_tech.is_some() && !bench_claimed {
+        // Research is a work candidate like any other, gated
+        // by bench capacity (counted per bench) and designated-
+        // researcher dispatch (priority + skill + rotation),
+        // not by pawn order (T-CORE-13). Points accumulate
+        // even before a tech is chosen, as the old work-block
+        // idle default did.
+        if self.research_designated(p) {
             push_cand(p.work_priority("research"), 5, "core:research", &mut cands);
         }
         if !crisis && self.shelter_needed(p) {
@@ -3973,16 +4343,28 @@ impl Sim {
             cands.sort_by_key(|(prio, order, _)| (*prio, *order));
             return Some((cands[0].2.clone(), false, None));
         }
-        // idle default: socialize/relax/research rotation, never infinite
-        // production; disabled groups are skipped in the rotation
         if sched == "work" {
-            // work block idle default: research if a bench is free,
-            // else stay idle for logistics/designation dispatch
-            if !bench_claimed && p.work_priority("research") > 0 {
-                return Some(("core:research".into(), false, None));
+            // Work supply exhausted (targets met): filler
+            // ladder -- surplus gather/chop, preserve/purify,
+            // repair, mine -- instead of standing idle while
+            // one pawn holds the only bench (T-CORE-13).
+            if let Some((a, target)) = self.filler_choice(p) {
+                return Some((a, false, target));
+            }
+            // Every rung capped/disabled: relax/socialize,
+            // never return None and stand in a work block
+            // (social group disabled by the player is the one
+            // deliberate exception).
+            if p.work_priority("social") > 0 {
+                let a = if crisis
+                    || (p.id as u64 + self.tick / 200) % 2 == 0 {
+                    "core:socialize" } else { "core:relax" };
+                return Some((a.into(), false, None));
             }
             return None;
         }
+        // idle default: socialize/relax/research rotation, never infinite
+        // production; disabled groups are skipped in the rotation
         let rotation: Vec<&str> = match (p.id as u64 + self.tick / 200) % 3 {
             0 => vec!["core:socialize", "core:relax"],
             1 => vec!["core:relax", "core:socialize"],
@@ -3992,7 +4374,9 @@ impl Sim {
             // crisis idle: talk (about the shortage) or research,
             // never relax; survival candidates above already ran
             if crisis && a == "core:relax" { continue; }
-            if a == "core:research" && bench_claimed { continue; }
+            if a == "core:research" && !self.research_designated(p) {
+                continue;
+            }
             if action_work_group(a).map_or(true, |g| p.work_priority(g) > 0) {
                 return Some((a.into(), false, None));
             }
@@ -5274,7 +5658,8 @@ impl Sim {
         if self.auto_l2 {
             let interrupt_ids: Vec<u32> = self.pawns.iter()
                 .filter(|p| {
-                    if !p.alive || p.away || p.drafted || self.pawn_downed(p) {
+                    if !p.alive || p.away || p.drafted || p.departing()
+                        || self.pawn_downed(p) {
                         return false;
                     }
                     let Some(j) = p.job.as_ref() else { return false };
@@ -5319,7 +5704,7 @@ impl Sim {
             }
         }
         // L2 assigns jobs to idle pawns
-        let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && !p.away && !p.drafted && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
+        let idle: Vec<u32> = if self.auto_l2 { self.pawns.iter().filter(|p| p.alive && !p.away && !p.drafted && !p.departing() && p.job.is_none()).map(|p| p.id).collect() } else { vec![] };
         for pid in idle {
             let choice = self.utility_choice_ex(&self.pawns[pid as usize]);
             if let Some((action_id, via_direction, target)) = choice {
@@ -5494,6 +5879,9 @@ impl Sim {
                 }
             }
             let Some(job) = self.pawns[i].job.clone() else { continue };
+            if job.action_id == "core:expedition_depart" {
+                continue; // walk_step in tick_expeditions
+            }
             // harvest target gone (felled) or depleted: drop job, re-decide
             if job.action_id == "core:mine"
                 && !self.resources.iter().any(|r| r.quantity > 0
@@ -7087,8 +7475,32 @@ impl Sim {
         for b in self.next_remote_order_id.to_le_bytes() {
             mix(b);
         }
+        for c in &self.couriers {
+            for b in c.order_id.to_le_bytes() { mix(b); }
+            for b in c.item.bytes() { mix(b); }
+            for b in c.count.to_le_bytes() { mix(b); }
+            for b in c.x.to_le_bytes() { mix(b); }
+            for b in c.y.to_le_bytes() { mix(b); }
+            for b in c.state.bytes() { mix(b); }
+            for b in c.dest_x.to_le_bytes() { mix(b); }
+            for b in c.dest_y.to_le_bytes() { mix(b); }
+            for b in c.exit_x.to_le_bytes() { mix(b); }
+            for b in c.exit_y.to_le_bytes() { mix(b); }
+            for b in c.last_move_tick.to_le_bytes() { mix(b); }
+            for b in c.spawn_tick.to_le_bytes() { mix(b); }
+        }
         for p in &self.pawns {
             mix(p.away as u8);
+            if let Some(id) = p.expedition_id {
+                for b in id.to_le_bytes() { mix(b); }
+            }
+            if let Some((x, y)) = p.expedition_exit {
+                for b in x.to_le_bytes() { mix(b); }
+                for b in y.to_le_bytes() { mix(b); }
+            }
+            for b in p.expedition_last_move_tick.to_le_bytes() {
+                mix(b);
+            }
             for i in &p.prosthetics {
                 for b in i.bytes() { mix(b); }
             }
@@ -8554,25 +8966,136 @@ impl Sim {
         Some((base * self.params.trade.remote_markup)
             .ceil() as i64)
     }
+    fn tick_couriers(&mut self) {
+        let interval = self.params.trade
+            .courier_move_interval_ticks.max(1);
+        let timeout = self.params.trade
+            .courier_timeout_ticks.max(1);
+        let mut i = 0;
+        while i < self.couriers.len() {
+            let c = self.couriers[i].clone();
+            let timed_out = self.tick
+                .saturating_sub(c.spawn_tick) > timeout;
+            match c.state.as_str() {
+                "arriving" => {
+                    let dist = (c.dest_x - c.x).abs()
+                        + (c.dest_y - c.y).abs();
+                    if dist <= 1 || timed_out {
+                        // deliver: at the stockpile cell when
+                        // reached, where it stands on timeout
+                        // (haul collects; goods never lost)
+                        let (dx, dy) = if dist <= 1 {
+                            (c.dest_x, c.dest_y)
+                        } else { (c.x, c.y) };
+                        self.spawn_item(&c.item, c.count, dx, dy);
+                        if let Some(o) = self.remote_orders
+                            .iter_mut()
+                            .find(|o| o.id == c.order_id) {
+                            o.status = "delivered".into();
+                        }
+                        self.emit("remote_order_delivered", None,
+                            &[("item", c.item.clone()),
+                              ("count", c.count.to_string()),
+                              ("order",
+                               c.order_id.to_string()),
+                              ("x", dx.to_string()),
+                              ("y", dy.to_string())]);
+                        let cur = &mut self.couriers[i];
+                        cur.state = "leaving".into();
+                        cur.last_move_tick = self.tick;
+                        // fresh clock for the walk out
+                        cur.spawn_tick = self.tick;
+                    } else if self.tick.saturating_sub(
+                        c.last_move_tick) >= interval {
+                        let step = self.walk_step(
+                            c.x, c.y, c.dest_x, c.dest_y);
+                        let camp = self.camp_cell(6, 4);
+                        let cur = &mut self.couriers[i];
+                        cur.last_move_tick = self.tick;
+                        match step {
+                            Some((nx, ny)) => {
+                                cur.x = nx; cur.y = ny;
+                            }
+                            None => {
+                                // dest unreachable: aim for
+                                // camp instead (timeout drops
+                                // the goods where it stands)
+                                cur.dest_x = camp.0;
+                                cur.dest_y = camp.1;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if self.at_edge(c.x, c.y)
+                        || (c.x, c.y) == (c.exit_x, c.exit_y)
+                        || timed_out {
+                        self.couriers.remove(i);
+                        self.emit("courier_departed", None,
+                            &[("order",
+                               c.order_id.to_string()),
+                              ("x", c.x.to_string()),
+                              ("y", c.y.to_string())]);
+                        continue;
+                    }
+                    if self.tick.saturating_sub(
+                        c.last_move_tick) >= interval {
+                        let step = self.walk_step(
+                            c.x, c.y, c.exit_x, c.exit_y);
+                        let alt = self.edge_cell(0xC001_0000,
+                            c.order_id as u64 + 1000, 0);
+                        let cur = &mut self.couriers[i];
+                        cur.last_move_tick = self.tick;
+                        if let Some((nx, ny)) = step {
+                            cur.x = nx; cur.y = ny;
+                        } else {
+                            cur.exit_x = alt.0;
+                            cur.exit_y = alt.1;
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
     fn tick_trade(&mut self) {
-        // remote-order deliveries land at the stockpile
+        // Remote-order couriers (T-CORE-12): a due order does
+        // not pop into the stockpile -- a courier spawns on
+        // the map edge carrying the goods, walks into camp,
+        // drops them at the stockpile (loose drop for haul
+        // when no stockpile cell exists), then walks back to
+        // the border and disappears.
         let due: Vec<RemoteOrder> = self.remote_orders.iter()
-            .filter(|o| o.status == "pending"
+            .filter(|o| (o.status == "pending"
+                || (o.status == "courier" && !self.couriers
+                    .iter().any(|c| c.order_id == o.id)))
                 && self.tick >= o.eta_tick).cloned().collect();
         for order in due {
             if let Some(o) = self.remote_orders.iter_mut()
                 .find(|o| o.id == order.id) {
-                o.status = "delivered".into();
+                o.status = "courier".into();
             }
-            let (sx, sy) = self.nearest_stockpile((50, 50))
-                .unwrap_or((50, 50));
-            self.spawn_item(&order.item, order.count, sx, sy);
-            self.emit("remote_order_delivered", None,
+            let edge = self.edge_cell(0xC001_0000,
+                order.id as u64, 0);
+            let camp = self.camp_cell(0, 0);
+            let dest = self.nearest_stockpile(camp)
+                .unwrap_or_else(|| self.camp_cell(6, 4));
+            self.couriers.push(Courier {
+                order_id: order.id, item: order.item.clone(),
+                count: order.count, x: edge.0, y: edge.1,
+                state: "arriving".into(),
+                dest_x: dest.0, dest_y: dest.1,
+                exit_x: edge.0, exit_y: edge.1,
+                last_move_tick: self.tick,
+                spawn_tick: self.tick });
+            self.emit("courier_arrived", None,
                 &[("item", order.item.clone()),
                   ("count", order.count.to_string()),
                   ("order", order.id.to_string()),
-                  ("x", sx.to_string()), ("y", sy.to_string())]);
+                  ("x", edge.0.to_string()),
+                  ("y", edge.1.to_string())]);
         }
+        self.tick_couriers();
         if let Some(c) = self.caravan.clone() {
             // border travel: arriving walks edge -> camp,
             // trading stays until leaves_tick, leaving walks
@@ -8835,6 +9358,14 @@ impl Sim {
                     "placed_tick": o.placed_tick,
                     "eta_tick": o.eta_tick, "status": o.status }))
                 .collect::<Vec<_>>(),
+            "couriers": self.couriers.iter().map(|c| {
+                serde_json::json!({
+                    "order_id": c.order_id, "item": c.item,
+                    "count": c.count, "x": c.x, "y": c.y,
+                    "state": c.state,
+                    "dest_x": c.dest_x, "dest_y": c.dest_y,
+                    "exit_x": c.exit_x, "exit_y": c.exit_y })
+            }).collect::<Vec<_>>(),
             "caravan": self.caravan.as_ref().map(|c| {
                 serde_json::json!({
                     "id": c.id, "name": c.name, "x": c.x, "y": c.y,
@@ -9388,7 +9919,10 @@ impl Sim {
             "attack_target": p.attack_target,
             "downed": self.pawn_downed(p),
             "away": p.away,
+            "departing": p.departing(),
             "expedition_id": p.expedition_id,
+            "expedition_exit": p.expedition_exit
+                .map(|(x, y)| serde_json::json!([x, y])),
             "needs_rescue": self.needs_rescue(p),
             "health": self.pawn_health(p),
             "indoor": self.is_indoor(p.x, p.y),
@@ -10972,7 +11506,6 @@ mod tests {
             "building a wall must not erase the floor");
         assert_eq!(sim.move_cost_at(20, 20), None, "wall impassable on any terrain");
         // demolish: wall goes, floor remains and is walkable again
-        sim.auto_l2 = false;
         for p in &mut sim.pawns { p.job = None; }
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:demolish".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
@@ -11018,7 +11551,6 @@ mod tests {
     #[test]
     fn research_bench_and_bed_are_exclusive() {
         let mut sim = Sim::new(3);
-        sim.auto_l2 = false;
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
         // the single research bench is claimed: second researcher rejected
@@ -11034,6 +11566,149 @@ mod tests {
             .map(|p| { let j = p.job.as_ref().unwrap(); (j.tx, j.ty) }).collect();
         targets.sort(); targets.dedup();
         assert_eq!(targets.len(), 3, "each sleeper needs its own bed: {targets:?}");
+    }
+
+    #[test]
+    fn work_filler_bench_capacity_and_research_rotation() {
+        // T-CORE-13: idle concentration fix. Opening 3:
+        // Rody (research 0), Barry (14), Old Mao (9).
+        fn stocked(sim: &mut Sim, n: i64) {
+            for item in ["food", "wood", "clean_water",
+                         "preserved_food", "raw_water"] {
+                sim.spawn_item(item, n, 50, 50);
+            }
+            let stock = sim.stock_map();
+            for p in &mut sim.pawns { p.known_stock = stock.clone(); }
+        }
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters_selected(
+            include_str!("../../mods/characters/characters.json"),
+            None).unwrap();
+        // (5) initial priorities seeded from skills
+        assert_eq!(sim.pawns[0].work_priority("research"), 4);
+        assert_eq!(sim.pawns[1].work_priority("research"), 1);
+        assert_eq!(sim.pawns[2].work_priority("research"), 2);
+        assert_eq!(sim.pawns[2].work_priority("gathering"), 2,
+            "Old Mao farming 11 seeds gathering priority 2");
+        // (3) designated researcher: Barry, not pawn order
+        stocked(&mut sim, 100);
+        assert_eq!(sim.utility_choice(&sim.pawns[1].clone()).as_deref(),
+            Some("core:research"), "highest skill/priority researches");
+        assert_ne!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:research"), "skill-0 pawn0 must not monopolise");
+        assert_ne!(sim.utility_choice(&sim.pawns[2].clone()).as_deref(),
+            Some("core:research"), "one bench, one designated researcher");
+        // rotation: Barry's recent starts push the bench to Mao
+        for _ in 0..3 {
+            sim.decisions.push(DecisionRecord {
+                tick: sim.tick, pawn_id: 1,
+                action_id: "core:research".into(),
+                decided_by: "l2_need".into(),
+                direction_goal: None, hunger: 80.0, sleep: 90.0,
+                mood: 60.0, reason_key: "decision.l2_need".into(),
+                ai_summary: String::new(),
+                direction_influence: false, drafted: false });
+        }
+        assert_eq!(sim.utility_choice(&sim.pawns[2].clone()).as_deref(),
+            Some("core:research"), "bench rotates to Old Mao");
+        assert_ne!(sim.utility_choice(&sim.pawns[1].clone()).as_deref(),
+            Some("core:research"), "Barry yields after recent starts");
+        sim.decisions.clear();
+        // (1) work filler: targets met, surplus below filler
+        // cap -> filler work, never None/standing in work block
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters_selected(
+            include_str!("../../mods/characters/characters.json"),
+            None).unwrap();
+        stocked(&mut sim, 20);
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert!(matches!(choice.as_deref(),
+            Some("core:gather" | "core:chop" | "core:mine"
+                | "core:fetch_water" | "core:repair_object"))
+            || choice.as_deref().map_or(false, |a|
+                a.contains("preserve_food")
+                || a.contains("purify_water")),
+            "work-block filler expected, got {choice:?}");
+        // every rung capped -> relax/socialize, still not None
+        stocked(&mut sim, 500);
+        for item in ["stone", "iron_ore", "gold_ore", "coal",
+                     "scrap_metal", "parts"] {
+            sim.spawn_item(item, 500, 50, 50);
+        }
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert!(matches!(choice.as_deref(),
+            Some("core:relax" | "core:socialize")),
+            "capped filler falls back to leisure, got {choice:?}");
+        // (4) leader/direction fallthrough: bench claimed by
+        // Barry, Rody's research assignment/direction must not
+        // lock him idle
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters_selected(
+            include_str!("../../mods/characters/characters.json"),
+            None).unwrap();
+        stocked(&mut sim, 20);
+        sim.submit_intent(Intent { pawn_id: 1,
+            action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() })
+            .unwrap();
+        sim.pawns[0].leader_assignment = Some(LeaderAssignment {
+            leader_id: 2, action_id: "core:research".into(),
+            reason: "research".into(), assigned_tick: sim.tick,
+            expires_tick: sim.tick + 1800,
+            status: "accepted".into() });
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert!(choice.is_some()
+            && choice.as_deref() != Some("core:research"),
+            "leader assignment falls through, got {choice:?}");
+        sim.pawns[0].leader_assignment = None;
+        sim.pawns[0].direction = Some(Direction {
+            goal_key: "direction.research".into(),
+            focus_action: Some("core:research".into()),
+            source: "l3".into(), set_tick: sim.tick,
+            rationale: String::new(), raw_summary: String::new(),
+            trigger: String::new(), model: String::new() });
+        let choice = sim.utility_choice(&sim.pawns[0].clone());
+        assert!(choice.is_some()
+            && choice.as_deref() != Some("core:research"),
+            "direction falls through, got {choice:?}");
+        // (2) two benches: parallel research, third rejected;
+        // utility dispatch also sees the second bench as free
+        sim.set_object(54, 48, Some(ObjKind::ResearchBench));
+        assert_eq!(sim.utility_choice(&sim.pawns[2].clone()).as_deref(),
+            Some("core:research"),
+            "second bench free while first is claimed");
+        sim.submit_intent(Intent { pawn_id: 2,
+            action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() })
+            .unwrap();
+        let benches: Vec<(i32, i32)> = [1usize, 2].iter()
+            .map(|&i| { let j = sim.pawns[i].job.as_ref().unwrap();
+                        (j.tx, j.ty) }).collect();
+        assert_ne!(benches[0], benches[1],
+            "parallel researchers use distinct benches");
+        assert!(sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:research".into(),
+            params: serde_json::json!({}), source: "player".into() })
+            .is_err(), "third researcher exceeds bench capacity");
+        // (4) leader dispatch capacity: one bench = one assignee
+        let mut sim = Sim::new(42);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.load_characters_selected(
+            include_str!("../../mods/characters/characters.json"),
+            None).unwrap();
+        stocked(&mut sim, 100);
+        sim.current_tech = Some("basic_electricity".into());
+        sim.leader_id = Some(0);
+        sim.tick = 10000;
+        sim.last_leader_assignment_tick = 0;
+        sim.tick_leader_assignments();
+        let assigned = sim.pawns.iter()
+            .filter(|p| p.leader_assignment.is_some()).count();
+        assert_eq!(assigned, 1,
+            "leader assigns at most bench capacity");
     }
 
 
@@ -11375,7 +12050,6 @@ mod tests {
     fn stations_split_research_stove_crafting() {
         // Starting camp: dedicated stations, no generic workbench.
         let mut sim = Sim::new(3);
-        sim.auto_l2 = false;
         assert_eq!(sim.object_at(52, 48), Some(ObjKind::ResearchBench));
         assert_eq!(sim.object_at(51, 50), Some(ObjKind::Stove));
         assert_eq!(sim.object_at(52, 50), Some(ObjKind::CraftingBench));
@@ -11396,7 +12070,6 @@ mod tests {
         // bills go to their home station: planks -> crafting bench,
         // purify -> stove, in parallel (different stations)
         let mut sim = Sim::new(3);
-        sim.auto_l2 = false;
         sim.spawn_item("wood", 4, 50, 50);
         sim.spawn_item("raw_water", 4, 50, 50);
         sim.add_bill("make_plank", "count", 1).unwrap();
@@ -11411,7 +12084,6 @@ mod tests {
         // old save compat: only a generic workbench -> production
         // still runs there (fallback), blocked reason names the station
         let mut sim = Sim::new(3);
-        sim.auto_l2 = false;
         sim.set_object(51, 50, None);
         sim.set_object(52, 50, None);
         sim.spawn_item("wood", 2, 50, 50);
@@ -11441,8 +12113,7 @@ mod tests {
         // pawn stays inside; with a door -> pawn walks out through it.
         let build_room = |door: bool| {
             let mut sim = Sim::new(5);
-            sim.auto_l2 = false;
-            for y in 20..=24 { for x in 20..=24 {
+                for y in 20..=24 { for x in 20..=24 {
                 sim.set_object(x, y, None);
             }}
             for x in 20..=24 {
@@ -11487,7 +12158,6 @@ mod tests {
         // and a wall built on a pawn pushes the pawn out (no trapping,
         // no walking out through the wall afterwards)
         let mut sim = Sim::new(5);
-        sim.auto_l2 = false;
         assert!(sim.order_goto(0, 52, 50).is_err(),
             "goto into crafting bench rejected");
         sim.pawns[0].x = 30; sim.pawns[0].y = 30;
@@ -11560,8 +12230,7 @@ mod tests {
         // work phase much sooner than level-0 (0.5 vs 2.0 work/tick).
         let build_ticks = |level: u8| -> u64 {
             let mut sim = Sim::new(9);
-            sim.auto_l2 = false;
-            sim.spawn_item("wood", 10, 50, 50);
+                sim.spawn_item("wood", 10, 50, 50);
             sim.pawns[0].attr.as_mut().unwrap()
                 .skills.get_mut("construction").unwrap().level = level;
             sim.pawns[0].x = 45; sim.pawns[0].y = 50;
@@ -11594,7 +12263,6 @@ mod tests {
         // order_build: chosen pawn delivers then builds, even with
         // construction disabled in the Work panel (direct order).
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         sim.spawn_item("plank", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
         sim.set_work_priority(1, "construction", 0).unwrap();
@@ -11620,7 +12288,6 @@ mod tests {
                 && d.decided_by == "player"));
         // cancel: delivered materials refunded in full, worker stops
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         sim.spawn_item("plank", 10, 50, 50);
         let bid = sim.place_blueprint("bed", 46, 50).unwrap();
         sim.blueprints[bid as usize].delivered.insert("plank".into(), 3);
@@ -11635,7 +12302,6 @@ mod tests {
             Some(("structure", "bed"))));
         // group cancel refunds every pending cell of a prefab
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         let g = sim.place_prefab("cabin2", 56, 30, 0).unwrap();
         sim.blueprints[0].delivered.insert("plank".into(), 1);
         let n = sim.cancel_blueprint_group(g).unwrap();
@@ -11648,7 +12314,6 @@ mod tests {
     #[test]
     fn delete_zone_keeps_items_and_reroutes_or_pauses_hauling() {
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         // connected stockpile (50,50)+(51,50), separate one at (60,50)
         sim.set_zone(51, 50, Some(ZoneKind::Stockpile));
         sim.set_zone(60, 50, Some(ZoneKind::Stockpile));
@@ -11712,7 +12377,6 @@ mod tests {
         // RW Orders: publish chop to everyone; the pawn with the best
         // gathering priority picks it up, not a player-chosen pawn.
         let mut sim = Sim::new(11);
-        sim.auto_l2 = false;
         // tree near camp
         sim.set_object(55, 50, Some(ObjKind::Tree));
         for p in &mut sim.pawns {
@@ -11751,7 +12415,6 @@ mod tests {
         // RW: select pawn, right-click target = that pawn does it now,
         // even with gathering disabled in the Work table.
         let mut sim = Sim::new(12);
-        sim.auto_l2 = false;
         sim.set_object(55, 50, Some(ObjKind::Tree));
         sim.pawns[1].work_priorities.insert("gathering".into(), 0);
         sim.prioritize(1, "chop", 55, 50).unwrap();
@@ -11770,7 +12433,6 @@ mod tests {
     #[test]
     fn wall_materials_cost_durability_and_refund() {
         let mut sim = Sim::new(13);
-        sim.auto_l2 = false;
         // costs differ per material
         assert_eq!(blueprint_cost("wall_wood", false)["wood"], 2);
         assert_eq!(blueprint_cost("wall_stone", false)["stone_block"], 2);
@@ -11818,7 +12480,6 @@ mod tests {
     #[test]
     fn shift_queue_orders_run_in_sequence() {
         let mut sim = Sim::new(14);
-        sim.auto_l2 = false;
         sim.prioritize(0, "goto", 52, 52).unwrap();
         let n = sim.queue_order(0, QueuedOrder {
             kind: "goto".into(), action_id: String::new(),
@@ -11843,7 +12504,6 @@ mod tests {
     #[test]
     fn mine_designation_yields_resource() {
         let mut sim = Sim::new(15);
-        sim.auto_l2 = false;
         let node = sim.resources.iter()
             .find(|r| r.kind == "stone").cloned()
             .expect("stone nodes exist for stone walls");
@@ -11862,7 +12522,6 @@ mod tests {
         // wall cells beside it (core path is 4-dir; client follows
         // BFS waypoints -- see web pawnPath).
         let mut sim = Sim::new(16);
-        sim.auto_l2 = false;
         // horizontal wall row y=40, x=44..56, door at x=50
         for x in 44..=56 {
             sim.set_object(x, 40, Some(if x == 50 {
@@ -11886,7 +12545,6 @@ mod tests {
     #[test]
     fn cancel_order_direction_move_and_bills() {
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         sim.spawn_item("food", 5, 50, 50);
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("wood", 5, 50, 50);
@@ -11967,7 +12625,6 @@ mod tests {
     #[test]
     fn erase_rect_cancels_blueprints_and_orders_demolish() {
         let mut sim = Sim::new(9);
-        sim.auto_l2 = false;
         sim.spawn_item("plank", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
         // blueprint + zone + furniture inside one box
@@ -12156,7 +12813,6 @@ mod tests {
     #[test]
     fn mining_depletes_node_and_skill_speeds_work() {
         let mut sim = Sim::new(24);
-        sim.auto_l2 = false;
         // shrink one node to a single charge and designate it
         let idx = sim.resources.iter()
             .position(|r| r.kind == "stone").unwrap();
@@ -12903,7 +13559,6 @@ mod tests {
     #[test]
     fn well_buildable_and_nearest_source_wins() {
         let mut sim = Sim::new(42);
-        sim.auto_l2 = false;
         // cost is stone blocks + planks (Hu 2026-12-29)
         let cost = blueprint_cost("well", false);
         assert_eq!(cost.get("stone_block"), Some(&4));
@@ -13042,7 +13697,6 @@ mod tests {
         // Hu 2026-12-29: purify bill blocked on missing raw water
         // showed in the queue but not in the top-right alerts.
         let mut sim = Sim::new(42);
-        sim.auto_l2 = false;
         sim.add_bill("purify_water", "count", 3).unwrap();
         let alerts = sim.material_alerts();
         let a = alerts.as_array().unwrap().iter()
@@ -14379,10 +15033,22 @@ mod tests {
         sim.animals[ci].tame_designated = false;
         sim.animals[ci].owner_id = Some(1);
         sim.animals[ci].next_product_tick = sim.tick;
-        let eggs_before = sim.stock_of("egg");
+        // product event count, not egg stock: within a few
+        // ticks the egg may already be hauled (carrying is not
+        // stock) or eaten (T-CORE-13 filler keeps pawns busy
+        // enough to grab it immediately)
+        let products_before = sim.events.iter()
+            .filter(|e| e.kind == "animal_product"
+                && e.params.get("item").map_or(false, |v| v == "egg"))
+            .count();
         sim.run(3);
-        assert!(sim.stock_of("egg") > eggs_before,
-            "chicken produced eggs");
+        let products_after = sim.events.iter()
+            .filter(|e| e.kind == "animal_product"
+                && e.params.get("item").map_or(false, |v| v == "egg"))
+            .count();
+        assert!(products_after > products_before,
+            "chicken produced eggs: events {products_before}->{products_after} chicken={:?}",
+            sim.animals.iter().find(|a| a.id == cid));
         // pet snapshot flag for rabbit
         let ri = sim.animals.iter()
             .position(|a| a.species == "rabbit").unwrap();
@@ -14526,6 +15192,172 @@ mod tests {
             "migrant rabbit at border ({},{})", mig.x, mig.y);
         assert!(mig.enter_x.is_some(), "migrant walks inland");
         assert!(sim.has_event("animal_migrated", None));
+    }
+
+
+    #[test]
+    fn border_departure_expedition_and_courier() {
+        // expedition: launch -> walk to edge (visible, not
+        // away) -> away only at the border -> destination map
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        let launch_tick = sim.tick;
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [0, 1],
+             "destination": "舊車站", "seed": 7,
+             "food": 4, "clean_water": 4})).unwrap();
+        let id = r["id"].as_u64().unwrap() as u32;
+        assert_eq!(r["status"], "departing");
+        for pid in [0usize, 1] {
+            let p = &sim.pawns[pid];
+            assert!(!p.away && p.departing());
+            let exit = p.expedition_exit.unwrap();
+            assert!(sim.at_edge(exit.0, exit.1),
+                "exit on border {exit:?}");
+            assert_eq!(p.job.as_ref().unwrap().action_id,
+                "core:expedition_depart");
+        }
+        assert_eq!(sim.expeditions[0].status, "departing");
+        // departing members cannot be yanked by orders
+        assert!(sim.order_goto(0, 50, 50).is_err());
+        assert!(sim.interrupt_pawn(0).is_err());
+        let snap = sim.snapshot();
+        assert_eq!(snap["pawns"][0]["departing"], true);
+        assert_eq!(snap["expeditions"][0]["status"],
+            "departing");
+        // save/load mid-departure keeps hash + exit
+        sim.run(20);
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert!(loaded.pawns[0].departing());
+        // walk out: seen inland while departing, away at edge
+        let mut saw_inland = false;
+        for _ in 0..600 {
+            if sim.expeditions[0].status == "travelling" {
+                break;
+            }
+            if sim.pawns[..2].iter().any(|p| p.departing()
+                && !sim.at_edge(p.x, p.y)) {
+                saw_inland = true;
+            }
+            sim.run(5);
+        }
+        assert!(saw_inland, "party visibly walks out");
+        assert_eq!(sim.expeditions[0].status, "travelling");
+        for pid in [0usize, 1] {
+            assert!(sim.pawns[pid].away);
+            assert!(sim.at_edge(sim.pawns[pid].x,
+                sim.pawns[pid].y), "away at the border");
+            assert!(sim.pawns[pid].job.is_none());
+        }
+        let e = &sim.expeditions[0];
+        assert!(e.depart_tick > launch_tick);
+        assert_eq!(e.eta_tick, e.depart_tick
+            + sim.params.expedition.travel_ticks
+            + sim.params.expedition.explore_ticks);
+        assert!(sim.has_event("expedition_departed", None));
+
+        // recall while departing cancels + refunds supplies
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        let food_before = sim.stock_of("food")
+            + sim.stock_of("meal");
+        let water_before = sim.stock_of("clean_water");
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [0, 1],
+             "food": 4, "clean_water": 4})).unwrap();
+        let id2 = r["id"].as_u64().unwrap() as u32;
+        sim.tick += 2; sim.tick_expeditions();
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "recall", "id": id2})).unwrap();
+        assert_eq!(r["status"], "cancelled");
+        assert_eq!(sim.expeditions[0].status, "cancelled");
+        for pid in [0usize, 1] {
+            assert!(!sim.pawns[pid].away);
+            assert!(sim.pawns[pid].expedition_id.is_none());
+            assert!(sim.pawns[pid].job.is_none());
+        }
+        assert_eq!(sim.stock_of("food") + sim.stock_of("meal"),
+            food_before, "supplies refunded");
+        assert_eq!(sim.stock_of("clean_water"), water_before);
+        assert!(sim.has_event("expedition_cancelled", None));
+
+        // member downed while departing cancels the same way
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_item("food", 20, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [0],
+             "food": 2, "clean_water": 2})).unwrap();
+        sim.inflict_condition(0, "injury", 0.95, "test");
+        sim.tick += 2; sim.tick_expeditions();
+        assert_eq!(sim.expeditions[0].status, "cancelled");
+        assert!(!sim.pawns[0].away);
+        assert!(sim.pawns[0].expedition_id.is_none());
+        let _ = id;
+
+        // courier: due order -> edge spawn -> walk in ->
+        // deliver at stockpile -> walk out -> gone at border
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let parts_before = sim.stock_of("parts");
+        sim.remote_orders.push(RemoteOrder { id: 0,
+            item: "parts".into(), count: 3, cost: 10, fee: 2,
+            placed_tick: sim.tick, eta_tick: sim.tick,
+            status: "pending".into() });
+        sim.next_remote_order_id = 1;
+        sim.tick_trade();
+        assert_eq!(sim.couriers.len(), 1);
+        let c = sim.couriers[0].clone();
+        assert!(sim.at_edge(c.x, c.y),
+            "courier spawns on border ({},{})", c.x, c.y);
+        assert_eq!(c.state, "arriving");
+        assert_eq!(sim.stock_of("parts"), parts_before,
+            "goods ride with the courier, not conjured");
+        assert_eq!(sim.remote_orders[0].status, "courier");
+        // cannot cancel once the courier is en route
+        assert!(sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "cancel_order", "order_id": 0})).is_err());
+        let snap = sim.snapshot();
+        assert_eq!(snap["trade"]["couriers"].as_array()
+            .unwrap().len(), 1);
+        assert_eq!(snap["trade"]["couriers"][0]["state"],
+            "arriving");
+        assert!(sim.has_event("courier_arrived", None));
+        // save/load mid-route keeps hash + courier
+        sim.tick += 6; sim.tick_trade();
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new(99);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.couriers.len(), 1);
+        let mut saw_inland = false;
+        let mut saw_leaving = false;
+        for _ in 0..4000 {
+            if sim.couriers.is_empty() { break; }
+            let c = &sim.couriers[0];
+            if c.state == "arriving"
+                && !sim.at_edge(c.x, c.y) {
+                saw_inland = true;
+                assert_eq!(sim.stock_of("parts"),
+                    parts_before);
+            }
+            if c.state == "leaving" { saw_leaving = true; }
+            sim.tick += 6; sim.tick_trade();
+        }
+        assert!(saw_inland, "courier walks into camp");
+        assert!(saw_leaving, "courier walks back out");
+        assert!(sim.couriers.is_empty(),
+            "courier gone at the border");
+        assert_eq!(sim.remote_orders[0].status, "delivered");
+        assert_eq!(sim.stock_of("parts"), parts_before + 3);
+        assert!(sim.has_event("remote_order_delivered", None));
+        assert!(sim.has_event("courier_departed", None));
     }
 
     #[test]
@@ -14779,8 +15611,26 @@ mod tests {
         let eta = r2["eta_tick"].as_u64().unwrap();
         sim.tick = eta;
         sim.tick_trade();
+        // T-CORE-12: courier spawns at the border, goods are
+        // not in the stockpile until it walks in
+        assert_eq!(sim.stock_of("parts"), 5);
+        assert_eq!(sim.couriers.len(), 1);
+        assert!(sim.at_edge(sim.couriers[0].x,
+            sim.couriers[0].y), "courier at border");
+        for _ in 0..4000 {
+            if sim.remote_orders.iter().any(|o|
+                o.id as u64 == r2["order_id"].as_u64().unwrap()
+                && o.status == "delivered") { break; }
+            sim.tick += 6; sim.tick_trade();
+        }
         assert_eq!(sim.stock_of("parts"), 5 + 3,
             "remote order delivered to stockpile");
+        for _ in 0..4000 {
+            if sim.couriers.is_empty() { break; }
+            sim.tick += 6; sim.tick_trade();
+        }
+        assert!(sim.couriers.is_empty(),
+            "courier left via the border");
         let snap = sim.snapshot();
         assert_eq!(snap["trade"]["comm_available"], true);
         assert!(snap["trade"]["remote_catalogue"].as_array()
@@ -14977,14 +15827,22 @@ mod tests {
              "destination": "舊車站", "seed": 7,
              "food": 2, "clean_water": 2})).unwrap();
         let id = r["id"].as_u64().unwrap() as u32;
-        assert!(sim.pawns[1].away);
+        // T-CORE-12: walks to the border first, away only there
+        assert!(!sim.pawns[1].away && sim.pawns[1].departing());
         assert!(sim.stock_of("food") + sim.stock_of("meal")
             < food_before, "supplies deducted");
         let snap = sim.snapshot();
         assert_eq!(snap["expeditions"].as_array().unwrap()
             .len(), 1);
         assert!(snap["maps"].as_array().unwrap().len() >= 2);
-        assert_eq!(snap["pawns"][1]["away"], true);
+        assert_eq!(snap["pawns"][1]["away"], false);
+        assert_eq!(snap["pawns"][1]["departing"], true);
+        for _ in 0..400 {
+            if sim.pawns[1].away { break; }
+            sim.run(10);
+        }
+        assert!(sim.pawns[1].away, "away at the border");
+        assert!(sim.at_edge(sim.pawns[1].x, sim.pawns[1].y));
         // away pawn gets no jobs while travelling
         sim.run(300);
         assert!(sim.pawns[1].job.is_none() || sim.pawns[1].away);
@@ -15157,7 +16015,6 @@ mod tests {
         // isolate: one pawn far east, others away
         for p in &mut sim.pawns[1..] { p.away = true; }
         sim.pawns[0].x = 95; sim.pawns[0].y = 95;
-        sim.auto_l2 = false;
         let hid = sim.spawn_hostile("wolf", 30, 30, None);
         // far outside sight: stays in search, no target, and
         // does not beeline to the pawn (distance must not
@@ -15192,7 +16049,6 @@ mod tests {
     #[test]
     fn defense_sandbag_trap_turret() {
         let mut sim = Sim::new(42);
-        sim.auto_l2 = false;
         for p in &mut sim.pawns { p.away = true; }
         // sandbag cover: above furniture, below wall, climbable
         sim.set_object(45, 50, Some(ObjKind::Sandbag));
@@ -15611,7 +16467,7 @@ mod tests {
         let id = r["id"].as_u64().unwrap() as u32;
         let snap = sim.snapshot();
         let ex = &snap["expeditions"][0];
-        assert_eq!(ex["phase"], "travelling");
+        assert_eq!(ex["phase"], "departing");
         assert_eq!(ex["party_members"].as_array().unwrap().len(), 2);
         assert_eq!(ex["party_members"][0]["x"], 0,
             "party starts at the west edge");
@@ -15625,7 +16481,15 @@ mod tests {
             ["quantity"], 4);
         let nodes_before: i64 = sim.expeditions[0].nodes.iter()
             .map(|n| n.quantity).sum();
-        // travelling -> exploring at travel/2, party moves east
+        // party walks to the border, then travelling ->
+        // exploring at travel/2, party moves east
+        for _ in 0..400 {
+            if sim.expeditions[0].status == "travelling" {
+                break;
+            }
+            sim.run(10);
+        }
+        assert_eq!(sim.expeditions[0].status, "travelling");
         sim.run(101);
         assert_eq!(sim.expeditions[0].phase, "exploring");
         assert!(sim.expeditions[0].party.iter()
@@ -15702,8 +16566,14 @@ mod tests {
             sim.expeditions[0].party.iter()
                 .map(|m| &m.action).collect::<Vec<_>>());
         // return: loot + remaining supplies land at stockpile,
-        // findings are the actual loot plus a rumor
-        sim.run(400);
+        // findings are the actual loot plus a rumor; assert
+        // right at completion before bills consume the loot
+        for _ in 0..100 {
+            if sim.expeditions[0].status == "completed" {
+                break;
+            }
+            sim.run(10);
+        }
         let e = sim.expeditions.iter()
             .find(|e| e.id == id).unwrap();
         assert_eq!(e.status, "completed");
@@ -15716,8 +16586,16 @@ mod tests {
                 &format!("{item}x{n}")),
                 "finding matches actual loot {item}x{n}: {:?}",
                 e.findings);
-            assert!(sim.stock_of(item) >= *n,
-                "loot in stockpile: {item}");
+            // loot at the border may already be in a
+            // returnee's arms (haul pickup), which stock_of
+            // does not count
+            let carried: i64 = sim.pawns.iter()
+                .filter_map(|p| p.job.as_ref()
+                    .and_then(|j| j.carrying.as_ref()))
+                .filter(|(k, _)| k == item)
+                .map(|(_, n)| *n).sum();
+            assert!(sim.stock_of(item) + carried >= *n,
+                "loot brought home: {item}");
         }
         assert!(e.findings.iter()
             .any(|f| f.starts_with("rumor:")));
@@ -16522,13 +17400,13 @@ impl Sim {
                 name: self.locale.tr(&d.name_key),
                 x: (self.w / 2 - 3) + (i as i32 % 8), y: (self.h / 2 - 1) + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![],
+                work_priorities: seeded_work_priorities(&skills), job_queue: vec![],
                 schedule: if d.traits.iter().any(|t| t == "night_owl") {
                     schedule_preset("night_owl").unwrap()
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -17386,6 +18264,10 @@ impl Sim {
         -> Result<(), String> {
         let pi = self.pawns.iter().position(|p| p.id == pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if self.pawns[pi].departing() {
+            return Err("pawn is departing on an expedition; \
+                        recall the expedition to cancel".into());
+        }
         if !self.in_bounds(x, y) { return Err("goto out of bounds".into()); }
         if !self.walkable_at(x, y) {
             return Err("goto target is not walkable".into());
@@ -18223,6 +19105,10 @@ impl Sim {
         let pi = self.pawns.iter()
             .position(|p| p.id == pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
+        if self.pawns[pi].departing() {
+            return Err("pawn is departing on an expedition; \
+                        recall the expedition to cancel".into());
+        }
         if self.pawns[pi].job.as_ref()
             .map_or(false, |j| j.carrying_object.is_some()) {
             return Err("pawn is carrying furniture".into());
@@ -18420,7 +19306,8 @@ impl Sim {
                 | "core:drink_raw" | "core:wash" | "core:wash_river"
                 | "core:charge" | "core:treat" | "core:rescue"
                 | "core:install_prosthetic" | "core:extinguish"
-                | "core:move_object" | "core:goto");
+                | "core:move_object" | "core:goto"
+                | "core:expedition_depart");
             if exempt { continue; }
             let leisure = matches!(a, "core:relax" | "core:socialize");
             let stop = match now {
@@ -18494,6 +19381,10 @@ impl Sim {
             .ok_or_else(|| format!("pawn {pawn_id} not available"))?;
         // explicit cancel also drops Shift-queued orders (RW);
         // interrupt_pawn preserves the queue around this call
+        if self.pawns[pi].departing() {
+            return Err("pawn is departing on an expedition; \
+                        recall the expedition to cancel".into());
+        }
         let had_queue = !self.pawns[pi].job_queue.is_empty();
         self.pawns[pi].job_queue.clear();
         let job = match self.pawns[pi].job.clone() {
@@ -21176,6 +22067,7 @@ impl Sim {
                 };
                 let (rx, ry) = (self.incidents[idx].x,
                                 self.incidents[idx].y);
+                let seeded = seeded_work_priorities(&attr.skills);
                 self.pawns.push(Pawn {
                     id: pid, char_index: None, char_id: None, name: name.clone(), x: rx, y: ry,
                     hunger: 55.0, sleep: 70.0, belonging: 45.0,
@@ -21185,7 +22077,7 @@ impl Sim {
                     direction: None,
                     knowledge: Default::default(),
                     known_stock: Default::default(),
-                    work_priorities: default_work_priorities(),
+                    work_priorities: seeded,
                     job_queue: vec![], schedule: default_schedule(),
                     bed: None, outfit_policy: default_policy(),
                     diet_policy: default_policy(),
@@ -21201,7 +22093,7 @@ impl Sim {
                     medical_policy: default_medical_policy(),
                     move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![],
                     clothing: None, prosthetics: vec![],
-                    away: false, expedition_id: None,
+                    away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0,
                     leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None });
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
@@ -21269,7 +22161,8 @@ impl Sim {
                         .find(|q| q.id == *pid && q.alive)
                         .ok_or_else(|| format!(
                             "pawn {pid} not available"))?;
-                    if p.away || p.drafted {
+                    if p.away || p.drafted || p.departing()
+                        || self.pawn_downed(p) {
                         return Err(format!(
                             "pawn {pid} not available"));
                     }
@@ -21343,28 +22236,49 @@ impl Sim {
                     log.push(ExpeditionLogEntry {
                         tick: self.tick, pawn_id: m.pawn_id,
                         action: "travelling".into(),
-                        text: format!(
-                            "entered the destination map,                              heading for camp") });
+                        text: "walking to the map edge to depart"
+                            .into() });
                 }
                 self.expeditions.push(Expedition { id,
                     name: format!("expedition-{id}"),
                     map_id, destination: destination.clone(),
                     seed, biome, member_ids: members.clone(),
                     supplies, depart_tick: self.tick,
-                    eta_tick: eta, status: "travelling".into(),
+                    eta_tick: eta, status: "departing".into(),
                     findings: vec![], recall_tick: None,
                     recall_progress: 0.0,
                     party, nodes, loot: BTreeMap::new(), log,
-                    phase: "travelling".into() });
-                for pid in &members {
+                    phase: "departing".into() });
+                // Border departure (T-CORE-12): members stay
+                // on the home map, visible, and walk to an
+                // edge cell; away / destination map starts
+                // only when the whole party is at the border
+                // (tick_expedition_departure). The depart job
+                // keeps dispatch/utility off them meanwhile.
+                for (off, pid) in members.iter().enumerate() {
                     if self.pawns.iter().any(|q| q.id == *pid) {
                         self.release_job_holds(
                             self.pawns.iter().position(
                                 |q| q.id == *pid).unwrap());
+                        let exit = self.edge_cell(
+                            0xDE9A_0000, id as u64,
+                            off as i32 * 2);
+                        let tick = self.tick;
                         let p = self.pawns.iter_mut()
                             .find(|q| q.id == *pid).unwrap();
-                        p.job = None; p.away = true;
+                        p.job = Some(Job {
+                            action_id:
+                                "core:expedition_depart".into(),
+                            tx: exit.0, ty: exit.1, work_left: 0,
+                            stack_id: None, blueprint_id: None,
+                            bill_id: None, carrying: None,
+                            carrying_object: None,
+                            carrying_state: None, phase: 0,
+                            work_acc: 0.0, target_id: None });
+                        p.away = false;
                         p.expedition_id = Some(id);
+                        p.expedition_exit = Some(exit);
+                        p.expedition_last_move_tick = tick;
                     }
                 }
                 self.emit("expedition_launched", None,
@@ -21372,12 +22286,23 @@ impl Sim {
                       ("destination", destination)]);
                 Ok(serde_json::json!({"id": id,
                     "map_id": map_id, "eta_tick": eta,
-                    "status": "travelling"}))
+                    "status": "departing"}))
             }
             "recall" => {
                 let id = v["id"].as_u64()
                     .or_else(|| v["expedition_id"].as_u64())
                     .ok_or("expedition id required")? as u32;
+                // still walking to the border: recall cancels
+                // the departure, members stay home and the
+                // supplies go back to the stockpile
+                if let Some(idx) = self.expeditions.iter()
+                    .position(|e| e.id == id
+                        && e.status == "departing") {
+                    self.cancel_expedition_departure(
+                        idx, "recalled");
+                    return Ok(serde_json::json!({"id": id,
+                        "status": "cancelled"}));
+                }
                 let anchor = self.expeditions.iter()
                     .find(|e| e.id == id
                         && matches!(e.status.as_str(),
@@ -21437,8 +22362,9 @@ impl Sim {
     /// Total eta (travel + explore) is unchanged. Recall forces
     /// returning immediately.
     pub fn expedition_phase_at(&self, e: &Expedition) -> String {
-        if e.status == "completed" {
-            return "completed".into();
+        if e.status == "completed" || e.status == "departing"
+            || e.status == "cancelled" {
+            return e.status.clone();
         }
         if e.recall_tick.is_some() || e.status == "returning" {
             return "returning".into();
@@ -21467,7 +22393,7 @@ impl Sim {
                 y: (camp.1 + i as i32
                     - (member_ids.len() as i32 - 1) / 2)
                     .clamp(0, 39),
-                action: "travelling".into(),
+                action: "departing".into(),
                 target_x: camp.0, target_y: camp.1,
                 work_left: 0, carrying: BTreeMap::new(),
                 hunger: pawn.map(|q| q.hunger).unwrap_or(80.0),
@@ -21771,15 +22697,174 @@ impl Sim {
         let active: Vec<usize> = self.expeditions.iter()
             .enumerate()
             .filter(|(_, e)| matches!(e.status.as_str(),
-                "travelling" | "exploring" | "returning"))
+                "departing" | "travelling" | "exploring"
+                | "returning"))
             .map(|(i, _)| i).collect();
         for idx in active {
-            if self.tick >= self.expeditions[idx].eta_tick {
+            if self.expeditions[idx].status == "departing" {
+                self.tick_expedition_departure(idx);
+            } else if self.tick
+                >= self.expeditions[idx].eta_tick {
                 self.complete_expedition(idx);
             } else {
                 self.tick_one_expedition(idx);
             }
         }
+    }
+    /// Border departure (T-CORE-12): members walk to their
+    /// edge cell on the home map (visible, not away). Only
+    /// when the whole party is at the border do they flip
+    /// away and enter the destination map; depart/eta clocks
+    /// start then, so travel+explore durations are unchanged.
+    /// A member dying / going down, or the party failing to
+    /// reach the border in time, cancels the expedition:
+    /// supplies return to the stockpile, members stay home.
+    fn tick_expedition_departure(&mut self, idx: usize) {
+        let e = self.expeditions[idx].clone();
+        let timeout = self.params.expedition
+            .departure_timeout_ticks.max(1);
+        if self.tick.saturating_sub(e.depart_tick) > timeout {
+            self.cancel_expedition_departure(idx, "timeout");
+            return;
+        }
+        for pid in &e.member_ids {
+            let bad = self.pawns.iter()
+                .find(|q| q.id == *pid)
+                .map_or(true, |q| !q.alive
+                    || (!q.away && self.pawn_downed(q)));
+            if bad {
+                self.cancel_expedition_departure(
+                    idx, "member_unavailable");
+                return;
+            }
+        }
+        let interval = self.params.expedition
+            .departure_move_interval_ticks.max(1);
+        for (off, pid) in e.member_ids.iter().enumerate() {
+            let Some(pi) = self.pawns.iter()
+                .position(|q| q.id == *pid) else { continue };
+            if self.pawns[pi].away { continue; }
+            let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+            let exit = self.pawns[pi].expedition_exit
+                .unwrap_or_else(|| self.edge_cell(
+                    0xDE9A_0000, e.id as u64, off as i32 * 2));
+            if self.at_edge(px, py) || (px, py) == exit {
+                let p = &mut self.pawns[pi];
+                p.away = true;
+                p.job = None;
+                p.expedition_exit = None;
+                continue;
+            }
+            if self.tick.saturating_sub(
+                self.pawns[pi].expedition_last_move_tick)
+                < interval {
+                continue;
+            }
+            self.pawns[pi].expedition_last_move_tick
+                = self.tick;
+            match self.walk_step(px, py, exit.0, exit.1) {
+                Some((nx, ny)) => self.move_pawn_to(pi, nx, ny),
+                None => {
+                    // boxed in / exit unreachable: retarget
+                    // another border cell (timeout is the
+                    // final fallback, never a stuck party)
+                    let alt = self.edge_cell(0xDE9A_0000,
+                        e.id as u64 + 1000 + off as u64,
+                        off as i32 * 2);
+                    let p = &mut self.pawns[pi];
+                    p.expedition_exit = Some(alt);
+                    if let Some(j) = &mut p.job {
+                        j.tx = alt.0; j.ty = alt.1;
+                    }
+                }
+            }
+        }
+        let all_out = e.member_ids.iter().all(|pid|
+            self.pawns.iter().any(|q| q.id == *pid && q.away));
+        if !all_out { return; }
+        // whole party at the border: enter destination map
+        let tick = self.tick;
+        let eta = tick + self.params.expedition.travel_ticks
+            + self.params.expedition.explore_ticks;
+        let (ex, ey) = e.member_ids.first()
+            .and_then(|pid| self.pawns.iter()
+                .find(|q| q.id == *pid))
+            .map(|q| (q.x, q.y)).unwrap_or((0, 0));
+        let cap = self.params.expedition.log_cap;
+        let needs: Vec<(u32, f32, f32)> = self.pawns.iter()
+            .filter(|q| e.member_ids.contains(&q.id))
+            .map(|q| (q.id, q.hunger, q.sleep)).collect();
+        let ex2 = &mut self.expeditions[idx];
+        ex2.depart_tick = tick;
+        ex2.eta_tick = eta;
+        ex2.status = "travelling".into();
+        ex2.phase = "travelling".into();
+        for m in &mut ex2.party {
+            m.action = "travelling".into();
+            if let Some((_, hunger, sleep)) = needs.iter()
+                .find(|(pid, _, _)| *pid == m.pawn_id) {
+                m.hunger = *hunger;
+                m.sleep = *sleep;
+            }
+        }
+        if let Some(first) = ex2.party.first() {
+            let pid = first.pawn_id;
+            Self::expedition_log_push(ex2, tick, pid,
+                "travelling",
+                "left via the map edge; heading for camp"
+                    .into(), cap);
+        }
+        self.emit("expedition_departed", None,
+            &[("expedition", e.id.to_string()),
+              ("destination", e.destination.clone()),
+              ("count", e.member_ids.len().to_string()),
+              ("eta_tick", eta.to_string()),
+              ("x", ex.to_string()), ("y", ey.to_string())]);
+    }
+    /// Cancel a still-departing expedition (recall, member
+    /// down/dead, border unreachable): supplies go back to
+    /// the stockpile, members stay / reappear at the border
+    /// cell they had reached, nobody is stranded away.
+    fn cancel_expedition_departure(&mut self, idx: usize,
+                                   reason: &str) {
+        let e = self.expeditions[idx].clone();
+        let camp = self.camp_cell(0, 0);
+        let (sx, sy) = self.nearest_stockpile(camp)
+            .unwrap_or(camp);
+        for (item, n) in &e.supplies {
+            if *n > 0 { self.spawn_item(item, *n, sx, sy); }
+        }
+        for pid in &e.member_ids {
+            if let Some(p) = self.pawns.iter_mut()
+                .find(|q| q.id == *pid) {
+                // already-out members are at the border cell
+                // they reached; they simply stay there, home
+                p.away = false;
+                p.job = None;
+                p.expedition_id = None;
+                p.expedition_exit = None;
+            }
+        }
+        let cap = self.params.expedition.log_cap;
+        let ex = &mut self.expeditions[idx];
+        ex.status = "cancelled".into();
+        ex.phase = "cancelled".into();
+        ex.supplies.clear();
+        for m in &mut ex.party {
+            m.action = "idle".into();
+            m.work_left = 0;
+        }
+        if let Some(first) = ex.party.first() {
+            let pid = first.pawn_id;
+            Self::expedition_log_push(ex, self.tick, pid,
+                "cancelled",
+                format!("departure cancelled ({reason}); \
+                         supplies returned"), cap);
+        }
+        self.emit("expedition_cancelled", None,
+            &[("expedition", e.id.to_string()),
+              ("destination", e.destination.clone()),
+              ("reason", reason.to_string())]);
     }
     /// Expedition returns: actual gathered loot (camp loot +
     /// carried) and remaining supplies land at the stockpile;
@@ -21932,6 +23017,54 @@ impl Sim {
     /// - jealousy/defiance; refusal is recorded and feeds
     /// defiance, acceptance feeds trust. Assignments expire and
     /// completion is tracked in complete_job.
+    /// How many pawns can run this action concurrently right
+    /// now (free station cells / targets), minus pawns already
+    /// on it or already holding an accepted assignment for it.
+    /// Leader dispatch used to assign up to 3 pawns to the same
+    /// action regardless -- with one research bench, two of
+    /// them could never start (T-CORE-13).
+    fn action_capacity(&self, action: &str) -> usize {
+        let station = self.registry.get(action)
+            .map(|d| d.station.as_str()).unwrap_or("any");
+        let cells = match station {
+            "research_bench" => self.structure_cells.iter()
+                .map(|&(y, x)| (x, y))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::ResearchBench)
+                    && !self.target_claimed(x, y, u32::MAX))
+                .count(),
+            "berry_bush" => (0..self.h).flat_map(|y|
+                (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::BerryBush)
+                    && self.object_state_at(x, y)
+                        .map_or(false, |st| st.quantity > 0)
+                    && !self.target_claimed(x, y, u32::MAX))
+                .count(),
+            "tree" => (0..self.h).flat_map(|y|
+                (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::Tree)
+                    && self.tree_anchor(x, y) == (x, y)
+                    && !self.target_claimed(x, y, u32::MAX))
+                .count(),
+            "water_source" => (0..self.h).flat_map(|y|
+                (0..self.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| self.is_water_source(x, y)
+                    && !self.target_claimed(x, y, u32::MAX))
+                .count(),
+            _ => 3,
+        };
+        let already = self.pawns.iter().filter(|q| q.alive
+            && (q.job.as_ref().map_or(false, |j|
+                    j.action_id == action)
+                || q.leader_assignment.as_ref().map_or(false, |a|
+                    a.action_id == action
+                    && a.status == "accepted"
+                    && self.tick < a.expires_tick)))
+            .count();
+        cells.saturating_sub(already)
+    }
     fn tick_leader_assignments(&mut self) {
         // expire stale assignments
         for p in &mut self.pawns {
@@ -21980,7 +23113,10 @@ impl Sim {
                 .unwrap();
             (group.map_or(3, |g| p.work_priority(g)),
              std::cmp::Reverse(p.skill_level(skill)), *id) });
-        for pid in candidates.into_iter().take(3) {
+        // capacity-aware: never assign more pawns than can
+        // actually start the action (one bench = one assignee)
+        let capacity = self.action_capacity(action).min(3);
+        for pid in candidates.into_iter().take(capacity) {
             let rel = self.rel(pid, leader_id);
             let p = self.pawns.iter().find(|q| q.id == pid)
                 .unwrap();
@@ -22351,6 +23487,7 @@ impl Sim {
             "last_election_tick": self.last_election_tick,
             "remote_orders": self.remote_orders,
             "next_remote_order_id": self.next_remote_order_id,
+            "couriers": self.couriers,
             "weather": self.weather,
             "animals": self.animals,
             "next_animal_id": self.next_animal_id,
@@ -22767,6 +23904,9 @@ impl Sim {
         self.next_remote_order_id = v["next_remote_order_id"]
             .as_u64().unwrap_or(self.remote_orders.len() as u64)
             as u32;
+        // old saves have no couriers (due orders spawn one)
+        self.couriers = serde_json::from_value(
+            v["couriers"].clone()).unwrap_or_default();
         self.expeditions = serde_json::from_value(
             v["expeditions"].clone()).unwrap_or_default();
         self.next_expedition_id = v["next_expedition_id"].as_u64()
@@ -22947,6 +24087,7 @@ impl Sim {
                             m.x = (camp.0 as f32 * frac)
                                 .round() as i32;
                             m.y = camp.1;
+                            m.action = "travelling".into();
                         }
                     }
                 }
@@ -25897,7 +27038,18 @@ pub struct ExpeditionParams {
     pub social_interval_ticks: u64,
     /// Expedition log cap (newest kept).
     pub log_cap: usize,
+    /// Ticks per tile walking to the border at launch
+    /// (T-CORE-12); members are away only at the edge.
+    #[serde(default = "default_departure_interval")]
+    pub departure_move_interval_ticks: u64,
+    /// Give up departing after this many ticks (boxed in /
+    /// unreachable edge): expedition cancelled, supplies
+    /// returned to the stockpile.
+    #[serde(default = "default_departure_timeout")]
+    pub departure_timeout_ticks: u64,
 }
+fn default_departure_interval() -> u64 { 2 }
+fn default_departure_timeout() -> u64 { 7200 }
 impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
     travel_ticks: 1800, explore_ticks: 1800, max_members: 3,
     food_per_member: 2, water_per_member: 2,
@@ -25907,7 +27059,9 @@ impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
     eat_threshold: 35.0, eat_recovery: 55.0,
     sleep_threshold: 25.0, wake_sleep: 80.0,
     rest_per_tick: 0.5, drink_interval_ticks: 1200,
-    social_interval_ticks: 300, log_cap: 30 } } }
+    social_interval_ticks: 300, log_cap: 30,
+    departure_move_interval_ticks: 2,
+    departure_timeout_ticks: 7200 } } }
 /// Skill XP (params.json "skills"): XP per work tick by passion,
 /// level threshold curve, daily XP decay (no de-levelling).
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
@@ -25981,6 +27135,14 @@ pub struct TradeParams {
     /// Ticks per tile walking in from / out to the border.
     #[serde(default = "default_travel_interval")]
     pub move_interval_ticks: u64,
+    /// Ticks per tile for a remote-order courier walking in
+    /// from / out to the border (T-CORE-12).
+    #[serde(default = "default_travel_interval")]
+    pub courier_move_interval_ticks: u64,
+    /// Courier gives up reaching camp after this many ticks
+    /// and drops the goods where it stands (haul collects).
+    #[serde(default = "default_departure_timeout")]
+    pub courier_timeout_ticks: u64,
 }
 fn default_travel_interval() -> u64 { 6 }
 fn default_remote_markup() -> f32 { 1.35 }
@@ -25992,7 +27154,9 @@ impl Default for TradeParams { fn default() -> Self { TradeParams {
     stay_ticks: 3600, sell_price_factor: 0.6,
     price_fluctuation: 0.3, remote_markup: 1.35, remote_fee: 2,
     remote_delivery_ticks: 3600, relay_delivery_factor: 0.6,
-    relay_fee_factor: 0.6, move_interval_ticks: 6 } } }
+    relay_fee_factor: 0.6, move_interval_ticks: 6,
+    courier_move_interval_ticks: 6,
+    courier_timeout_ticks: 7200 } } }
 /// Animals (params.json "animals").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AnimalParams {
@@ -26418,7 +27582,32 @@ pub struct ProductionParams { pub clean_water_target: i64, pub preserved_food_ta
     /// clamp(ceil(per_capita * alive), base_target, base_target * cap_mult).
     pub clean_water_per_capita: f32, pub preserved_food_per_capita: f32,
     pub food_per_capita: f32, pub wood_per_capita: f32,
-    pub target_cap_multiplier: i64 }
+    pub target_cap_multiplier: i64,
+    /// Work-block filler ladder (T-CORE-13): once production
+    /// targets are met, idle pawns in a work block keep working
+    /// surplus up to target x filler_target_multiplier instead
+    /// of standing idle; gather/chop/mine targets must lie
+    /// within filler_radius (Manhattan) of camp, chopping stops
+    /// at filler_tree_reserve trees left in that radius, and
+    /// filler gathering leaves bushes below
+    /// filler_berry_min_charges charges to regrow.
+    #[serde(default = "default_filler_target_multiplier")]
+    pub filler_target_multiplier: i64,
+    #[serde(default = "default_filler_radius")]
+    pub filler_radius: i32,
+    #[serde(default = "default_filler_tree_reserve")]
+    pub filler_tree_reserve: usize,
+    #[serde(default = "default_filler_berry_min_charges")]
+    pub filler_berry_min_charges: i64,
+    /// Filler mining stops per yield item at this stock level
+    /// (nodes are finite; surplus mining must not strip them).
+    #[serde(default = "default_filler_mine_stock_cap")]
+    pub filler_mine_stock_cap: i64,
+    /// Research dispatch rotation window: research jobs started
+    /// inside this window count against a pawn when picking who
+    /// gets a free bench, so one pawn cannot re-claim it forever.
+    #[serde(default = "default_research_rotation_window")]
+    pub research_rotation_window_ticks: u64 }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct SocialParams { pub commitment_fulfill_trust: i16,
     pub commitment_breach_trust: i16, pub commitment_breach_affection: i16,
@@ -26468,10 +27657,22 @@ impl Default for RecoveryParams { fn default() -> Self { RecoveryParams { eat_hu
 impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
     extraversion_belonging: 0.3, curiosity_entertainment: 0.2, bravery_safety: 0.45,
     diligence_entertainment_threshold: 12.0 } } }
+fn default_filler_target_multiplier() -> i64 { 6 }
+fn default_filler_radius() -> i32 { 32 }
+fn default_filler_tree_reserve() -> usize { 24 }
+fn default_filler_berry_min_charges() -> i64 { 2 }
+fn default_filler_mine_stock_cap() -> i64 { 24 }
+fn default_research_rotation_window() -> u64 { 3600 }
 impl Default for ProductionParams { fn default() -> Self { ProductionParams {
     clean_water_target: 6, preserved_food_target: 6, food_target: 9, wood_target: 12,
     clean_water_per_capita: 1.5, preserved_food_per_capita: 0.75,
-    food_per_capita: 2.0, wood_per_capita: 1.5, target_cap_multiplier: 4 } } }
+    food_per_capita: 2.0, wood_per_capita: 1.5, target_cap_multiplier: 4,
+    filler_target_multiplier: default_filler_target_multiplier(),
+    filler_radius: default_filler_radius(),
+    filler_tree_reserve: default_filler_tree_reserve(),
+    filler_berry_min_charges: default_filler_berry_min_charges(),
+    filler_mine_stock_cap: default_filler_mine_stock_cap(),
+    research_rotation_window_ticks: default_research_rotation_window() } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct ObjectParams {
     // legacy names kept so old mod params still parse; berry_* win

@@ -57,7 +57,13 @@
     "preserved_food_per_capita": 0.75,
     "food_per_capita": 2.0,
     "wood_per_capita": 1.5,
-    "target_cap_multiplier": 4
+    "target_cap_multiplier": 4,
+    "filler_target_multiplier": 6,
+    "filler_radius": 32,
+    "filler_tree_reserve": 24,
+    "filler_berry_min_charges": 2,
+    "filler_mine_stock_cap": 24,
+    "research_rotation_window_ticks": 3600
   },
   "social": {
     "commitment_fulfill_trust": 10,
@@ -194,7 +200,8 @@
     "repair_work": 50,
     "story_interval_ticks": 7200,
     "refugee_deadline_ticks": 3600,
-    "caravan_ambush_chance": 0.35
+    "caravan_ambush_chance": 0.35,
+    "refugee_move_interval_ticks": 6
   },
   "power": {
     "solar_output": 30,
@@ -333,7 +340,10 @@
     "remote_fee": 2,
     "remote_delivery_ticks": 3600,
     "relay_delivery_factor": 0.6,
-    "relay_fee_factor": 0.6
+    "relay_fee_factor": 0.6,
+    "move_interval_ticks": 6,
+    "courier_move_interval_ticks": 6,
+    "courier_timeout_ticks": 7200
   },
   "animals": {
     "move_interval_ticks": 45,
@@ -345,7 +355,8 @@
     "hunt_work": 45,
     "slaughter_work": 50,
     "hunt_base_damage": 38,
-    "hunt_base_hit_chance": 0.62
+    "hunt_base_hit_chance": 0.62,
+    "migration_interval_ticks": 7200
   },
   "factions": {
     "check_interval_ticks": 3600,
@@ -376,7 +387,9 @@
     "rest_per_tick": 0.5,
     "drink_interval_ticks": 1200,
     "social_interval_ticks": 300,
-    "log_cap": 30
+    "log_cap": 30,
+    "departure_move_interval_ticks": 2,
+    "departure_timeout_ticks": 7200
   },
   "combat": {
     "club_range": 1,
