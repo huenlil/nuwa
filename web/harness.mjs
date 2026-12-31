@@ -1406,9 +1406,9 @@ const checks = [
   ['T-WEB-31 resource popup avoids minimap, zero stock hidden, sections split',
     html.includes('#topbar{top:44px;left:10px;right:auto')
     && html.includes('#chipdetail:not(:empty)')
-    && html.includes('<h4>所有資源</h4>')
+    && !html.includes('<h4>所有資源</h4>') // T-WEB-53 no duplicate title
     && html.includes('parseFloat(v)>0') // T-WEB-34 zero hidden
-    && surv.resHtml.includes('所有資源')
+    && !surv.resHtml.includes('所有資源')
     && !/保存食物 0/.test(surv.resHtml) && !/木板 0/.test(surv.resHtml)],
   ['T-WEB-33 chip detail only that resource, list only via 資源 entry',
     html.includes("r.style.display='none'")
@@ -1587,6 +1587,22 @@ const checks = [
     && html.includes('depth colour gradient')
     && html.includes('drawWaterField(); // continuous river/sand under terrain tiles')
     && html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+  ['T-WEB-54 close buttons small, resource tab sel same hover/non-hover',
+    html.includes('#objpopupx{float:right;width:28px;height:28px')
+    && html.includes('.panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px')
+    && html.includes('#stocktoggle{float:right;width:28px;height:28px')
+    && !html.includes('#objpopupx{float:right;min-width:44px')
+    && html.includes('.restab.sel,.restab.sel:hover{background:#2E2924!important;color:#F0E8DC!important')
+    && html.includes('.restab:hover{background:#E7DCC8!important;color:#4A4238!important')
+    && html.includes('outline:0}')],
+  ['T-WEB-53 screenshot audit: popup dup move/close, resource title, trend, bubble panels',
+    html.includes('id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉">✕</button>')
+    && !html.includes("extra='<div>'+TERRAIN_INFO[o.kind].move")
+    && !html.includes('<h4>所有資源</h4>')
+    && !surv.resHtml.includes('所有資源')
+    && html.includes('window._stockTrendAll=(window._stockPrev&&window._stockPrev.all)||null')
+    && html.includes('const prevAll=window._stockTrendAll||{};')
+    && html.includes('panelRects.some(r=>qx+ox<r.right+4')],
   ['T-WEB-52 facility PNG sprites + wall/floor alignment',
     html.includes('assets-js/obj-sprites.js') && html.includes('OBJ_KIND={')
     && html.includes('drawObjSprite(x,y,t)') && html.includes('objOverlay(x,y,t,o')
