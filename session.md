@@ -156,3 +156,7 @@
 - 2026-12-31 T-WEB-35 chip 細節/資源選單錨定 chip 正下方（Muse，未 push，含 T-WEB-31~34 未 push 改動；Hu「顯示的地方在其下面」）：web 兩版新增 anchorBelow(el,btn) 依 chip getBoundingClientRect 定位 popup（top=chip 底+6、left 對齊 chip 且 clamp 右緣不蓋 minimap）；showChipDetail(key,this)/toggleStock(this) 傳入按鈕。harness 新增 T-WEB-35 斷言、舊 toggleStock 斷言同步；node --check harness＋兩版 inline JS，real snapshot harness 兩版 ALL OK。未 push、未真機 iPad 驗證。
 
 - 2026-12-31 T-WEB-36 topbar chip 滑鼠 hover 即時 tooltip（Muse，未 push，含 T-WEB-31~35 未 push 改動；Hu「我用滑鼠玩的時候，應該是要滑過去馬上顯示在游標位置下方」）：web 兩版新增 #chiptip（fixed、pointer-events none、實色和紙底），chip onmouseenter 立即顯示該資源細節於游標下方（clientY+18、右/下緣 clamp、底部不足翻上方）、onmousemove 跟隨、onmouseleave 消失；移除原生 title（延遲且與 tooltip 重複）；點擊保留 showChipDetail（觸控），點擊時先隱藏 tooltip。harness 新增 T-WEB-36 斷言、wires/power 斷言改讀 chipDetailHtml('power')；node --check harness＋兩版 inline JS，real snapshot harness 兩版 ALL OK。未 push、未真機驗證。
+
+- 2026-12-31 T-WEB-37 牆壁厚度修正（Muse，未 push；Hu「修正牆壁厚度，太誇張厚了」）：web 兩版 drawWall 厚度帶 a=0.16,b=0.84（0.68 格）→a=0.30,b=0.70（0.40 格），頂面 inset 0.09→0.05、木紋 0.38/0.62→0.43/0.57、金屬鉚釘內移、門框 0.18→0.12 厚並對齊牆帶。harness 新增 T-WEB-37 斷言，node --check harness＋兩版 inline JS，real snapshot harness 兩版 ALL OK。未真機驗證。
+
+- 2026-12-31 T-WEB-38 牆厚分材質（Muse，未 push，含 T-WEB-37 未 push 改動；Hu「木板可以薄一點，石牆就厚一點，但不要顯示成整格」）：web 兩版 drawWall 厚度依材質 th={wood:0.30,metal:0.40,stone:0.50} 格、a=(1-th)/2,b=(1+th)/2 置中，皆不滿格；木紋線改 a+th*0.3/b-th*0.3、金屬鉚釘改 a+0.1/b-0.1 隨厚度帶縮放。harness T-WEB-37 斷言改「不滿格」、新增 T-WEB-38 斷言；node --check harness＋兩版 inline JS；real snapshot harness 兩版 ALL OK。未真機驗證。

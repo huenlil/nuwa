@@ -105,6 +105,8 @@
 | `[x]` | `T-WEB-34` | web 所有資源選單分頁分類（Hu「再增加一個所有資源選單，用分頁分類」）：全部/食物/材料/工具/醫療/其他分頁，零數量與空分類隱藏 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness 斷言；node --check；兩版 ALL OK；未 push、未真機 iPad 驗證 |
 | `[x]` | `T-WEB-35` | web chip 細節/資源選單錨定 chip 正下方（Hu「顯示的地方在其下面」）：anchorBelow 依 chip 位置定位、右緣 clamp 不蓋 minimap | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness 斷言；node --check；兩版 ALL OK；未 push、未真機 iPad 驗證 |
 | `[x]` | `T-WEB-36` | web topbar chip 滑鼠 hover 即時 tooltip（Hu「滑過去馬上顯示在游標位置下方」）：#chiptip 游標下方跟隨、移開消失、移除原生 title 延遲，點擊/觸控行為保留 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-36 斷言；node --check；兩版 ALL OK；未 push |
+| `[x]` | `T-WEB-37` | web 牆壁厚度修正（Hu「太誇張厚了」）：drawWall 厚度帶 0.68 格（a=0.16,b=0.84）→0.40 格（a=0.30,b=0.70），頂面 inset/木紋/鉚釘/門框同步調薄 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-37 斷言；node --check；兩版 ALL OK；未 push |
+| `[x]` | `T-WEB-38` | web 牆厚分材質（Hu「木板可以薄一點，石牆就厚一點，但不要顯示成整格」）：木牆 0.30 格、金屬 0.40、石牆 0.50，皆不滿格 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-38 斷言；node --check；兩版 ALL OK；未 push |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 

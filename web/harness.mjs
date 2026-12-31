@@ -1410,6 +1410,11 @@ const checks = [
     && html.includes('onmouseleave="chipTipHide()"')
     && html.includes('ev.clientY+18') && html.includes('pointer-events:none')
     && html.includes("showChipDetail('${key}',this)")],
+  ['T-WEB-37 wall never full tile (was 0.68 band)',
+    !html.includes('const a=0.16,b=0.84')],
+  ['T-WEB-38 wall thickness by material wood .30/metal .40/stone .50',
+    html.includes('const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30')
+    && html.includes('const a=(1-th)/2,b=(1+th)/2')],
   ['T-WEB-11 no world seed in topbar/pop detail (settings seed tab only)',
     !html.includes("'<br>種子 '+String(snap.share_code")
     && !surv.survHtml.includes('種子')

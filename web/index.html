@@ -2309,7 +2309,10 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
    stone:{base:'#76767e',top:'#9a9aa2',line:'rgba(38,38,44,0.85)',tex:'rgba(52,52,60,0.55)'},
    metal:{base:'#5c6878',top:'#8292a6',line:'rgba(26,32,42,0.9)',tex:'rgba(210,225,240,0.5)'}}[mat]
    ||{base:'#7d5f3a',top:'#9a7a52',line:'rgba(52,36,18,0.85)',tex:'rgba(70,48,24,0.55)'};
- const a=0.16,b=0.84; // wall thickness band inside the tile
+ // wall thickness by material (Hu: wood thinner, stone thicker,
+ // never a full tile): wood 0.30 / metal 0.40 / stone 0.50 tile
+ const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30;
+ const a=(1-th)/2,b=(1+th)/2;
  const arms=[[a,a,b-a,b-a]]; // centre block always
  if(N)arms.push([a,0,b-a,a]); if(S)arms.push([a,b,b-a,1-b]);
  if(W)arms.push([0,a,a,b-a]); if(E)arms.push([b,a,1-b,b-a]);
@@ -2319,15 +2322,15 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
      (r[2]-2*inset)*T,(r[3]-2*inset)*T);};
  fillArms('rgba(0,0,0,0.30)',0,0.07); // ground shadow
  fillArms(pal.base,0,0);
- fillArms(pal.top,0.09,-0.03); // top face
+ fillArms(pal.top,0.05,-0.02); // top face
  // material texture clipped to the wall shape
  ctx.save();ctx.beginPath();
  for(const r of arms)ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);
  ctx.clip();ctx.strokeStyle=pal.tex;ctx.lineWidth=1;ctx.beginPath();
  if(mat==='wood'){ // plank grain along the wall run
-   if(E||W||(!N&&!S)){for(const f of [0.38,0.62]){
+   if(E||W||(!N&&!S)){for(const f of [a+th*0.3,b-th*0.3]){
      ctx.moveTo(px,py+f*T);ctx.lineTo(px+T,py+f*T);}}
-   if(N||S){for(const f of [0.38,0.62]){
+   if(N||S){for(const f of [a+th*0.3,b-th*0.3]){
      ctx.moveTo(px+f*T,py);ctx.lineTo(px+f*T,py+T);}}}
  else if(mat==='stone'){ // block joints
    ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);
@@ -2339,7 +2342,7 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
    ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);}
  ctx.stroke();
  if(mat==='metal'){ctx.fillStyle=pal.tex;
-   for(const [fx,fy] of [[0.28,0.28],[0.72,0.28],[0.28,0.72],[0.72,0.72]]){
+   for(const [fx,fy] of [[a+0.1,a+0.1],[b-0.1,a+0.1],[a+0.1,b-0.1],[b-0.1,b-0.1]]){
      ctx.beginPath();ctx.arc(px+fx*T,py+fy*T,Math.max(1,T*0.035),0,7);
      ctx.fill();}}
  ctx.restore();
@@ -2365,7 +2368,7 @@ function drawDoor(x,y){ // frame + panel swinging open/closed
  open+=((near?1:0)-open)*0.22; // smooth swing, not instant
  if(Math.abs(open-(near?1:0))<0.02)open=near?1:0;
  DOOR_OPEN[key]=open;
- ctx.fillStyle='#5a4630';ctx.fillRect(px,py,T,T*0.18);ctx.fillRect(px,py+T*0.82,T,T*0.18);
+ ctx.fillStyle='#5a4630';ctx.fillRect(px,py+T*0.18,T,T*0.12);ctx.fillRect(px,py+T*0.70,T,T*0.12);
  ctx.fillStyle='rgba(0,0,0,0.18)';ctx.fillRect(px+T*0.1,py+T*0.18,T*0.8,T*0.64);
  ctx.save();ctx.translate(px+T*0.1,py+T*0.18);
  ctx.rotate(-1.15*open);
