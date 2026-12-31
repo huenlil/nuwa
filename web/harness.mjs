@@ -222,6 +222,7 @@ const diffTest = vm.runInContext(`
     verEl:document.getElementById('ver').textContent})
 `, sandbox);
 const tick = els.get('tick')?.textContent || '';
+const tickTitle = els.get('tick')?.title || '';
 // Survival top bar / fixed pawn cards / debug bullets (2026-12-29):
 // force clean_water absent from stock (the reported bug) and assert
 // the top bar still shows 飲水 0 with crit class; debug AI audit
@@ -1029,8 +1030,32 @@ const popupTest = vm.runInContext(`(()=>{
     cleared:selObj===null
       && document.getElementById('objinfo').innerHTML==='' };
 })()`, sandbox);
+
+const histTest = vm.runInContext(`(()=>{
+  feedHistory({event_details:[{tick:11,kind:'incident_fire',x:51,y:50,
+    text:'火災測試事件'},{tick:12,kind:'built',text:'建成測試'}]});
+  feedHistory({event_details:[{tick:11,kind:'incident_fire',x:51,y:50,
+    text:'火災測試事件'}]});
+  openHistory('events');
+  const w=document.getElementById('historywin');
+  const opened=w.style.display==='block';
+  const evHtml=document.getElementById('histev').innerHTML;
+  const dedup=(evHtml.match(/火災測試事件/g)||[]).length===1
+    && evHtml.includes('建成測試') && evHtml.includes('focusCamera(51,50)');
+  historyTab('decisions');
+  const decHtml=document.getElementById('histdec').innerHTML;
+  const decShown=document.getElementById('histdecisions').style.display==='block'
+    && document.getElementById('histevents').style.display==='none'
+    && decHtml.length>0;
+  openHistory();
+  const toggledClosed=w.style.display==='none';
+  return {opened,dedup,decShown,toggledClosed};
+})()`, sandbox);
 const checks = [
-  ['tick rendered', /tick \d+/.test(tick)],
+  ['clock slim: phase icon + day, no tick/season/weather resident',
+    /第 \d+ 天/.test(tick) && !/tick \d+/.test(tick)
+    && !tick.includes('季') && !tick.includes('天氣：')
+    && tickTitle.includes('天氣：')],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
   ['canvas drew images (trees/pawns)', drawCalls.drawImage > snap.pawns.length],
   ['canvas fillRect (terrain/minimap)', drawCalls.fillRect > 1000],
@@ -1063,7 +1088,7 @@ const checks = [
     && extra.menuHtml.includes('除錯') && !!extra.savedMenu
     && html.includes('menuwin') && html.includes('nuwa_menu_layout')],
   ['T-WEB-04 settings consolidated: one bottombar entry + tabs',
-    (html.match(/data-menu="settings"/g)||[]).length===1
+    (html.match(/<button[^>]*data-menu="settings"/g)||[]).length===1
     && !html.includes('data-menu="ai"')
     && !html.includes('data-menu="save"')
     && !html.includes('data-menu="seed"')
@@ -1089,9 +1114,18 @@ const checks = [
     && html.includes('e.target===cv&&anyPanelOpen()')],
   ['T-WEB-04 minimap clear of inspector/events',
     html.includes('function minimapRect()')
-    && html.includes('my:196')
-    && html.includes('#inspector{top:122px;bottom:132px;left:10px')
+    && html.includes('my:44')
+    && html.includes('#inspector{top:122px;bottom:66px;left:10px')
     && html.includes('#events{max-height:118px}')],
+  ['T-WEB-22 minimap top-right, alert badge below it',
+    html.includes('mx:cv.width-mw-10,my:44')
+    && html.includes('#events{top:160px;right:10px}')],
+  ['T-WEB-23 translucent HUD backgrounds',
+    html.includes('.hud{background:rgba(243,236,225,.80)')
+    && html.includes('#survivalbar,#bottombar{background:rgba(46,41,36,.84)')
+    && html.includes('#pawnbar button{background:rgba(251,246,236,.78)')
+    && html.includes("ctx.fillStyle='rgba(46,41,36,.82)'")
+    && html.includes('ctx.globalAlpha=.88;ctx.drawImage(window._mmCache.canvas')],
   ['T-WEB-05 inspector compact/collapsible/exclusive',
     html.includes('width:min(300px,32vw)')
     && !html.includes('min(360px,38vw)')
@@ -1101,11 +1135,10 @@ const checks = [
     && html.includes("if(except!=='inspector')setInspCollapsed(true)")
     && html.includes('id="insptoggle"')],
   ['T-WEB-06 left/right HUD balance',
-    html.includes('#inspector{top:122px;bottom:132px;left:10px;width:min(300px,32vw)')
-    && html.includes('#topbar{top:346px;bottom:132px;right:10px')
+    html.includes('#inspector{top:122px;bottom:66px;left:10px;width:min(300px,32vw)')
+    && html.includes('#topbar{top:346px;bottom:66px;right:10px')
     && html.includes('#events{top:58px;right:10px')
-    && html.includes('#clockbar{bottom:58px;right:10px')
-    && html.includes('mx:cv.width-mw-10,my:196')],
+        && html.includes('mx:cv.width-mw-10,my:44')],
   ['T-WEB-07 terrain/object info is click popup, no resident bar',
     !html.includes('terraininfo')
     && html.includes('id="objpopup"')
@@ -1125,7 +1158,58 @@ const checks = [
     && !html.includes('width:92px;height:64px')
     && html.includes('#pawnbar .pname{font-size:12px')
     && html.includes('#pawnbar small{font-size:10px')
-    && html.includes('#inspector{top:122px;bottom:132px;left:10px')],
+    && html.includes('#inspector{top:122px;bottom:66px;left:10px')],
+  ['T-WEB-08 new game in settings game tab, not bottombar',
+    !html.includes('id="bottombar"><button onclick="openCharSelect()"')
+    && !/id="bottombar">[^<]*<button[^>]*>新聚落/.test(html)
+    && html.includes("['game','遊戲',null,null]")
+    && html.includes('id="gametab"')
+    && html.includes('onclick="confirmNewGame()">新聚落（選人重新開始）')
+    && html.includes("confirm('開始新聚落？")
+    && html.includes('function confirmNewGame()')
+    && (html.match(/openCharSelect\(\)/g)||[]).length===2],
+  ['T-WEB-09 review: panel exclusivity all openers + Esc closes panels',
+    html.includes("toggleWin('workwin',renderWork)")
+    && html.includes("toggleWin('research',()=>renderResearch(true))")
+    && html.includes("closePanels('archmenu')")
+    && html.includes("closePanels('syswin')")
+    && html.includes("closePanels('missionwin')")
+    && html.includes("closePanels('expeditionwin')")
+    && html.includes("closePanels('prodwin')")
+    && html.includes("closePanels('dialoguewin')")
+    && html.includes("closePanels('charselwin')")
+    && html.includes('if(anyPanelOpen()){closePanels();return;}')
+    && html.includes("openSystems('animals',true)")],
+  ['T-WEB-09 review: embedded settings panels do not lock map taps',
+    html.includes("!el.classList.contains('embedded')")
+    && html.includes('if(window._uiPointerDown)return false;')],
+  ['T-WEB-09 review: resident panels fit/collapse/hide when empty',
+    html.includes('#topbar{top:44px;bottom:auto;width:min(200px,60vw)')
+    && html.includes('class="hud collapsed" id="inspector"')
+    && html.includes('window._inspCollapsed=true')
+    && html.includes("document.getElementById('events').style.display=")
+    && !html.includes('max-height:88vh') && !html.includes('max-height:92vh')],
+  ['T-WEB-09 review: sticky ends, ctxmenu cap, charsel footer, tutorial centered',
+    html.includes('#bottombar button[data-menu="settings"]{position:sticky')
+    && html.includes('#ctxmenu{max-height:calc(100dvh - 124px)')
+    && html.includes('class="charsel-actions"')
+    && html.includes('#tutorialwin{left:50%!important')
+    && html.includes("let settingsTabCur='game';")],
+  ['T-WEB-09 map visibility: compact resident HUD',
+    html.includes('#inspector{width:min(260px,28vw);top:104px;bottom:108px}')
+    && html.includes('#events{width:min(260px,28vw);max-height:84px;top:44px')
+    && html.includes('#pawnbar button{width:64px;height:38px')
+    && html.includes('#survivalbar{min-height:30px')
+    && html.includes('#bottombar button{min-height:40px')
+    && html.includes('const mw=110')
+    && html.includes('#objpopup{width:min(280px,88vw)')],
+  ['T-WEB-09 map visibility: stock collapsed default + bubble de-stack',
+    html.includes('id="stockbtn" onclick="toggleStock()"')
+    && html.includes('#topbar{display:none;z-index:18}')
+    && html.includes('#inspector.collapsed{display:none}')
+    && html.includes('window._bubbleRects=[];window._bubbleCount=0;')
+    && html.includes('_bubbleCount=(window._bubbleCount||0)+1)>4')
+    && html.includes('lines.length>2')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
@@ -1147,8 +1231,106 @@ const checks = [
     surv.survHtml.includes('飲水') && surv.survHtml.includes('<b>0</b>')
     && surv.survHtml.includes('crit') && surv.survHtml.includes('人口')
     && surv.survHtml.includes('電力') && html.includes('survivalbar')],
-  ['left stock excludes top-bar items, keeps others',
-    surv.resHtml.includes('鋸子') && !surv.resHtml.includes('食物')],
+  ['resource popup: secondary + other stock, topbar slim',
+    surv.resHtml.includes('鋸子') && surv.resHtml.includes('保存食物')
+    && surv.resHtml.includes('生水') && !surv.survHtml.includes('🥫 保存食物 <b>')
+    && !surv.survHtml.includes('🪵 木材 <b>')],
+  ['T-WEB-10 chip details: all chips hover/click detail',
+    html.includes('showChipDetail') && html.includes('chipdetail')
+    && surv.survHtml.includes('showChipDetail')],
+  ['T-WEB-11 no world seed in topbar/pop detail (settings seed tab only)',
+    !html.includes("'<br>種子 '+String(snap.share_code")
+    && !surv.survHtml.includes('種子')
+    && html.includes("['seed','種子','seedwin'")],
+  ['T-WEB-12 history panel: events+decisions, no placeholder',
+    !html.includes("alert(I18N.menu.history")
+    && html.includes('id="historywin"')
+    && html.includes('onclick="openHistory()" data-menu="history"')
+    && html.includes("openHistory('events')")
+    && html.includes('function feedHistory(snap)')
+    && html.includes('function renderHistory()')
+    && html.includes("'historywin']")],
+  ['T-WEB-12 history functional: open/dedup/decisions/toggle',
+    histTest.opened && histTest.dedup && histTest.decShown
+    && histTest.toggledClosed],
+  ['T-WEB-12 bottombar groups build/manage/world (submenu since T-WEB-17)',
+    html.includes('class="menugroup" data-group="build"')
+    && html.includes('class="menugroup" data-group="manage"')
+    && html.includes('class="menugroup" data-group="world"')
+    && html.includes('const MENU_GROUPS={architect:')
+    && html.includes('bar.querySelector(') && html.includes('[data-submenu=')],
+  ['T-WEB-12 events resident -> alert badge only',
+    html.includes('id="alertbadge"')
+    && html.includes('id="alertcount"')
+    && html.includes("document.getElementById('alertcount').textContent=alertN")
+    && html.includes("document.getElementById('events').style.display=alertN?'block':'none'")
+    && html.includes('#events{width:auto;max-height:none')
+    && html.includes('#pawnbar{max-width:calc(100vw - 170px)}')],
+  ['T-WEB-14 clock in topbar right, no bottom clockbar',
+    html.includes('#clockbar{margin-left:auto')
+    && !html.includes('#clockbar{bottom:')
+    && html.indexOf('id="clockbar"') > html.indexOf('id="survivalbar"')
+    && html.indexOf('id="clockbar"') < html.indexOf('id="topbar"')
+    && html.includes('data-speed="6"')],
+  ['T-WEB-15 no player-visible tick (debug excepted)',
+    html.includes('function fmtDayTime(t)') && html.includes('function fmtDur(t)')
+    && !html.includes('期限 tick') && !html.includes('預計 第')
+    && !html.includes('到期 tick') && !html.includes('商隊停留至 tick')
+    && !html.includes("'<div>t'+e.tick")],
+  ['T-UI-11 canonical settings tabs game/display/audio/controls/ai/save/seed/tutorial/menu/debug',
+    html.includes("['game','遊戲'") && html.includes("['display','顯示'")
+    && !html.includes("['audio','音效'") && html.includes("['controls','操作'")
+    && html.includes("['menu','選單'") && !html.includes('id="audiotab"')
+    && html.includes('id="controlstab"')
+    && html.indexOf("['game','遊戲'") < html.indexOf("['display','顯示'")
+    && html.indexOf("['controls','操作'") < html.indexOf("['ai','AI'")],
+  ['T-WEB-17 bottombar slim: 4 resident buttons, group submenus',
+    (html.match(/data-groupbtn=/g)||[]).length===3
+    && html.includes('建造 ▾') && html.includes('管理 ▾')
+    && html.includes('世界 ▾')
+    && html.includes('data-submenu="build"')
+    && html.includes('data-submenu="manage"')
+    && html.includes('data-submenu="world"')
+    && html.includes('function toggleSubmenu(g,ev)')
+    && html.includes('function closeSubmenus()')
+    && html.includes('.menugroup.open .submenu{display:flex}')
+    && html.includes('#bottombar{justify-content:center;overflow:visible}')
+    && !html.includes('menugrouplabel">建造')
+    && html.indexOf('data-menu="settings">設定')>html.indexOf('data-submenu="world"')],
+  ['T-WEB-19 orders first layer: frequent designations resident icon buttons',
+    (html.match(/data-order=/g)||[]).length===9
+    && html.includes('class="orderbar"')
+    && html.includes('data-order="chop"') && html.includes('data-order="gather"')
+    && html.includes('data-order="mine"') && html.includes('data-order="fetch_water"')
+    && html.includes('data-order="haul"') && html.includes('data-order="demolish"')
+    && html.includes('data-order="cancel"')
+    && html.includes("setBpMode('designate:chop',this)")
+    && html.includes('function syncOrderBtns()')
+    && html.includes('#bottombar .orderbtn.sel')
+    && html.indexOf('class="orderbar"')<html.indexOf('data-groupbtn="build"')
+    && (html.match(/data-groupbtn=/g)||[]).length===3],
+  ['T-WEB-20 other stock/tools hidden by default, click resource expands',
+    html.includes('#topbar{display:none')
+    && html.includes('function toggleStock()')
+    && html.includes('id="resources"')
+    && html.indexOf('id="resources"')>html.indexOf('id="topbar"')],
+  ['T-WEB-21 tutorial not resident: auto once, localStorage seen, settings only after',
+    html.includes("localStorage.getItem(\n 'nuwa_tutorial_seen')")
+    && html.includes('if(tutSeen())return;')
+    && html.includes('function closeTutorial(){window._tutClosed=true;tutMarkSeen();')
+    && html.includes("if(op==='skip')tutMarkSeen();")
+    && html.includes('onclick="openTutorial()"')],
+  ['T-WEB-18 AI/debug entries only in settings tabs',
+    !html.includes('data-menu="ai"') && !html.includes('data-menu="debug"')
+    && html.includes("['ai','AI','aiwin'")
+    && html.includes("['debug','除錯','debugwin'")],
+  ['T-WEB-16 popup two sections: selected item + terrain/env',
+    html.includes('class="objsel"') && html.includes('objEnvHtml')
+    && html.includes('地形／環境') && html.includes('#objpopup .objenv')],
+  ['T-WEB-13 clock hover detail: season/weather in title only',
+    html.includes('PHASE_ICON') && html.includes('tickEl.title=')
+    && !html.includes("'　tick '+snap.tick")
+    && /季第\d+天/.test(tickTitle)],
   ['pawn cards fixed size + ellipsis',
     html.includes('width:76px;height:44px')
     && html.includes('text-overflow:ellipsis')],
@@ -1172,8 +1354,8 @@ const checks = [
   ['production blockage alerts rendered',
     Array.isArray(snap.material_alerts)
     && html.includes('生產阻塞') && html.includes('bill_station')],
-  ['survival top bar shows raw water',
-    surv.survHtml.includes('生水')],
+  ['raw water in resource popup, not topbar',
+    surv.resHtml.includes('生水') && !surv.survHtml.includes('🪣 生水 <b>')],
   ['commander dialogue window + coverage in snapshot',
     Array.isArray(snap.player_dialogue)
     && snap.pawns.every(p => 'comm_coverage' in p
@@ -1189,8 +1371,7 @@ const checks = [
     tankSaveUi.tankInfo.includes('水缸')
     && tankSaveUi.tankInfo.includes('30') && tankSaveUi.tankInfo.includes('50')
     && tankSaveUi.tankInfo.includes('總容量')
-    && tankSaveUi.surv2.includes('水缸')
-    && tankSaveUi.surv2.includes('30/50')
+    && !tankSaveUi.surv2.includes('🛢 水缸 <b>') && tankSaveUi.surv2.includes('水缸 30/50')
     && html.includes('drawWaterTank') && html.includes('stored_item')],
   ['save system UI + snapshot save block',
     !!tankSaveUi.saveMode && !!tankSaveUi.saveAutosave
@@ -1254,7 +1435,7 @@ const checks = [
     && weatherUi.wt[3].includes('雪') && weatherUi.wt[3].includes('-2.0°C')
     && weatherUi.wt[4].includes('晴') && weatherUi.wt[4].includes('21.0°C')
     && weatherUi.wt[5].includes('mystery_kind')
-    && tick.includes('天氣：')],
+    && tickTitle.includes('天氣：')],
   ['core animals in snapshot + wildlife tab tame buttons',
     Array.isArray(systemsUi.animals)
     && systemsUi.animals.length >= 20
@@ -1340,7 +1521,7 @@ const checks = [
     && batchUi.tradeRemote.includes('待送訂單')
     && batchUi.tradeRemote.includes('布料')
     && batchUi.tradeRemote.includes('費用 17')
-    && batchUi.tradeRemote.includes('ETA tick')
+    && batchUi.tradeRemote.includes('預計 第')
     && batchUi.tradeRemote.includes('取消訂單')
     && html.includes("sysCmd('/trade',{op:'order'")
     && html.includes("op:'cancel_order'")],
@@ -1475,9 +1656,9 @@ const checks = [
       ['/incident',{op:'refuse_refugee',id:3}])],
   ['leader assignments table in factions panel',
     batch2Ui.leaderAssignHtml.includes('目前分工表')
-    && batch2Ui.leaderAssignHtml.includes('最近分工 tick 100')
+    && batch2Ui.leaderAssignHtml.includes('最近分工 第1天')
     && batch2Ui.leaderAssignHtml.includes('食物短缺')
-    && batch2Ui.leaderAssignHtml.includes('到期 tick 1900')
+    && batch2Ui.leaderAssignHtml.includes('到期 第1天')
     && html.includes('last_assignment_tick')],
   ['install prosthetic button + payload',
     batch2Ui.installActs.includes('安裝義肢手臂')
@@ -1595,12 +1776,12 @@ const checks = [
         && combatEvHtml.indexOf('背景：流浪醫師')
            < combatEvHtml.indexOf('接受難民')
         && combatSurvHtml.includes('⚔️ 敵對')
-        && combatSurvHtml.includes('🌱 種子')],
+        && !combatSurvHtml.includes('🌱 種子')],
   ['wires draw + power networks topbar/outage summary',
     batch4Ui.wireDrawn === 4
     && batch4Ui.survPower.includes('停電')
-    && batch4Ui.survPower.includes('電網2')
-    && batch4Ui.survPower.includes('電線4')
+    && batch4Ui.survPower.includes('電網 2 個')
+    && batch4Ui.survPower.includes('電線 4 格')
     && batch4Ui.powerText.includes('電網 2 個')
     && batch4Ui.powerText.includes('停電電網 #2')
     && html.includes('drawWires()')
