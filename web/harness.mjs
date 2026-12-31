@@ -1072,8 +1072,16 @@ const checks = [
   ['T-WEB-04 minimap clear of inspector/events',
     html.includes('function minimapRect()')
     && html.includes('my:196')
-    && html.includes('#inspector{top:356px}')
+    && html.includes('#inspector{top:346px}')
     && html.includes('#events{max-height:118px}')],
+  ['T-WEB-05 inspector compact/collapsible/exclusive',
+    html.includes('width:min(300px,32vw)')
+    && !html.includes('min(360px,38vw)')
+    && html.includes('#inspector.collapsed #inspbody{display:none}')
+    && html.includes('function toggleInsp()')
+    && html.includes('function openInspector()')
+    && html.includes("if(except!=='inspector')setInspCollapsed(true)")
+    && html.includes('id="insptoggle"')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")

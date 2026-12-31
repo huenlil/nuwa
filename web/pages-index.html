@@ -35,7 +35,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #survivalbar .surv.warn{color:#F2C879;border-color:var(--warn);background:rgba(185,127,46,.28)}
 #survivalbar .surv.crit{color:#FFE0D4;border-color:var(--vermillion);background:rgba(200,90,68,.38);font-weight:700}
 #topbar{top:152px;left:10px;max-width:190px;font-size:14px;line-height:1.7;max-height:58vh;overflow:auto}
-#events{top:58px;right:10px;width:min(360px,38vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
+#events{top:58px;right:10px;width:min(300px,32vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
 #clockbar{bottom:58px;right:10px;font-size:13px;text-align:right;line-height:1.6}
 #clockbar #tick{font-weight:600}
 #clockbar button.sel{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
@@ -46,13 +46,13 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #ctxmenu{position:absolute;display:none;z-index:20;background:var(--washi-95);color:var(--ink);border:var(--border);border-radius:var(--radius);padding:6px;min-width:190px;font-size:13px;box-shadow:var(--shadow)}
 #ctxmenu .ctx-head{padding:4px 8px;opacity:.75;font-size:12px}
 #ctxmenu button{display:block;width:100%;text-align:left;margin:1px 0;background:transparent;border-color:transparent;box-sizing:border-box}
-#pawnbar{top:58px;left:10px;max-width:calc(100vw - min(360px,38vw) - 40px);overflow-x:auto;scrollbar-width:none;display:flex;gap:6px;padding:10px 12px;box-sizing:border-box}
+#pawnbar{top:58px;left:10px;max-width:calc(100vw - min(300px,32vw) - 40px);overflow-x:auto;scrollbar-width:none;display:flex;gap:6px;padding:10px 12px;box-sizing:border-box}
 #pawnbar button{flex:none;display:flex;flex-direction:column;align-items:center;width:92px;height:64px;box-sizing:border-box;padding:6px;overflow:hidden}
 #pawnbar .pname,#pawnbar small{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 #pawnbar small{font-size:11px;line-height:1.35}
 #pawnbar .mood{width:100%;height:6px;background:var(--track);border-radius:3px;overflow:hidden}
 #pawnbar .mood i{display:block;height:100%;background:var(--moss)}
-#inspector{top:calc(58px + 17vh + 22px);bottom:150px;right:10px;width:min(360px,38vw);box-sizing:border-box;overflow:auto;font-size:13px;line-height:1.5}
+#inspector{top:346px;bottom:132px;right:10px;width:min(300px,32vw);box-sizing:border-box;overflow:auto;font-size:12px;line-height:1.4;padding:8px 10px}
 .insptabs{display:flex;gap:4px;margin:8px 0 4px;position:sticky;top:-12px;background:var(--washi-95);padding:6px 0;z-index:2}
 .insptabs button{flex:1;padding:7px 2px;font-size:14px}
 .insptabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
@@ -96,7 +96,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #survivalbar,#bottombar{z-index:30}
 #pawnbar,#topbar,#events,#inspector,#clockbar,#terraininfo{z-index:6}
 #events{max-height:118px}
-#inspector{top:356px}
+#inspector{top:346px}
 #bottombar button{min-height:44px;flex:none}
 #bottombar button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #research,#prodwin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
@@ -113,7 +113,13 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #settingsbody .embedded{position:static!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;border:0;box-shadow:none;padding:0;background:transparent;backdrop-filter:none}
 #settingsbody .embedded .panelx{display:none}
 .hud{font-size:calc(14px*var(--uiscale,1))}
-@media (max-height:760px){#events{max-height:100px}#inspector{top:338px}}
+@media (max-height:760px){#events{max-height:100px}#inspector{top:330px;bottom:124px}}
+/* T-WEB-05 inspector compact + collapsible (Hu: too big, too many windows) */
+#insphead{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:13px}
+#insphead button{min-width:44px;min-height:36px;padding:2px 8px}
+#inspector.collapsed{bottom:auto;overflow:hidden}
+#inspector.collapsed #inspbody{display:none}
+.insptabs button{padding:5px 2px;font-size:13px}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
@@ -196,8 +202,8 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <div class="hud" id="tutorialwin" style="display:none;bottom:150px;left:10px;width:310px;max-width:92vw;max-height:62vh;overflow:auto;z-index:15"><h3 style="margin:4px 0">🎓 教學</h3><div id="tutbody">（尚未載入）</div>
 <div><button onclick="tutorialCmd('skip')">跳過教學</button><button onclick="tutorialCmd('reset')">重置教學</button><button onclick="closeTutorial()">關閉</button></div></div>
 <div class="hud" id="pawnbar"></div>
-<div class="hud" id="inspector"><div id="info">點角色看方向與決策；選角色後點動作下命令。</div>
-<div id="acts"></div></div>
+<div class="hud" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▾</button></div><div id="inspbody"><div id="info">點角色看方向與決策；選角色後點動作下命令。</div>
+<div id="acts"></div></div></div>
 <div class="hud" id="debugwin"><div class="dbg-head"><b>Debug console（決策反查）</b>
 <select id="dbgpawn" onchange="renderDebug()"><option value="">全部角色</option></select>
 <select id="dbgsrc" onchange="renderDebug()"><option value="">全部來源</option><option value="l2">L2 模擬</option><option value="l3">L3 AI 方向</option><option value="player">玩家</option></select>
@@ -1040,7 +1046,7 @@ function setSpeed(v){curSpeed=v;if(v>0)lastSpeed=v;speed(v);
   .forEach(b=>b.classList.toggle('sel',+b.dataset.speed===v));}
 function setSel(id,add){if(add){selSet.has(id)?selSet.delete(id):selSet.add(id);
   sel=selSet.size?[...selSet][selSet.size-1]:null;}
- else{selSet=new Set([id]);sel=id;} follow=sel; selObj=null; selObjs=[]; selHostile=null; renderActs();}
+ else{selSet=new Set([id]);sel=id;} follow=sel; selObj=null; selObjs=[]; selHostile=null; openInspector(); renderActs();}
 function selectedPawns(){return snap?snap.pawns.filter(p=>p.alive&&!p.away&&selSet.has(p.id)):[];}
 function designate(kind,x,y,x2,y2){post('/designate',
   x2===undefined?{kind,x,y}:{kind,x,y,x2,y2});}
@@ -1363,7 +1369,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
   if(o&&o.type==='object'){selObjs=(snap.objects||[])
       .filter(t=>t.kind===o.kind&&inView(t.x,t.y))
       .map(t=>({type:'object',x:t.x,y:t.y,kind:t.kind}));
-    selObj=o;sel=null;selSet=new Set();follow=null;
+    selObj=o;sel=null;selSet=new Set();follow=null;openInspector();
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
@@ -3729,11 +3735,14 @@ const PANEL_IDS=['research','prodwin','dialoguewin','missionwin','syswin',
  'aiwin','seedwin','settingswin','charselwin','debugwin','archmenu'];
 function panelOpen(id){const el=document.getElementById(id);
  return el&&el.style.display==='block';}
-function closePanels(except){for(const id of PANEL_IDS){
+function setInspCollapsed(c){window._inspCollapsed=c;const el=document.getElementById('inspector');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('collapsed',c);const b=document.getElementById('insptoggle');if(b)b.textContent=c?'▸':'▾';}
+function toggleInsp(){setInspCollapsed(!window._inspCollapsed);}
+function openInspector(){closePanels('inspector');setInspCollapsed(false);}
+function closePanels(except){if(except!=='inspector')setInspCollapsed(true);for(const id of PANEL_IDS){
   if(id===except)continue;const el=document.getElementById(id);
   if(el&&!el.classList.contains('embedded'))el.style.display='none';}
  document.querySelectorAll('#bottombar button.on')
-  .forEach(b=>b.classList.remove('on'));}
+  .forEach(b=>{if(b.classList&&b.classList.remove)b.classList.remove('on');});}
 function anyPanelOpen(){return PANEL_IDS.some(panelOpen);}
 // Tap outside a panel (on the map) closes it without hitting the map.
 for(const ev of ['pointerdown','mousedown','touchstart']){

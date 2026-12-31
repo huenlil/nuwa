@@ -71,6 +71,7 @@
 | `[x]` | `T-CORE-07` | 防禦建設（Hu 核准）：沙包掩體/陷阱/砲塔（供電+彈藥） | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `client/main.gd`, `client/world_25d.gd`, `web/index.html`, `web/pages-index.html`, locales, `docs/asset-object-matrix.md` | 沙包掩體/陷阱觸發/砲塔射擊無電無彈 test；cargo test 全套；perf survival 3 人 |
 | `[x]` | `T-WEB-03` | web inspector 分頁過濾修正（Hu）：狀態頁混入裝備內容 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | 狀態頁不含衣物/武器/義肢、裝備頁含；harness 斷言；node --check |
 | `[x]` | `T-WEB-04` | web 選單/HUD 全面修復（Hu「一堆選單問題」iPad 橫向）：選單自訂面板限高、所有彈出面板不超 viewport/不重疊/關閉鈕可見、bottombar/topbar/pawnbar 溢出、觸控點擊區與面板外關閉 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | harness 面板尺寸/定位斷言；node --check；兩版 ALL OK |
+| `[x]` | `T-WEB-05` | web inspector 尺寸/視窗（Hu「人物資訊選單太大在右側又一堆視窗」）：面板縮小（iPad 橫向 ≤1/3 寬）、與 events/minimap/時鐘不重疊、同時只開一個資訊視窗、可收合 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | harness 尺寸邏輯斷言；node --check；兩版 ALL OK |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 
