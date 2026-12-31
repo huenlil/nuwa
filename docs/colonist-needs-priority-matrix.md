@@ -114,3 +114,39 @@
   - `Fine Meal`（精緻餐）→ 高飽食度、明顯心情與娛樂加成
   - `Lavish Meal`（奢華餐）→ 最高心情加成
   - 屆時可搭配特質（如 `gourmand` 饕客）與 `Uploaded` 義體人的食物／充電偏好曲線（永遠：`好食物 > 普通食物 > 生食 > 緊急充電（扣心情）`）。
+
+
+---
+
+## 7. 2026-12-31 需求模型增補（T-DOC-02 同步）
+
+### 7.1 Safety 營地模型（T-CORE-04，Hu 核准）
+
+| 規則 | 參數（`mods/core-params/params.json` `needs`） | 狀態／證據 |
+|---|---|---|
+| 近人恢復半徑 4→8（與社交半徑分離） | `safety_radius=8`、`safety_recover_near=0.03` | ✅ test `safety_does_not_decay_in_camp`；perf survival 量測 |
+| 營地內（距儲物區 ≤16）或室內不衰減、慢恢復 | `safety_camp_radius=16`、`safety_recover_camp=0.01`、`safety_recover_indoor=0.02` | ✅ 3 人 safety min 46.4→57.2（seed42 7 天） |
+| 真孤立遠離營地才衰減，速率降低 | `safety_decay_isolated=0.008`（原 0.02） | ✅ 正常分工不崩；遠征/孤立仍有意義 |
+| 誠實註記 | — | 🟡 8 人 safety min 58.6→37.2（生產目標提高、工作更分散，mood crisis 仍 0）；1 人 mood crisis 6→58 為 entertainment 崩（單人社交/娛樂），非 safety 範圍 |
+
+### 7.2 生產目標 per-capita（T-CORE-04）
+
+| 規則 | 參數 | 狀態／證據 |
+|---|---|---|
+| `production_target() = clamp(ceil(per_capita × 存活人數), base, base×4)`，全呼叫點走 helper | `clean_water_per_capita=1.5`、`food_per_capita=2.0`、`wood_per_capita=1.5`、`preserved_food_per_capita=0.75` | ✅ test `production_targets_scale_per_capita`；3 人維持 base（clean 6/food 9 不囤積）、16 人 clean 24/food 32 |
+| 誠實註記 | — | 🟡 3 人淨水歸零 tick 未降（113，生產鏈節奏問題）；16 人 zero_water 331 tick |
+
+### 7.3 天氣 shelter 與溫度暴露（T-CORE-06，Hu 指示）
+
+| 規則 | 參數 | 狀態／證據 |
+|---|---|---|
+| `shelter_needed`：雨/雪/溫度出舒適帶時，非危機小人往室內 relax（室內優先於戶外娛樂設施），戶外 discretionary 工作（chop/gather/fetch）暫停，室內生產/研究照常；危機生存仍外出 | snapshot `pawn.shelter_needed`、`pawn.temp` | ✅ test `weather_shelter_and_temperature_exposure`；perf survival 3 人兩 seed PASS |
+| 失溫：低於門檻累積 hypothermia，衣物下移門檻 | `cold_exposure_temp=0`、`clothing_warmth=6`、`heater_warmth=6`（需供電） | ✅ −20°C 無衣物累積、−3°C 有衣物不受影響（test） |
+| 中暑：高於門檻累積 heatstroke | `heat_exposure_temp=38` | ✅ 0.25 severity/天，舒適環境恢復 0.5/天，機器人豁免 |
+| 既有模型確認 | 室內緩衝 buffer 0.55、雨雪移動/心情代價 | ✅ 與 §2 物種矩陣相容（機器人免暴露） |
+
+### 7.4 相關量測基準
+
+- `cargo test --lib`：T-CORE-04 後 137/137、T-CORE-06 後 139/139、T-CORE-07 後 140/140。
+- `perf survival` 3 人 7 天 seed 42/2026：raid 縮放（T-CORE-03）後 PASS（alive 3/3、downed 0、mood crisis 0）。
+- 生存需求人均基準（`docs/survival-needs-by-population.md`）：食物約 2.9 份/人/日、淨水約 1.5L/人/日（含衛生）。

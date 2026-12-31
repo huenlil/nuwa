@@ -18,7 +18,8 @@
 | **系統選單** | §7 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd) |
 | **夜晚光影與可讀性** | §4.2 | 5 | 5 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)、[atlas_builder.gd](file:///D:/AILab/nuwa/client/atlas_builder.gd)、[paper_vignette.gdshader](file:///D:/AILab/nuwa/client/ui/paper_vignette.gdshader) |
 | **UI Polish 最終收尾** | §6.2 / §7 | 7 | 7 | 0 | 0 | [main.gd](file:///D:/AILab/nuwa/client/main.gd)、[i18n_data.gd](file:///D:/AILab/nuwa/client/i18n_data.gd)、[nuwa_window.gd](file:///D:/AILab/nuwa/client/nuwa_window.gd)、[lib.rs](file:///D:/AILab/nuwa/core/src/lib.rs) |
-| **合計** | — | **65** | **65** | **0** | **0** | — |
+| **合計（Godot 規格）** | — | **65** | **65** | **0** | **0** | — |
+| **2026-12-31 增補（Godot minimap/解析度/選人＋web T-WEB-02~15）** | §10 | 17 | 17 | 0 | 0 | `client/main.gd`、`client/minimap.gd`、`client/project.godot`、`web/index.html`、`web/pages-index.html`、`web/harness.mjs` |
 
 ---
 
@@ -58,7 +59,7 @@
 | H-01 | **左上：時間／天氣／倍速膠囊** | 季節、日期、24h、天氣、氣溫、`||`/`1x`/`3x`/`6x`（ADR-11 朱紅高亮） | ✅ | 已實作 |
 | H-02 | **正上方：分層關鍵資源條** | 僅關鍵資源＋趨勢箭頭，**嚴禁內部編號 `#0–#7`、`停電#0.0`** | ✅ | 已移除 `電網9` 與 `停電#0.0…` 內部編號，改為精簡彙總 `・停電 N 處`，Tooltip 改 1-based 整數編號 |
 | H-03 | **右上：可折疊警報捲軸** | 朱紅／暖黃／苔綠分級、點擊平滑移鏡、**禁混入一般「命令取消」Log** | ✅ | 已透過 `ALERT_IGNORED_KINDS` 與文字過濾排除 `order_cancelled`/`blueprint_cancelled`/`取消命令` 等一般系統 Log |
-| H-04 | **右下：圓角深木框小地圖** | `160–200px`、靜態地形快取、200ms 僅更動態點與視框 | ✅ | 已由 [minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd) 實作 |
+| H-04 | **右下：圓角深木框小地圖** | 預設 `340×404` 設計單位（2026-12-31 Hu 拍板放大，取代舊 `160–200px`）、靜態地形快取、200ms 僅更動態點與視框 | ✅ | [minimap.gd](file:///D:/AILab/nuwa/client/minimap.gd)：標題字級改 content font、−/+ 鈕與滾輪縮放 200–520（存 `ui_settings.json` `minimap_w`）；四解析度截圖驗證（見 §10 G-01） |
 | H-05 | **正下方：建造列與主分頁膠囊列** | `Tab` 切換建造列、主分頁膠囊列 | ✅ | 已實作 |
 | H-06 | **中央開闊度** | 預設收合生產／工作／教學視窗，中央保持 `≥ 75%` 開闊 | ✅ | 大型視窗預設隱藏，Pawn Inspector 已改為緊湊 `400×520` 四分頁版面 |
 
@@ -167,3 +168,47 @@
 | POL-05 | 關閉 Debug Console 後右下角小地圖正常顯示 | ✅ | `minimap_panel` `z_index = 2` 且關閉 `debug_win` 強制恢復顯示與置前 |
 | POL-06 | 野生動物座標單行不折行；警示與事件自動換行、教學最小尺寸、殖民者卡上內距與 1080p 預設校準 | ✅ | 座標欄 `min_w = 96`、警示寬度 `300px` 換行、教學 `320×150`、頭像卡內距與 1080p 預設 |
 | POL-07 | 離線 AI 狀態下停止每 200 tick 重複刷 `os error 10061`，僅狀態變更或手動重連記錄 | ✅ | Core 新增 `ai_offline` 退避機制與單元測試（124/124 通過） |
+
+
+---
+
+## 10. 2026-12-31 增補（Godot ＋ web，T-DOC-02 同步）
+
+> 證據欄：`截圖`＝Godot headless+xvfb 或 Hu 實機截圖；`harness`＝`web/harness.mjs` real-snapshot 兩版 ALL OK；`test`＝`cargo test --lib`。web 項目未真機 iPad 驗證者誠實標 🟡 證據等級（功能 ✅、真機待 Hu 部署確認）。
+
+### 10.1 Godot
+
+| ID | 項目 | 狀態 | 現況與證據 |
+|---|---|:---:|---|
+| G-01 | minimap 放大＋縮放、UI 解析度規劃 720p–4K | ✅ | minimap 216×242→340×404、標題 11px→content font、−/+ 與滾輪縮放 200–520 持久化；`project.godot` 設計基準 1920×1080＋`stretch canvas_items/expand`（720p×0.67、1080p×1、1440p×1.33、4K×2）；證據：四解析度截圖無 script error、無重疊裁切 |
+| G-02 | Inspector 400×520（Hu 拍板改 spec，取代 360×440） | ✅ | 四分頁單行列全可見不捲動、選中態朱紅 `#C85A44`；證據：截圖 `nuwa-inspector-tabs.png`（T-UI-09/T-DEC-01）。疾病雙條寬度壓縮未截圖驗證（缺口） |
+| G-03 | 開場 3 人選人畫面 | ✅ | 主選單「新聚落」→8 人卡（頭像/技能/性格/背景）勾恰好 3／隨機／確認，sprite 用 `char_index`；證據：截圖 `nuwa-char-select.png`、check-only exit 0（T-UI-10）。英文 background 為 slug 值（缺口） |
+
+### 10.2 web（兩版同步：`index.html` server 版＋`pages-index.html` Pages 版）
+
+| ID | 項目（PROGRESS） | 狀態 | 現況與證據 |
+|---|---|:---:|---|
+| WEB-02 | inspector 分頁（狀態/裝備/技能/AI，同 Godot）＋iPad 全顯示 | ✅🟡 | sticky 分頁列、viewport meta＋`100dvh`＋safe-area、pawnbar/庫存/events/inspector 不重疊；證據：harness 分頁/viewport 斷言兩版 ALL OK、node --check；未真機 iPad |
+| WEB-03 | 分頁過濾修正（狀態頁混裝備） | ✅🟡 | 移除狀態頁衣物/武器/義肢重複三行；證據：harness segment 斷言兩版 ALL OK |
+| WEB-04 | 選單/HUD 修復＋設定整併＋minimap 讓位 | ✅🟡 | 點擊無反應根因（每幀 innerHTML 重建吃 click）改 pointer 凍結；面板限高捲動＋sticky ✕＋面板外關閉；設定單一入口分頁（選單/AI/存檔/種子/教學/顯示/除錯）；minimap 不被蓋；證據：harness 四項斷言兩版 ALL OK |
+| WEB-05 | inspector 縮小＋可收合＋視窗互斥 | ✅🟡 | `min(300px,32vw)`（後續 review 再縮 260px，見 WEB-09）、開面板收合 inspector、選人展開關面板；證據：harness 尺寸/互斥斷言 |
+| WEB-06 | HUD 左右平衡 | ✅🟡 | inspector 左欄、events/minimap/庫存/時鐘右欄（時鐘後移 topbar，見 WEB-14）；證據：harness 定位斷言 |
+| WEB-07 | 地形/物品點擊 popup＋pawn 卡縮小 | ✅🟡 | 移除常駐地形欄，`#objpopup` 近點擊 clamp、再點/Esc/✕ 關閉、保留小人選取；pawn 卡 92×64→76×44（後續 64×38）；證據：harness popup 功能測試 |
+| WEB-08 | 新聚落移入設定「遊戲」分頁 | ✅🟡 | bottombar 無常駐新聚落、confirm 防誤觸；證據：harness 斷言。**未 push**（Hu 取消該批 push） |
+| WEB-09 | UI 全面 review：地圖可視最大化 | ✅🟡 | 常駐 HUD 佔比 48%→15%（地圖可視 52%→85%，1180×820 估算）；inspector/events/其他庫存預設隱藏、泡泡限 4 去堆疊、修設定後地圖點擊永久攔截 bug、Esc 關面板、面板全互斥；證據：harness 六項斷言。**未 push** |
+| WEB-10 | topbar 精簡＋chip hover 細節 | ✅🟡 | 只留食物/飲水/電力/人口（＋敵對警示），其餘收「資源 ▾」popup；每 chip hover/點擊細節（組成/人均天數/警示門檻）；證據：harness 斷言。**未 push** |
+| WEB-11 | topbar 移除世界種子 | ✅🟡 | 種子只在設定種子分頁；證據：harness 斷言。**未 push** |
+| WEB-12 | History 面板＋bottombar 分組＋events 警示 badge | ✅🟡 | `#historywin` 事件/決策分頁（去重上限 200/80、可點跳轉）；bottombar 建造/管理/世界分組、設定 sticky；events 改「⚠ 警示 N」點擊展開；證據：harness 功能測試（index 123 checks）。**未 push** |
+| WEB-13 | 時鐘精簡 | ✅🟡 | 只留時段圖示＋第 N 天＋速度，季節/天氣/溫度 hover；證據：harness clock slim 斷言。hover 觸控不顯示（已知限制）。**未 push** |
+| WEB-14 | 時鐘移 topbar | ✅🟡 | survivalbar 右端，右下 clockbar 移除，inspector bottom 132→66；證據：harness 斷言（126 checks）。**未 push** |
+| WEB-15 | 全 UI 移除 tick 顯示 | ✅🟡 | `fmtDayTime`/`fmtDur` 改天數/時刻/約 X 天小時，debug 分頁除外；證據：harness 斷言。**未 push** |
+
+### 10.3 已知不一致／缺口（誠實標）
+
+| 項目 | 狀態 | 說明 |
+|---|:---:|---|
+| Godot 設定分頁（顯示/音訊/操作/玩法）vs web（遊戲/選單/AI/存檔/種子/教學/顯示/除錯） | 🟡 | 兩端分頁定義不一致，未整併 |
+| Godot minimap 340×404 vs web 110px | 🟡 | 尺寸策略不同（桌面 vs iPad），未對齊 |
+| web T-WEB-08~15 未 push、未真機 iPad 驗證 | 🟡 | 本地 harness 兩版 ALL OK；部署後待 Hu 確認 |
+| Inspector 疾病雙條寬度壓縮 | 🟡 | 未截圖驗證 |
+| 選人卡英文 background slug | 🟡 | core locale 既有值，非 UI 引入 |

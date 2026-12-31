@@ -16,13 +16,13 @@
 | **樹木／灌木（自然物件）** | 6 樹種＋漿果叢 | ✅ 7 / 7（含 `tree_bamboo.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **礦物節點（Resources）** | 7 種 | ✅ 7 / 7（含 `res_stone.png`） | 0 | ⏳ `[DEFERRED / 最後製作]` |
 | **農作物（Crops）** | 3 種 | ✅ 3 / 3（`crop_*_2/3.png` 成熟與成長期＋0/1 階段程式發芽圖） | 0 | ⏳ `[DEFERRED / 最後製作]` |
-| **人造建築／家具（`ObjKind`）** | 24 種＋電線 | ✅ 21 / 25（全部 20 座建築／家具＋商隊 `obj_caravan.png`） | 4（結構類例外：`wall`、`door`、`wire` 程式繪製——需鄰格連接/開門動畫/拓撲線條；`wind_turbine` 保留 3D 旋轉葉片） | ⏳ `[DEFERRED / 最後製作]` |
+| **人造建築／家具（`ObjKind`）** | 30 種＋電線（code 1–33，含衛生 28–30、防禦 31–33） | ✅ 21 / 31（20 座建築／家具＋商隊 `obj_caravan.png`） | 10（結構類例外 3：`wall`、`door`、`wire`；`wind_turbine` 3D 葉片；**PNG 缺口 6：衛生 `wash_basin`/`shower`/`toilet`、防禦 `sandbag`/`trap`/`turret` 程式繪製**） | ⏳ `[DEFERRED / 最後製作]` |
 | **可搬移資源／地面物品（Items）** | 40 種實作物品鍵 | ✅ 40 / 40（新增 `item_sleeping_bag.png` 並更新去白版 `item_milk.png`） | 0（僅未知物品 fallback 色塊） | ⏳ `[DEFERRED / 最後製作]` |
 | **UI / 環境音 / BGM** | — | — | —（僅有 `Ambient` / `BGM` / `UI` bus 音量滑桿） | ⏳ `[DEFERRED / 最後製作]` |
 
 ---
 
-## 1. 地圖物件 Matrix（`ObjKind` 1–27 ＋ 電線）
+## 1. 地圖物件 Matrix（`ObjKind` 1–33 ＋ 電線）
 
 | Code | 物件 ID / 名稱 | 類別 | 實作 | 對應產生的可搬移資源（採集 / 生產 / 拆除退料） | 圖像資源（Client） | 音效 `[DEFERRED / 最後製作]` |
 |---:|---|---|:---:|---|---|---|
@@ -52,6 +52,9 @@
 | 23 | `battery` 電池 | 電力 | ✅ | 儲電（供機器人／義體人 `core:charge`）；拆除退還半數 `parts`/`steel` | ✅ `obj_battery.png` | ⏳ `sfx.power_charge`, `sfx.power_outage` |
 | 24 | `relay` 中繼站 | 電力 | ✅ | 延伸電網／通訊；拆除退還半數 `parts`/`steel` | ✅ `obj_relay.png` | ⏳ `sfx.relay_ping` |
 | — | `wire` 電線（wire 層） | 電力 | ✅ | 拆除退還 `scrap_metal` | ◐ 程式繪製線條（結構類例外） | ⏳ `sfx.wire_place` |
+| 28 | `wash_basin` 洗手台 | 衛生 | ✅ | 洗漱耗淨水 1L（液體量）；無設施時自動藍圖 | ◐ 程式繪製（PNG 缺口 `obj_wash_basin.png`） | ⏳ Phase Z |
+| 29 | `shower` 淋浴 | 衛生 | ✅ | 洗漱耗淨水 5L，優先序最高 | ◐ 程式繪製（PNG 缺口 `obj_shower.png`） | ⏳ Phase Z |
+| 30 | `toilet` 廁所 | 衛生 | ✅ | 洗漱耗淨水 1L | ◐ 程式繪製（PNG 缺口 `obj_toilet.png`） | ⏳ Phase Z |
 | 31 | `sandbag` 沙包 | 防禦 | ✅ | 掩體 cover 0.55（參數化）；成本 `stone`×2 | ◐ 程式繪製（PNG 缺口 `obj_sandbag.png`） | ⏳ Phase Z |
 | 32 | `trap` 陷阱 | 防禦 | ✅ | 敵對觸發傷害、重置/一次性參數化；成本 `steel`×1+`plank`×1 | ◐ 程式繪製（PNG 缺口 `obj_trap.png`） | ⏳ Phase Z |
 | 33 | `turret` 砲塔 | 電力/防禦 | ✅ | 供電+箭彈自動射擊；成本 `parts`×3+`steel`×3 | ◐ 程式繪製（PNG 缺口 `obj_turret.png`） | ⏳ Phase Z |
@@ -86,11 +89,11 @@
 | 動物 | `deer` 鹿 | ✅ | 獵殺/屠宰→ `meat`×8、`leather`×3 | ✅ `animal_deer_*.png`（5 狀態） | ⏳ `sfx.animal_deer` |
 | 敵對 | `wolf` 狼 | ✅ | 擊殺掉落→ `meat`、`leather` | ✅ `animal_wolf_*.png`（5 狀態） | ⏳ `sfx.wolf_growl`, `sfx.wolf_bite` |
 | 敵對 | `raider` 襲擊者 | ✅ | 擊殺掉落→ `club`、`standard_battery` | ✅ `hostile_raider.png` | ⏳ `sfx.raid_horn`, `sfx.melee_hit` |
-| 角色 | `char0`–`char7`（8 位） | ✅ | 卸下裝備掉武器/箭矢；倒地/死亡掉搬運物 | ✅ `char0`–`char7` 全套 13 狀態 PNG（104 張） | ⏳ `sfx.footstep`, `sfx.eat`, `sfx.drink`, `sfx.pawn_hit`, `sfx.pawn_downed`, `sfx.chat_blip` |
+| 角色 | `char0`–`char7`（8 位） | ✅ | 卸下裝備掉武器/箭矢；倒地/死亡掉搬運物 | ✅ `char0`–`char7` 全套 **16 狀態 PNG（128 張，2026-12-31 補 eat/attack/downed/sit＋統一仰躺 sleep、移除旋轉）**；web 版同 128 frames 拆 `web/assets-js/char-frames-0..3.js`（T-WEB-01，harness 斷言數量不變） | ⏳ `sfx.footstep`, `sfx.eat`, `sfx.drink`, `sfx.pawn_hit`, `sfx.pawn_downed`, `sfx.chat_blip` |
 
 ---
 
-## 4. 可搬移資源（Movable Items）素材檢核（全 39 種實作物品鍵）
+## 4. 可搬移資源（Movable Items）素材檢核（全 40 種實作物品鍵，含 `sleeping_bag`）
 
 > 39 種物品已全數補齊 `128×128` 透明去背 PNG（`client/assets/item_<id>.png`），並已接線至 2D（[main.gd](file:///D:/AILab/nuwa/client/main.gd)）與 2.5D（[world_25d.gd](file:///D:/AILab/nuwa/client/world_25d.gd)）的**地面堆疊**與**小人搬運**顯示；音效統一標記為 `[DEFERRED / 最後製作]`。
 
@@ -121,3 +124,16 @@
   - 補齊 UI 音效（`ui.click`、`ui.window_open`、`ui.blueprint_place`、`ui.alert`）
   - 補齊本表 §1–§4 已標記的動作 SFX 與環境音（`amb.day_birds`、`amb.night_crickets`、`amb.rain`、`amb.wind`、`amb.campfire_crackle`）
   - 補齊 BGM 曲目
+
+
+---
+
+## 6. 2026-12-31 素材狀態同步（T-DOC-02）
+
+| 項目 | 狀態 | 證據／缺口 |
+|---|:---:|---|
+| 角色 16 幀 × 8 人 = 128 PNG | ✅ | `client/assets/char*_*.png` 實數 128；新增 eat/attack/downed/sit 各 8 張、sleep 統一仰躺頭北腳南無毯無 Zzz，Godot/web 移除 90° 旋轉；截圖 `nuwa-frames-new.jpg`、`nuwa-sleep-aligned.png`。已知瑕疵：`char0` attack 帶繃帶閉眼；sleep 為正面仰躺非真俯視 |
+| web 128 frames 拆檔 | ✅ | `web/assets-js/` 7 檔（char-frames-0..3、animal-frames、frames-sprites、tiles-assets），HTML 2.69MB→266/275KB；harness 兩版 ALL OK、128 frames 斷言 |
+| 防禦三件 PNG | 🟡 缺口 | `obj_sandbag.png`/`obj_trap.png`/`obj_turret.png` 未製，雙 client 程式繪製（T-CORE-07，test 140/140）；待生成＋Hu 手動上傳（connector 不能推 binary） |
+| 衛生三設施 PNG | 🟡 缺口 | `obj_wash_basin.png`/`obj_shower.png`/`obj_toilet.png` 未製，程式繪製（T-SURV-01）；同上待生成＋手動上傳 |
+| `client/assets/` 總量 | ✅ | 實數 496 檔（2026-12-31 本地核對） |
