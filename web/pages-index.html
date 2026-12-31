@@ -129,10 +129,16 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 
 /* T-WEB-09 full UI review: fit-content stock, sticky bar ends,
    ctxmenu cap, clock touch targets, charsel sticky footer */
-#topbar{top:44px;bottom:auto;width:min(200px,60vw);max-height:calc(100dvh - 120px);padding:8px 10px;font-size:12px}
+/* T-WEB-31: resource popup anchors left, never covers minimap/tracker (right) */
+#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(220px,60vw);max-height:calc(100dvh - 120px);padding:8px 10px;font-size:12px}
+#chipdetail:not(:empty){border-bottom:2px solid var(--vermillion,#c85a44);padding-bottom:6px;margin-bottom:6px}
+/* T-WEB-36: mouse hover tooltip, instant, below cursor (opaque, no native title delay) */
+#chiptip{position:fixed;z-index:60;display:none;pointer-events:none;background:#F3ECE1;color:#3B322A;border:1px solid #9A7A52;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.5;max-width:min(280px,80vw);box-shadow:0 4px 14px rgba(46,41,36,.35)}
+#resources h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}
+.restabs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}.restab{padding:3px 10px;border-radius:999px;font-size:12px}.restab.sel{background:#9E3B28;color:#F0E8DC}
 #topbar{display:none;z-index:18}
 #stocktoggle{float:right;min-width:36px;min-height:32px;padding:0 6px}
-@media (max-height:760px){#topbar{top:44px;max-height:calc(100dvh - 120px)}}
+@media (max-height:760px){#topbar{top:44px;left:10px;right:auto;max-height:calc(100dvh - 120px)}}
 #bottombar button[data-menu="settings"]{position:sticky;right:0;background:var(--charcoal);box-shadow:-8px 0 8px rgba(46,41,36,.55)}
 #survivalbar .brand{position:sticky;left:0;background:var(--charcoal);padding-right:6px;z-index:1}
 #ctxmenu{max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain;max-width:92vw}
@@ -239,7 +245,8 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
-<div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock()">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">▶</button><button data-speed="3" onclick="setSpeed(3)" title="3x">⏩</button><button data-speed="6" onclick="setSpeed(6)" title="6x">⏭</button></span></div>
+<div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock(this)">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">▶</button><button data-speed="3" onclick="setSpeed(3)" title="3x">⏩</button><button data-speed="6" onclick="setSpeed(6)" title="6x">⏭</button></span></div>
+<div id="chiptip"></div>
 <div class="hud" id="topbar"><b>資源</b><button id="stocktoggle" onclick="toggleStock()" title="關閉">✕</button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
@@ -1449,7 +1456,7 @@ cv.addEventListener('touchstart',e=>{e.preventDefault();
   follow=null;return;}
  if(pts.length!==1)return;
  const p=pts[0];
- if(bpMode||moveMode){touchSt={mode:'mouse',last:p};
+ if(bpMode||moveMode){touchSt={mode:'mouse',x:p.x,y:p.y,last:p,moved:false};
   synthMouse('mousedown',p);return;}
  touchSt={mode:'tap',x:p.x,y:p.y,last:p,t0:Date.now(),
   camX0:camX,camY0:camY,moved:false,longFired:false,timer:null};
@@ -1468,7 +1475,12 @@ cv.addEventListener('touchmove',e=>{e.preventDefault();
   camX=touchSt.wx-(mx-cv.width/2)/T;
   camY=touchSt.wy-(my-cv.height/2)/T;return;}
  if(pts.length!==1)return;const p=pts[0];touchSt.last=p;
- if(touchSt.mode==='mouse'){synthMouse('mousemove',p);return;}
+ if(touchSt.mode==='mouse'){
+  // T-WEB-32 (Hu): drag in placement mode only moves the preview
+  // (hover cell); release must not deploy. Tap deploys.
+  if(Math.hypot(p.x-touchSt.x,p.y-touchSt.y)>TOUCH_TAP_PX)
+   touchSt.moved=true;
+  synthMouse('mousemove',p);return;}
  const dx=p.x-touchSt.x,dy=p.y-touchSt.y;
  if(!touchSt.moved&&Math.hypot(dx,dy)>TOUCH_TAP_PX){
   touchSt.moved=true;touchSt.mode='pan';touchClearTimer();follow=null;}
@@ -1496,7 +1508,13 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
   // suppressClick from an earlier tap.
   const postsOnUp=bpMode==='erase'||(typeof bpMode==='string'
    &&(bpMode.startsWith('designate:')||bpMode.startsWith('allowed:')));
+  // T-WEB-32: placement drag = preview only, no deploy on release
+  // (designate/erase/allowed box drags still post on mouseup).
+  const dragged=!postsOnUp&&(st.moved
+   ||Math.hypot(rel.x-st.x,rel.y-st.y)>TOUCH_TAP_PX);
   synthMouse('mousemove',rel);synthMouse('mouseup',rel);
+  if(dragged){suppressClick=true;
+   setTimeout(()=>{suppressClick=false;},350);return;}
   if(!postsOnUp)suppressClick=false;
   synthMouse('click',rel);
   suppressClick=true;setTimeout(()=>{suppressClick=false;},350);return;}
@@ -1625,27 +1643,55 @@ function inView(x,y,pad){
 // detail tooltip (hover title + click/tap detail line in popup).
 let _chipDetail={};
 function chipDetailHtml(key){return _chipDetail[key]||'';}
-function showChipDetail(key){
+function anchorBelow(el,btn){
+ // T-WEB-35 (Hu): detail/resource menu directly below the chip.
+ if(!el||!btn||!btn.getBoundingClientRect)return;
+ const r=btn.getBoundingClientRect();
+ el.style.top=(r.bottom+6)+'px';
+ el.style.left=Math.max(10,Math.min(r.left,window.innerWidth-240))+'px';
+ el.style.right='auto';
+}
+function showChipDetail(key,btn){
+ // T-WEB-33 (Hu): chip click shows ONLY that resource's detail;
+ // the full resource list opens only from the 資源 entry.
  const el=document.getElementById('topbar');
  if(el)el.style.display='block';
+ anchorBelow(el,btn);
  const d=document.getElementById('chipdetail');
  if(d)d.innerHTML=chipDetailHtml(key);
+ const r=document.getElementById('resources');
+ if(r)r.style.display='none';
 }
+function chipTip(key,ev){
+ // T-WEB-36 (Hu): mouse hover shows detail immediately below cursor.
+ if(ev&&ev.pointerType&&ev.pointerType!=='mouse')return;
+ const t=document.getElementById('chiptip');if(!t)return;
+ t.innerHTML=chipDetailHtml(key);t.style.display='block';chipTipMove(ev);
+}
+function chipTipMove(ev){
+ const t=document.getElementById('chiptip');if(!t||t.style.display==='none'||!ev)return;
+ const w=t.offsetWidth||240,h=t.offsetHeight||80;
+ let x=Math.min(ev.clientX+12,window.innerWidth-w-8);
+ let y=ev.clientY+18; if(y+h>window.innerHeight-8)y=ev.clientY-h-10;
+ t.style.left=Math.max(8,x)+'px';t.style.top=Math.max(8,y)+'px';
+}
+function chipTipHide(){const t=document.getElementById('chiptip');if(t)t.style.display='none';}
+function setResTab(id){window._resTab=id;renderSurvival();}
 function renderSurvival(){
  const st=snap.stock||{}, pop=(snap.pawns||[]).filter(p=>p.alive!==false).length||1;
  const food=(st.food||0)+(st.preserved_food||0);
  const lvl=(v,warn,crit)=>v<=crit?'crit':v<warn?'warn':'';
  const perDay=(total,per)=>per>0?(total/(pop*per)).toFixed(1):'—';
  _chipDetail={
-  food:'<b>🍖 食物細節</b><br>約可撐 '+perDay(food,2.9)+' 天（人均 2.9 份/日；組成見下方資源清單）'
+  food:'<b>🍖 食物細節</b><br>約可撐 '+perDay(food,2.9)+' 天（人均 2.9 份/日）'
    +'<br>警示：合計 &lt; 人口×2 黃色、&lt; 人口 紅色',
-  drink:'<b>💧 飲水細節</b><br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天（人均 1.5L/日含衛生；生水／水缸見下方資源清單）'
+  drink:'<b>💧 飲水細節</b><br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天（人均 1.5L/日含衛生）'
    +'<br>警示：淨水 0 紅色、&lt; 人口 黃色；生水需爐灶淨化',
   pop:'<b>👥 人口細節</b><br>存活 '+pop+' 人'
    +((snap.pawns||[]).filter(p=>p.away).length?'，遠征中 '+(snap.pawns||[]).filter(p=>p.away).length+' 人':'')
 ,
  };
- const chip=(key,label,val,cls)=>`<button class="surv ${cls||''}" title="${chipDetailHtml(key).replace(/<br>/g,'\n').replace(/<[^>]+>/g,'')}" onclick="showChipDetail('${key}')">${label} <b>${val}</b></button>`;
+ const chip=(key,label,val,cls)=>`<button class="surv ${cls||''}" onmouseenter="chipTip('${key}',event)" onmousemove="chipTipMove(event)" onmouseleave="chipTipHide()" onclick="chipTipHide();showChipDetail('${key}',this)">${label} <b>${val}</b></button>`;
  let h='';
  h+=chip('food','🍖 食物',food,lvl(food,pop*2,pop-1));
  h+=chip('drink','💧 飲水',st.clean_water||0,lvl(st.clean_water||0,pop,0));
@@ -1663,15 +1709,23 @@ function renderSurvival(){
  const awayN=(snap.pawns||[]).filter(p=>p.away).length;
  h+=chip('pop','👥 人口',pop+(awayN?'（🧭'+awayN+'）':''));
  setHtmlCached('survival',h);
- // Resource popup: secondary survival + all other stock.
- const sec=[['🥫 保存食物',st.preserved_food||0],['🪣 生水',st.raw_water||0],
-  ['🪵 木材',st.wood||0],['🪵 木板',st.plank||0]];
- if(snap.water&&snap.water.tanks>0)
-  sec.push(['🛢 水缸',((snap.water.tank_clean||0)+(snap.water.tank_raw||0))+'/'+snap.water.tank_capacity_total]);
- const other=Object.entries(st).filter(([k,v])=>!SURVIVAL_KEYS.includes(k)&&v>0)
-  .sort((a,b)=>a[0].localeCompare(b[0]));
- setHtmlCached('resources',sec.map(([k,v])=>k+' '+v).join('<br>')
-  +(other.length?'<br>'+other.map(([k,v])=>(STOCK_ZH[k]||k)+' '+v).join('<br>'):''));
+ // T-WEB-34 (Hu): all-resources menu with category tabs; zero hidden.
+ const RES_CATS=[['all','全部'],['food','食物'],['material','材料'],['tool','工具'],['medical','醫療'],['other','其他']];
+ const RES_CAT_OF={food:'food',preserved_food:'food',meal:'food',meat:'food',cheese:'food',potato:'food',rice:'food',clean_water:'food',raw_water:'food',
+  wood:'material',plank:'material',stone:'material',stone_block:'material',steel:'material',iron_ore:'material',gold_ore:'material',coal:'material',scrap_metal:'material',parts:'material',leather:'material',cloth:'material',wire:'material',
+  saw:'tool',pot:'tool',wrench:'tool',arrow:'tool',
+  medicine:'medical',advanced_medicine:'medical',herb:'medical',prosthetic_arm:'medical',prosthetic_leg:'medical',neural_implant:'medical'};
+ const entries=Object.entries(st).filter(([,v])=>parseFloat(v)>0)
+  .sort((a,b)=>a[0].localeCompare(b[0]))
+  .map(([k,v])=>({cat:RES_CAT_OF[k]||'other',line:(STOCK_ZH[k]||k)+' '+v}));
+ if(snap.water&&snap.water.tanks>0&&(snap.water.tank_clean||snap.water.tank_raw))
+  entries.push({cat:'food',line:'🛢 水缸 '+((snap.water.tank_clean||0)+(snap.water.tank_raw||0))+'/'+snap.water.tank_capacity_total});
+ const tab=window._resTab||'all';
+ const tabs=RES_CATS.filter(([id])=>id==='all'||entries.some(e=>e.cat===id))
+  .map(([id,label])=>`<button class="restab${tab===id?' sel':''}" onclick="setResTab('${id}')">${label}</button>`).join('');
+ const shown=entries.filter(e=>tab==='all'||e.cat===tab);
+ setHtmlCached('resources','<h4>所有資源</h4><div class="restabs">'+tabs+'</div>'
+  +(shown.length?shown.map(e=>e.line).join('<br>'):'（無庫存）'));
 }
 const OBJ_INFO={
  1:{name:'樹',desc:'松樹／杉木／竹叢／闊葉樹／枯樹。只能砍伐取得木材，不產食物；食物請採集漿果叢。大樹佔 2×2、不可通行，砍伐工時與產量加倍；竹叢多格成叢。',move:'移動成本 ×1.5（竹叢 ×2.0，可穿越；大樹 2×2 不可通行）'},
@@ -3123,12 +3177,7 @@ async function loopOnce(){
      ctx.fillStyle=prog>=1?THEME.moss:THEME.warn;ctx.fillRect(b.x*T+1,b.y*T+T-6,(T-2)*prog,5);
      if(prog>0&&T>=16){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.36)+'px sans-serif';
       ctx.textAlign='center';ctx.fillText(Math.round(prog*100)+'%',b.x*T+T/2,b.y*T+T-8);}}
-    const miss=Object.entries(b.needs||{}).some(([k,v])=>(b.delivered?.[k]||0)<v&&(snap.material_alerts||[]).some(a=>a.item===k));
-    if(miss){const wx=b.x*T+T-7,wy=b.y*T+7; // corner badge, off label
-     ctx.fillStyle='rgba(20,16,8,0.85)';ctx.beginPath();
-     ctx.arc(wx,wy,6,0,7);ctx.fill();
-     ctx.fillStyle='#ffb84d';ctx.font='bold 9px sans-serif';
-     ctx.textAlign='center';ctx.fillText('⚠',wx,wy+3);}}
+    } // T-WEB-31: no per-cell material warning; aggregated tracker line only
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}});
@@ -3446,13 +3495,23 @@ async function loopOnce(){
   else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
   renderResearch(false);
   const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|建成|藍圖|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/;
+  // T-WEB-31: blueprint material shortage aggregated per item
+  // (one tracker line), not one warning per blueprint cell.
+  const matAgg={};
+  for(const a of (snap.material_alerts||[])){
+   if(a.kind&&a.kind.startsWith('bill'))continue;
+   const g=matAgg[a.item]||(matAgg[a.item]={missing:0,labels:new Set()});
+   g.missing+=a.missing||0;
+   g.labels.add({cabin2:'小木屋',workshop:'工作間'}[a.label]||BP_ZH[a.label]||a.label);}
   const matArr=[
    ...(snap.zone_alerts||[]).map(a=>'⚠ 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
-   ...(snap.material_alerts||[]).map(a=>
+   ...(snap.material_alerts||[]).filter(a=>a.kind&&a.kind.startsWith('bill')).map(a=>
      a.kind==='bill'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+(a.auto?'（自動訂單）':'')
      :a.kind==='bill_tool'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工具 '+(STOCK_ZH[a.item]||a.item)
      :a.kind==='bill_station'?'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
-     :'⚠ 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+'（'+({cabin2:'小木屋',workshop:'工作間'}[a.label]||BP_ZH[a.label]||a.label)+'）')
+     :'⚠ 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)),
+   ...Object.entries(matAgg).map(([item,g])=>'⚠ 缺'+(STOCK_ZH[item]||item)+'×'+g.missing
+     +'（'+[...g.labels].join('、')+'）')
   ];
   const inc=(snap.incidents||[]).filter(i=>i.status!=='resolved').map(i=>{
      const label=INCIDENT_ZH[i.kind]||('⚠ '+i.kind);
@@ -3490,11 +3549,11 @@ async function loopOnce(){
     &&bpMode.startsWith('prefab:'))?'block':'none';
   const ah=document.getElementById('archhint');
   if(ah)ah.textContent=moveMode?'搬移模式：點新位置，小人會把物件搬過去（免材料，保留耐久）；Esc 取消'
-   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'點地圖放置預製（中心對齊），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
+   :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'拖曳預覽、點地圖放置預製（中心對齊），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
      ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
-  :bpMode?'點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
+  :bpMode?'拖曳預覽、點地圖放置「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
   if(document.getElementById('prodwin').style.display==='block'&&winRenderDue('prodwin'))renderBills();
   if(document.getElementById('dialoguewin').style.display==='block'&&winRenderDue('dialoguewin'))renderDialogue();
   if(document.getElementById('workwin').style.display==='block'&&winRenderDue('workwin'))renderWork();
@@ -4022,7 +4081,7 @@ function toggleSubmenu(g,ev){
 // click. Freeze HUD re-render while a pointer is down.
 window._uiPointerDown=false;
 window._inspCollapsed=true; // inspector starts collapsed
-function toggleStock(){const el=document.getElementById('topbar');el.style.display=el.style.display==='block'?'none':'block';}
+function toggleStock(btn){const el=document.getElementById('topbar');const r=document.getElementById('resources');const listShown=r&&r.style.display!=='none';const open=el.style.display!=='block'||!listShown;el.style.display=open?'block':'none';if(open){anchorBelow(el,btn);const d=document.getElementById('chipdetail');if(d)d.innerHTML='';if(r)r.style.display='';}}
 document.addEventListener('pointerdown',()=>{window._uiPointerDown=true;},true);
 ['pointerup','pointercancel'].forEach(ev=>document.addEventListener(ev,
  ()=>{setTimeout(()=>{window._uiPointerDown=false;},60);},true));

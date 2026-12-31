@@ -228,7 +228,7 @@ const tickTitle = els.get('tick')?.title || '';
 // the top bar still shows 飲水 0 with crit class; debug AI audit
 // renders bullets without literal &quot;.
 const surv = vm.runInContext(`
-  snap.stock = {food:1, saw:1};
+  snap.stock = {food:1, saw:1, preserved_food:2, raw_water:3}; // plank/wood zero: T-WEB-31 hidden
   renderSurvival();
   dbgLog.push({tick:9999,pawn_id:snap.pawns[0].id,action_id:'core:gather',
     decided_by:'l3',ai_audit:{status:'ok',reason:'manual',goal:'補水',
@@ -791,6 +791,7 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   const wireDrawn=drawWires();
   renderSurvival();
   const survPower=document.getElementById('survival').innerHTML;
+  const survPowerDetail=chipDetailHtml('power');
   const powerText=powerSummaryText();
   selObj={type:'object',x:26,y:25,kind:11};
   renderObjInfo();renderObjActs();
@@ -872,7 +873,7 @@ const batch4Ui = await vm.runInContext(`(async()=>{
   snap.wires=savedWires;snap.power=savedPower;
   p0.ammo=3;p0.weapon_detail={ammo:3,quiver:12};
   p0.combat={ammo:3,quiver:12,cover:0.4};
-  return {wireDrawn,survPower,powerText,lampInfo,wireCellInfo,
+  return {wireDrawn,survPower:survPower+survPowerDetail,powerText,lampInfo,wireCellInfo,
     archPower,bowActs,weaponText,hostileCoverInfo,expList4,
     drawn4,counts4,sent4,graceful4,p0id:p0.id,
     p1name:p1.name.split('（')[0],p0name:p0.name.split('（')[0],
@@ -988,13 +989,23 @@ const touchTest = vm.runInContext(`
       out.bpTapCell = sent.length === 1 && sent[0][0] === '/blueprint'
         && sent[0][1].x === 53 && sent[0][1].y === 52
         && hoverCell.x === 53 && hoverCell.y === 52;
-      // Drag: release point (changedTouches) wins over last move.
+      // T-WEB-32 drag = preview only: release does NOT deploy,
+      // hover preview follows to release cell (54,53), mode stays.
       sent.length = 0; suppressClick = false;
       fire('touchstart', [[800, 450]]);
       fire('touchmove', [[840, 470]]);
+      out.bpDragPreview = hoverCell.x === 52 && hoverCell.y === 51;
       fire('touchend', [], [[880, 510]]);
-      out.bpReleaseCell = sent.length === 1
+      out.bpDragNoDeploy = sent.length === 0 && bpMode === 'bed'
+        && hoverCell.x === 54 && hoverCell.y === 53;
+      // tap (small displacement) after drag deploys at tapped cell
+      suppressClick = false;
+      fire('touchstart', [[882, 512]]);
+      fire('touchmove', [[884, 513]]);
+      fire('touchend', [], [[884, 513]]);
+      out.bpTapAfterDrag = sent.length === 1
         && sent[0][1].x === 54 && sent[0][1].y === 53;
+      out.bpReleaseCell = out.bpDragNoDeploy && out.bpTapAfterDrag;
       // CSS/backing mismatch (canvas displayed at half size):
       // client (450,265) -> backing (900,530) -> cell (55,54).
       const realRect = cvEl.getBoundingClientRect;
@@ -1237,7 +1248,7 @@ const checks = [
     && !html.includes("['chop','🪓 指定砍樹']")
     && html.includes("['maintain','🔧 指定維修保養']")
     && html.includes('el.innerHTML=(ms.length?') // missions no leader dup
-    && html.includes('組成見下方資源清單')
+    && !html.includes('組成見下方資源清單') // T-WEB-33 chip detail only
     && html.includes('const showTerrain=')],
   ['T-WEB-24 screenshot audit: inspector/reason/touch/bubble/minimap/brand/contrast',
     html.includes('#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1')
@@ -1313,7 +1324,7 @@ const checks = [
     html.includes("!el.classList.contains('embedded')")
     && html.includes('if(window._uiPointerDown)return false;')],
   ['T-WEB-09 review: resident panels fit/collapse/hide when empty',
-    html.includes('#topbar{top:44px;bottom:auto;width:min(200px,60vw)')
+    html.includes('#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(220px,60vw)')
     && html.includes('class="hud collapsed" id="inspector"')
     && html.includes('window._inspCollapsed=true')
     && html.includes("document.getElementById('events').style.display=")
@@ -1333,7 +1344,7 @@ const checks = [
     && html.includes('const mw=110')
     && html.includes('#objpopup{width:min(280px,88vw)')],
   ['T-WEB-09 map visibility: stock collapsed default + bubble de-stack',
-    html.includes('id="stockbtn" onclick="toggleStock()"')
+    html.includes('id="stockbtn" onclick="toggleStock(this)"')
     && html.includes('#topbar{display:none;z-index:18}')
     && html.includes('#inspector.collapsed{display:none}')
     && html.includes('window._bubbleRects=[];window._bubbleCount=0;')
@@ -1367,6 +1378,38 @@ const checks = [
   ['T-WEB-10 chip details: all chips hover/click detail',
     html.includes('showChipDetail') && html.includes('chipdetail')
     && surv.survHtml.includes('showChipDetail')],
+  ['T-WEB-31 resource popup avoids minimap, zero stock hidden, sections split',
+    html.includes('#topbar{top:44px;left:10px;right:auto')
+    && html.includes('#chipdetail:not(:empty)')
+    && html.includes('<h4>所有資源</h4>')
+    && html.includes('parseFloat(v)>0') // T-WEB-34 zero hidden
+    && surv.resHtml.includes('所有資源')
+    && !/保存食物 0/.test(surv.resHtml) && !/木板 0/.test(surv.resHtml)],
+  ['T-WEB-33 chip detail only that resource, list only via 資源 entry',
+    html.includes("r.style.display='none'")
+    && html.includes("if(r)r.style.display='';")
+    && !html.includes('組成見下方資源清單')
+    && !html.includes('生水／水缸見下方資源清單')],
+  ['T-WEB-31 blueprint shortage aggregated, no per-cell warning badge',
+    !html.includes('corner badge, off label')
+    && html.includes('matAgg') && html.includes('aggregated per item')],
+  ['T-WEB-34 all-resources menu category tabs, zero hidden',
+    html.includes('RES_CATS') && html.includes('setResTab')
+    && surv.resHtml.includes('restab') && surv.resHtml.includes('全部')
+    && surv.resHtml.includes('食物') && surv.resHtml.includes('工具')
+    && !/木板 0/.test(surv.resHtml)],
+  ['T-WEB-35 chip detail/resource menu anchored below chip',
+    html.includes('function anchorBelow(el,btn)')
+    && html.includes('r.bottom+6')
+    && html.includes("showChipDetail('${key}',this)")
+    && html.includes('anchorBelow(el,btn)')],
+  ['T-WEB-36 mouse hover tooltip instant below cursor, click retained',
+    html.includes('id="chiptip"') && html.includes('function chipTip(key,ev)')
+    && html.includes("onmouseenter=\"chipTip('${key}',event)\"")
+    && html.includes('onmousemove="chipTipMove(event)"')
+    && html.includes('onmouseleave="chipTipHide()"')
+    && html.includes('ev.clientY+18') && html.includes('pointer-events:none')
+    && html.includes("showChipDetail('${key}',this)")],
   ['T-WEB-11 no world seed in topbar/pop detail (settings seed tab only)',
     !html.includes("'<br>種子 '+String(snap.share_code")
     && !surv.survHtml.includes('種子')
@@ -1439,7 +1482,7 @@ const checks = [
     && (html.match(/data-groupbtn=/g)||[]).length===3],
   ['T-WEB-20 other stock/tools hidden by default, click resource expands',
     html.includes('#topbar{display:none')
-    && html.includes('function toggleStock()')
+    && html.includes('function toggleStock(btn)')
     && html.includes('id="resources"')
     && html.indexOf('id="resources"')>html.indexOf('id="topbar"')],
   ['T-WEB-21 tutorial not resident: auto once, localStorage seen, settings only after',
@@ -1977,10 +2020,11 @@ const checks = [
   ['touch designate drag emulates mouse, camera still',
     touchTest.desigStart && touchTest.desigCam === 50
     && touchTest.desigDone],
-  ['T-WEB-26/30 touch deploy exact cell (tap/release/scaled) + rotate btn',
+  ['T-WEB-26/30/32 touch deploy exact cell, drag preview only, tap deploys + rotate btn',
     touchTest.bpDeploy && touchTest.bpDoubleTapOnce && touchTest.prefabDeploy && touchTest.moveDeploy
     && touchTest.desigOnce && touchTest.rotateBtn
     && touchTest.bpTapCell && touchTest.bpReleaseCell && touchTest.bpScaledCell
+    && touchTest.bpDragPreview && touchTest.bpDragNoDeploy && touchTest.bpTapAfterDrag
     && html.includes('id="rotatebtn"') && html.includes('rotatePrefab()')
     && html.includes("synthMouse('click',rel)")
     && html.includes('changedTouches') && html.includes('function eventPos')
