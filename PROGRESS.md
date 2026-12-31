@@ -121,6 +121,7 @@
 | `[x]` | `T-WEB-45` | web 藍圖觸摸確認部署（Hu「我定位後還要點旁邊地圖才能」+「結果位置就亂掉」）：拖曳定位預覽後顯示 ✓/✕ 確認鈕，確認部署必須用預覽格座標（非點擊格），tap 直接部署保留 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness 觸控斷言（拖曳→✓/✕出現鎖定預覽格→hover 移走後 ✓ 仍部署預覽格/✕取消確認/tap 保留）；node --check harness+兩版 inline；兩版 ALL OK（各 157 checks）；未 push、未真機 iPad 驗證 |
 | `[x]` | `T-WEB-46` | web 時間顯示（Hu「時間現在完全看不到，小地圖上面那個太陽橫條到底有啥用」）：移除小地圖太陽橫條、topbar 明確顯示 HH:MM＋時段＋第N天 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-46 斷言（158 checks）；node --check harness+兩版 inline；兩版 ALL OK；未 push、未真機驗證 |
 | `[x]` | `T-WEB-47` | web 地圖移除房間/藍圖名稱標籤（Hu「藍圖蓋好的地方為啥要有名稱」）：地圖不畫小木屋等房間名，名稱只在 popup | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-47 斷言（159 checks）；node --check harness+兩版 inline；兩版 ALL OK；未 push |
+| `[x]` | `T-WEB-48` | web 截圖 UI spec 審計＋河流岸線（Hu 截圖 2027-01-01）：tracker tick/承諾人話、沙岸波浪寬度變化、pawn 卡/泡泡等違反 | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | harness T-WEB-48 兩版 160 checks ALL OK；node --check；cargo 146/146；未 push、未真機 |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 
