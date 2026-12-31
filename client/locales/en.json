@@ -1550,5 +1550,15 @@
  "zone.7": "Growing Zone",
  "structure.wash_basin": "Wash basin",
  "structure.shower": "Shower",
- "structure.toilet": "Toilet"
+ "structure.toilet": "Toilet",
+ "ui.char_select.title": "Choose Your Starting Colonists",
+ "ui.char_select.hint": "Pick exactly 3 colonists to start the new colony (selected {n}/3)",
+ "ui.char_select.random": "Random 3",
+ "ui.char_select.confirm": "Start Colony",
+ "ui.char_select.back": "Back to Main Menu",
+ "ui.char_select.waiting": "Waiting for the core character roster… (selection needs a connection)",
+ "ui.char_select.selected": "✓ Selected",
+ "ui.char_select.unselected": "○ Not selected",
+ "ui.char_select.age": "Age {age}",
+ "ui.char_select.offline": "Not connected to the core; cannot start a new colony"
 }

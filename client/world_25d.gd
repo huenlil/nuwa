@@ -1425,7 +1425,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		var job_raw := "" if (jv == null or str(jv) == "") else str(jv)
 		var moving := (cur_elapsed - float(pawn_last_move.get(pid, -99.0))) < 0.32
 		var frame_name: String = host._pawn_frame_name(p, job_raw, moving) if alive else "downed"
-		var sp_pid: int = host._pawn_sprite_id(pid, sp_name)
+		var sp_pid: int = host._pawn_sprite_id(pid, sp_name, int(p.get("char_index", -1)) if p.get("char_index", null) != null else -1)
 		var key := "p%d_%s" % [sp_pid, frame_name]
 		if not rects.has(key) and host.FRAME_FALLBACK.has(frame_name):
 			key = "p%d_%s" % [sp_pid, str(host.FRAME_FALLBACK[frame_name])]

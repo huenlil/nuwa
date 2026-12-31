@@ -16,6 +16,7 @@
 //   curl -s http://127.0.0.1:18099/snapshot > /tmp/snap.json
 //   node web/harness.mjs /tmp/snap.json [web/index.html]
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 
 const snapPath = process.argv[2] || '/tmp/snap.json';
@@ -28,9 +29,18 @@ if (!nonGrass) throw new Error('snapshot terrain is all grass; use a real snapsh
 if (!(snap.pawns || []).length) throw new Error('snapshot has no pawns');
 if (!(snap.objects || []).length) throw new Error('snapshot has no objects');
 if (!(snap.decisions || []).length) throw new Error('snapshot has no decisions');
+if ((snap.character_pool || []).length !== 8)
+  throw new Error('snapshot character_pool must carry 8 pool characters');
 
 const html = fs.readFileSync(htmlPath, 'utf8');
-const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+// Inline scripts + external <script src> (T-WEB-01 assets-js split),
+// concatenated in document order exactly as the browser loads them.
+const scripts = [...html.matchAll(
+  /<script(?:[^>]*\bsrc="([^"]+)")?[^>]*>([\s\S]*?)<\/script>/g)]
+  .map(m => m[1]
+    ? fs.readFileSync(path.join(
+        path.dirname(path.resolve(htmlPath)), m[1]), 'utf8')
+    : m[2]);
 if (!scripts.length) throw new Error('no <script> in ' + htmlPath);
 const src = scripts.join('\n');
 
@@ -939,6 +949,68 @@ const touchTest = vm.runInContext(`
   })()
 `, sandbox);
 
+// Character select (T-UI-10) + assets-js split (T-WEB-01): 8 cards,
+// preselect 3, confirm disabled at 2 and 4, random picks 3, confirm
+// posts /new_game with pool-ordered ids, sprite follows char_index
+// (legacy id fallback when absent), 128 char frames still loaded.
+// Pages runs the prebuilt core WASM; if that binary predates
+// character_pool (wasm32 target not installed locally, CI rebuilds
+// it from source), feed the real snapshot's pool so the UI logic
+// is still exercised. Server client uses its live pool as-is.
+sandbox._fedPool = snap.character_pool;
+const charSelTest = await vm.runInContext(`
+  (async () => {
+    const out = {};
+    if (!charPool().length && window._fedPool)
+      snap.character_pool = window._fedPool;
+    const pool = charPool();
+    out.pool = pool.length;
+    window._sent = [];
+    const realPostJson = postJson;
+    postJson = async (p, b) => {
+      window._sent.push([p, b]); return {ok: true}; };
+    try {
+      openCharSelect();
+      const grid = document.getElementById('charselgrid').innerHTML;
+      out.cards = (grid.match(/charSelToggle\\(/g) || []).length;
+      out.cardName = grid.includes(pool[0].name);
+      out.preselected = [...charSel];
+      out.confirmEnabled =
+        !document.getElementById('charselconfirm').disabled;
+      charSelToggle(out.preselected[0]);
+      out.disabledAt2 =
+        document.getElementById('charselconfirm').disabled;
+      out.hint2 = document.getElementById('charselhint').textContent;
+      charSelToggle(pool[7].id);
+      charSelToggle(pool[6].id);
+      out.disabledAt4 =
+        document.getElementById('charselconfirm').disabled;
+      charSelRandom();
+      out.randomOk = charSel.size === 3
+        && [...charSel].every(id => pool.some(c => c.id === id));
+      charSel = new Set([pool[6].id, pool[4].id, pool[2].id]);
+      renderCharSelect();
+      await confirmCharSelect();
+      out.sent = window._sent;
+      out.closed =
+        document.getElementById('charselwin').style.display === 'none';
+      const base = {species: 'Human', mood: 60, sleep: 80, alive: true};
+      const imgSel = pawnSprite({...base, id: 0, char_index: 6}, false);
+      out.spriteCharIndex = CHARFRAMES[6].includes(imgSel);
+      const imgLegacy = pawnSprite({...base, id: 3}, false);
+      out.spriteLegacyFallback = CHARFRAMES[3].includes(imgLegacy);
+      out.frames128 = CHARFRAMES.length === 8
+        && CHARFRAMES.flat().filter(Boolean).length === 128;
+      out.tilesAssets = Object.keys(TILES).length === 7
+        && Object.keys(ASSETS).length === 18
+        && Object.keys(ANIMALFRAMES).length >= 6
+        && FRAMES.chop.length === 4 && FRAMES.carry.length === 4
+        && Object.keys(SPRITES).length === 4;
+    } finally { postJson = realPostJson; }
+    return out;
+  })()
+`, sandbox);
+
 const checks = [
   ['tick rendered', /tick \d+/.test(tick)],
   ['pawnbar lists pawns', snap.pawns.every(p => pawnbar.includes(p.name.split('（')[0]))],
@@ -981,7 +1053,7 @@ const checks = [
     diffTest.frameSel],
   ['snapshot diff merge + stale base rejected',
     diffTest.ok && diffTest.stale && html.includes('applySnapDiff')],
-  ['all 128 character frames embedded (incl. eat/attack/downed/sit)',
+  ['all 128 character frames loaded from assets-js (incl. eat/attack/downed/sit)',
     diffTest.frames],
   ['version badge from snapshot/placeholder, not hand-bumped',
     html.includes('__NUWA_VERSION__') && !html.includes("VERSION='fbaa898'")
@@ -1504,11 +1576,38 @@ const checks = [
     html.includes("addEventListener('touchstart'")
     && html.includes("addEventListener('touchmove'")
     && html.includes('touch-action:none')],
-  ['pages routes combat/seed/tutorial',
+  ['pages routes combat/seed/tutorial/new_game',
     !htmlPath.includes('pages')
     || (html.includes("'/combat':'combat'")
       && html.includes("'/seed':'seed'")
-      && html.includes("'/tutorial':'tutorial'"))],
+      && html.includes("'/tutorial':'tutorial'")
+      && html.includes("'/new_game':'new_game'"))],
+  ['char select: 8 cards, preselect 3, confirm gated at 2/4',
+    charSelTest.pool === 8 && charSelTest.cards === 8
+    && charSelTest.cardName
+    && charSelTest.preselected.length === 3
+    && charSelTest.confirmEnabled
+    && charSelTest.disabledAt2 && charSelTest.disabledAt4
+    && charSelTest.hint2.includes('已選 2/3')],
+  ['char select: random 3 + confirm posts pool-ordered new_game',
+    charSelTest.randomOk && charSelTest.closed
+    && charSelTest.sent.length === 1
+    && charSelTest.sent[0][0] === '/new_game'
+    && typeof charSelTest.sent[0][1].seed === 'number'
+    && JSON.stringify(charSelTest.sent[0][1].characters)
+      === JSON.stringify([snap.character_pool[2].id,
+        snap.character_pool[4].id, snap.character_pool[6].id])],
+  ['pawn sprite follows char_index, legacy id fallback',
+    charSelTest.spriteCharIndex && charSelTest.spriteLegacyFallback
+    && html.includes('p.char_index!=null?p.char_index:p.id')],
+  ['assets-js split: script srcs, no inline base64, frames intact',
+    html.includes('<script src="assets-js/tiles-assets.js">')
+    && html.includes('<script src="assets-js/animal-frames.js">')
+    && html.includes('<script src="assets-js/frames-sprites.js">')
+    && html.includes('<script src="assets-js/char-frames-0.js">')
+    && html.includes('<script src="assets-js/char-frames-3.js">')
+    && !html.includes('data:image')
+    && charSelTest.frames128 && charSelTest.tilesAssets],
 ];
 let fail = 0;
 for (const [name, ok] of checks) {

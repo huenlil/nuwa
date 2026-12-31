@@ -1550,5 +1550,15 @@
  "zone.7": "種植區",
  "structure.wash_basin": "洗手台",
  "structure.shower": "淋浴間",
- "structure.toilet": "廁所"
+ "structure.toilet": "廁所",
+ "ui.char_select.title": "選擇開局成員",
+ "ui.char_select.hint": "勾選恰好 3 人開始新聚落（已選 {n}/3）",
+ "ui.char_select.random": "隨機選 3 人",
+ "ui.char_select.confirm": "確認開始",
+ "ui.char_select.back": "返回主選單",
+ "ui.char_select.waiting": "等待核心角色名單…（未連線時無法選人）",
+ "ui.char_select.selected": "✓ 已選",
+ "ui.char_select.unselected": "○ 未選",
+ "ui.char_select.age": "{age} 歲",
+ "ui.char_select.offline": "尚未連線核心，無法開始新聚落"
 }

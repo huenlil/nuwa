@@ -348,6 +348,7 @@ var open_research_on_start := false
 var open_save_on_start := false
 var open_pause_on_start := false
 var open_main_menu_on_start := false
+var open_char_select_on_start := false  # --open-char-select (screenshots)
 var open_quit_prompt_on_start := false
 
 # Inspector collapsible states
@@ -541,6 +542,15 @@ var build_bar_mode := ""  # "" | "orders" | "architect" | "prefab"
 var build_category := "structure"
 var build_built_sig := ""
 var main_menu_overlay: Control
+# Character select (T-UI-10): snapshot.character_pool cards, pick 3.
+var char_select_overlay: Control
+var char_select_grid: GridContainer
+var char_select_hint: Label
+var char_select_confirm_btn: Button
+var char_select_selected: Dictionary = {}  # character id -> true
+var char_select_pool_sig := ""
+var char_select_card_btns: Dictionary = {}  # character id -> Button
+var char_select_card_checks: Dictionary = {}  # character id -> Label
 var pause_overlay: Control
 var save_win: PanelContainer
 var save_list_box: VBoxContainer
@@ -779,6 +789,9 @@ func _ready() -> void:
 		_request_quit_with_save_prompt()
 	if open_main_menu_on_start or (not skip_main_menu and not screenshot_requested):
 		_set_main_menu_visible(true)
+	if open_char_select_on_start:
+		_set_main_menu_visible(true)
+		_open_char_select()
 	_try_connect()
 	queue_redraw()
 
@@ -1254,6 +1267,8 @@ func _parse_user_args() -> void:
 			skip_main_menu = true
 		elif arg == "--open-main-menu":
 			open_main_menu_on_start = true
+		elif arg == "--open-char-select":
+			open_char_select_on_start = true
 		elif arg == "--open-pause":
 			open_pause_on_start = true
 			skip_main_menu = true
@@ -3269,6 +3284,7 @@ func _setup_hud() -> void:
 	_setup_save_window(root)
 	_setup_pause_overlay(root)
 	_setup_main_menu_overlay(root)
+	_setup_char_select_overlay(root)
 	_setup_quit_confirm_overlay(root)
 
 func _on_menu_button(mid: String, mlabel: String) -> void:
@@ -6571,7 +6587,7 @@ func _rebuild_work_window() -> void:
 		pc.add_theme_constant_override("separation", 5)
 		pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var pid_c := int(p.get("id", 0))
-		var sp_pid := _pawn_sprite_id(pid_c, str(p.get("species", "")))
+		var sp_pid := _pawn_sprite_id(pid_c, str(p.get("species", "")), int(p.get("char_index", -1)) if p.get("char_index", null) != null else -1)
 		var pframes: Dictionary = pawn_frames.get(sp_pid, {})
 		var ptex: Texture2D = pframes.get("idle", pawn_textures.get(sp_pid, null))
 		var pic := TextureRect.new()
@@ -7800,16 +7816,300 @@ func _setup_main_menu_overlay(root: Control) -> void:
 	v.add_child(_menu_button(tr_key("ui.s0442"), func() -> void:
 		_set_main_menu_visible(false)))
 	v.add_child(_menu_button(tr_key("ui.s0443"), func() -> void:
-		_send_json_line({"type": "new_game",
-			"seed": int(Time.get_unix_time_from_system()) % 100000})
-		_set_main_menu_visible(false)
-		_show_toast(tr_key("ui.s0444"))))
+		_open_char_select()))
 	v.add_child(_menu_button(tr_key("ui.s0445"), func() -> void:
 		_open_save_window()))
 	v.add_child(_menu_button(tr_key("ui.s0446"), func() -> void:
 		_show_modal(menu_win)))
 	v.add_child(_menu_button(tr_key("ui.s0447"), func() -> void:
 		_perform_quit()))
+
+
+# ---- Character select (T-UI-10, Hu: opening 3, player picks) ----
+# Cards come from snapshot.character_pool (8 pool characters);
+# exactly 3 must be checked before confirm sends
+# new_game{seed, characters:[id...]} in pool order.
+func _char_pool() -> Array:
+	var pool = snap.get("character_pool", [])
+	return pool if pool is Array else []
+
+func _char_pool_sig() -> String:
+	var parts: Array[String] = []
+	for c in _char_pool():
+		if c is Dictionary:
+			parts.append(str(c.get("id", "")))
+	return ",".join(parts)
+
+func _setup_char_select_overlay(root: Control) -> void:
+	char_select_overlay = Control.new()
+	char_select_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	char_select_overlay.visible = false
+	char_select_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(char_select_overlay)
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.14, 0.12, 0.10, 0.62)
+	char_select_overlay.add_child(dim)
+	var card := PanelContainer.new()
+	card.anchor_left = 0.5; card.anchor_right = 0.5
+	card.anchor_top = 0.5; card.anchor_bottom = 0.5
+	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	card.add_theme_stylebox_override("panel",
+		_make_panel_style(Color(COL_WASHI, 0.97), COL_WOOD, 12))
+	char_select_overlay.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	card.add_child(v)
+	var title := Label.new()
+	title.text = tr_key("ui.char_select.title")
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_color_override("font_color", COL_INK)
+	v.add_child(title)
+	char_select_hint = Label.new()
+	char_select_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	char_select_hint.add_theme_color_override("font_color", COL_MUTED)
+	v.add_child(char_select_hint)
+	char_select_grid = GridContainer.new()
+	char_select_grid.columns = 4
+	char_select_grid.add_theme_constant_override("h_separation", 10)
+	char_select_grid.add_theme_constant_override("v_separation", 10)
+	v.add_child(char_select_grid)
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 12)
+	v.add_child(btn_row)
+	var btn_random := _menu_button(tr_key("ui.char_select.random"),
+		func() -> void: _char_select_random())
+	btn_random.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_row.add_child(btn_random)
+	char_select_confirm_btn = _menu_button(
+		tr_key("ui.char_select.confirm"),
+		func() -> void: _char_select_confirm())
+	char_select_confirm_btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_row.add_child(char_select_confirm_btn)
+	var btn_back := _menu_button(tr_key("ui.char_select.back"),
+		func() -> void: _close_char_select())
+	btn_back.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_row.add_child(btn_back)
+
+func _open_char_select() -> void:
+	# Preselect the default opening 3; player adjusts from there.
+	char_select_selected.clear()
+	var pool := _char_pool()
+	for i in range(mini(3, pool.size())):
+		if pool[i] is Dictionary:
+			char_select_selected[str(pool[i].get("id", ""))] = true
+	_rebuild_char_select_cards()
+	char_select_overlay.visible = true
+	char_select_overlay.move_to_front()
+
+func _close_char_select() -> void:
+	if char_select_overlay:
+		char_select_overlay.visible = false
+
+func _rebuild_char_select_cards() -> void:
+	if not char_select_grid:
+		return
+	char_select_pool_sig = _char_pool_sig()
+	for ch in char_select_grid.get_children():
+		ch.queue_free()
+	char_select_card_btns.clear()
+	char_select_card_checks.clear()
+	var pool := _char_pool()
+	# Drop selections that are no longer in the pool.
+	var valid: Dictionary = {}
+	for c in pool:
+		if c is Dictionary:
+			valid[str(c.get("id", ""))] = true
+	for id in char_select_selected.keys():
+		if not valid.has(id):
+			char_select_selected.erase(id)
+	if char_select_selected.is_empty() and not pool.is_empty():
+		for i in range(mini(3, pool.size())):
+			if pool[i] is Dictionary:
+				char_select_selected[str(pool[i].get("id", ""))] = true
+	if pool.is_empty():
+		var wait_lbl := Label.new()
+		wait_lbl.text = tr_key("ui.char_select.waiting")
+		wait_lbl.add_theme_color_override("font_color", COL_MUTED)
+		char_select_grid.add_child(wait_lbl)
+	for c in pool:
+		if c is Dictionary:
+			char_select_grid.add_child(_make_char_card(c))
+	_refresh_char_select_state()
+
+func _make_char_card(c: Dictionary) -> Button:
+	var cid := str(c.get("id", ""))
+	var b := Button.new()
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(330, 340)
+	b.clip_contents = true
+	b.pressed.connect(func() -> void: _toggle_char_card(cid))
+	char_select_card_btns[cid] = b
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	b.add_child(margin)
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 3)
+	margin.add_child(v)
+	var check := Label.new()
+	check.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	check.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(check)
+	char_select_card_checks[cid] = check
+	var pic := TextureRect.new()
+	pic.custom_minimum_size = Vector2(0, 92)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ci := int(c.get("char_index", -1))
+	var frames: Dictionary = pawn_frames.get(ci, {})
+	pic.texture = frames.get("idle", pawn_textures.get(ci, null))
+	v.add_child(pic)
+	var name_lbl := Label.new()
+	name_lbl.text = str(c.get("name", cid))
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.add_theme_font_size_override("font_size", 20)
+	name_lbl.add_theme_color_override("font_color", COL_INK)
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(name_lbl)
+	var sub := Label.new()
+	var species := I18n.species_name(str(c.get("species", "")))
+	sub.text = "%s · %s · %s" % [str(c.get("background", "")), species,
+		tr_key("ui.char_select.age", {"age": int(c.get("age", 0))})]
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_color_override("font_color", COL_MUTED)
+	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(sub)
+	var skills: Array[String] = []
+	var top = c.get("top_skills", [])
+	if top is Array:
+		for sk in top.slice(0, 3):
+			if sk is Dictionary:
+				var stars := ""
+				for _i in range(int(sk.get("passion", 0))):
+					stars += "★"
+				skills.append("%s %d%s" % [
+					I18n.skill_name(str(sk.get("id", ""))),
+					int(sk.get("level", 0)), stars])
+	var skill_lbl := Label.new()
+	skill_lbl.text = "　".join(skills)
+	skill_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	skill_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	skill_lbl.add_theme_color_override("font_color", COL_INK)
+	skill_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(skill_lbl)
+	var pers = c.get("personality", {})
+	var summary := str(pers.get("summary", "")) if pers is Dictionary else ""
+	var trait_names: Array[String] = []
+	var traits = c.get("traits", [])
+	if traits is Array:
+		for t in traits:
+			trait_names.append(I18n.trait_name(str(t)))
+	var pers_lbl := Label.new()
+	var pers_parts: Array[String] = []
+	if summary != "":
+		pers_parts.append(I18n.personality_text(summary))
+	if not trait_names.is_empty():
+		pers_parts.append(tr_key("ui.research.list_sep").join(trait_names))
+	pers_lbl.text = " · ".join(pers_parts)
+	pers_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pers_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pers_lbl.add_theme_font_size_override("font_size", 13)
+	pers_lbl.add_theme_color_override("font_color", COL_MUTED)
+	pers_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(pers_lbl)
+	var card_lbl := Label.new()
+	var card_text := str(c.get("card", ""))
+	# Background summary: first sentence of the character card.
+	var cut := card_text.find("。")
+	if cut >= 0:
+		card_text = card_text.substr(0, cut + 1)
+	card_lbl.text = card_text
+	card_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card_lbl.max_lines_visible = 3
+	card_lbl.custom_minimum_size = Vector2(0, 52)
+	card_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	card_lbl.add_theme_font_size_override("font_size", 12)
+	card_lbl.add_theme_color_override("font_color", COL_MUTED)
+	card_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(card_lbl)
+	return b
+
+func _toggle_char_card(cid: String) -> void:
+	if char_select_selected.has(cid):
+		char_select_selected.erase(cid)
+	else:
+		char_select_selected[cid] = true
+	_refresh_char_select_state()
+
+func _char_select_random() -> void:
+	var ids: Array[String] = []
+	for c in _char_pool():
+		if c is Dictionary:
+			ids.append(str(c.get("id", "")))
+	ids.shuffle()
+	char_select_selected.clear()
+	for i in range(mini(3, ids.size())):
+		char_select_selected[ids[i]] = true
+	_refresh_char_select_state()
+
+func _refresh_char_select_state() -> void:
+	var n := char_select_selected.size()
+	if char_select_hint:
+		char_select_hint.text = tr_key("ui.char_select.hint", {"n": n}) \
+			if not _char_pool().is_empty() \
+			else tr_key("ui.char_select.waiting")
+	if char_select_confirm_btn:
+		char_select_confirm_btn.disabled = n != 3
+	for cid in char_select_card_btns.keys():
+		var b: Button = char_select_card_btns[cid]
+		var on: bool = char_select_selected.has(cid)
+		b.button_pressed = on
+		var border := COL_VERMILION if on else COL_WOOD
+		var bg := Color(0.98, 0.90, 0.82, 0.98) if on \
+			else Color(COL_WASHI, 0.92)
+		b.add_theme_stylebox_override("normal",
+			_make_panel_style(bg, border, 5))
+		b.add_theme_stylebox_override("hover",
+			_make_panel_style(Color(0.98, 0.92, 0.84, 0.97),
+				COL_VERMILION, 5))
+		b.add_theme_stylebox_override("pressed",
+			_make_panel_style(bg, border, 5))
+		var check: Label = char_select_card_checks.get(cid, null)
+		if check:
+			check.text = tr_key("ui.char_select.selected") if on \
+				else tr_key("ui.char_select.unselected")
+			check.add_theme_color_override("font_color",
+				COL_VERMILION if on else COL_MUTED)
+
+func _char_select_confirm() -> void:
+	if char_select_selected.size() != 3:
+		return
+	var characters: Array[String] = []
+	for c in _char_pool():
+		if c is Dictionary and char_select_selected.has(str(c.get("id", ""))):
+			characters.append(str(c.get("id", "")))
+	if characters.size() != 3:
+		return
+	if not _send_json_line({"type": "new_game",
+			"seed": int(Time.get_unix_time_from_system()) % 100000,
+			"characters": characters}):
+		_show_toast(tr_key("ui.char_select.offline"), true)
+		return
+	_close_char_select()
+	_set_main_menu_visible(false)
+	_show_toast(tr_key("ui.s0444"))
 
 func _set_main_menu_visible(show: bool) -> void:
 	if main_menu_overlay:
@@ -8471,6 +8771,7 @@ func _is_typing_focus() -> bool:
 	if _any_modal_visible():
 		return true
 	if (quit_confirm_overlay and quit_confirm_overlay.visible) \
+			or (char_select_overlay and char_select_overlay.visible) \
 			or (main_menu_overlay and main_menu_overlay.visible) \
 			or (pause_overlay and pause_overlay.visible):
 		return true
@@ -8775,6 +9076,11 @@ func _apply_snapshot(v: Dictionary, is_live: bool, is_diff: bool = false) -> voi
 				_sync_terrain_chunks()
 				terrain_dirty_flag = false
 			_sync_object_chunks()
+	# Character select opened before the roster arrived: fill cards
+	# once character_pool lands (full snapshot / locale resend).
+	if char_select_overlay and char_select_overlay.visible \
+			and _char_pool_sig() != char_select_pool_sig:
+		_rebuild_char_select_cards()
 	if is_live:
 		live_snapshot_received = true
 		if snap.has("speed"):
@@ -10188,7 +10494,7 @@ func _refresh_pawn_inspector() -> void:
 	if lbl_sel_sub:
 		lbl_sel_sub.text = " · ".join(sub_parts)
 	if insp_portrait:
-		var sp_pid := _pawn_sprite_id(int(sel_p.get("id", 0)), sp_raw)
+		var sp_pid := _pawn_sprite_id(int(sel_p.get("id", 0)), sp_raw, int(sel_p.get("char_index", -1)) if sel_p.get("char_index", null) != null else -1)
 		var pframes: Dictionary = pawn_frames.get(sp_pid, {})
 		var ptex: Texture2D = pframes.get("idle", pawn_textures.get(sp_pid, null))
 		insp_portrait.texture = ptex
@@ -11451,7 +11757,14 @@ func _draw_resource_glint(res_node: Dictionary) -> void:
 		draw_circle(gc, maxf(1.0, TILE * 0.035),
 			Color(1, 1, 1, minf(1.0, alpha * 1.1)))
 
-func _pawn_sprite_id(pid: int, sp: String) -> int:
+func _pawn_sprite_id(pid: int, sp: String, char_index: int = -1) -> int:
+	# T-UI-10: the selected character's own sprite set wins; pawn ids
+	# are just spawn order after selection, so id-based faces are
+	# wrong for anyone picked out of pool order. Missing char_index
+	# (old snapshots/saves) falls back to the legacy id mapping.
+	if char_index >= 0 and pawn_frames.has(char_index) \
+			and not (pawn_frames[char_index] as Dictionary).is_empty():
+		return char_index
 	if pawn_frames.has(pid) and not (pawn_frames[pid] as Dictionary).is_empty():
 		return pid
 	var pool: Array[int] = [0, 1, 3, 4, 6]
@@ -11520,7 +11833,7 @@ func _draw_pawn(p: Dictionary) -> void:
 	var moving_pre := c.distance_to(Vector2(float(p.get("x", 0)) + 0.5,
 		float(p.get("y", 0)) + 0.5) * TILE) > 1.0
 	var frame_name := _pawn_frame_name(p, job_pre, moving_pre) if alive else "downed"
-	var sp_pid := _pawn_sprite_id(pid, sp)
+	var sp_pid := _pawn_sprite_id(pid, sp, int(p.get("char_index", -1)) if p.get("char_index", null) != null else -1)
 	var frames: Dictionary = pawn_frames.get(sp_pid, {})
 	var tex: Texture2D = frames.get(frame_name, null)
 	if tex == null and FRAME_FALLBACK.has(frame_name):
@@ -13510,6 +13823,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if inspect_cell.x >= 0 or selected >= 0 or selected_animal_id >= 0:
 				_clear_selection()
+				return
+			if char_select_overlay and char_select_overlay.visible:
+				_close_char_select()
 				return
 			if main_menu_overlay and main_menu_overlay.visible:
 				return
