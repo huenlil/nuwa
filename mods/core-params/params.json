@@ -241,7 +241,12 @@
     "snow_fire_spread_factor": 0.2,
     "wind_fire_spread_factor": 1.8,
     "base_wind_speed": 2.0,
-    "wind_weather_speed": 10.0
+    "wind_weather_speed": 10.0,
+    "clothing_warmth": 6,
+    "cold_exposure_temp": 0,
+    "heat_exposure_temp": 38,
+    "exposure_severity_per_day": 0.25,
+    "exposure_recovery_per_day": 0.5
   },
   "gear": {
     "default_carry_kg": 35,
@@ -417,6 +422,13 @@
     "min_hit_chance": 0.05,
     "max_hit_chance": 0.97,
     "raid_scale_reference_population": 8,
-    "raid_min_wolves": 1
+    "raid_min_wolves": 1,
+    "wolf_sight_radius": 14,
+    "raider_sight_radius": 18,
+    "hostile_lose_target_ticks": 600,
+    "hostile_night_sight_factor": 0.6,
+    "hostile_indoor_sight_factor": 0.5,
+    "hostile_close_sense_radius": 3,
+    "hostile_search_ring_radius": 18
   }
 }

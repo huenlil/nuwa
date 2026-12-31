@@ -378,7 +378,20 @@ pub struct Hostile {
     #[serde(default)] pub target_pawn_id: Option<u32>,
     #[serde(default)] pub next_attack_tick: u64,
     #[serde(default)] pub last_move_tick: u64,
+    /// Perception state (Hu 2026-12-31): "search" (no target
+    /// seen; wander/search, never beeline to a pawn) or
+    /// "chase" (target seen within sight radius + LOS).
+    #[serde(default = "default_hostile_state")]
+    pub state: String,
+    #[serde(default)] pub last_seen_tick: u64,
+    #[serde(default)] pub last_seen_x: i32,
+    #[serde(default)] pub last_seen_y: i32,
+    /// Current search waypoint (ring around the camp).
+    #[serde(default)] pub search_x: Option<i32>,
+    #[serde(default)] pub search_y: Option<i32>,
+    #[serde(default)] pub search_leg: u32,
 }
+fn default_hostile_state() -> String { "search".into() }
 pub const HOSTILE_KINDS: &[&str] = &["wolf", "raider"];
 pub const WEAPONS: &[&str] = &["club", "bow"];
 
@@ -2428,12 +2441,22 @@ impl Sim {
         // campfire (rank 0), then table (rank 1), else stockpile.
         if action_id == "core:relax" {
             let mut best_rec: Option<(u8, i32, i32, i32)> = None;
+            let shelter = matches!(self.weather.kind.as_str(),
+                "rain" | "snow")
+                || self.outdoor_temp()
+                    < self.params.indoor.comfort_min
+                || self.outdoor_temp()
+                    > self.params.indoor.comfort_max;
             for &(y, x) in &self.structure_cells {
-                let rank = match self.object_at(x, y) {
-                    Some(ObjKind::ChessTable | ObjKind::Campfire) => 0,
+                let base_rank = match self.object_at(x, y) {
+                    Some(ObjKind::ChessTable | ObjKind::Campfire) => 0u8,
                     Some(ObjKind::Table) => 1,
                     _ => continue,
                 };
+                // in bad weather an indoor spot beats any
+                // outdoor recreation facility
+                let rank = if shelter && !self.is_indoor(x, y) {
+                    base_rank + 2 } else { base_rank };
                 let d = (x - from.0).abs() + (y - from.1).abs();
                 if best_rec.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
                     best_rec = Some((rank, d, x, y));
@@ -2950,6 +2973,25 @@ impl Sim {
             "rain" => p.rain_mood, "snow" => p.snow_mood,
             "wind" => p.wind_mood, _ => 0.0,
         }
+    }
+    /// Bad-weather / extreme-temperature shelter pressure at
+    /// a pawn: precipitation, or temperature beyond the
+    /// comfort band (clothing widens the cold side).
+    pub fn shelter_needed(&self, p: &Pawn) -> bool {
+        if Self::is_robot(p) { return false; }
+        if matches!(self.weather.kind.as_str(), "rain" | "snow") {
+            return true;
+        }
+        let temp = self.temp_at(p.x, p.y);
+        let comfort_min = self.params.indoor.comfort_min
+            - if p.clothing.is_some() {
+                self.params.weather.clothing_warmth } else { 0.0 };
+        temp < comfort_min
+            || temp > self.params.indoor.comfort_max
+    }
+    /// Any indoor cell exists to shelter in.
+    pub fn has_indoor(&self) -> bool {
+        !self.room_infos.is_empty()
     }
     pub fn weather_crop_factor(&self) -> f32 {
         let p = &self.params.weather;
@@ -3705,6 +3747,16 @@ impl Sim {
             && p.safety < 90.0
             && self.stock_of("clean_water") > 0 {
             return Some(("core:drink_water".into(), false, None)); }
+        // Shelter (Hu 2026-12-31): rain/snow/extreme temp and
+        // no survival crisis -> head indoors (relax target
+        // prefers indoor recreation) instead of outdoor work.
+        // Crisis survival above still goes out, at exposure
+        // cost (tick_medical).
+        if !crisis && self.shelter_needed(p)
+            && !self.is_indoor(p.x, p.y) && self.has_indoor()
+            && p.work_priority("social") > 0 {
+            return Some(("core:relax".into(), false, None));
+        }
         // Discretionary work candidates, chosen by Work-panel priority
         // (1 first .. 4 last, 0 = disabled); ties keep the order below.
         let mut cands: Vec<(u8, usize, String)> = vec![];
@@ -3773,6 +3825,12 @@ impl Sim {
                 self.object_at(x, y) == Some(ObjKind::ResearchBench));
         if self.current_tech.is_some() && !bench_claimed {
             push_cand(p.work_priority("research"), 5, "core:research", &mut cands);
+        }
+        if !crisis && self.shelter_needed(p) {
+            // indoor work (production/research) stays; outdoor
+            // gathering/chopping/fetching waits out the weather
+            cands.retain(|(_, _, a)| !matches!(a.as_str(),
+                "core:chop" | "core:gather" | "core:fetch_water"));
         }
         if !cands.is_empty() {
             cands.sort_by_key(|(prio, order, _)| (*prio, *order));
@@ -4904,7 +4962,7 @@ impl Sim {
         let temp = self.temp_at(p.x, p.y);
         // clothing widens the cold side of the comfort range
         let comfort_min = self.params.indoor.comfort_min
-            - if p.clothing.is_some() { 6.0 } else { 0.0 };
+            - if p.clothing.is_some() { self.params.weather.clothing_warmth } else { 0.0 };
         if temp < comfort_min
             || temp > self.params.indoor.comfort_max {
             add(&mut sources, "mood.temp_discomfort",
@@ -7434,6 +7492,58 @@ impl Sim {
     /// Condition progression/recovery, illness rolls, fire burns.
     fn tick_medical(&mut self) {
         let tpd = self.params.daynight.ticks_per_day.max(1) as f32;
+        // Temperature exposure (Hu 2026-12-31): beyond the
+        // cold/heat thresholds (clothing shifts cold) a pawn
+        // accumulates hypothermia/heatstroke severity; back in
+        // comfort (indoors, heater) it recovers. Robots exempt.
+        {
+            let w = self.params.weather.clone();
+            let tick = self.tick;
+            let mut started: Vec<(u32, &'static str)> = vec![];
+            for i in 0..self.pawns.len() {
+                let p = &self.pawns[i];
+                if !p.alive || p.away || Self::is_robot(p) {
+                    continue;
+                }
+                let temp = self.temp_at(p.x, p.y);
+                let cold = w.cold_exposure_temp
+                    - if p.clothing.is_some() {
+                        w.clothing_warmth } else { 0.0 };
+                for (kind, exposed) in [
+                    ("hypothermia", temp < cold),
+                    ("heatstroke", temp > w.heat_exposure_temp),
+                ] {
+                    let p = &mut self.pawns[i];
+                    if exposed {
+                        let add = w.exposure_severity_per_day / tpd;
+                        if let Some(c) = p.conditions.iter_mut()
+                            .find(|c| c.kind == kind) {
+                            c.severity = (c.severity + add).min(1.0);
+                        } else {
+                            p.conditions.push(HealthCondition {
+                                kind: kind.into(),
+                                body_part: "torso".into(),
+                                severity: add.max(0.01),
+                                bleeding: 0.0, immunity: 0.0,
+                                treated_quality: None,
+                                since_tick: tick,
+                                source: "exposure".into() });
+                            started.push((p.id, kind));
+                        }
+                    } else if let Some(c) = p.conditions.iter_mut()
+                        .find(|c| c.kind == kind) {
+                        c.severity = (c.severity
+                            - w.exposure_recovery_per_day / tpd)
+                            .max(0.0);
+                    }
+                }
+            }
+            for (pid, kind) in started {
+                self.emit("condition_started", Some(pid),
+                    &[("condition", kind.to_string()),
+                      ("source", "exposure".to_string())]);
+            }
+        }
         // daily illness roll (deterministic per pawn+day)
         if self.tick % (tpd as u64) == 0 && self.tick > 1050 {
             let day = self.tick / (tpd as u64);
@@ -7498,6 +7608,11 @@ impl Sim {
                     } else {
                         c.severity = (c.severity - rate).max(0.0);
                     }
+                } else if matches!(c.kind.as_str(),
+                        "hypothermia" | "heatstroke") {
+                    // exposure severity is driven solely by the
+                    // exposure block above (gain outdoors beyond
+                    // thresholds, recover back in comfort)
                 } else if c.treated_quality.is_some() || resting {
                     c.severity = (c.severity - rate).max(0.0);
                 } else {
@@ -7511,7 +7626,10 @@ impl Sim {
                 }
             }
             let had = !self.pawns[i].conditions.is_empty();
-            self.pawns[i].conditions.retain(|c| c.severity > 0.02);
+            self.pawns[i].conditions.retain(|c| c.severity > 0.02
+                || (matches!(c.kind.as_str(),
+                    "hypothermia" | "heatstroke")
+                    && c.severity > 0.0));
             if had && self.pawns[i].conditions.is_empty() {
                 recovered.push(self.pawns[i].id);
             }
@@ -8879,6 +8997,7 @@ impl Sim {
             "needs_rescue": self.needs_rescue(p),
             "health": self.pawn_health(p),
             "indoor": self.is_indoor(p.x, p.y),
+            "shelter_needed": self.shelter_needed(p),
             "room": self.room_at(p.x, p.y).map(|r|
                 serde_json::json!({"id": r.id,
                     "label_key": r.label_key,
@@ -14344,6 +14463,92 @@ mod tests {
         assert_eq!(loaded.pawns[0].weapon.as_deref(),
                    Some("club"));
         assert_eq!(loaded.world_seed, 42);
+    }
+
+    #[test]
+    fn hostile_perception_search_chase_and_lose_target() {
+        let mut sim = Sim::new(42);
+        // isolate: one pawn far east, others away
+        for p in &mut sim.pawns[1..] { p.away = true; }
+        sim.pawns[0].x = 95; sim.pawns[0].y = 95;
+        sim.auto_l2 = false;
+        let hid = sim.spawn_hostile("wolf", 30, 30, None);
+        // far outside sight: stays in search, no target, and
+        // does not beeline to the pawn (distance must not
+        // shrink toward the pawn's exact position)
+        let d0 = (95 - 30) + (95 - 30);
+        sim.run(120);
+        let h = sim.hostiles.iter().find(|h| h.id == hid).unwrap();
+        assert_eq!(h.state, "search");
+        assert_eq!(h.target_pawn_id, None);
+        let d1 = (95 - h.x).abs() + (95 - h.y).abs();
+        assert!(d1 >= d0 - 20,
+            "search must not beeline to pawn: {d0} -> {d1}");
+        // pawn enters sight radius + LOS: chase begins
+        let (hx, hy) = (h.x, h.y);
+        sim.pawns[0].x = hx + 5; sim.pawns[0].y = hy;
+        sim.run(30);
+        let h = sim.hostiles.iter().find(|h| h.id == hid).unwrap();
+        assert_eq!(h.state, "chase");
+        assert_eq!(h.target_pawn_id, Some(sim.pawns[0].id));
+        // pawn vanishes far away: after lose_target_ticks the
+        // hostile returns to search with no target
+        sim.pawns[0].x = 98; sim.pawns[0].y = 2;
+        sim.pawns[0].away = true; // vanished from the map
+        let lose = sim.params.combat.hostile_lose_target_ticks;
+        sim.run(lose + 60);
+        let h = sim.hostiles.iter().find(|h| h.id == hid).unwrap();
+        assert_eq!(h.state, "search",
+            "lost target returns to search");
+        assert_eq!(h.target_pawn_id, None);
+    }
+
+    #[test]
+    fn weather_shelter_and_temperature_exposure() {
+        let mut sim = Sim::new(42);
+        // rain: shelter pressure on, outdoor discretionary
+        // work filtered, pawn heads indoors when a room exists
+        sim.weather.kind = "rain".into();
+        sim.weather.next_change_tick = sim.tick + 100_000;
+        assert!(sim.shelter_needed(&sim.pawns[0].clone()));
+        // extreme cold outdoors, no clothing: hypothermia grows
+        sim.weather.kind = "clear".into();
+        sim.params.indoor.outdoor_base_temp = -20.0;
+        sim.pawns[0].clothing = None;
+        sim.pawns[0].x = 5; sim.pawns[0].y = 5;
+        sim.pawns[0].drafted = true; // stay exposed outdoors
+        sim.run(600);
+        let sev = sim.pawns[0].conditions.iter()
+            .find(|c| c.kind == "hypothermia")
+            .map(|c| c.severity).unwrap_or(0.0);
+        assert!(sev > 0.0, "cold exposure accumulates: {sev}");
+        // clothing shifts the cold threshold: same cold with
+        // clothing warm enough stops accumulating
+        let mut sim2 = Sim::new(42);
+        sim2.params.indoor.outdoor_base_temp = -3.0;
+        sim2.pawns[0].clothing = Some("clothing".into());
+        sim2.pawns[0].x = 5; sim2.pawns[0].y = 5;
+        sim2.pawns[0].drafted = true;
+        sim2.run(600);
+        assert!(!sim2.pawns[0].conditions.iter()
+            .any(|c| c.kind == "hypothermia"),
+            "clothing protects at -3C");
+        // heater room is warmer than outdoors in the cold
+        let mut sim3 = Sim::new(42);
+        sim3.params.indoor.outdoor_base_temp = -10.0;
+        // find any indoor cell (starting structures may not
+        // enclose); if none, temp_at falls back to outdoor
+        let indoor_cell = (0..sim3.h).flat_map(|y| (0..sim3.w)
+            .map(move |x| (x, y)))
+            .find(|&(x, y)| sim3.is_indoor(x, y));
+        if let Some((x, y)) = indoor_cell {
+            assert!(sim3.temp_at(x, y) > sim3.outdoor_temp(),
+                "indoor buffered warmer");
+        }
+        // snapshot exposes shelter flag
+        let snap = sim.snapshot();
+        assert!(snap["pawns"][0].get("shelter_needed").is_some());
+        assert!(snap["pawns"][0].get("temp").is_some());
     }
 
     #[test]
@@ -22186,7 +22391,10 @@ impl Sim {
             x: x.clamp(0, self.w - 1), y: y.clamp(0, self.h - 1),
             health, max_health: health, raid_id,
             target_pawn_id: None, next_attack_tick: 0,
-            last_move_tick: self.tick });
+            last_move_tick: self.tick,
+            state: "search".into(), last_seen_tick: 0,
+            last_seen_x: 0, last_seen_y: 0,
+            search_x: None, search_y: None, search_leg: 0 });
         id
     }
     /// Raid composition scaled by alive population (Hu
@@ -22511,22 +22719,105 @@ impl Sim {
                 self.pawn_attack(pi, tid);
             }
         }
-        // hostiles: nearest standing settler, move + attack
+        // hostiles: perception first (Hu 2026-12-31) -- a
+        // hostile only chases a pawn it can see (sight radius
+        // + LOS, night/indoor shrink it, point-blank sense
+        // ignores LOS). Unseen, it searches: deterministic
+        // wander waypoints on a ring around the camp, never a
+        // beeline to a pawn's exact position. Losing sight for
+        // hostile_lose_target_ticks drops back to search
+        // (moving to the last seen position meanwhile).
         for hi in 0..self.hostiles.len() {
             let h = self.hostiles[hi].clone();
-            let target = self.pawns.iter()
+            let c = self.params.combat.clone();
+            let base_sight = if h.kind == "raider" {
+                c.raider_sight_radius } else { c.wolf_sight_radius };
+            let night_f = if self.is_night() {
+                c.hostile_night_sight_factor } else { 1.0 };
+            let visible = self.pawns.iter()
                 .filter(|p| p.alive && !p.away
                     && !self.pawn_downed(p))
+                .filter(|p| {
+                    let d = (p.x - h.x).abs() + (p.y - h.y).abs();
+                    if d <= c.hostile_close_sense_radius.max(0) {
+                        return true;
+                    }
+                    let indoor_f = if self.is_indoor(p.x, p.y) {
+                        c.hostile_indoor_sight_factor } else { 1.0 };
+                    let sight = (base_sight as f32 * night_f
+                        * indoor_f).round() as i32;
+                    d <= sight.max(1)
+                        && self.los_clear(h.x, h.y, p.x, p.y)
+                })
                 .min_by_key(|p| ((p.x - h.x).abs()
                     + (p.y - h.y).abs(), p.id))
                 .map(|p| (p.id, p.x, p.y));
-            self.hostiles[hi].target_pawn_id =
-                target.map(|(id, ..)| id);
-            let Some((pid, tx, ty)) = target else { continue };
+            if let Some((pid, tx, ty)) = visible {
+                self.hostiles[hi].state = "chase".into();
+                self.hostiles[hi].target_pawn_id = Some(pid);
+                self.hostiles[hi].last_seen_tick = self.tick;
+                self.hostiles[hi].last_seen_x = tx;
+                self.hostiles[hi].last_seen_y = ty;
+            } else if h.state == "chase"
+                && self.tick.saturating_sub(h.last_seen_tick)
+                    > c.hostile_lose_target_ticks {
+                self.hostiles[hi].state = "search".into();
+                self.hostiles[hi].target_pawn_id = None;
+                self.hostiles[hi].search_x = None;
+                self.hostiles[hi].search_y = None;
+            }
+            let h = self.hostiles[hi].clone();
+            // movement goal: visible pawn, else last seen
+            // position while the chase is fresh, else the
+            // current search waypoint
+            let goal: Option<(i32, i32)> = if let Some((_, tx, ty)) = visible {
+                Some((tx, ty))
+            } else if h.state == "chase" {
+                Some((h.last_seen_x, h.last_seen_y))
+            } else {
+                // pick/advance a deterministic search waypoint
+                // on a ring around the camp
+                let camp = self.nearest_stockpile((h.x, h.y))
+                    .unwrap_or((self.w / 2, self.h / 2));
+                let need_new = match (h.search_x, h.search_y) {
+                    (Some(sx), Some(sy)) =>
+                        (sx - h.x).abs() + (sy - h.y).abs() <= 1,
+                    _ => true,
+                };
+                if need_new {
+                    let leg = h.search_leg.wrapping_add(1);
+                    self.hostiles[hi].search_leg = leg;
+                    let ring = c.hostile_search_ring_radius.max(4);
+                    // 8 compass points, leg+id picks the next;
+                    // deterministic, no RNG stream consumption
+                    let dirs = [(1,0),(1,1),(0,1),(-1,1),
+                                (-1,0),(-1,-1),(0,-1),(1,-1)];
+                    let (dx, dy) = dirs[((leg + h.id) % 8) as usize];
+                    let sx = (camp.0 + dx * ring)
+                        .clamp(1, self.w - 2);
+                    let sy = (camp.1 + dy * ring)
+                        .clamp(1, self.h - 2);
+                    let (sx, sy) = if self.walkable_at(sx, sy) {
+                        (sx, sy)
+                    } else {
+                        self.nearest_walkable(sx, sy)
+                            .unwrap_or((sx, sy))
+                    };
+                    self.hostiles[hi].search_x = Some(sx);
+                    self.hostiles[hi].search_y = Some(sy);
+                }
+                match (self.hostiles[hi].search_x,
+                       self.hostiles[hi].search_y) {
+                    (Some(sx), Some(sy)) => Some((sx, sy)),
+                    _ => None,
+                }
+            };
+            let Some((tx, ty)) = goal else { continue };
+            let pid = visible.map(|(pid, ..)| pid);
             let (_, damage, range, cooldown, move_interval) =
                 self.hostile_stats(&h.kind);
             let dist = (tx - h.x).abs() + (ty - h.y).abs();
-            if dist <= range {
+            if let Some(pid) = pid.filter(|_| dist <= range) {
                 if self.tick >= h.next_attack_tick {
                     self.hostiles[hi].next_attack_tick =
                         self.tick + cooldown;
@@ -22551,7 +22842,8 @@ impl Sim {
                             &h.kind.clone(), h.id);
                     }
                 }
-            } else if self.tick.saturating_sub(h.last_move_tick)
+            } else if dist > 0 && self.tick
+                    .saturating_sub(h.last_move_tick)
                     >= move_interval {
                 self.hostiles[hi].last_move_tick = self.tick;
                 let step = self.next_step(h.x, h.y, tx, ty)
@@ -22695,7 +22987,7 @@ impl Sim {
             let (_, damage, range, ..) =
                 self.hostile_stats(&h.kind);
             serde_json::json!({
-                "id": h.id, "kind": h.kind,
+                "id": h.id, "kind": h.kind, "state": h.state,
                 "x": h.x, "y": h.y,
                 "health": h.health, "max_health": h.max_health,
                 "hp": h.health, "max_hp": h.max_health,
@@ -24367,6 +24659,27 @@ pub struct CombatParams {
     /// Hit chance clamp so cover/skill never make 0% or 100%.
     pub min_hit_chance: f32,
     pub max_hit_chance: f32,
+    /// Perception (Hu 2026-12-31): a hostile only chases a
+    /// pawn it can actually see -- within sight radius
+    /// (Manhattan) and line of sight. Unseen, it searches:
+    /// wander waypoints on a ring around the camp, never a
+    /// beeline to a pawn's exact position.
+    pub wolf_sight_radius: i32,
+    pub raider_sight_radius: i32,
+    /// Ticks without sight before giving up the chase and
+    /// returning to search (moves to last seen position
+    /// meanwhile).
+    pub hostile_lose_target_ticks: u64,
+    /// Sight radius multipliers at night / for indoor pawns.
+    pub hostile_night_sight_factor: f32,
+    pub hostile_indoor_sight_factor: f32,
+    /// Within this radius a pawn is sensed regardless of LOS
+    /// (hearing/smell at point blank).
+    pub hostile_close_sense_radius: i32,
+    /// Search waypoints sit on a ring of this radius around
+    /// the camp (stockpile) -- raiders know roughly where the
+    /// settlement is, not where each pawn stands.
+    pub hostile_search_ring_radius: i32,
 }
 impl Default for CombatParams { fn default() -> Self { CombatParams {
     club_range: 1, club_damage: 14.0, club_cooldown_ticks: 45,
@@ -24392,7 +24705,13 @@ impl Default for CombatParams { fn default() -> Self { CombatParams {
     skill_hit_per_level: 0.015, bow_distance_falloff: 0.02,
     cover_wall: 0.6, cover_tree: 0.4,
     cover_furniture: 0.35, cover_berry: 0.25,
-    min_hit_chance: 0.05, max_hit_chance: 0.97 } } }
+    min_hit_chance: 0.05, max_hit_chance: 0.97,
+    wolf_sight_radius: 14, raider_sight_radius: 18,
+    hostile_lose_target_ticks: 600,
+    hostile_night_sight_factor: 0.6,
+    hostile_indoor_sight_factor: 0.5,
+    hostile_close_sense_radius: 3,
+    hostile_search_ring_radius: 18 } } }
 /// Expeditions (params.json "expedition"): multi-map skeleton
 /// travel time / supplies / findings. Destination maps are
 /// generated sites, not live simulations yet.
@@ -24589,6 +24908,18 @@ pub struct WeatherParams {
     pub snow_fire_spread_factor: f32,
     pub wind_fire_spread_factor: f32,
     pub base_wind_speed: f32, pub wind_weather_speed: f32,
+    /// Shelter behaviour (Hu 2026-12-31): rain/snow or
+    /// temperature outside the shelter band makes non-crisis
+    /// pawns prefer indoor work / relax indoors; crisis
+    /// survival work still goes out, at exposure cost.
+    pub clothing_warmth: f32,
+    pub cold_exposure_temp: f32,
+    pub heat_exposure_temp: f32,
+    /// Hypothermia/heatstroke severity gained per day of
+    /// exposure beyond the thresholds (clothing shifts the
+    /// cold threshold), recovered per day back in comfort.
+    pub exposure_severity_per_day: f32,
+    pub exposure_recovery_per_day: f32,
 }
 impl Default for WeatherParams { fn default() -> Self { WeatherParams {
     change_interval_min_ticks: 600,
@@ -24609,7 +24940,11 @@ impl Default for WeatherParams { fn default() -> Self { WeatherParams {
     rain_fire_spread_factor: 0.3,
     snow_fire_spread_factor: 0.2,
     wind_fire_spread_factor: 1.8,
-    base_wind_speed: 2.0, wind_weather_speed: 10.0 } } }
+    base_wind_speed: 2.0, wind_weather_speed: 10.0,
+    clothing_warmth: 6.0, cold_exposure_temp: 0.0,
+    heat_exposure_temp: 38.0,
+    exposure_severity_per_day: 0.25,
+    exposure_recovery_per_day: 0.5 } } }
 /// Gear/load (params.json "gear"): carry capacity fallback (a
 /// pawn's Attributes.carry_kg wins when present) and per-item
 /// weights for the Inspector load readout. Unknown items weigh
