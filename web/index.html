@@ -130,12 +130,23 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 /* T-WEB-09 full UI review: fit-content stock, sticky bar ends,
    ctxmenu cap, clock touch targets, charsel sticky footer */
 /* T-WEB-31: resource popup anchors left, never covers minimap/tracker (right) */
-#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(220px,60vw);max-height:calc(100dvh - 120px);padding:8px 10px;font-size:12px}
+#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(300px,88vw);max-height:calc(100dvh - 120px);padding:8px 10px;font-size:12px}
 #chipdetail:not(:empty){border-bottom:2px solid var(--vermillion,#c85a44);padding-bottom:6px;margin-bottom:6px}
 /* T-WEB-36: mouse hover tooltip, instant, below cursor (opaque, no native title delay) */
 #chiptip{position:fixed;z-index:60;display:none;pointer-events:none;background:#F3ECE1;color:#3B322A;border:1px solid #9A7A52;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.5;max-width:min(280px,80vw);box-shadow:0 4px 14px rgba(46,41,36,.35)}
 #resources h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}
-.restabs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}.restab{padding:3px 10px;border-radius:6px;font-size:12px}.restab.sel{background:#9E3B28;color:#F0E8DC}
+.restabs{display:flex;gap:2px;margin:6px 0 0;border-bottom:2px solid #5A4A3A}
+.restab{flex:1;padding:6px 2px;font-size:12px;background:#EFE6D8;color:#4A4238;border:1px solid #D5C8B5;border-bottom:0;border-radius:6px 6px 0 0;min-height:36px}
+.restab .n{font-size:10px;opacity:.75;margin-left:2px}
+.restab.sel{background:#2E2924;color:#F0E8DC;border-color:#2E2924;box-shadow:inset 0 3px 0 #C85A44;font-weight:700}
+.restable{width:100%;border-collapse:collapse;font-size:12.5px;background:#F3ECE1;border:1px solid #D5C8B5;border-top:0}
+.restable th{background:#2E2924;color:#F0E8DC;text-align:left;padding:5px 8px;font-size:11px;letter-spacing:.06em}
+.restable th.num,.restable td.num{text-align:right;font-variant-numeric:tabular-nums}
+.restable td{padding:4px 8px;border-bottom:1px solid #E3D8C4;color:#3B322A}
+.restable tbody tr:nth-child(even) td{background:#EFE6D8}
+.restable tbody tr:last-child td{border-bottom:0}
+.restable .up{color:#9E3B28;font-weight:700}.restable .down{color:#4E6B47;font-weight:700}.restable .flat{color:#7A6B5D}
+.restable td.cat{color:#7A6B5D;font-size:11px;white-space:nowrap}
 #topbar{display:none;z-index:18}
 #stocktoggle{float:right;min-width:36px;min-height:32px;padding:0 6px}
 @media (max-height:760px){#topbar{top:44px;left:10px;right:auto;max-height:calc(100dvh - 120px)}}
@@ -247,7 +258,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
 <div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock(this)">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">||</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">1x</button><button data-speed="3" onclick="setSpeed(3)" title="3x">3x</button><button data-speed="6" onclick="setSpeed(6)" title="6x">6x</button></span></div>
 <div id="chiptip"></div>
-<div class="hud" id="topbar"><b>資源</b><button id="stocktoggle" onclick="toggleStock()" title="關閉"></button><div id="chipdetail"></div><div id="resources"></div></div>
+<div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉">✕</button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
@@ -339,6 +350,7 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <pre id="debuglog"></pre></div>
 </div>
 <script src="assets-js/tiles-assets.js"></script>
+<script src="assets-js/obj-sprites.js"></script>
 <script src="assets-js/animal-frames.js"></script>
 <script src="assets-js/frames-sprites.js"></script>
 <script src="assets-js/char-frames-0.js"></script>
@@ -1646,6 +1658,7 @@ function showChipDetail(key,btn){
  if(d)d.innerHTML=chipDetailHtml(key);
  const r=document.getElementById('resources');
  if(r)r.style.display='none';
+ const tt=document.getElementById('topbartitle');if(tt)tt.textContent='';
 }
 function chipTip(key,ev){
  // T-WEB-36 (Hu): mouse hover shows detail immediately below cursor.
@@ -1679,7 +1692,7 @@ function renderSurvival(){
  const _now=Date.now(); if(!window._stockPrev||_now-window._stockPrev.t>15000){
    window._stockTrend={food:food-((window._stockPrev||{}).food??food),
     drink:(st.clean_water||0)-((window._stockPrev||{}).drink??(st.clean_water||0))};
-   window._stockPrev={t:_now,food,drink:st.clean_water||0};}
+   window._stockPrev={t:_now,food,drink:st.clean_water||0,all:{...st}};}
  const trend=k=>{const d=(window._stockTrend||{})[k]||0;
    return d>0?' ▲':d<0?' ▼':'';};
  const chip=(key,label,val,cls)=>`<button class="surv ${cls||''}" onmouseenter="chipTip('${key}',event)" onmousemove="chipTipMove(event)" onmouseleave="chipTipHide()" onclick="chipTipHide();showChipDetail('${key}',this)">${label} <b>${val}</b></button>`;
@@ -1706,17 +1719,28 @@ function renderSurvival(){
   wood:'material',plank:'material',stone:'material',stone_block:'material',steel:'material',iron_ore:'material',gold_ore:'material',coal:'material',scrap_metal:'material',parts:'material',leather:'material',cloth:'material',wire:'material',
   saw:'tool',pot:'tool',wrench:'tool',arrow:'tool',
   medicine:'medical',advanced_medicine:'medical',herb:'medical',prosthetic_arm:'medical',prosthetic_leg:'medical',neural_implant:'medical'};
+ const prevAll=(window._stockPrev&&window._stockPrev.all)||{};
  const entries=Object.entries(st).filter(([,v])=>parseFloat(v)>0)
   .sort((a,b)=>a[0].localeCompare(b[0]))
-  .map(([k,v])=>({cat:RES_CAT_OF[k]||'other',line:(STOCK_ZH[k]||k)+' '+v}));
+  .map(([k,v])=>({cat:RES_CAT_OF[k]||'other',name:STOCK_ZH[k]||k,qty:v,
+   delta:(prevAll[k]==null?0:parseFloat(v)-parseFloat(prevAll[k]))}));
  if(snap.water&&snap.water.tanks>0&&(snap.water.tank_clean||snap.water.tank_raw))
-  entries.push({cat:'food',line:' 水缸 '+((snap.water.tank_clean||0)+(snap.water.tank_raw||0))+'/'+snap.water.tank_capacity_total});
+  entries.push({cat:'food',name:'水缸',qty:((snap.water.tank_clean||0)+(snap.water.tank_raw||0))+'/'+snap.water.tank_capacity_total,delta:0});
  const tab=window._resTab||'all';
+ const catLabel=id=>(RES_CATS.find(c=>c[0]===id)||[])[1]||id;
  const tabs=RES_CATS.filter(([id])=>id==='all'||entries.some(e=>e.cat===id))
-  .map(([id,label])=>`<button class="restab${tab===id?' sel':''}" onclick="setResTab('${id}')">${label}</button>`).join('');
+  .map(([id,label])=>{const n=id==='all'?entries.length:entries.filter(e=>e.cat===id).length;
+   return `<button class="restab${tab===id?' sel':''}" role="tab" aria-selected="${tab===id}" onclick="setResTab('${id}')">${label}<span class="n">${n}</span></button>`;}).join('');
  const shown=entries.filter(e=>tab==='all'||e.cat===tab);
- setHtmlCached('resources','<h4>所有資源</h4><div class="restabs">'+tabs+'</div>'
-  +(shown.length?shown.map(e=>e.line).join('<br>'):'（無庫存）'));
+ const trendCell=d=>d>0?`<span class="up">▲ +${d}</span>`:d<0?`<span class="down">▼ ${d}</span>`:'<span class="flat">—</span>';
+ const rows=shown.map(e=>`<tr><td>${e.name}</td>`
+  +(tab==='all'?`<td class="cat">${catLabel(e.cat)}</td>`:'')
+  +`<td class="num"><b>${e.qty}</b></td><td class="num">${trendCell(e.delta)}</td></tr>`).join('');
+ setHtmlCached('resources','<h4>所有資源</h4><div class="restabs" role="tablist">'+tabs+'</div>'
+  +(shown.length?'<table class="restable"><thead><tr><th>名稱</th>'
+    +(tab==='all'?'<th>分類</th>':'')
+    +'<th class="num">數量</th><th class="num">趨勢</th></tr></thead><tbody>'
+    +rows+'</tbody></table>':'<div class="restable" style="padding:8px">（無庫存）</div>'));
 }
 const OBJ_INFO={
  1:{name:'樹',desc:'松樹／杉木／竹叢／闊葉樹／枯樹。只能砍伐取得木材，不產食物；食物請採集漿果叢。大樹佔 2×2、不可通行，砍伐工時與產量加倍；竹叢多格成叢。',move:'移動成本 ×1.5（竹叢 ×2.0，可穿越；大樹 2×2 不可通行）'},
@@ -2271,92 +2295,112 @@ function drawSparks(cx,cy,seed){
   ctx.stroke();}
  ctx.globalAlpha=1;}
 
-// T-WEB-44 organic shoreline (Hu: river still square): autotile blob
-// path per water tile instead of a square fillRect. Land-facing edges
-// inset by a continuous sine wave in global coords (neighbouring shore
-// tiles line up, shoreline undulates instead of running straight),
-// convex corners round off, concave corners (diagonal land) cut in,
-// sand underlay + foam line along the shore. Deep tiles also inset
-// slightly against shallow neighbours for a blended depth step.
-function waterPath(x,y,tc,expand){ // builds path, returns foam segments
- const px=x*T,py=y*T;
- const code=(dx,dy)=>{const xx=x+dx,yy=y+dy;
-  if(xx<0||yy<0||xx>=snap.w||yy>=snap.h)return 6; // river exits map flush
-  return (snap.terrain||[])[yy*snap.w+xx]||0;};
- const isW=c=>c===5||c===6;
- // edge kind: 0 same/deeper water (flush seam), 1 shallow neighbour of a
- // deep tile (soft step), 2 land (shoreline)
- const kind=c=>!isW(c)?2:(tc===6&&c===5)?1:0;
- const K={n:kind(code(0,-1)),e:kind(code(1,0)),
-          s:kind(code(0,1)),w:kind(code(-1,0))};
- const D={nw:isW(code(-1,-1)),ne:isW(code(1,-1)),
-          se:isW(code(1,1)),sw:isW(code(-1,1))};
- const inset=(dir,t)=>{const k=K[dir];if(!k)return 0;
-  if(k===1){const g=(dir==='n'||dir==='s')?x+t:y+t;
-   return Math.max(0,0.06+0.035*Math.sin(g*2.1+{n:1.3,s:4.0,w:2.6,e:5.3}[dir])-expand);}
-  const g=(dir==='n'||dir==='s')?x+t:y+t;
-  const ph={n:1.3,s:4.0,w:2.6,e:5.3}[dir];
-  return Math.max(expand?-0.10:0.02,
-    0.16+0.085*Math.sin(g*1.7+ph)+0.045*Math.sin(g*4.3+ph*2)-expand);};
- // point on edge dir at clockwise distance `along` from its start corner
- // (n: left->right, e: top->bottom, s: right->left, w: bottom->top);
- // inset t is the unit coord along the edge so the wave is continuous
- const pt=(dir,along)=>{
-  if(dir==='n')return [along,inset('n',along)];
-  if(dir==='e')return [1-inset('e',along),along];
-  if(dir==='s')return [1-along,1-inset('s',1-along)];
-  return [inset('w',1-along),1-along];};
- // corners clockwise: [diag, inDir, outDir, cx, cy, sx, sy]
- const corners=[['nw','w','n',0,0,1,1],['ne','n','e',1,0,-1,1],
-                ['se','e','s',1,1,-1,-1],['sw','s','w',0,1,1,-1]];
- const cps=corners.map(([d,inD,outD,cx,cy,sx,sy])=>{
-  const concave=K[inD]===0&&K[outD]===0&&!D[d];
-  const convex=K[inD]===2&&K[outD]===2;
-  const r=concave?0.34:convex?0.48:0.06;
-  const ctrl=concave?[cx+sx*0.13,cy+sy*0.13]
-   :[cx?1-inset('e',cy):inset('w',cy),
-     cy?1-inset('s',cx):inset('n',cx)];
-  return {a:pt(inD,1-r),b:pt(outD,r),ctrl};});
- const P=p=>[px+p[0]*T,py+p[1]*T];
- const foam=[];
- ctx.beginPath();
- ctx.moveTo(...P(cps[0].a));
- corners.forEach((c,i)=>{
-  const cp=cps[i],next=cps[(i+1)%4],dir=c[2];
-  ctx.quadraticCurveTo(...P(cp.ctrl),...P(cp.b)); // rounded corner
-  const mid=pt(dir,0.5); // edge midpoint (wave inset at centre)
-  const ec=[2*mid[0]-(cp.b[0]+next.a[0])/2,
-            2*mid[1]-(cp.b[1]+next.a[1])/2];
-  ctx.quadraticCurveTo(...P(ec),...P(next.a)); // wavy shoreline edge
-  if(K[dir]===2)foam.push([P(cp.b),P(ec),P(next.a)]);});
- ctx.closePath();
- return foam;}
-function drawWaterTile(x,y,tc){
- const px=x*T,py=y*T;
- const hsh=((x*31+y*17)%97)/97;
- const foam=waterPath(x,y,tc,0.13); // probe shore for sand underlay
- if(foam.length){ctx.fillStyle='rgba(205,182,128,0.55)';ctx.fill();}
- const shore=waterPath(x,y,tc,0);
- ctx.fillStyle=tc===6?'rgba(32,74,118,0.92)':'rgba(70,120,160,0.75)';
- ctx.fill();
- if(shore.length){ // foam line just inside the shoreline
-  ctx.strokeStyle='rgba(235,248,255,0.55)';
-  ctx.lineWidth=Math.max(1,T*0.045);ctx.lineCap='round';
-  for(const [a,c,b] of shore){ctx.beginPath();ctx.moveTo(...a);
-   ctx.quadraticCurveTo(...c,...b);ctx.stroke();}}
- ctx.save();waterPath(x,y,tc,0);ctx.clip(); // crests stay in the water
- const flow=performance.now()/(tc===6?700:800);
- ctx.strokeStyle=tc===6?'rgba(150,205,240,0.55)':'rgba(180,220,245,0.6)';
- ctx.lineWidth=1.2;
- const rows=tc===6?[0.28,0.58,0.85]:[0.35+hsh*0.3];
- for(const f of rows){
-  const wy=py+T*f+Math.sin(flow*2+x*0.8+y*1.3+f*7)*T*0.03;
-  const off=((flow*0.22+hsh+f)%0.5)*T;
-  for(let seg=-1;seg<2;seg++){const sx=px+off+seg*T*0.5;
-   ctx.beginPath();ctx.moveTo(sx,wy);
-   ctx.quadraticCurveTo(sx+T*0.14,wy-T*0.09,sx+T*0.3,wy);
-   ctx.stroke();}}
- ctx.restore();}
+// T-WEB-49 continuous river field (Hu: river still looks bad): the river
+// is NOT drawn per tile any more. Terrain codes become a scalar field
+// (deep 1 / shallow .62 / sand .30 / land 0), blurred twice so banks
+// slope instead of stepping, then contour layers (sand -> wet sand ->
+// shallow -> deep) are polygonised by clipping sub-tile quads against
+// thresholds (marching-squares style). One continuous curved channel
+// with smooth shoreline, irregular natural sand width (value noise in
+// the field) and a depth colour gradient. Cached; rebuilt only when
+// the terrain checksum changes.
+let _riverCache=null;
+function buildRiverField(){
+ const w=snap.w,h=snap.h,ter=snap.terrain||[];
+ let F=new Float32Array(w*h);
+ for(let i=0;i<w*h;i++)F[i]=ter[i]===6?1:ter[i]===5?0.62:ter[i]===4?0.30:0;
+ const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
+    +src[y*w+Math.min(w-1,x+1)])/4;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
+    +tmp[Math.min(h-1,y+1)*w+x])/4;
+  return out;};
+ F=blur(blur(F));
+ const fieldAt=(x,y)=>{ // bilinear over cell-centre values + smooth noise
+  const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
+        gy=Math.max(0,Math.min(h-1.001,y-0.5));
+  const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
+  const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
+  const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
+         +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
+  return v+0.028*Math.sin(x*1.7+Math.sin(y*1.25)*2.1)
+          +0.017*Math.sin(y*2.9+x*0.7+1.7);};
+ const layers=[ // [threshold, colour] outer -> inner = depth gradient
+  [0.165,'rgba(205,182,128,0.88)'],   // dry sand, irregular width
+  [0.265,'rgba(178,152,102,0.95)'],   // wet sand at the waterline
+  [0.40,'rgba(110,160,188,0.95)'],    // shoreline shallows
+  [0.46,'rgba(94,145,178,0.96)'],
+  [0.52,'rgba(77,130,168,0.97)'],     // shallow
+  [0.59,'rgba(65,115,154,0.97)'],
+  [0.66,'rgba(53,100,140,0.98)'],     // mid depth
+  [0.72,'rgba(44,89,128,0.98)'],
+  [0.78,'rgba(36,78,115,0.99)']];     // deep channel
+ const polys=layers.map(()=>[]),foam=[];
+ const clip=(pts,th)=>{ // Sutherland-Hodgman vs field>=th, pts [x,y,v]
+  const out=[];
+  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
+   if(a[2]>=th)out.push(a);
+   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+  return out;};
+ const SUB=3; // sub-tile quads: contour resolution 1/3 tile
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  if(F[y*w+x]<0.10)continue; // far from water/sand: nothing to draw
+  for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
+   const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
+   const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+    .map(([qx,qy])=>[qx,qy,fieldAt(qx,qy)]);
+   const vmax=Math.max(...quad.map(p=>p[2]));
+   layers.forEach(([th],li)=>{
+    if(vmax<th)return;
+    const p=clip(quad,th);
+    if(p.length>=3)polys[li].push(p);});
+   // foam: contour segment where the quad edges cross the waterline
+   const cross=[];
+   for(let i=0;i<4;i++){const a=quad[i],b=quad[(i+1)%4];
+    if((a[2]>=0.40)!==(b[2]>=0.40)){const t=(0.40-a[2])/(b[2]-a[2]);
+     cross.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}
+   if(cross.length===2)foam.push(cross);}}
+ const crests=[],speckles=[];
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const c=ter[y*w+x],hs=((x*31+y*17)%97)/97;
+  if((c===5||c===6)&&hs<0.45)crests.push([x+0.25+hs,y+0.3+hs*0.4,hs]);
+  if(c===4&&hs<0.7)speckles.push([x+0.2+hs*0.6,y+0.25+((hs*7)%1)*0.5]);}
+ return {layers,polys,foam,crests,speckles};}
+function drawWaterField(){ // continuous river, drawn once under terrain tiles
+ if(!snap.terrain)return;
+ let sum=snap.w*100000+snap.h;
+ for(let i=0;i<snap.terrain.length;i++)
+  sum=(sum*31+snap.terrain[i])>>>0;
+ if(!_riverCache||_riverCache.sum!==sum)
+  _riverCache={sum,...buildRiverField()};
+ const {layers,polys,foam,crests,speckles}=_riverCache;
+ const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
+ layers.forEach(([,col],li)=>{
+  ctx.fillStyle=col;ctx.beginPath();
+  for(const p of polys[li]){
+   if(!inV(p[0][0],p[0][1]))continue;
+   ctx.moveTo(p[0][0]*T,p[0][1]*T);
+   for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
+   ctx.closePath();}
+  ctx.fill();});
+ ctx.fillStyle='rgba(150,124,78,0.55)'; // sand speckle
+ for(const [x,y] of speckles){if(!inV(x,y))continue;
+  ctx.beginPath();ctx.arc(x*T,y*T,Math.max(1,T*0.045),0,7);ctx.fill();}
+ ctx.strokeStyle='rgba(238,250,255,0.65)'; // foam along the shoreline
+ ctx.lineWidth=Math.max(1,T*0.05);ctx.lineCap='round';ctx.beginPath();
+ for(const [a,b] of foam){if(!inV(a[0],a[1]))continue;
+  ctx.moveTo(a[0]*T,a[1]*T);ctx.lineTo(b[0]*T,b[1]*T);}
+ ctx.stroke();
+ const flow=performance.now()/900; // drifting current crests
+ ctx.strokeStyle='rgba(190,226,248,0.5)';ctx.lineWidth=1.2;ctx.beginPath();
+ for(const [x,y,hs] of crests){if(!inV(x,y))continue;
+  const dx=Math.sin(flow+hs*9)*0.08,dy=Math.cos(flow*0.8+hs*7)*0.04;
+  ctx.moveTo((x+dx)*T,(y+dy)*T);
+  ctx.quadraticCurveTo((x+dx+0.16)*T,(y+dy-0.07)*T,(x+dx+0.34)*T,(y+dy)*T);}
+ ctx.stroke();}
 function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
  // codes: 1 dirt, 2 floor, 3 road, 4 sand, 5 shallow water (core Terrain)
  // NOTE: this function was called but never defined until 2026-12-29;
@@ -2374,25 +2418,7 @@ function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
   ctx.fillStyle='rgba(90,84,74,0.6)';
   ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.22,T*0.16);
   ctx.fillRect(px+T*0.15,py+T*(0.55+hsh*0.3),T*0.2,T*0.15);}
- else if(tc===4){ // T-WEB-48 sand bank blob: wavy edges, varying width
-  const code=(dx,dy)=>{const xx=x+dx,yy=y+dy;
-   return (xx<0||yy<0||xx>=snap.w||yy>=snap.h)?4:(snap.terrain||[])[yy*snap.w+xx]||0;};
-  const ins=(dir,t)=>{const c=code(dir==='e'?1:dir==='w'?-1:0,dir==='s'?1:dir==='n'?-1:0);
-   if(c===4)return 0; const g=(dir==='n'||dir==='s')?x+t:y+t;
-   const ph={n:1.3,s:4.0,w:2.6,e:5.3}[dir];
-   return (c===5||c===6)?0.02+0.03*Math.sin(g*2.1+ph)
-    :Math.max(0.03,0.20+0.11*Math.sin(g*1.6+ph)+0.05*Math.sin(g*3.9+ph*2));};
-  const P=(u,v)=>[px+u*T,py+v*T];
-  ctx.fillStyle='rgba(205,182,128,0.8)';ctx.beginPath();
-  const edges=[['n',t=>[t,ins('n',t)]],['e',t=>[1-ins('e',t),t]],
-   ['s',t=>[1-t,1-ins('s',1-t)]],['w',t=>[ins('w',1-t),1-t]]];
-  edges.forEach(([d,fn],i)=>{const a=fn(0),m=fn(0.5),b=fn(1);
-   if(i===0)ctx.moveTo(...P(...a));
-   ctx.quadraticCurveTo(...P(2*m[0]-(a[0]+b[0])/2,2*m[1]-(a[1]+b[1])/2),...P(...b));});
-  ctx.closePath();ctx.fill();
-  ctx.fillStyle='rgba(180,155,100,0.6)';
-  ctx.beginPath();ctx.ellipse(px+T*(0.35+hsh*0.3),py+T*0.6,T*0.3,T*0.16,0,0,7);ctx.fill();}
- else if(tc===6||tc===5){drawWaterTile(x,y,tc);}
+ // tc 4/5/6 sand+water: drawn by drawWaterField (continuous field)
 }
 function drawStockpile(x,y,set){ // ground zone, not an object sprite (RimWorld stockpile zone)
  const px=x*T,py=y*T;
@@ -2417,6 +2443,50 @@ function drawGrowing(x,y,set){ // growing zone: green ground frame (agriculture 
  ctx.stroke();
  ctx.fillStyle='rgba(140,230,120,0.8)';ctx.font='bold '+Math.max(9,T*0.45)+'px sans-serif';
  ctx.textAlign='center';ctx.fillText('種',px+T/2,py+T*0.68);}
+
+// T-WEB-52: facility PNG sprites (web/assets-js/obj-sprites.js);
+// geometric draw* remain only as not-yet-loaded fallback + overlays.
+const OBJ_KIND={3:'bed',19:'sleeping_bag',9:'table',10:'chair',26:'campfire',
+ 27:'chess_table',4:'workbench',16:'crafting_bench',15:'stove',
+ 14:'research_bench',13:'water_tank',18:'well',25:'sprinkler',6:'terminal',
+ 11:'lamp',12:'heater',20:'solar_panel',22:'wood_generator',23:'battery',
+ 24:'relay',28:'wash_basin',29:'shower',30:'toilet',31:'sandbag',32:'trap',
+ 33:'turret'};
+const OBJ_SCALE={3:1.3,19:1.2,10:0.95,11:0.95,31:1.2,32:1.15,26:1.15,27:1.2};
+function drawObjSprite(x,y,t){
+ const img=(typeof OBJSPRITES!=='undefined')?OBJSPRITES[OBJ_KIND[t]]:null;
+ if(!img||!img.complete||!img.naturalWidth)return false;
+ const s=T*(OBJ_SCALE[t]||1.32);
+ ctx.fillStyle='rgba(0,0,0,0.22)';
+ ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.9,T*0.42,T*0.13,0,0,7);ctx.fill();
+ ctx.drawImage(img,x*T+T/2-s/2,y*T+T*0.98-s,s,s);
+ return true;}
+function objOverlay(x,y,t,o,active){const px=x*T,py=y*T;
+ if(active&&[4,14,15,16].includes(t))drawSparks(px+T*0.55,py+T*0.45,animHash(x,y));
+ if(t===15&&active){drawFlames(px+T*0.5,py+T*0.55,animHash(x,y),0.5);
+  drawSmokePuffs(px+T*0.72,py+T*0.05,animHash(x,y),0.7,false);}
+ if(t===26)drawFlames(px+T*0.5,py+T*0.62,animHash(x,y),0.7);
+ if(t===11&&(!o||o.powered!==false))lampGlow.push({x:x+0.5,y:y+0.5});
+ if(t===12&&(!o||o.powered!==false)){drawFlames(px+T*0.5,py+T*0.68,animHash(x,y),0.45);
+  drawSmokePuffs(px+T*0.5,py+T*0.02,animHash(x,y),0.6,false);}
+ if(t===22&&o&&(o.power_output||0)>0){drawFlames(px+T*0.4,py+T*0.7,animHash(x,y),0.4);
+  drawSmokePuffs(px+T*0.7,py+T*0.05,animHash(x,y),0.8,true);}
+ if(t===24&&(!o||o.powered!==false)){ctx.strokeStyle='rgba(127,212,255,0.7)';
+  ctx.lineWidth=2;for(const r of [0.2,0.32]){ctx.beginPath();
+  ctx.arc(px+T*0.5,py+T*0.2,T*r,-2.4,-0.7);ctx.stroke();}}
+ if(t===25)drawSprinkler(x,y,o); // spray + radius overlay (sprite under)
+ if(T>=16&&o&&t===13){const cap=o.tank_capacity||50,
+  cnt=(o.stored_amount??o.stored_count)||0;
+  ctx.fillStyle='rgba(20,16,12,0.75)';rr(px+T*0.18,py+T*0.8,T*0.64,T*0.2,3);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.3)+'px sans-serif';
+  ctx.textAlign='center';ctx.fillText(cnt+'/'+cap,px+T*0.5,py+T*0.96);}
+ if(T>=16&&o&&t===33){ctx.fillStyle='rgba(20,16,12,0.75)';
+  rr(px+T*0.3,py+T*0.82,T*0.4,T*0.2,3);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.3)+'px sans-serif';
+  ctx.textAlign='center';ctx.fillText(''+(o.ammo??0),px+T*0.5,py+T*0.98);}
+ if(o&&o.broken){ctx.strokeStyle='rgba(200,60,40,0.85)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(px+T*0.25,py+T*0.25);ctx.lineTo(px+T*0.75,py+T*0.75);
+  ctx.moveTo(px+T*0.75,py+T*0.25);ctx.lineTo(px+T*0.25,py+T*0.75);ctx.stroke();}}
 function drawBed(x,y){ // top-down: frame + mattress + pillow + blanket, drawn 0.85x1.5 tile (core footprint 1 tile, extends north)
  const w=T*0.85,h=T*1.5,px=x*T+T/2-w/2,py=y*T+T-h;
  ctx.fillStyle='rgba(0,0,0,0.25)';rr(px+T*0.04,py+T*0.05,w,h,T*0.08);ctx.fill();
@@ -2483,10 +2553,18 @@ function drawCraftingBench(x,y,active){drawWorkbench(x,y,false);const px=x*T,py=
  ctx.moveTo(px+T*0.16+saw,py+T*0.68);ctx.lineTo(px+T*0.62+saw,py+T*0.3);ctx.stroke();
  ctx.fillStyle='#8a5a34';rr(px+T*0.6+saw,py+T*0.2,T*0.2,T*0.14,T*0.03);ctx.fill(); // saw handle
  if(active)drawSparks(px+T*0.4,py+T*0.5,animHash(x,y));}
+function floorUnderlay(x,y){ // T-WEB-52: wall/door cell sits on the
+ // building floor when any neighbour is floor (tc2), so the wall base
+ // aligns with the interior floor edge instead of a grass strip.
+ if(!snap||!snap.terrain)return;
+ const tc=(xx,yy)=>(xx>=0&&yy>=0&&xx<snap.w&&yy<snap.h)?snap.terrain[yy*snap.w+xx]:0;
+ if(tc(x,y)===2||tc(x-1,y)===2||tc(x+1,y)===2||tc(x,y-1)===2||tc(x,y+1)===2)
+  drawTerrainTile(x,y,2);}
 function drawWall(x,y,set,material){ // autotile by neighbour mask:
  // horizontal / vertical / corner / T / cross / end / pillar, with
  // wood / stone / metal material appearance (Hu 2026-12-29)
  const px=x*T,py=y*T;
+ floorUnderlay(x,y);
  const N=set.has(x+','+(y-1)),S=set.has(x+','+(y+1)),
        W=set.has((x-1)+','+y),E=set.has((x+1)+','+y);
  const mat=material||'wood';
@@ -2547,6 +2625,7 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
 // ---- cabin furniture / living devices (top-down canvas) ----
 function drawDoor(x,y,wallSet){ // T-WEB-43: thin panel in the wall band, hinge swing
  const px=x*T,py=y*T;
+ floorUnderlay(x,y);
  const near=snap&&snap.pawns.some(p=>Math.abs(p.x-x)+Math.abs(p.y-y)<=1);
  const key=x+','+y;
  let open=DOOR_OPEN[key]||0;
@@ -3175,7 +3254,8 @@ async function loopOnce(){
   ctx.save();
   ctx.translate(cv.width/2-camX*T, cv.height/2-camY*T);
   ctx.drawImage(window._terrain,0,0,snap.w*T,snap.h*T);
-  // layer 1: terrain tiles (floor/road/dirt/sand/water over grass base)
+  drawWaterField(); // continuous river/sand under terrain tiles
+  // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
     const tc=snap.terrain[y*snap.w+x]; if(tc)drawTerrainTile(x,y,tc);}
@@ -3221,6 +3301,7 @@ async function loopOnce(){
     // (pawn on/over them), berry=mid, wall/tree/stations=tall
     drawables.push({y:y+((o.footprint||1)>=2?2:0)+(t===8?0.2:[3,19,9,10,11].includes(t)?0.45
       :t===25?0.45:t===17?0.65:1),fn:()=>{
+      if(OBJ_KIND[t]&&drawObjSprite(x,y,t)){objOverlay(x,y,t,o,stationActive(x,y));return;}
       if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
       if(t===19){drawSleepingBag(x,y);return;}
@@ -3244,6 +3325,8 @@ async function loopOnce(){
       if(t===31){drawSandbag(x,y);return;}
       if(t===32){drawTrap(x,y,o);return;}
       if(t===33){drawTurret(x,y,o);return;}
+      if(t===26){drawFlames(x*T+T/2,y*T+T*0.7,animHash(x,y),0.9);return;}
+      if(t===28||t===29||t===30){ctx.fillStyle='#8a9aa8';rr(x*T+T*0.15,y*T+T*0.2,T*0.7,T*0.65,T*0.08);ctx.fill();return;}
       if(t===1){drawTree(o);return;}
       ctx.fillStyle='rgba(0,0,0,0.25)';
       ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.85,T*0.55,T*0.22,0,0,7);ctx.fill();
@@ -4178,7 +4261,8 @@ function toggleSubmenu(g,ev){
 // click. Freeze HUD re-render while a pointer is down.
 window._uiPointerDown=false;
 window._inspCollapsed=true; // inspector starts collapsed
-function toggleStock(btn){const el=document.getElementById('topbar');const r=document.getElementById('resources');const listShown=r&&r.style.display!=='none';const open=el.style.display!=='block'||!listShown;el.style.display=open?'block':'none';if(open){anchorBelow(el,btn);const d=document.getElementById('chipdetail');if(d)d.innerHTML='';if(r)r.style.display='';}}
+function closeTopbar(){const el=document.getElementById('topbar');if(el)el.style.display='none';const d=document.getElementById('chipdetail');if(d)d.innerHTML='';}
+function toggleStock(btn){const el=document.getElementById('topbar');const r=document.getElementById('resources');const listShown=r&&r.style.display!=='none';const open=el.style.display!=='block'||!listShown;el.style.display=open?'block':'none';if(open){anchorBelow(el,btn);const d=document.getElementById('chipdetail');if(d)d.innerHTML='';if(r)r.style.display='';const tt=document.getElementById('topbartitle');if(tt)tt.textContent='資源';}}
 document.addEventListener('pointerdown',()=>{window._uiPointerDown=true;},true);
 ['pointerup','pointercancel'].forEach(ev=>document.addEventListener(ev,
  ()=>{setTimeout(()=>{window._uiPointerDown=false;},60);},true));

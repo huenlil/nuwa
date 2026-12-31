@@ -1349,7 +1349,7 @@ const checks = [
     html.includes("!el.classList.contains('embedded')")
     && html.includes('if(window._uiPointerDown)return false;')],
   ['T-WEB-09 review: resident panels fit/collapse/hide when empty',
-    html.includes('#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(220px,60vw)')
+    html.includes('#topbar{top:44px;left:10px;right:auto;bottom:auto;width:min(300px,88vw)')
     && html.includes('class="hud collapsed" id="inspector"')
     && html.includes('window._inspCollapsed=true')
     && html.includes("document.getElementById('events').style.display=")
@@ -1466,13 +1466,12 @@ const checks = [
     && !html.includes('<div>${desc}</div>')
     && html.includes('function renderHelpList()')
     && html.includes("sec('物件說明',OBJ_INFO)")],
-  ['T-WEB-44 organic shoreline autotile, no square water tiles',
-    html.includes('function drawWaterTile(x,y,tc)')
-    && html.includes('function waterPath(x,y,tc,expand)')
-    && html.includes('organic shoreline')
-    && html.includes('else if(tc===6||tc===5){drawWaterTile(x,y,tc);}')
-    && !html.includes("tc===6){ctx.fillStyle='rgba(32,74,118,0.92)';ctx.fillRect")
-    && !html.includes("tc===5){ctx.fillStyle='rgba(70,120,160,0.75)';ctx.fillRect")],
+  ['T-WEB-44/49 continuous river field, no per-tile water',
+    html.includes('function drawWaterField()')
+    && html.includes('function buildRiverField()')
+    && html.includes('continuous river field')
+    && !html.includes('function drawWaterTile')
+    && !html.includes('function waterPath')],
   ['T-CORE-10 wasm cache-bust by VERSION (no stale core)',
     !html.includes("fetch('nuwa_core.wasm')")
     && (!html.includes('nuwa_core.wasm')
@@ -1579,9 +1578,34 @@ const checks = [
     && !html.includes('(${i.x},${i.y}) 點此跳轉')
     && !html.includes('border-radius:999px') && !html.includes('border-radius:50%')
     && html.includes('--radius-sm:4px')
-    && html.includes('sand bank blob')
+    && html.includes('drawWaterField(); // continuous river/sand')
     && html.includes("split('·')[0]")
     && html.includes('if(!text)return;')],
+  ['T-WEB-49 river rebuilt: blurred field contours, gradient, foam',
+    html.includes('blurred twice')
+    && html.includes('marching-squares style')
+    && html.includes('depth colour gradient')
+    && html.includes('drawWaterField(); // continuous river/sand under terrain tiles')
+    && html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+  ['T-WEB-52 facility PNG sprites + wall/floor alignment',
+    html.includes('assets-js/obj-sprites.js') && html.includes('OBJ_KIND={')
+    && html.includes('drawObjSprite(x,y,t)') && html.includes('objOverlay(x,y,t,o')
+    && html.includes('function floorUnderlay(x,y)')
+    && (html.match(/floorUnderlay\(x,y\);/g)||[]).length>=2
+    && ['wash_basin','shower','toilet','sandbag','trap','turret','workbench']
+      .every(n=>html.includes(n))],
+  ['T-WEB-51 resource panel tab strip + table name/qty/trend',
+    html.includes('class="restable"') && html.includes('<th>名稱</th>')
+    && html.includes('<th class="num">數量</th>') && html.includes('<th class="num">趨勢</th>')
+    && html.includes('role="tablist"') && html.includes('aria-selected')
+    && surv.resHtml.includes('restable') && surv.resHtml.includes('<table')
+    && surv.resHtml.includes('<tbody>') && !surv.resHtml.includes('<br>')],
+  ['T-WEB-50 topbar close box labelled, closes not resource list',
+    html.includes('id="stocktoggle" onclick="closeTopbar()"')
+    && html.includes('aria-label="關閉">✕</button>')
+    && !html.includes('id="stocktoggle" onclick="toggleStock()"')
+    && html.includes('function closeTopbar()')
+    && html.includes("tt.textContent='資源'")],
   ['T-WEB-13 clock hover detail: season/weather in title only',
     html.includes('PHASE_ICON') && html.includes('tickEl.title=')
     && !html.includes("'　tick '+snap.tick")
@@ -1707,7 +1731,7 @@ const checks = [
   ['object animation tree sway/water flow/door/flames/smoke/station',
     html.includes('drawFlames') && html.includes('drawSmokePuffs')
     && html.includes('DOOR_OPEN') && html.includes('stationActive')
-    && html.includes('windAmt') && html.includes('crests stay in the water')
+    && html.includes('windAmt') && html.includes('drifting current crests')
     && typeof systemsUi.doorOpenAmt==='number'],
   ['mineral sparkle glints gold>coal, stone faint, all kinds draw',
     systemsUi.goldGlint>0.6 && systemsUi.coalGlint>0.1
