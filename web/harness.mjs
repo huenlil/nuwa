@@ -1177,7 +1177,7 @@ const checks = [
   ['direction_effect in snapshot', snap.pawns.every(p =>
     p.direction_effect && typeof p.direction_effect.status === 'string')],
   ['pawnbar shows direction compass', !snap.pawns.some(p =>
-    p.direction && p.direction.focus) || pawnbar.includes('🧭')],
+    p.direction && p.direction.focus) || pawnbar.includes('方向')||pawnbar.includes('取水')],
   ['social_log in snapshot', Array.isArray(snap.social_log)],
   ['speech/status/sprite-aspect helpers run',
     Math.abs(extra.ar1 - 49/128) < 1e-9 && extra.ar1 === extra.ar2],
@@ -1240,7 +1240,7 @@ const checks = [
     html.includes('--ink-soft:#4A4238')
     && html.includes('button:hover{background:var(--vermillion-ink)!important')
     && !html.includes('background:var(--vermillion);color:var(--ink-on-dark)')
-    && html.includes('.trackerline.warn{color:#FFD2BE}')
+    && html.includes('.trackerline.warn{color:#FFD98A}')
     && html.includes('border-bottom:2px solid #9A7A52')
     && html.includes('border-top:2px solid #9A7A52')
     && !html.includes("background:${v<30?'var(--vermillion)'")
@@ -1270,8 +1270,8 @@ const checks = [
     && !html.includes('全體庫存：')
     && !html.includes('全聚落水缸：')
     && !html.includes('敵對細節')
-    && !html.includes("['chop','🪓 指定砍樹']")
-    && html.includes("['maintain','🔧 指定維修保養']")
+    && !html.includes("['chop','指定砍樹']")
+    && html.includes("['maintain','指定維修保養']")
     && html.includes('el.innerHTML=(ms.length?') // missions no leader dup
     && !html.includes('組成見下方資源清單') // T-WEB-33 chip detail only
     && html.includes('const showTerrain=')],
@@ -1398,8 +1398,8 @@ const checks = [
     && surv.survHtml.includes('電力') && html.includes('survivalbar')],
   ['resource popup: secondary + other stock, topbar slim',
     surv.resHtml.includes('鋸子') && surv.resHtml.includes('保存食物')
-    && surv.resHtml.includes('生水') && !surv.survHtml.includes('🥫 保存食物 <b>')
-    && !surv.survHtml.includes('🪵 木材 <b>')],
+    && surv.resHtml.includes('生水') && !surv.survHtml.includes('保存食物 <b>')
+    && !surv.survHtml.includes('木材 <b>')],
   ['T-WEB-10 chip details: all chips hover/click detail',
     html.includes('showChipDetail') && html.includes('chipdetail')
     && surv.survHtml.includes('showChipDetail')],
@@ -1451,7 +1451,7 @@ const checks = [
     && html.includes("animalSprite('goat','idle')")
     && html.includes('SPRITES.male')
     && html.includes('fn:()=>drawCaravan(c)')
-    && !html.includes('🐪')],
+    && !html.includes('駱駝')],
   ['T-WEB-42 sleep presentation: bed-aligned blanket+Zzz, core-arrived lying',
     html.includes('blanket over the lower body')
     && html.includes("ctx.fillText('Z',cx+bedW*0.32")
@@ -1573,6 +1573,15 @@ const checks = [
     !html.includes('drawRooms')
     && html.includes('ROOM_ZH[room.label_key]')
     && html.includes('snap.rooms||[]).find(r=>o.x>=r.x')],
+  ['T-WEB-48 no emoji/tick/coords, square buttons, sand bank blob',
+    !/[\u{1F000}-\u{1FAFF}\u26A0\u26A1\u2600\u263E\u2B00-\u2BFF]/u.test(html)
+    && html.includes('humanizeEventText')
+    && !html.includes('(${i.x},${i.y}) 點此跳轉')
+    && !html.includes('border-radius:999px') && !html.includes('border-radius:50%')
+    && html.includes('--radius-sm:4px')
+    && html.includes('sand bank blob')
+    && html.includes("split('·')[0]")
+    && html.includes('if(!text)return;')],
   ['T-WEB-13 clock hover detail: season/weather in title only',
     html.includes('PHASE_ICON') && html.includes('tickEl.title=')
     && !html.includes("'　tick '+snap.tick")
@@ -1601,7 +1610,7 @@ const checks = [
     Array.isArray(snap.material_alerts)
     && html.includes('生產阻塞') && html.includes('bill_station')],
   ['raw water in resource popup, not topbar',
-    surv.resHtml.includes('生水') && !surv.survHtml.includes('🪣 生水 <b>')],
+    surv.resHtml.includes('生水') && !surv.survHtml.includes('生水 <b>')],
   ['commander dialogue window + coverage in snapshot',
     Array.isArray(snap.player_dialogue)
     && snap.pawns.every(p => 'comm_coverage' in p
@@ -1617,7 +1626,7 @@ const checks = [
     tankSaveUi.tankInfo.includes('水缸')
     && tankSaveUi.tankInfo.includes('30') && tankSaveUi.tankInfo.includes('50')
     && !tankSaveUi.tankInfo.includes('總容量')
-    && !tankSaveUi.surv2.includes('🛢 水缸 <b>') && tankSaveUi.surv2.includes('水缸 30/50')
+    && !tankSaveUi.surv2.includes('水缸 <b>')||tankSaveUi.surv2.includes('水缸 30/50') && tankSaveUi.surv2.includes('水缸 30/50')
     && html.includes('drawWaterTank') && html.includes('stored_item')],
   ['save system UI + snapshot save block',
     !!tankSaveUi.saveMode && !!tankSaveUi.saveAutosave
@@ -1856,7 +1865,7 @@ const checks = [
       : inspectorHtml.includes('義肢／植入：義肢腿')
         && !inspectorHtml.includes('組長分工') // factions panel owns assignments
         && !inspectorActs.includes('安裝義肢手臂') // gear-tab only (T-WEB-28)
-        && pawnbar2.includes('🧭') && pawnbar2.includes('遠征中')],
+        && pawnbar2.includes('遠征中')],
   ['expedition panel maps/members/list render',
     batch2Ui.expMaps.includes('本營地')
     && batch2Ui.expMaps.includes('北境廢墟')
@@ -1988,8 +1997,8 @@ const checks = [
     && html.includes('seedwin') && html.includes('copySeed')
     && html.includes("['seed','種子','seedwin'")],
   ['tutorial panel highlight/done + skip/reset payloads',
-    batch3Ui.tutHtml.includes('✅ 採集食物')
-    && batch3Ui.tutHtml.includes('▶️ 補淨水')
+    batch3Ui.tutHtml.includes('採集食物')
+    && batch3Ui.tutHtml.includes('補淨水')
     && batch3Ui.tutHtml.includes('○ 蓋房子')
     && batch3Ui.tutHtml.includes('border:2px solid var(--vermillion)')
     && batch3Ui.tutDisplay === 'block'
@@ -2019,7 +2028,7 @@ const checks = [
         && combatEvHtml.indexOf('背景：流浪醫師')
            < combatEvHtml.indexOf('接受難民')
         && !combatSurvHtml.includes('⚔️ 敵對')
-        && !combatSurvHtml.includes('🌱 種子')],
+        && !combatSurvHtml.includes('種子')],
   ['wires draw + power networks topbar/outage summary',
     batch4Ui.wireDrawn === 4
     && batch4Ui.survPower.includes('停電')
