@@ -58,8 +58,38 @@
 |:---:|---|---|---|---|---|
 | `[x]` | `T-SURV-01` | 小人自主生存一週：8 人無干預 7 天需求不崩 | Muse | `core/src/lib.rs`, `core/src/bin/perf.rs`, `mods/core-params/params.json` | 兩 seed 7 天無死亡/倒地、需求不長期貼0、食物淨水不長期歸零 |
 | `[x]` | `T-UI-09` | Inspector 分頁實跑驗證/修正（§6.2.1）＋web 觸控（拖曳/pinch/長按） | Muse | `client/main.gd`, `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | 截圖狀態+技能頁、harness touch 斷言通過 |
+| `[x]` | `T-DEC-01` | 2026-12-31 決策落地：inspector 400×520 改 spec、roadmap 排序、拆 crate 規劃、decisions 記錄、cabin 預接線 | Muse | `docs/Godot_spec.md`, `docs/ui-spec-progress-matrix.md`, `docs/decisions.md`, `PROGRESS.md`, `session.md`, `core/src/lib.rs` | cabin 建成 lamp/heater 同電網 test 通過 |
+| `[x]` | `T-CORE-02` | 開場 3 人選人 core（Hu 決策）：`load_characters_selected` 預設前 3／指定 ids、Pawn `char_index`/`char_id`、snapshot `character_pool`、`new_game` 帶 `characters`、perf survival pop 參數 | Muse (core) | `core/src/lib.rs`, `core/src/bin/serve.rs`, `core/src/bin/web.rs`, `core/src/bin/perf.rs`, `PROGRESS.md`, `session.md` | 未知 id Err 且不換 sim；舊 8 人存檔 roundtrip；`cargo test --lib` 全套；3 人 survival 7 天兩 seed |
+| `[x]` | `T-UI-10` | 開場 3 人選人 UI（Hu 決策，接 T-CORE-02）：Godot 主選單「新聚落」→8 人卡勾恰好 3／隨機／確認送 `new_game{seed,characters}`；client sprite 改 `pawn.char_index`（缺欄 fallback 舊邏輯，world_25d 同步）；web 兩版同等選人 UI＋sprite char_index；harness 選人/char_index 斷言 | Muse | `client/main.gd`, `client/world_25d.gd`, `client/locales/{zh-Hant,en}.json`, `web/index.html`, `web/pages-index.html`, `web/harness.mjs`, `PROGRESS.md`, `session.md` | Godot headless+xvfb+serve 選人截圖無 script error；`--skip-main-menu` 不受影響；node --check；harness 兩版 ALL OK |
+| `[x]` | `T-WEB-01` | web 兩版內嵌 base64 圖拆至 `web/assets-js/` 多檔（每檔 <800KB）script src 載入；web.rs serve 靜態檔；pages.yml 複製 assets-js（本地改＋完整新檔交 Hu 手動上傳） | Muse | `web/index.html`, `web/pages-index.html`, `web/assets-js/*`, `web/harness.mjs`, `core/src/bin/web.rs`, `.github/workflows/pages.yml`, `PROGRESS.md`, `session.md` | 128 char frames 數量不變、harness 兩版 ALL OK、HTML/assets-js 大小量測 |
+| `[x]` | `T-CORE-03` | raid 依存活人數縮放（Hu 拍板）：params.combat 縮放參數、spawn_raid 依 alive 人數計算 wolves/raiders、3 人 survival 7 天兩 seed 無倒地 | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `PROGRESS.md`, `session.md` | 不同人數波次組成 test；perf survival 3 人兩 seed；cargo test --lib |
+
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
+
+
+### Roadmap — 未實作承諾（Hu 2026-12-31 拍板：全排、依序做）
+
+| 順序 | ID | 任務 | 排序理由 |
+|:---:|---|---|---|
+| 1 | `T-RM-01` | API key 憑證庫（OS keyring） | 最小、解鎖 AI 安全使用，後續遙測/成就的隱私基礎 |
+| 2 | `T-RM-02` | 俘虜/投降/招募（10C.5）+ 士氣潰逃（10C.3） | 戰鬥已落地，補齊非致命流程成本最低、玩法增益直接 |
+| 3 | `T-RM-03` | Storyteller 預算/節奏（第 11 章） | 事件系統已有骨架，節奏層讓俘虜/襲擊/商隊成體系 |
+| 4 | `T-RM-04` | 成就與統計（01B） | 本地帳本先行，平台對接等 Steam 定案 |
+| 5 | `T-RM-05` | 遙測 opt-in（27A） | 依賴憑證庫與隱私文案，預設不上傳 |
+| 6 | `T-RM-06` | WASM 沙盒 mod（第 20 章、ADR-05） | 架構級：host API/沙盒/確定性邊界，須先有拆 crate 邊界 |
+| 7 | `T-RM-07` | 真多地圖同時模擬（07A.3） | 效能與存檔影響最大，放最後；map_id 已預留 |
+
+### Roadmap — lib.rs 拆 crate 規劃（Hu 2026-12-31 拍板：拆，本次只規劃）
+
+現況：`core/src/lib.rs` 單檔約 24.5k 行。建議邊界（由內而外、低耦合先拆）：
+1. `nuwa-defs`：Def/params/locale 資料型別與載入（無模擬邏輯）。
+2. `nuwa-world`：地圖/地形/物件層、空間索引、電力網、尋路。
+3. `nuwa-sim`：tick 模擬、需求/工作/社交/戰鬥（依賴 defs+world）。
+4. `nuwa-ai`：方向層/L3 provider/Action Registry（依賴 sim 的公開介面）。
+5. `nuwa-sync`：snapshot/dirty diff/存檔序列化（依賴 sim 狀態型別）。
+6. `nuwa-core`（facade）：重匯出上述 crate，serve/web/WASM 入口不變，拆分期間 API 相容。
+原則：每步 `cargo test --lib` 全綠才下一步；先搬型別不改邏輯；WASM mod（T-RM-06）在邊界穩定後接 host API。
 
 ### Phase Z — 延後項目（最後製作）
 

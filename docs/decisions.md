@@ -84,3 +84,11 @@ Hu 指出角色屬性未定案，逐項拍板六項，全照建議：
   - 遠近景動態 LOD（拉近微觀 2.5D + 接觸陰影 + 局部暖光與粒子；拉遠宏觀隱藏小物件陰影與粒子）。
   - **Normal Map（法線貼圖）** 列為 Phase 2 選配。
 - **預設新手保護**：`CombatParams.raid_grace_ticks` 預設 **25,200 tick（前 7 天／前一週）** 內不觸發排程襲擊。
+
+## 2026-12-31 逐項拍板（Hu）
+1. **Inspector 面板 400×520**：取代 360×440，spec 同步（Godot_spec §6.2、ui-spec-progress-matrix P-01/H-06）。
+2. **未實作承諾全排 roadmap 依序做**：WASM mod、俘虜/投降、Storyteller、成就、遙測、API key 憑證庫、真多地圖（順序與理由見 PROGRESS roadmap）。
+3. **lib.rs 拆 crate**：排入 roadmap，先規劃邊界（見 PROGRESS），不承認單體為終態。
+4. **正式名稱繼續擱置**（codename Nuwa 續用）。
+5. **官方代管 AI 不做**：玩家自備 API key 或本地模型，無官方推理額度/訂閱。
+7. **Cabin prefab 預接線**：lamp/heater 含 wire 藍圖格，耗 scrap_metal，建成即同電網並延伸至門格供外接。
