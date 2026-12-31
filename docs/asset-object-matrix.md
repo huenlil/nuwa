@@ -52,6 +52,9 @@
 | 23 | `battery` 電池 | 電力 | ✅ | 儲電（供機器人／義體人 `core:charge`）；拆除退還半數 `parts`/`steel` | ✅ `obj_battery.png` | ⏳ `sfx.power_charge`, `sfx.power_outage` |
 | 24 | `relay` 中繼站 | 電力 | ✅ | 延伸電網／通訊；拆除退還半數 `parts`/`steel` | ✅ `obj_relay.png` | ⏳ `sfx.relay_ping` |
 | — | `wire` 電線（wire 層） | 電力 | ✅ | 拆除退還 `scrap_metal` | ◐ 程式繪製線條（結構類例外） | ⏳ `sfx.wire_place` |
+| 31 | `sandbag` 沙包 | 防禦 | ✅ | 掩體 cover 0.55（參數化）；成本 `stone`×2 | ◐ 程式繪製（PNG 缺口 `obj_sandbag.png`） | ⏳ Phase Z |
+| 32 | `trap` 陷阱 | 防禦 | ✅ | 敵對觸發傷害、重置/一次性參數化；成本 `steel`×1+`plank`×1 | ◐ 程式繪製（PNG 缺口 `obj_trap.png`） | ⏳ Phase Z |
+| 33 | `turret` 砲塔 | 電力/防禦 | ✅ | 供電+箭彈自動射擊；成本 `parts`×3+`steel`×3 | ◐ 程式繪製（PNG 缺口 `obj_turret.png`） | ⏳ Phase Z |
 
 ---
 

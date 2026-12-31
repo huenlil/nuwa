@@ -276,7 +276,7 @@ var tool_designate_kind := ""
 var tool_move_from := Vector2i(-1, -1)
 var tool_move_name := ""
 const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
-const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25]
+const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25, 33]
 const DRAG_BLUEPRINT_STRUCTURES := ["wall", "floor", "wire", "stockpile", "growing"]
 var tool_drag_active := false
 var tool_drag_start := Vector2i(-1, -1)
@@ -11469,6 +11469,12 @@ func _refresh_cell_inspector() -> void:
 		var qty = o.get("quantity", null)
 		if qty != null and (is_natural or int(qty) > 1):
 			lines.append((tr_key("ui.s0651") if is_natural else tr_key("ui.s0652")) % int(qty))
+		if ok == 31:
+			lines.append(tr_key("ui.defense.cover") % int(round(float(o.get("cover", 0.55)) * 100.0)))
+		elif ok == 32:
+			lines.append(tr_key("ui.defense.trap_armed") if bool(o.get("armed", false)) else tr_key("ui.defense.trap_reset") % int(o.get("rearm_in", 0)))
+		elif ok == 33:
+			lines.append(tr_key("ui.defense.turret") % [tr_key("ui.defense.unpowered") if o.get("powered", true) == false else tr_key("ui.defense.powered"), int(o.get("ammo", 0)), int(o.get("ammo_capacity", 40)), int(o.get("turret_range", 14))])
 		if ok == 25:
 			var sst := _sprinkler_state(o)
 			var sstate := tr_key("ui.s0653") if bool(sst["active"]) else \
@@ -13484,6 +13490,28 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 					var sq := Rect2(board.position + Vector2(float(bi) * cell_s.x, float(bj) * cell_s.y), cell_s)
 					var light := (bi + bj) % 2 == 0
 					canvas.draw_rect(sq, Color(0.93, 0.89, 0.78) if light else Color(0.24, 0.21, 0.19))
+		31: # Sandbag: stacked bag rows (program-drawn, PNG pending)
+			for row_i in range(3):
+				for bag_i in range(3 - (1 if row_i == 2 else 0)):
+					var bx := r.position.x + TILE * (0.08 + float(bag_i) * 0.3 + (0.15 if row_i == 2 else 0.0))
+					var by := r.position.y + TILE * (0.62 - float(row_i) * 0.2)
+					canvas.draw_rect(Rect2(bx, by, TILE * 0.3, TILE * 0.2), [Color(0.63, 0.55, 0.38), Color(0.56, 0.48, 0.33), Color(0.70, 0.61, 0.43)][(row_i + bag_i) % 3])
+					canvas.draw_rect(Rect2(bx, by, TILE * 0.3, TILE * 0.2), Color(0.24, 0.18, 0.10, 0.5), false, 1.0)
+		32: # Trap: steel jaw ring, red when armed
+			var armed := bool(obj.get("armed", true))
+			var jaw := Color(0.78, 0.80, 0.82) if armed else Color(0.42, 0.44, 0.46)
+			canvas.draw_arc(c + Vector2(0, 2), TILE * 0.3, 0.0, TAU, 24, jaw, 2.5)
+			for ti in range(8):
+				var ta := float(ti) * TAU / 8.0
+				canvas.draw_line(c + Vector2(cos(ta), sin(ta)) * TILE * 0.3 + Vector2(0, 2), c + Vector2(cos(ta), sin(ta)) * TILE * 0.4 + Vector2(0, 2), jaw, 2.0)
+			canvas.draw_circle(c + Vector2(0, 2), 3.0, Color(0.90, 0.28, 0.30) if armed else Color(0.33, 0.33, 0.33))
+		33: # Turret: base + dome + barrel, ammo readout
+			var ton: bool = obj.get("powered", true) != false
+			canvas.draw_rect(Rect2(r.position + Vector2(TILE * 0.22, TILE * 0.55), Vector2(TILE * 0.56, TILE * 0.32)), Color(0.29, 0.31, 0.34))
+			canvas.draw_circle(c + Vector2(0, -1), TILE * 0.26, Color(0.37, 0.41, 0.45) if ton else Color(0.24, 0.25, 0.27))
+			canvas.draw_line(c + Vector2(0, -1), r.position + Vector2(TILE * 0.92, TILE * 0.3), Color(0.17, 0.18, 0.20), 4.0)
+			canvas.draw_circle(c + Vector2(0, -1), 3.0, Color(1.0, 0.84, 0.36) if ton else Color(0.4, 0.4, 0.4))
+			canvas.draw_string(ui_font, c + Vector2(-8, TILE * 0.48), str(int(obj.get("ammo", 0))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 		_:
 			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 

@@ -68,6 +68,7 @@
 | `[x]` | `T-WEB-02` | web inspector 分頁（狀態/裝備/技能/AI，同 Godot）＋iPad HUD 全顯示（viewport/dvh/safe-area、pawnbar/庫存/事件/inspector 不重疊） | Muse | `web/index.html`, `web/pages-index.html`, `web/harness.mjs` | harness 兩版 ALL OK（含分頁/viewport 斷言）；node --check |
 | `[x]` | `T-CORE-05` | 敵對感知（Hu）：hostile 視野半徑+LOS、未發現搜索遊蕩、失去目標回搜索、夜間/室內修正 | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `PROGRESS.md`, `session.md` | 視野外不朝玩家/進入視野追擊/失去停止 test；cargo test；perf survival 3 人 |
 | `[x]` | `T-CORE-06` | 天氣/溫度行為（Hu）：雨雪低溫避室內、暴露健康代價、衣物保暖參數化 | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `PROGRESS.md`, `session.md` | 雨天偏好室內/低溫無保暖受影響/heater 回暖 test；perf survival 不退步 |
+| `[x]` | `T-CORE-07` | 防禦建設（Hu 核准）：沙包掩體/陷阱/砲塔（供電+彈藥） | Muse | `core/src/lib.rs`, `mods/core-params/params.json`, `client/main.gd`, `client/world_25d.gd`, `web/index.html`, `web/pages-index.html`, locales, `docs/asset-object-matrix.md` | 沙包掩體/陷阱觸發/砲塔射擊無電無彈 test；cargo test 全套；perf survival 3 人 |
 | `[ ]` | `T-CORE-01` | 食物等級與殖民者飲食喜好（依使用者指示排至後續導入） | — | `core/src/lib.rs`, `docs/colonist-needs-priority-matrix.md` | 單元測試涵蓋心情加減 |
 | `[ ]` | `T-PERF-01` | 250×250 規模在 Intel Panther Lake 355 內顯 1080p 實測 60 FPS | — | `client/world_25d.gd` | 俯瞰／微觀無 200ms 週期性掉幀 |
 

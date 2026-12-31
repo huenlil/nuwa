@@ -904,6 +904,18 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 								var bz := cz + (float(bj) - 1.5) * 0.15
 								_add_box(box_xforms, box_cols, Vector3(bx, 0.535, bz), Vector3(0.15, 0.02, 0.15), sq_col)
 						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.1, 1.05, 0.28)
+				31: # Sandbag (program-drawn, PNG pending)
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.16, cz), Vector3(0.9, 0.32, 0.5), Color(0.63, 0.55, 0.38))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.42, cz), Vector3(0.7, 0.24, 0.44), Color(0.56, 0.48, 0.33))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 1.0, 0.7, 0.28)
+				32: # Trap: flat jaw disc, red centre when armed
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.05, cz), Vector3(0.7, 0.1, 0.7), Color(0.55, 0.57, 0.60) if bool(o.get("armed", true)) else Color(0.35, 0.36, 0.38))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.12, cz), Vector3(0.2, 0.08, 0.2), Color(0.90, 0.28, 0.30) if bool(o.get("armed", true)) else Color(0.33, 0.33, 0.33))
+				33: # Turret: base + dome + barrel
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.25, cz), Vector3(0.62, 0.5, 0.62), Color(0.29, 0.31, 0.34))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.62, cz), Vector3(0.52, 0.3, 0.52), Color(0.37, 0.41, 0.45))
+					_add_box(box_xforms, box_cols, Vector3(cx + 0.3, 0.72, cz), Vector3(0.55, 0.1, 0.12), Color(0.17, 0.18, 0.20))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.95, 0.8, 0.3)
 				5:
 					pass
 				_:

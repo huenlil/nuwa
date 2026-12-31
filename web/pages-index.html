@@ -1444,7 +1444,15 @@ const OBJ_INFO={
  22:{name:'燃木發電機',desc:'燃燒木材發電 25；會自動從庫存補木材，沒木材就停機。需研究「基礎電力」。使用累積故障/起火風險，定期維修。',move:'不可穿越'},
  23:{name:'電池',desc:'儲電容量 200／顆。開局舊電池可直接用；新建需研究「電池」。無電池容量為 0，夜間容易停電。',move:'不可穿越'},
  24:{name:'通訊中繼',desc:'通訊覆蓋半徑 40（耗電 3）。需研究「中繼網路」；停電或故障時失效。',move:'不可穿越'},
- 25:{name:'灑水器',desc:'自動灌溉：供電且未故障時週期性灑水，提升半徑內種植區土壤濕度（耗電、耗淨水）。成本零件×2＋木板×2；使用累積故障風險，定期維修保養。指向或選取時顯示灌溉半徑圈。',move:'不可穿越'}};
+ 25:{name:'灑水器',desc:'自動灌溉：供電且未故障時週期性灑水，提升半徑內種植區土壤濕度（耗電、耗淨水）。成本零件×2＋木板×2；使用累積故障風險，定期維修保養。指向或選取時顯示灌溉半徑圈。',move:'不可穿越'},
+ 26:{name:'營火',desc:'營火：取暖與社交聚集點。',move:'不可穿越'},
+ 27:{name:'棋桌',desc:'娛樂設施：下棋恢復娛樂需求。',move:'不可穿越'},
+ 28:{name:'洗手台',desc:'衛生設施：洗手恢復衛生（耗淨水）。',move:'不可穿越'},
+ 29:{name:'淋浴間',desc:'衛生設施：淋浴大幅恢復衛生（耗淨水）。',move:'不可穿越'},
+ 30:{name:'廁所',desc:'衛生設施：如廁恢復衛生（耗淨水）。',move:'不可穿越'},
+ 31:{name:'沙包',desc:'掩體：躲在沙包後方降低被命中率（掩體值高於家具）。成本石材×2。',move:'移動成本 ×1.8（可跨越）'},
+ 32:{name:'陷阱',desc:'敵對踩上觸發傷害；觸發後需重置時間，小人預設安全。成本鋼材×1＋木板×1。',move:'可穿越'},
+ 33:{name:'砲塔',desc:'自動防禦：需接電網供電並消耗箭彈，自動射擊射程內敵對；無電/無彈不射並警告。成本零件×3＋鋼材×3。',move:'不可穿越'}};
 const TREE_ZH={pine:'松樹',cedar:'杉木',bamboo:'竹叢',broadleaf:'闊葉樹',oak:'橡樹',birch:'樺樹',dead:'枯樹'};
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
@@ -1710,7 +1718,10 @@ function renderObjInfo(){
      +`<span style="display:inline-block;width:120px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${ob.stored_item==='raw_water'?'#8a9a5b':'#4db8e8'}"></span></span>`
      +`<br>全聚落水缸：${(snap.water&&snap.water.tanks)||0} 缸，總容量 ${(snap.water&&snap.water.tank_capacity_total)||0}（缸內淨水 ${(snap.water&&snap.water.tank_clean)||0}／生水 ${(snap.water&&snap.water.tank_raw)||0}）`
      +'<br>單缸一種水（分缸）；取水／淨水優先入缸，缸滿溢出儲物區；拆除退還存水。</div>';}
-    else if(o.kind===25){const rad=ob.sprinkler_radius??3;
+    else if(o.kind===31)extra+=`<div>掩體值：${Math.round((ob.cover??0.55)*100)}%（躲後方降低被命中率）</div>`;
+   else if(o.kind===32)extra+=`<div>狀態：${ob.armed?'🪤 已佈置（敵對踩上觸發）':'⏸ 已觸發，重置中'+(ob.rearm_in!=null?'（還需 '+ob.rearm_in+' tick）':'')}</div>`;
+   else if(o.kind===33)extra+=`<div>狀態：${ob.powered===false?'⚠ 未供電（接電網才會射擊）':'供電中'}<br>彈藥（箭）：${ob.ammo??0}／${ob.ammo_capacity??40}${(ob.ammo??0)<=0?' ⚠ 無彈藥（自動從庫存補箭）':''}<br>射程：${ob.turret_range??14} 格</div>`;
+   else if(o.kind===25){const rad=ob.sprinkler_radius??3;
      const active=ob.sprinkler_active!=null?!!ob.sprinkler_active:(ob.powered!==false&&!ob.broken);
      extra+=`<div>狀態：${ob.broken?'⚠ 故障停機，需維修':active?'💧 灑水運作中':'⏸ 未運作（未供電或缺水）'}<br>`
       +`電力：${ob.powered===false?'未供電':'供電中'}${(ob.power_use||0)>0?'（耗電 '+ob.power_use.toFixed(1)+'）':''}<br>`
@@ -2261,6 +2272,30 @@ function drawSprinkler(x,y,o){const px=x*T+T/2,py=y*T+T/2;
  ctx.strokeStyle='rgba(40,28,16,0.6)';ctx.lineWidth=1;ctx.stroke();
  if(o&&o.broken){ctx.font=Math.max(10,T*0.45)+'px sans-serif';
   ctx.textAlign='center';ctx.fillText('⚠',px+T*0.3,py-T*0.3);}}
+function drawSandbag(x,y){const px=x*T,py=y*T;
+ ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();ctx.ellipse(px+T*0.5,py+T*0.86,T*0.42,T*0.12,0,0,7);ctx.fill();
+ for(let r=0;r<3;r++)for(let i=0;i<3-(r===2?1:0);i++){
+  ctx.fillStyle=['#a08b62','#8f7a54','#b39c6e'][(r+i)%3];
+  rr(px+T*(0.08+i*0.3+(r===2?0.15:0)),py+T*(0.62-r*0.2),T*0.3,T*0.2,T*0.09);ctx.fill();
+  ctx.strokeStyle='rgba(60,45,25,0.5)';ctx.lineWidth=1;ctx.stroke();}}
+function drawTrap(x,y,o){const px=x*T,py=y*T;const armed=!o||o.armed!==false;
+ ctx.fillStyle='rgba(0,0,0,0.2)';ctx.beginPath();ctx.ellipse(px+T*0.5,py+T*0.8,T*0.36,T*0.1,0,0,7);ctx.fill();
+ ctx.strokeStyle=armed?'#c8ccd2':'#6a6f76';ctx.lineWidth=Math.max(2,T*0.07);
+ ctx.beginPath();ctx.arc(px+T*0.5,py+T*0.55,T*0.3,0,7);ctx.stroke();
+ ctx.fillStyle=armed?'#e5484d':'#555';ctx.beginPath();ctx.arc(px+T*0.5,py+T*0.55,T*0.09,0,7);ctx.fill();
+ ctx.strokeStyle=armed?'#c8ccd2':'#6a6f76';ctx.lineWidth=Math.max(1.5,T*0.05);
+ for(let i=0;i<8;i++){const a=i*Math.PI/4;
+  ctx.beginPath();ctx.moveTo(px+T*0.5+Math.cos(a)*T*0.3,py+T*0.55+Math.sin(a)*T*0.3);
+  ctx.lineTo(px+T*0.5+Math.cos(a)*T*0.4,py+T*0.55+Math.sin(a)*T*0.4);ctx.stroke();}}
+function drawTurret(x,y,o){const px=x*T,py=y*T;const on=!o||o.powered!==false;
+ ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();ctx.ellipse(px+T*0.5,py+T*0.88,T*0.4,T*0.12,0,0,7);ctx.fill();
+ ctx.fillStyle='#4a4f57';rr(px+T*0.22,py+T*0.55,T*0.56,T*0.32,T*0.06);ctx.fill();
+ ctx.fillStyle=on?'#5f6873':'#3c4046';ctx.beginPath();ctx.arc(px+T*0.5,py+T*0.48,T*0.26,0,7);ctx.fill();
+ ctx.strokeStyle='#2c2f34';ctx.lineWidth=Math.max(3,T*0.11);
+ ctx.beginPath();ctx.moveTo(px+T*0.5,py+T*0.48);ctx.lineTo(px+T*0.92,py+T*0.3);ctx.stroke();
+ ctx.fillStyle=on?'#ffd75e':'#666';ctx.beginPath();ctx.arc(px+T*0.5,py+T*0.48,T*0.08,0,7);ctx.fill();
+ if(T>=16&&o){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.3)+'px sans-serif';
+  ctx.textAlign='center';ctx.fillText('🏹'+(o.ammo??0),px+T*0.5,py+T*0.98);}}
 function drawWaterTank(x,y,o){const px=x*T,py=y*T;
  ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();
  ctx.ellipse(px+T*0.5,py+T*0.82,T*0.36,T*0.12,0,0,7);ctx.fill();
@@ -2301,7 +2336,7 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
 // ---- prefab preview + room labels + production queue UI ----
 const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣'};
-const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
 function bpLayer(st){return st==='floor'||st==='road'?'terrain':st==='stockpile'?'zone':'object'}
 function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
@@ -2755,6 +2790,9 @@ async function loopOnce(){
       if(t===23){drawBattery(x,y,o);return;}
       if(t===24){drawRelay(x,y,o);return;}
       if(t===25){drawSprinkler(x,y,o);return;}
+      if(t===31){drawSandbag(x,y);return;}
+      if(t===32){drawTrap(x,y,o);return;}
+      if(t===33){drawTurret(x,y,o);return;}
       if(t===1){drawTree(o);return;}
       ctx.fillStyle='rgba(0,0,0,0.25)';
       ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.85,T*0.55,T*0.22,0,0,7);ctx.fill();
