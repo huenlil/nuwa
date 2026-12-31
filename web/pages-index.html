@@ -87,6 +87,33 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 .charcard .csub,.charcard .cpers,.charcard .ccard{font-size:12px;opacity:.85}
 .charcard .cskills{text-align:center;font-size:13px}
 .charcard .ccheck{text-align:right;font-size:12px;color:var(--vermillion-ink);font-weight:700}
+
+/* ---- T-WEB-04 menu/HUD overhaul (iPad landscape baseline) ---- */
+.hud{box-sizing:border-box}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;min-height:40px}
+input,select{min-height:40px;box-sizing:border-box}
+input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middle}
+#survivalbar,#bottombar{z-index:30}
+#pawnbar,#topbar,#events,#inspector,#clockbar,#terraininfo{z-index:6}
+#events{max-height:118px}
+#inspector{top:356px}
+#bottombar button{min-height:44px;flex:none}
+#bottombar button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+#research,#prodwin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
+ z-index:20;max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain}
+#menuwin{width:min(400px,94vw)}
+#settingswin{width:min(640px,96vw)}
+#archmenu{z-index:20;max-width:min(560px,94vw);max-height:calc(100dvh - 190px);overflow:auto;bottom:64px}
+#debugwin{z-index:20;max-height:calc(100dvh - 190px);overflow:auto;bottom:64px}
+#tutorialwin{z-index:20}
+.panelx{position:sticky;top:0;float:right;z-index:3;min-width:44px;font-weight:700}
+.settabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
+.settabs button{flex:1;min-width:72px}
+.settabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+#settingsbody .embedded{position:static!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;border:0;box-shadow:none;padding:0;background:transparent;backdrop-filter:none}
+#settingsbody .embedded .panelx{display:none}
+.hud{font-size:calc(14px*var(--uiscale,1))}
+@media (max-height:760px){#events{max-height:100px}#inspector{top:338px}}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
@@ -100,7 +127,7 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 <div class="hud" id="clockbar"><div id="tick"></div><button data-speed="0" onclick="setSpeed(0)">⏸</button><button data-speed="1" class="sel" onclick="setSpeed(1)">▶</button><button data-speed="3" onclick="setSpeed(3)">⏩</button><button data-speed="6" onclick="setSpeed(6)">⏭</button></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <div id="ctxmenu"></div>
-<div class="hud" id="bottombar"><button onclick="openCharSelect()">新聚落</button><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals')" data-menu="animals">Animals</button><button onclick="openSystems('wildlife')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="openMissions()" data-menu="mission">Missions</button><button onclick="openSystems('trade')" data-menu="world">World</button><button onclick="openExpeditions()" data-menu="expedition">Expedition</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="openSystems('factions')" data-menu="factions">Factions</button><button onclick="toggleWin('aiwin',renderAi)" data-menu="ai">AI</button><button onclick="const d=document.getElementById('debugwin');d.style.display=d.style.display==='block'?'none':'block';if(d.style.display==='block')renderDebug()" data-menu="debug">Debug</button><button onclick="openSave()" data-menu="save">Save</button><button onclick="openTutorial()" data-menu="tutorial">Tutorial</button><button onclick="openSeed()" data-menu="seed">Seed</button><button onclick="toggleWin('menuwin',renderMenuSettings)" data-menu="menu">Menu</button></div>
+<div class="hud" id="bottombar"><button onclick="openCharSelect()">新聚落</button><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button><button onclick="const w=document.getElementById('workwin');w.style.display=w.style.display==='block'?'none':'block';renderWork()" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals')" data-menu="animals">Animals</button><button onclick="openSystems('wildlife')" data-menu="wildlife">Wildlife</button><button onclick="const r=document.getElementById('research');r.style.display=r.style.display==='none'?'block':'none'" data-menu="research">Research</button><button onclick="openMissions()" data-menu="mission">Missions</button><button onclick="openSystems('trade')" data-menu="world">World</button><button onclick="openExpeditions()" data-menu="expedition">Expedition</button><button onclick="alert(I18N.menu.history+' 尚未實作（placeholder）')" data-menu="history">History</button><button onclick="openSystems('factions')" data-menu="factions">Factions</button><button onclick="openSettings()" data-menu="settings">設定</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;max-height:88vh;overflow:auto;z-index:16"><h3 style="margin:4px 0">指揮官任務</h3>
 <div style="font-size:12px;opacity:.85;line-height:1.6">發布目標 → 系統解析成藍圖/工作分解 → 小人施工 → 進度追蹤/完成判定。獎勵只有社會面：指揮官信任/好感/心情/地位/影響力，不給實體物資、不無中生有。戰役/劇情任務是分開的系統。</div>
 <div style="display:flex;gap:6px;margin:8px 0"><input id="missioninput" placeholder="例：建造可住4人的房子／建造四個工作間的工作室" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')createMissionUI()"><button onclick="createMissionUI()">發布任務</button></div>
@@ -136,7 +163,8 @@ th,td{border-bottom:1px solid rgba(90,74,58,.25)}
 <div id="savelist"></div><div id="savemsg" style="font-size:12px;opacity:.9;min-height:16px"></div>
 <div style="font-size:12px;opacity:.8">自動存檔槽位：自由模式 autosave、鐵人模式 ironman。開機自動載入最近存檔；自動存檔啟用時至少每 60 秒寫入一次。</div>
 <button onclick="document.getElementById('savewin').style.display='none'">關閉</button></div>
-<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><h3 style="margin:4px 0">選單自訂（底部選單顯示／順序）</h3><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「選單」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button><button onclick="document.getElementById('menuwin').style.display='none'">關閉</button></div>
+<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><h3 style="margin:4px 0">選單自訂（底部選單顯示／順序）</h3><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「設定」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button><button onclick="document.getElementById('menuwin').style.display='none'">關閉</button></div>
+<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button><div style="font-size:12px;opacity:.85">字級存本機，重新整理保留。</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div style="font-size:12px;opacity:.85">教學面板獨立顯示，不蓋設定。</div></div></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後，✕ 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→✕。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
 <div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><div style="font-size:12px;opacity:.85">睡眠時段去睡、工作時段不放鬆、娛樂時段不派工；夜貓子有夜間作息預設。</div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
 <div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><div style="font-size:12px;opacity:.85">床位專屬主人；飲食政策決定進食吃什麼；允許區限制自主工作目標（玩家直接命令不受限）；服裝政策先保存，服裝物品尚未實作。</div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
@@ -377,7 +405,7 @@ species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
 tech:{basic_electricity:'基礎電力',comms_terminal:'通訊終端',basic_medicine:'基礎醫療',basic_agriculture:'基礎農業',batteries:'電池',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交',medical:'醫療',animals:'動物'},
-crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'貿易',history:'歷史',factions:'派系',debug:'除錯',ai:'AI',save:'存檔',mission:'任務',expedition:'遠征',tutorial:'教學',seed:'種子',menu:'選單'}};
+crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'貿易',history:'歷史',factions:'派系',debug:'除錯',ai:'AI',save:'存檔',mission:'任務',expedition:'遠征',tutorial:'教學',seed:'種子',menu:'選單',settings:'設定'}};
 document.querySelectorAll('[data-menu]').forEach(b=>b.textContent=I18N.menu[b.dataset.menu]||b.textContent);
 const SKILL_ZH=I18N.skill;
 const TRAIT_ZH=I18N.trait;
@@ -1291,7 +1319,7 @@ cv.onclick=e=>{
   const r=cv.getBoundingClientRect();
   const sx=e.clientX-r.left, sy=e.clientY-r.top;
   // minimap click jumps camera
-  const mw=150,mx=cv.width-mw-10,my=200;
+  const {mw,mx,my}=minimapRect();
   if(sx>=mx&&sx<=mx+mw&&sy>=my&&sy<=my+mw&&snap){
     camX=(sx-mx)/mw*snap.w; camY=(sy-my)/mw*snap.h; follow=null; return;}
   if(drag&&drag.moved)return;
@@ -1353,6 +1381,7 @@ const SURVIVAL_KEYS=['food','preserved_food','clean_water','raw_water','wood','p
 // forces layout/paint even when nothing changed.
 const _htmlSig=new Map();
 function setHtmlCached(id,html){
+  if(window._uiPointerDown&&id==='pawnbar')return;
   if(_htmlSig.get(id)===html)return;
   _htmlSig.set(id,html);
   const el=document.getElementById(id);
@@ -3016,7 +3045,7 @@ async function loopOnce(){
   ctx.save();ctx.translate(cv.width/2-camX*T,cv.height/2-camY*T);
   overlayDraws.forEach(d=>d());ctx.restore();
   // minimap
-  const mw=150,mh=150,mx=cv.width-mw-10,my=200,ms=mw/snap.w;
+  const {mw,mh,mx,my}=minimapRect(),ms=mw/snap.w;
   ctx.save();ctx.shadowColor='rgba(26,20,13,0.25)';ctx.shadowBlur=8;
   ctx.shadowOffsetY=3;ctx.fillStyle=THEME.charcoal;
   rr(mx-5,my-5,mw+10,mh+10,10);ctx.fill();ctx.restore();
@@ -3059,9 +3088,9 @@ async function loopOnce(){
   ctx.strokeStyle=THEME.vermillion;ctx.lineWidth=2;
   ctx.strokeRect(mx+(camX-cv.width/2/T)*ms,my+(camY-cv.height/2/T)*ms,cv.width/T*ms,cv.height/T*ms);
   // sun/moon track above minimap: dot traverses 24h, icon by phase
-  {const ty=my-16;
+  {const ty=my+12;
    ctx.fillStyle='rgba(243,236,225,0.92)';
-   rr(mx-5,ty-24,mw+10,28,8);ctx.fill();
+   rr(mx,ty-10,mw,20,6);ctx.fill();
    ctx.strokeStyle=THEME.wood;ctx.lineWidth=2;ctx.stroke();
    ctx.strokeStyle='rgba(90,74,58,0.55)';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(mx,ty);ctx.lineTo(mx+mw,ty);ctx.stroke();
@@ -3076,10 +3105,10 @@ async function loopOnce(){
    ?hostilesNow().find(h=>String(h.id)===String(selHostile)):null;
   if(selHostile!=null&&!hostileSel)selHostile=null;
   if(hostileSel)renderHostileInfo(hostileSel);
-  else if(selObj){renderObjInfo();renderObjActs();}
-  else if(sel!==null)renderActs();
+  else if(selObj&&!window._uiPointerDown){renderObjInfo();renderObjActs();}
+  else if(sel!==null&&!window._uiPointerDown)renderActs();
   const p=snap.pawns.find(p=>p.id===sel);
-  if(p&&!selObj&&!hostileSel){
+  if(p&&!selObj&&!hostileSel&&!window._uiPointerDown){
     // Inspector sections (Hu 2026-12-29): 狀態 / 方向與決策 /
     // 技能（摺疊）/ 屬性性格特質（摺疊）/ 作息指派. Open state is
     // kept across the 250ms re-render in window._inspOpen.
@@ -3135,10 +3164,8 @@ async function loopOnce(){
        (p.health&&p.health.conditions&&p.health.conditions.length?
          `<div style="font-size:12px;color:var(--vermillion-ink)">🩺 ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b>🆘 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
-       `<div style="font-size:12px">👕 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
-       `<div style="font-size:12px">⚔️ 武器：${esc(weaponLabel(pawnWeapon(p)))}${esc(weaponDetailText(p))}${isDrafted(p)?'　<b style="color:var(--vermillion-ink)">徵召中（右鍵敵對攻擊）</b>':''}</div>`+
+       (isDrafted(p)?`<div style="font-size:12px"><b style="color:var(--vermillion-ink)">徵召中（右鍵敵對攻擊）</b></div>`:'')+
          (p.away?`<div style="color:var(--warn-ink)"><b>🧭 遠征中</b>${p.expedition_id!=null?'（遠征 #'+p.expedition_id+(expName?'：'+esc(expName):'')+'）':''}：不在營地地圖上，暫停派工／需求／社交；遠征面板可召回。</div>`:'')+
-         `<div style="font-size:12px">🦾 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`+
          (p.leader_assignment?`<div style="font-size:12px">${esc(leaderAssignmentText(p.leader_assignment))}</div>`:'')+
        (p.speech?`<div>${p.speech.source==='ai'?'🤖':'💬'}「${esc(p.speech.text)}」</div>`:'')+
        `<div style="font-size:12px">${p.indoor?'🏠 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):'🌳 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
@@ -3469,7 +3496,9 @@ cv.addEventListener('contextmenu',e=>{
 
 // ---- Schedule panel: 24h grid per pawn, click cycles kind ----
 function toggleWin(id,render){const w=document.getElementById(id);
- w.style.display=w.style.display==='block'?'none':'block';
+ const opening=w.style.display!=='block';
+ if(opening)closePanels(id);
+ w.style.display=opening?'block':'none';
  if(w.style.display==='block'&&render)render();}
 const SCHED_CYCLE=['sleep','work','recreation','anything'];
 const SCHED_BG={sleep:'#C7D0E2',work:'#E6CF9F',recreation:'#BFD3B4',anything:'#EFE6D4'};
@@ -3647,7 +3676,7 @@ function menuLayout(){
  try{saved=JSON.parse(localStorage.getItem(MENU_KEY)||'null');}catch(e){}
  const order=(saved&&saved.order||[]).filter(id=>ids.includes(id));
  for(const id of ids)if(!order.includes(id))order.push(id);
- const hidden=new Set((saved&&saved.hidden||[]).filter(id=>id!=='menu'));
+ const hidden=new Set((saved&&saved.hidden||[]).filter(id=>id!=='settings'));
  return {order,hidden};}
 function applyMenuLayout(){
  const bar=document.getElementById('bottombar');if(!bar)return;
@@ -3666,7 +3695,7 @@ function renderMenuSettings(){
  el.innerHTML=order.map((id,i)=>
   `<div style="display:flex;gap:6px;align-items:center;line-height:2">`
   +`<label style="flex:1"><input type="checkbox" style="width:auto" `
-  +`${hidden.has(id)?'':'checked'} ${id==='menu'?'disabled':''} `
+  +`${hidden.has(id)?'':'checked'} ${id==='settings'?'disabled':''} `
   +`onchange="toggleMenuItem('${id}',this.checked)"> `
   +`${I18N.menu[id]||id}</label>`
   +`<button onclick="moveMenuItem('${id}',-1)" ${i===0?'disabled':''}>↑</button>`
@@ -3674,7 +3703,7 @@ function renderMenuSettings(){
   +`${i===order.length-1?'disabled':''}>↓</button></div>`).join('');}
 function toggleMenuItem(id,show){
  const {order,hidden}=menuLayout();
- if(show)hidden.delete(id);else if(id!=='menu')hidden.add(id);
+ if(show)hidden.delete(id);else if(id!=='settings')hidden.add(id);
  saveMenuLayout(order,hidden);}
 function moveMenuItem(id,dir){
  const {order,hidden}=menuLayout();
@@ -3686,6 +3715,82 @@ function resetMenuLayout(){
  try{localStorage.removeItem(MENU_KEY);}catch(e){}
  applyMenuLayout();renderMenuSettings();}
 applyMenuLayout();
+
+// ---- T-WEB-04 panel manager + settings consolidation ----
+// Root cause of "tap often does nothing": pawnbar/inspector DOM was
+// rebuilt every frame, replacing the button between touchstart and
+// click. Freeze HUD re-render while a pointer is down.
+window._uiPointerDown=false;
+document.addEventListener('pointerdown',()=>{window._uiPointerDown=true;},true);
+['pointerup','pointercancel'].forEach(ev=>document.addEventListener(ev,
+ ()=>{setTimeout(()=>{window._uiPointerDown=false;},60);},true));
+const PANEL_IDS=['research','prodwin','dialoguewin','missionwin','syswin',
+ 'expeditionwin','savewin','menuwin','workwin','schedwin','assignwin',
+ 'aiwin','seedwin','settingswin','charselwin','debugwin','archmenu'];
+function panelOpen(id){const el=document.getElementById(id);
+ return el&&el.style.display==='block';}
+function closePanels(except){for(const id of PANEL_IDS){
+  if(id===except)continue;const el=document.getElementById(id);
+  if(el&&!el.classList.contains('embedded'))el.style.display='none';}
+ document.querySelectorAll('#bottombar button.on')
+  .forEach(b=>b.classList.remove('on'));}
+function anyPanelOpen(){return PANEL_IDS.some(panelOpen);}
+// Tap outside a panel (on the map) closes it without hitting the map.
+for(const ev of ['pointerdown','mousedown','touchstart']){
+ document.addEventListener(ev,e=>{
+  if(e.target===cv&&anyPanelOpen()){
+   closePanels();e.preventDefault();e.stopPropagation();}},true);}
+// Visible sticky close button on every panel.
+for(const id of PANEL_IDS){const el=document.getElementById(id);
+ if(!el||!el.insertBefore||el.querySelector('.panelx'))continue;
+ const x=document.createElement('button');x.className='panelx';
+ x.textContent='✕';x.title='關閉';
+ x.onclick=()=>{el.style.display='none';closePanels();};
+ el.insertBefore(x,el.firstChild);}
+// Bottom-bar selected state.
+document.getElementById('bottombar').addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const was=b.classList.contains('on');
+ document.querySelectorAll('#bottombar button.on')
+  .forEach(x=>x.classList.remove('on'));
+ if(!was)b.classList.add('on');});
+// Settings: one panel, tabs embed the existing setting windows.
+const SETTINGS_TABS=[
+ ['menu','選單','menuwin',()=>renderMenuSettings()],
+ ['ai','AI','aiwin',()=>renderAi()],
+ ['save','存檔','savewin',()=>renderSave()],
+ ['seed','種子','seedwin',()=>renderSeed()],
+ ['tutorial','教學',null,null],
+ ['display','顯示',null,null],
+ ['debug','除錯','debugwin',()=>renderDebug()]];
+let settingsTabCur='menu';
+function openSettings(tab){
+ closePanels('settingswin');
+ document.getElementById('settingswin').style.display='block';
+ settingsTab(tab||settingsTabCur);}
+function settingsTab(name){settingsTabCur=name;
+ const tabs=document.getElementById('settabs');
+ tabs.innerHTML=SETTINGS_TABS.map(([id,label])=>
+  `<button class="${id===name?'on':''}" onclick="settingsTab('${id}')">${label}</button>`).join('');
+ const body=document.getElementById('settingsbody');
+ document.getElementById('displaytab').style.display=
+  name==='display'?'block':'none';
+ document.getElementById('tutorialtab').style.display=
+  name==='tutorial'?'block':'none';
+ for(const [id,,win] of SETTINGS_TABS){if(!win)continue;
+  const el=document.getElementById(win);if(!el)continue;
+  if(id===name){el.classList.add('embedded');
+   if(body.appendChild)body.appendChild(el);el.style.display='block';}
+  else if(el.classList.contains('embedded'))el.style.display='none';}
+ const tab=SETTINGS_TABS.find(t=>t[0]===name);
+ if(tab&&tab[3])tab[3]();}
+function setUiScale(v){
+ document.documentElement.style.setProperty('--uiscale',v);
+ try{localStorage.setItem('nuwa_uiscale',String(v));}catch(e){}}
+try{const _us=parseFloat(localStorage.getItem('nuwa_uiscale'));
+ if(_us>0)document.documentElement.style.setProperty('--uiscale',_us);}catch(e){}
+function minimapRect(){const mw=140;
+ return {mw,mh:140,mx:cv.width-mw-10,my:196};}
 
 // ---- debug console: decision audit log (docs/ui-spec.md) ----
 let dbgLog=[], dbgSeen=new Set(), dbgNames={};

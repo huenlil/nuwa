@@ -1044,6 +1044,36 @@ const checks = [
     && extra.order.indexOf('ai') < extra.order.indexOf('work')
     && extra.menuHtml.includes('除錯') && !!extra.savedMenu
     && html.includes('menuwin') && html.includes('nuwa_menu_layout')],
+  ['T-WEB-04 settings consolidated: one bottombar entry + tabs',
+    (html.match(/data-menu="settings"/g)||[]).length===1
+    && !html.includes('data-menu="ai"')
+    && !html.includes('data-menu="save"')
+    && !html.includes('data-menu="seed"')
+    && !html.includes('data-menu="tutorial"')
+    && !html.includes('data-menu="debug"')
+    && !html.includes('data-menu="menu"')
+    && html.includes('id="settingswin"')
+    && html.includes('openSettings()')
+    && html.includes("['menu','選單','menuwin'")
+    && html.includes("['ai','AI','aiwin'")
+    && html.includes("['save','存檔','savewin'")
+    && html.includes("['display','顯示'")],
+  ['T-WEB-04 panels capped + bars above panels + touch targets',
+    html.includes('max-height:calc(100dvh - 124px)')
+    && html.includes('#survivalbar,#bottombar{z-index:30}')
+    && html.includes('#bottombar button{min-height:44px')
+    && html.includes('touch-action:manipulation')
+    && html.includes("className='panelx'")],
+  ['T-WEB-04 tap-not-swallowed: pointer freeze + outside close',
+    html.includes('window._uiPointerDown')
+    && html.includes("id==='pawnbar')return")
+    && html.includes('anyPanelOpen()')
+    && html.includes('e.target===cv&&anyPanelOpen()')],
+  ['T-WEB-04 minimap clear of inspector/events',
+    html.includes('function minimapRect()')
+    && html.includes('my:196')
+    && html.includes('#inspector{top:356px}')
+    && html.includes('#events{max-height:118px}')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
@@ -1293,6 +1323,14 @@ const checks = [
       || html.includes(`tabBtn('${t}'`))
     && html.includes('insptabs') && html.includes('data-insppanel')
     && html.includes('function inspTab')],
+  ['inspector status panel excludes gear, gear panel includes it', (() => {
+    const st = html.slice(html.indexOf("panel('status'"), html.indexOf("panel('ai'"));
+    const gr = html.slice(html.indexOf("panel('gear'"));
+    return st.length > 0 && gr.length > 0
+      && !st.includes('衣物：') && !st.includes('武器：') && !st.includes('義肢／植入：')
+      && gr.includes('衣物：') && gr.includes('武器：') && gr.includes('義肢／植入：')
+      && gr.includes('作息／指派');
+  })()],
   ['iPad layout: viewport meta + dvh + safe-area',
     html.includes('name="viewport"') && html.includes('100dvh')
     && html.includes('safe-area-inset-bottom')],
@@ -1472,7 +1510,7 @@ const checks = [
     && JSON.stringify(batch3Ui.sent[2]) === JSON.stringify(
       ['/seed',{op:'import',code:'NUWA-111-XYZ'}])
     && html.includes('seedwin') && html.includes('copySeed')
-    && html.includes('data-menu="seed"')],
+    && html.includes("['seed','種子','seedwin'")],
   ['tutorial panel highlight/done + skip/reset payloads',
     batch3Ui.tutHtml.includes('✅ 採集食物')
     && batch3Ui.tutHtml.includes('▶️ 補淨水')
@@ -1485,7 +1523,7 @@ const checks = [
       ['/tutorial',{op:'reset'}])
     && html.includes('tutorialwin') && html.includes('跳過教學')
     && html.includes('重置教學')
-    && html.includes('data-menu="tutorial"')],
+    && html.includes("['tutorial','教學'")],
   ['combat/seed/tutorial graceful when fields absent',
     batch3Ui.graceful.alerts === 0
     && batch3Ui.graceful.seed.includes('尚未提供 world_seed')
