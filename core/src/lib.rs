@@ -352,6 +352,11 @@ pub struct Animal {
     #[serde(default)] pub slaughter_designated: bool,
     #[serde(default)] pub next_product_tick: u64,
     #[serde(default)] pub last_move_tick: u64,
+    /// Migration entry (Hu 2026-12-31): wild animals that are
+    /// not part of the original map enter from the border and
+    /// walk to this inland cell before resuming wandering.
+    #[serde(default)] pub enter_x: Option<i32>,
+    #[serde(default)] pub enter_y: Option<i32>,
 }
 fn default_body_part() -> String { "torso".into() }
 pub const BODY_PARTS: &[&str] = &["head", "torso", "arm", "leg"];
@@ -437,10 +442,23 @@ pub struct Caravan {
     pub x: i32, pub y: i32,
     pub arrived_tick: u64,
     pub leaves_tick: u64,
+    /// Border entry (Hu 2026-12-31): "arriving" walks from
+    /// the map edge to the camp, "trading" stays, "leaving"
+    /// walks back to the edge and only then disappears.
+    /// Old saves default to trading (already at camp).
+    #[serde(default = "default_caravan_state")]
+    pub state: String,
+    #[serde(default)] pub dest_x: i32,
+    #[serde(default)] pub dest_y: i32,
+    #[serde(default)] pub exit_x: i32,
+    #[serde(default)] pub exit_y: i32,
+    #[serde(default)] pub last_move_tick: u64,
     #[serde(default)] pub stock: BTreeMap<String, i64>,
     /// Buy price per unit, in standard batteries.
     #[serde(default)] pub prices: BTreeMap<String, f32>,
 }
+
+fn default_caravan_state() -> String { "trading".into() }
 
 /// Remote order placed over comms (terminal / relay): paid in
 /// standard batteries up front, delivered to the stockpile after
@@ -1020,6 +1038,16 @@ pub struct Incident {
     /// Refugee preview (kind == "refugee"); None otherwise and
     /// for refugee incidents from old saves.
     #[serde(default)] pub preview: Option<RefugeePreview>,
+    /// Border entry (Hu 2026-12-31), refugee incidents:
+    /// "arriving" walks edge -> camp, "waiting" stands at
+    /// camp, "leaving" walks back to the edge. Empty for
+    /// other incidents / old saves.
+    #[serde(default)] pub phase: String,
+    #[serde(default)] pub dest_x: Option<i32>,
+    #[serde(default)] pub dest_y: Option<i32>,
+    #[serde(default)] pub exit_x: Option<i32>,
+    #[serde(default)] pub exit_y: Option<i32>,
+    #[serde(default)] pub last_move_tick: u64,
 }
 
 /// One detected room: enclosed region (walls/doors), purpose from
@@ -1663,6 +1691,70 @@ impl Sim {
             frontier = next;
         }
         None
+    }
+    /// Border entry (Hu 2026-12-31): anything that is not
+    /// part of the original map enters from the map edge.
+    /// Deterministic walkable border cell from world_seed +
+    /// salt + sequence; offset spreads a group along the edge.
+    fn edge_cell(&self, salt: u64, seq: u64, offset: i32)
+        -> (i32, i32) {
+        let mut rng = Rng::new(self.world_seed ^ salt
+            ^ seq.wrapping_mul(0x9E37_79B9));
+        let side = rng.below(4);
+        let (w, h) = (self.w, self.h);
+        let along_dim = if side < 2 { w } else { h };
+        let base = 2 + rng.below((along_dim - 4).max(1) as u64)
+            as i32;
+        let cell = |along: i32, depth: i32| -> (i32, i32) {
+            let a = along.clamp(0, along_dim - 1);
+            match side {
+                0 => (a, depth),
+                1 => (a, h - 1 - depth),
+                2 => (depth, a),
+                _ => (w - 1 - depth, a),
+            }
+        };
+        for depth in 0..8 {
+            for shift in 0..along_dim {
+                for cand in [base + offset + shift,
+                             base + offset - shift] {
+                    let (x, y) = cell(cand, depth);
+                    if self.walkable_at(x, y)
+                        && !matches!(self.terrain_at(x, y),
+                            Terrain::DeepWater) {
+                        return (x, y);
+                    }
+                }
+            }
+        }
+        cell(base + offset, 0)
+    }
+    fn at_edge(&self, x: i32, y: i32) -> bool {
+        x <= 0 || y <= 0 || x >= self.w - 1 || y >= self.h - 1
+    }
+    /// Camp meeting point for arrivals (near stockpile/camp).
+    fn camp_cell(&self, dx: i32, dy: i32) -> (i32, i32) {
+        let (cx, cy) = (self.w / 2 + dx, self.h / 2 + dy);
+        let (cx, cy) = (cx.clamp(1, self.w - 2),
+                        cy.clamp(1, self.h - 2));
+        if self.walkable_at(cx, cy) { (cx, cy) }
+        else { self.nearest_walkable(cx, cy)
+            .unwrap_or((cx, cy)) }
+    }
+    /// One A* step toward a target (greedy fallback), used
+    /// by border arrivals/departures walking in and out.
+    fn walk_step(&self, x: i32, y: i32, tx: i32, ty: i32)
+        -> Option<(i32, i32)> {
+        if (x, y) == (tx, ty) { return None; }
+        self.next_step(x, y, tx, ty)
+            .filter(|&(nx, ny)| self.walkable_at(nx, ny))
+            .or_else(|| [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                .map(|(dx, dy)| (x + dx, y + dy))
+                .filter(|&(nx, ny)| self.walkable_at(nx, ny)
+                    && (tx - nx).abs() + (ty - ny).abs()
+                        < (tx - x).abs() + (ty - y).abs())
+                .min_by_key(|&(nx, ny)|
+                    (tx - nx).abs() + (ty - ny).abs()))
     }
     /// Legacy single-code view of a cell (object > zone > grass), kept
     /// for the diff protocol / older clients. New code uses the layers.
@@ -4171,7 +4263,9 @@ impl Sim {
             x, y, started_tick: self.tick,
             status: "active".into(), resolved_tick: None,
             name: String::new(), expires_tick: None,
-            detail: String::new(), preview: None });
+            detail: String::new(), preview: None, phase: String::new(),
+            dest_x: None, dest_y: None, exit_x: None,
+            exit_y: None, last_move_tick: 0 });
         self.emit(&format!("incident_{kind}"), None,
             &[("x", x.to_string()), ("y", y.to_string())]);
     }
@@ -5188,14 +5282,18 @@ impl Sim {
                         return false;
                     }
                     let is_bot = Self::is_robot(p);
+                    // T-CORE-10: do not yank sleepers awake for
+                    // ordinary hunger/thirst; only true crisis.
+                    let crisis_at = if j.action_id == "core:sleep" {
+                        5.0 } else { 20.0 };
                     let is_cyb = Self::is_cyborg(p);
                     let starving = if is_bot {
-                        p.hunger < 20.0
+                        p.hunger < crisis_at
                             && self.has_power_for_charge()
                             && !matches!(j.action_id.as_str(),
                                 "core:charge" | "core:treat" | "core:rescue")
                     } else {
-                        p.hunger < 20.0
+                        p.hunger < crisis_at
                             && !matches!(j.action_id.as_str(),
                                 "core:eat" | "core:charge" | "core:gather" | "core:harvest"
                                 | "core:hunt" | "core:treat" | "core:rescue")
@@ -5206,7 +5304,7 @@ impl Sim {
                                 || self.find_hunt_animal(p).is_some())
                     };
                     let dehydrated = !is_bot
-                        && p.safety < 20.0
+                        && p.safety < crisis_at
                         && self.stock_of("clean_water") > 0
                         && !matches!(j.action_id.as_str(),
                             "core:eat" | "core:charge" | "core:gather" | "core:harvest"
@@ -7073,6 +7171,9 @@ impl Sim {
         for b in self.caravan_seq.to_le_bytes() { mix(b); }
         if let Some(c) = &self.caravan {
             for b in c.id.to_le_bytes() { mix(b); }
+            for b in c.x.to_le_bytes() { mix(b); }
+            for b in c.y.to_le_bytes() { mix(b); }
+            for b in c.state.bytes() { mix(b); }
             for b in c.leaves_tick.to_le_bytes() { mix(b); }
             for (k, v) in &c.stock {
                 for b in k.bytes() { mix(b); }
@@ -7872,12 +7973,78 @@ impl Sim {
                     slaughter_designated: false,
                     next_product_tick: self.tick
                         + self.params.animals.product_interval_ticks,
-                    last_move_tick: self.tick });
+                    last_move_tick: self.tick,
+                    enter_x: None, enter_y: None });
                 placed += 1;
             }
         }
     }
+    /// Wildlife migration (Hu 2026-12-31): animals that are
+    /// not part of the original map enter from the border.
+    /// When wild population drops below the initial plan,
+    /// one migrant of a depleted species walks in.
+    fn tick_animal_migration(&mut self) {
+        let interval = self.params.animals
+            .migration_interval_ticks;
+        if interval == 0 || self.tick % interval != 0 {
+            return;
+        }
+        let area = (self.w as usize) * (self.h as usize);
+        let plan: [(&str, usize); 5] = [("rabbit", 8),
+            ("chicken", 6), ("fox", 4), ("deer", 4),
+            ("goat", 4)];
+        for (species, base) in plan {
+            let target = ((base * area) + 5_000) / 10_000;
+            let wild = self.animals.iter()
+                .filter(|a| a.species == species && !a.tamed)
+                .count();
+            if wild >= target { continue; }
+            let id = self.next_animal_id;
+            self.next_animal_id += 1;
+            let edge = self.edge_cell(0xA111_0000,
+                id as u64, 0);
+            // inland grazing cell away from camp
+            let mut rng = Rng::new(self.world_seed
+                ^ 0xA111_0001
+                ^ (id as u64).wrapping_mul(0x9E37_79B9));
+            let (camp_x, camp_y) = (self.w / 2, self.h / 2);
+            let mut dest = self.camp_cell(12, 12);
+            for _ in 0..40 {
+                let x = 3 + rng.below(
+                    (self.w - 6).max(1) as u64) as i32;
+                let y = 3 + rng.below(
+                    (self.h - 6).max(1) as u64) as i32;
+                if (x - camp_x).abs() + (y - camp_y).abs() <= 8 {
+                    continue;
+                }
+                if self.walkable_at(x, y)
+                    && !matches!(self.terrain_at(x, y),
+                        Terrain::ShallowWater
+                        | Terrain::DeepWater) {
+                    dest = (x, y);
+                    break;
+                }
+            }
+            self.animals.push(Animal { id,
+                species: species.into(), x: edge.0, y: edge.1,
+                health: 100.0, hunger: 80.0, tamed: false,
+                owner_id: None, bond: 0.0, tame_progress: 0.0,
+                tame_designated: false, hunt_designated: false,
+                slaughter_designated: false,
+                next_product_tick: self.tick + self.params
+                    .animals.product_interval_ticks,
+                last_move_tick: self.tick,
+                enter_x: Some(dest.0), enter_y: Some(dest.1) });
+            self.emit("animal_migrated", None,
+                &[("animal", id.to_string()),
+                  ("species", species.to_string()),
+                  ("x", edge.0.to_string()),
+                  ("y", edge.1.to_string())]);
+            return; // one migrant per interval
+        }
+    }
     fn tick_animals(&mut self) {
+        self.tick_animal_migration();
         let interval = self.params.animals.move_interval_ticks.max(1);
         let mut products: Vec<(String, i32, i32, u32)> = vec![];
         for ai in 0..self.animals.len() {
@@ -7933,9 +8100,17 @@ impl Sim {
                     _ => self.nearest_stockpile((a.x, a.y))
                         .unwrap_or((50, 50)),
                 }
+            } else if let (Some(ex), Some(ey)) =
+                (a.enter_x, a.enter_y) {
+                (ex, ey) // migrant walking in from the border
             } else { (a.x, a.y) };
             let dist = (tx - a.x).abs() + (ty - a.y).abs();
-            let dir = if a.tamed && dist > 3 {
+            if !a.tamed && a.enter_x.is_some() && dist <= 2 {
+                self.animals[ai].enter_x = None;
+                self.animals[ai].enter_y = None;
+            }
+            let dir = if (a.tamed || a.enter_x.is_some())
+                && dist > 3 {
                 // step toward target, deterministic tie-break
                 if (tx - a.x).abs() >= (ty - a.y).abs() {
                     ((tx - a.x).signum(), 0)
@@ -7948,8 +8123,14 @@ impl Sim {
                     3 => (0, -1), _ => (0, 0),
                 }
             };
-            let (nx, ny) = (a.x + dir.0, a.y + dir.1);
-            if dir != (0, 0) && self.walkable_at(nx, ny)
+            let step = if !a.tamed && a.enter_x.is_some()
+                && dist > 2 {
+                self.walk_step(a.x, a.y, tx, ty)
+            } else { None };
+            let (nx, ny) = step
+                .unwrap_or((a.x + dir.0, a.y + dir.1));
+            if (nx, ny) != (a.x, a.y)
+                && self.walkable_at(nx, ny)
                 && !matches!(self.terrain_at(nx, ny),
                     Terrain::DeepWater) {
                 self.animals[ai].x = nx;
@@ -8324,15 +8505,24 @@ impl Sim {
             prices.insert(item.to_string(),
                 (base * (1.0 - fluct + 2.0 * fluct * f)).max(0.5));
         }
+        // border entry: spawn on the map edge, walk to camp;
+        // the stay clock starts when it actually arrives
+        let edge = self.edge_cell(0xCA9A_0000, seq as u64, 0);
+        let dest = self.camp_cell(8, 4);
         self.caravan = Some(Caravan { id,
             name: names[(seq as usize) % names.len()].into(),
-            x: 58, y: 54, arrived_tick: self.tick,
+            x: edge.0, y: edge.1, arrived_tick: self.tick,
             leaves_tick: self.tick
                 + self.params.trade.stay_ticks.max(1),
+            state: "arriving".into(),
+            dest_x: dest.0, dest_y: dest.1,
+            exit_x: edge.0, exit_y: edge.1,
+            last_move_tick: self.tick,
             stock, prices });
         self.emit("caravan_arrived", None,
             &[("caravan", id.to_string()),
-              ("x", "58".into()), ("y", "54".into())]);
+              ("x", edge.0.to_string()),
+              ("y", edge.1.to_string())]);
         id
     }
     /// Comms for remote ordering: a powered terminal or relay
@@ -8383,14 +8573,91 @@ impl Sim {
                   ("order", order.id.to_string()),
                   ("x", sx.to_string()), ("y", sy.to_string())]);
         }
-        if let Some(c) = &self.caravan {
-            if self.tick >= c.leaves_tick {
-                let id = c.id;
-                self.caravan = None;
-                self.next_caravan_tick = self.tick
-                    + self.params.trade.interval_ticks.max(1);
-                self.emit("caravan_departed", None,
-                    &[("caravan", id.to_string())]);
+        if let Some(c) = self.caravan.clone() {
+            // border travel: arriving walks edge -> camp,
+            // trading stays until leaves_tick, leaving walks
+            // camp -> edge and disappears only at the border
+            let interval = self.params.trade
+                .move_interval_ticks.max(1);
+            let due = self.tick.saturating_sub(c.last_move_tick)
+                >= interval;
+            match c.state.as_str() {
+                "arriving" => {
+                    let dist = (c.dest_x - c.x).abs()
+                        + (c.dest_y - c.y).abs();
+                    if dist <= 1 {
+                        if let Some(car) = &mut self.caravan {
+                            car.state = "trading".into();
+                            car.arrived_tick = self.tick;
+                            car.leaves_tick = self.tick
+                                + self.params.trade
+                                    .stay_ticks.max(1);
+                        }
+                    } else if due {
+                        let step = self.walk_step(
+                            c.x, c.y, c.dest_x, c.dest_y);
+                        if let Some(car) = &mut self.caravan {
+                            car.last_move_tick = self.tick;
+                            match step {
+                                Some((nx, ny)) => {
+                                    car.x = nx; car.y = ny;
+                                }
+                                // no path: trade where it stands
+                                None => {
+                                    car.state = "trading".into();
+                                    car.arrived_tick = self.tick;
+                                    car.leaves_tick = self.tick
+                                        + self.params.trade
+                                            .stay_ticks.max(1);
+                                }
+                            }
+                        }
+                    }
+                }
+                "leaving" => {
+                    if self.at_edge(c.x, c.y)
+                        || (c.x, c.y) == (c.exit_x, c.exit_y) {
+                        self.caravan = None;
+                        self.next_caravan_tick = self.tick
+                            + self.params.trade
+                                .interval_ticks.max(1);
+                        self.emit("caravan_departed", None,
+                            &[("caravan", c.id.to_string()),
+                              ("x", c.x.to_string()),
+                              ("y", c.y.to_string())]);
+                    } else if due {
+                        let step = self.walk_step(
+                            c.x, c.y, c.exit_x, c.exit_y);
+                        let alt = self.edge_cell(
+                            0xCA9A_0000, c.id as u64, 3);
+                        if let Some(car) = &mut self.caravan {
+                            car.last_move_tick = self.tick;
+                            if let Some((nx, ny)) = step {
+                                car.x = nx; car.y = ny;
+                            } else {
+                                // boxed in: head for nearest
+                                // border cell instead
+                                car.exit_x = alt.0;
+                                car.exit_y = alt.1;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if self.tick >= c.leaves_tick {
+                        let alt = self.edge_cell(
+                            0xCA9A_0000, c.id as u64, 0);
+                        if let Some(car) = &mut self.caravan {
+                            car.state = "leaving".into();
+                            car.last_move_tick = self.tick;
+                            if car.exit_x == 0 && car.exit_y == 0 {
+                                // old save: pick an exit edge
+                                car.exit_x = alt.0;
+                                car.exit_y = alt.1;
+                            }
+                        }
+                    }
+                }
             }
         } else if self.tick >= self.next_caravan_tick {
             self.spawn_caravan();
@@ -8472,6 +8739,10 @@ impl Sim {
         }
         let Some(caravan) = self.caravan.clone() else {
             return Err("no caravan present".into()) };
+        if caravan.state != "trading" {
+            return Err("caravan has not reached the camp yet"
+                .into());
+        }
         let price = caravan.prices.get(&item).copied()
             .ok_or_else(|| format!("caravan does not trade {item}"))?;
         match op {
@@ -8567,6 +8838,7 @@ impl Sim {
             "caravan": self.caravan.as_ref().map(|c| {
                 serde_json::json!({
                     "id": c.id, "name": c.name, "x": c.x, "y": c.y,
+                    "state": c.state,
                     "arrived_tick": c.arrived_tick,
                     "leaves_tick": c.leaves_tick,
                     "stock": c.stock,
@@ -9378,7 +9650,10 @@ impl Sim {
 
     fn incidents_snapshot(&self) -> Vec<serde_json::Value> {
         self.incidents.iter()
-            .filter(|i| i.status == "active" || i.status == "pending")
+            .filter(|i| i.status == "active"
+                || i.status == "pending"
+                || (i.kind == "refugee"
+                    && i.phase == "leaving"))
             .map(|i| serde_json::to_value(i).unwrap_or(serde_json::Value::Null))
             .collect()
     }
@@ -12995,7 +13270,9 @@ mod tests {
         sim.pawns[0].hunger = 15.0;
         assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
             Some("core:eat"), "hunger must outrank sleep even in sleep block");
-        // Running core:sleep job must be interrupted on critical starvation
+        // Running core:sleep job must be interrupted on critical
+        // starvation (T-CORE-10: sleepers only wake below 5)
+        sim.pawns[0].hunger = 4.0;
         sim.pawns[0].job = Some(Job {
             action_id: "core:sleep".into(),
             tx: sim.pawns[0].x, ty: sim.pawns[0].y, work_left: 50,
@@ -13019,7 +13296,45 @@ mod tests {
             Some("core:gather"), "step() must start core:gather when critically starving");
     }
 
-    #[test]
+        #[test]
+    fn old_save_sleep_job_and_params_migrated_on_load() {
+        // T-CORE-10 (Hu deployed a83283e, still wakes):
+        // autoloaded pre-fix save carries a 60-tick sleep job.
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        sim.tick = 3300;
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[0].hunger = 70.0; sim.pawns[0].sleep = 44.0;
+        sim.pawns[0].safety = 90.0;
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:sleep".into(), tx: x, ty: y,
+            work_left: 60, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        let save = sim.save_json();
+        let mut sim2 = Sim::new(7);
+        // stale host params must not survive a load
+        sim2.params.recovery.sleep_per_tick = 2.0;
+        sim2.params.needs.hunger_decay_sleep_factor = 1.0;
+        sim2.load_json(&save).unwrap();
+        assert_eq!(sim2.params.recovery.sleep_per_tick, 0.055);
+        assert_eq!(sim2.params.needs.hunger_decay_sleep_factor, 0.35);
+        assert_eq!(sim2.pawns[0].job.as_ref().unwrap().work_left, 1200,
+            "old 60-tick sleep job extended on load");
+        let mut continuous = 0u64;
+        for _ in 0..300 {
+            sim2.step();
+            if sim2.pawns[0].job.as_ref()
+                .map_or(false, |j| j.action_id == "core:sleep") {
+                continuous += 1;
+            } else { break; }
+        }
+        assert_eq!(continuous, 300,
+            "autoloaded pawn stays asleep, job={:?}",
+            sim2.pawns[0].job.as_ref().map(|j| &j.action_id));
+    }
+#[test]
     fn sleep_not_fragmented_and_schedule_transitions() {
         // T-CORE-09 audit (Hu: 幾乎下去就醒來 / 作息正常嗎):
         // 3-pawn 3-day measurement showed every pawn waking at
@@ -14086,6 +14401,20 @@ mod tests {
         sim.next_caravan_tick = sim.tick;
         sim.run(2);
         assert!(sim.caravan.is_some(), "caravan arrived");
+        // border entry: it walks in before trading opens
+        assert_eq!(sim.caravan.as_ref().unwrap().state,
+            "arriving");
+        assert!(sim.apply_trade_cmd(&serde_json::json!(
+            {"op": "buy", "item": "medicine", "amount": 1}))
+            .is_err(), "no trade while walking in");
+        for _ in 0..3000 {
+            if sim.caravan.as_ref()
+                .map_or(true, |c| c.state == "trading") { break; }
+            sim.tick += 6;
+            sim.tick_trade();
+        }
+        assert_eq!(sim.caravan.as_ref().unwrap().state,
+            "trading", "caravan reached camp");
         let snap = sim.snapshot();
         assert!(snap["trade"]["caravan"]["prices"]["medicine"]
             ["buy"].as_f64().unwrap() > 0.0);
@@ -14108,6 +14437,95 @@ mod tests {
         assert!(sim.apply_trade_cmd(&serde_json::json!(
             {"op": "buy", "item": "medicine", "amount": 999}))
             .is_err(), "caravan stock is finite");
+    }
+
+    #[test]
+    fn border_entry_caravan_refugee_raid_migration() {
+        // caravan: edge spawn -> walk in -> trade -> walk out
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        sim.spawn_caravan();
+        let c = sim.caravan.clone().unwrap();
+        assert!(sim.at_edge(c.x, c.y),
+            "caravan spawns on border ({},{})", c.x, c.y);
+        assert_eq!(c.state, "arriving");
+        for _ in 0..4000 {
+            if sim.caravan.as_ref()
+                .map_or(true, |c| c.state == "trading") { break; }
+            sim.tick += 6; sim.tick_trade();
+        }
+        let c = sim.caravan.clone().unwrap();
+        assert_eq!(c.state, "trading");
+        assert!((c.x - 58).abs() + (c.y - 54).abs() <= 2,
+            "caravan at camp ({},{})", c.x, c.y);
+        // departure: walks back, disappears only at border
+        sim.caravan.as_mut().unwrap().leaves_tick = sim.tick;
+        let mut saw_leaving_inland = false;
+        for _ in 0..4000 {
+            if sim.caravan.is_none() { break; }
+            let c = sim.caravan.clone().unwrap();
+            if c.state == "leaving" && !sim.at_edge(c.x, c.y) {
+                saw_leaving_inland = true;
+            }
+            sim.tick += 6; sim.tick_trade();
+        }
+        assert!(saw_leaving_inland, "caravan walks out");
+        assert!(sim.caravan.is_none(), "gone at border");
+        assert!(sim.has_event("caravan_departed", None));
+
+        // refugee: edge spawn -> walk in -> refuse -> walk out
+        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let id = sim.spawn_refugee();
+        let inc = sim.incidents.iter()
+            .find(|i| i.id == id).unwrap().clone();
+        assert!(sim.at_edge(inc.x, inc.y),
+            "refugee spawns on border ({},{})", inc.x, inc.y);
+        assert_eq!(inc.phase, "arriving");
+        for _ in 0..4000 {
+            let inc = sim.incidents.iter()
+                .find(|i| i.id == id).unwrap();
+            if inc.phase == "waiting" { break; }
+            sim.tick += 6; sim.tick_refugee_travel();
+        }
+        let inc = sim.incidents.iter()
+            .find(|i| i.id == id).unwrap().clone();
+        assert_eq!(inc.phase, "waiting");
+        assert!((inc.x - 56).abs() + (inc.y - 56).abs() <= 2,
+            "refugee at camp ({},{})", inc.x, inc.y);
+        sim.apply_incident_cmd(&serde_json::json!(
+            {"op": "refuse_refugee", "id": id})).unwrap();
+        assert_eq!(sim.incidents.iter()
+            .find(|i| i.id == id).unwrap().phase, "leaving");
+        for _ in 0..4000 {
+            if !sim.incidents.iter().any(|i| i.id == id) {
+                break;
+            }
+            sim.tick += 6; sim.tick_refugee_travel();
+        }
+        assert!(!sim.incidents.iter().any(|i| i.id == id),
+            "refused refugee left via border");
+
+        // raid hostiles spawn on the border (250 map too)
+        let mut sim = Sim::new_with_size(42, 250, 250);
+        sim.spawn_raid();
+        assert!(!sim.hostiles.is_empty());
+        for h in &sim.hostiles {
+            assert!(h.x <= 7 || h.y <= 7
+                || h.x >= sim.w - 8 || h.y >= sim.h - 8,
+                "hostile at border ({},{})", h.x, h.y);
+        }
+
+        // animal migration: depleted species walks in
+        let mut sim = Sim::new(42);
+        sim.animals.retain(|a| a.species != "rabbit");
+        sim.tick = sim.params.animals
+            .migration_interval_ticks;
+        sim.tick_animal_migration();
+        let mig = sim.animals.iter()
+            .find(|a| a.species == "rabbit").unwrap().clone();
+        assert!(sim.at_edge(mig.x, mig.y),
+            "migrant rabbit at border ({},{})", mig.x, mig.y);
+        assert!(mig.enter_x.is_some(), "migrant walks inland");
+        assert!(sim.has_event("animal_migrated", None));
     }
 
     #[test]
@@ -20511,15 +20929,24 @@ impl Sim {
                     |t| self.tick >= t))
             .map(|i| i.id).collect();
         for id in expired {
+            let alt = self.edge_cell(0x9EF0_0000, id as u64, 0);
+            // unanswered: walk back to the border, then leave
             if let Some(inc) = self.incidents.iter_mut()
                 .find(|i| i.id == id) {
                 inc.status = "resolved".into();
                 inc.resolved_tick = Some(self.tick);
                 inc.detail = "left".into();
+                inc.phase = "leaving".into();
+                inc.last_move_tick = self.tick;
+                if inc.exit_x.is_none() {
+                    inc.exit_x = Some(alt.0);
+                    inc.exit_y = Some(alt.1);
+                }
             }
             self.emit("refugee_left", None,
                 &[("incident", id.to_string())]);
         }
+        self.tick_refugee_travel();
         if self.tick < self.next_event_tick { return; }
         self.next_event_tick = self.tick + self.params.events
             .story_interval_ticks.max(1);
@@ -20529,12 +20956,63 @@ impl Sim {
             0 => { self.spawn_refugee(); }
             1 => { if !self.fail_old_equipment() {
                        self.spawn_refugee(); } }
-            _ => { if self.caravan.is_some() {
+            _ => { if self.caravan.as_ref().map_or(false,
+                       |c| c.state == "trading") {
                        self.caravan_ambush();
                    } else if !self.fail_old_equipment() {
                        self.spawn_refugee();
                    } }
         }
+    }
+    /// Refugee border travel: arriving walks edge -> camp
+    /// waiting point, leaving walks back and the incident is
+    /// removed only once the border is reached.
+    fn tick_refugee_travel(&mut self) {
+        let interval = self.params.events
+            .refugee_move_interval_ticks.max(1);
+        let mut gone: Vec<u32> = vec![];
+        for idx in 0..self.incidents.len() {
+            let inc = self.incidents[idx].clone();
+            if inc.kind != "refugee"
+                || !matches!(inc.phase.as_str(),
+                    "arriving" | "leaving") { continue; }
+            let (tx, ty) = if inc.phase == "arriving" {
+                (inc.dest_x.unwrap_or(inc.x),
+                 inc.dest_y.unwrap_or(inc.y))
+            } else {
+                (inc.exit_x.unwrap_or(inc.x),
+                 inc.exit_y.unwrap_or(inc.y))
+            };
+            let dist = (tx - inc.x).abs() + (ty - inc.y).abs();
+            if inc.phase == "arriving" && dist <= 1 {
+                self.incidents[idx].phase = "waiting".into();
+                continue;
+            }
+            if inc.phase == "leaving"
+                && (self.at_edge(inc.x, inc.y) || dist == 0) {
+                gone.push(inc.id);
+                continue;
+            }
+            if self.tick.saturating_sub(inc.last_move_tick)
+                < interval { continue; }
+            let step = self.walk_step(inc.x, inc.y, tx, ty);
+            let alt_edge = self.edge_cell(0x9EF0_0000,
+                inc.id as u64, 3);
+            let cur = &mut self.incidents[idx];
+            cur.last_move_tick = self.tick;
+            match step {
+                Some((nx, ny)) => { cur.x = nx; cur.y = ny; }
+                None if cur.phase == "arriving" => {
+                    cur.phase = "waiting".into();
+                }
+                None => {
+                    // boxed in: aim for another border cell
+                    cur.exit_x = Some(alt_edge.0);
+                    cur.exit_y = Some(alt_edge.1);
+                }
+            }
+        }
+        self.incidents.retain(|i| !gone.contains(&i.id));
     }
     pub fn spawn_refugee(&mut self) -> u32 {
         let names = ["阿澈", "小滿", "諾亞", "白露", "阿朔", "青禾"];
@@ -20563,16 +21041,22 @@ impl Sim {
                 personality_scores: attr.personality,
             }
         };
+        let edge = self.edge_cell(0x9EF0_0000, id as u64, 0);
+        let dest = self.camp_cell(6, 6);
         self.incidents.push(Incident { id,
-            kind: "refugee".into(), x: 56, y: 56,
+            kind: "refugee".into(), x: edge.0, y: edge.1,
             started_tick: self.tick, status: "pending".into(),
             resolved_tick: None, name: name.clone(),
             expires_tick: Some(self.tick + self.params.events
                 .refugee_deadline_ticks),
             detail: "seeking_shelter".into(),
-            preview: Some(preview) });
+            preview: Some(preview), phase: "arriving".into(),
+            dest_x: Some(dest.0), dest_y: Some(dest.1),
+            exit_x: Some(edge.0), exit_y: Some(edge.1),
+            last_move_tick: self.tick });
         self.emit("incident_refugee", None,
-            &[("x", "56".into()), ("y", "56".into()),
+            &[("x", edge.0.to_string()),
+              ("y", edge.1.to_string()),
               ("name", name), ("incident", id.to_string())]);
         id
     }
@@ -20606,8 +21090,9 @@ impl Sim {
             kind: "equipment_failure".into(), x, y,
             started_tick: self.tick, status: "active".into(),
             resolved_tick: None, name: structure.clone(),
-            expires_tick: None, detail: "old_equipment".into(),
-            preview: None });
+            expires_tick: None, detail: "old_equipment".into(), preview: None,
+            phase: String::new(), dest_x: None, dest_y: None,
+            exit_x: None, exit_y: None, last_move_tick: 0 });
         self.emit("incident_equipment_failure", None,
             &[("x", x.to_string()), ("y", y.to_string()),
               ("structure", structure)]);
@@ -20638,7 +21123,9 @@ impl Sim {
             started_tick: self.tick, status: "active".into(),
             resolved_tick: None, name: c.name.clone(),
             expires_tick: Some(self.tick + 600),
-            detail: format!("lost:{lost}"), preview: None });
+            detail: format!("lost:{lost}"), preview: None,
+            phase: String::new(), dest_x: None, dest_y: None,
+            exit_x: None, exit_y: None, last_move_tick: 0 });
         self.emit("incident_caravan_ambush", None,
             &[("x", c.x.to_string()), ("y", c.y.to_string()),
               ("caravan", c.name), ("lost", lost.to_string())]);
@@ -20687,8 +21174,10 @@ impl Sim {
                             Species::Human)
                     }
                 };
+                let (rx, ry) = (self.incidents[idx].x,
+                                self.incidents[idx].y);
                 self.pawns.push(Pawn {
-                    id: pid, char_index: None, char_id: None, name: name.clone(), x: 56, y: 56,
+                    id: pid, char_index: None, char_id: None, name: name.clone(), x: rx, y: ry,
                     hunger: 55.0, sleep: 70.0, belonging: 45.0,
                     entertainment: 50.0, hygiene: 60.0,
                     safety: 55.0, mood: 55.0, job: None,
@@ -20719,8 +21208,8 @@ impl Sim {
                     Some(self.tick);
                 self.incidents[idx].detail = "accepted".into();
                 self.emit("refugee_accepted", Some(pid),
-                    &[("name", name), ("x", "56".into()),
-                      ("y", "56".into())]);
+                    &[("name", name), ("x", rx.to_string()),
+                      ("y", ry.to_string())]);
                 Ok(serde_json::json!({"id": id,
                     "pawn_id": pid, "status": "accepted"}))
             }
@@ -20733,6 +21222,14 @@ impl Sim {
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
                 self.incidents[idx].detail = "refused".into();
+                self.incidents[idx].phase = "leaving".into();
+                self.incidents[idx].last_move_tick = self.tick;
+                if self.incidents[idx].exit_x.is_none() {
+                    let e = self.edge_cell(0x9EF0_0000,
+                        id as u64, 0);
+                    self.incidents[idx].exit_x = Some(e.0);
+                    self.incidents[idx].exit_y = Some(e.1);
+                }
                 for p in &mut self.pawns {
                     if p.alive {
                         p.mood = (p.mood - 2.0).max(0.0);
@@ -21290,8 +21787,11 @@ impl Sim {
     /// when nothing was gathered -- never conjured loot).
     fn complete_expedition(&mut self, idx: usize) {
         let e = self.expeditions[idx].clone();
-        let (sx, sy) = self.nearest_stockpile((50, 50))
-            .unwrap_or((50, 50));
+        // border entry: the party re-enters from the map
+        // edge with its loot and walks home (haul brings
+        // the goods in), instead of popping into camp
+        let (sx, sy) = self.edge_cell(0xE99E_0000,
+            e.id as u64, 0);
         let mut loot_total = e.loot.clone();
         for m in &e.party {
             for (k, v) in &m.carrying {
@@ -21315,10 +21815,14 @@ impl Sim {
         for pid in &e.member_ids {
             let member = e.party.iter()
                 .find(|m| m.pawn_id == *pid);
+            let off = e.member_ids.iter()
+                .position(|m| m == pid).unwrap_or(0) as i32;
+            let cell = self.edge_cell(0xE99E_0000,
+                e.id as u64, off * 2);
             if let Some(p) = self.pawns.iter_mut()
                 .find(|q| q.id == *pid) {
                 p.away = false; p.expedition_id = None;
-                p.x = 54; p.y = 54;
+                p.x = cell.0; p.y = cell.1;
                 if let Some(m) = member {
                     p.hunger = m.hunger.clamp(0.0, 100.0);
                     p.sleep = m.sleep.clamp(0.0, 100.0);
@@ -21884,6 +22388,10 @@ impl Sim {
             return Err(format!("unsupported save version {version}"));
         }
         self.tick = v["tick"].as_u64().unwrap_or(0);
+        // T-CORE-10: params are not saved; reset to bundled
+        // defaults so a host/scenario override cannot leak
+        // stale sleep/hunger values into a loaded save.
+        self.params = Params::default();
         let n = (self.w * self.h) as usize;
         self.terrain = vec![Terrain::Grass; n];
         self.objects = vec![None; n];
@@ -21958,6 +22466,16 @@ impl Sim {
                             .position(|d| &d.id == id)
                             .map(|idx| idx as u32);
                     }
+                }
+            }
+        }
+        // T-CORE-10: pre-T-CORE-08 saves carry sleep jobs
+        // capped at 60 ticks; extend to the 1200-tick cap so
+        // autoloaded pawns do not wake minutes after lying down.
+        for p in &mut self.pawns {
+            if let Some(j) = p.job.as_mut() {
+                if j.action_id == "core:sleep" && j.work_left < 1200 {
+                    j.work_left = 1200;
                 }
             }
         }
@@ -22851,22 +23369,14 @@ impl Sim {
     pub fn spawn_raid(&mut self) -> u32 {
         let seq = self.raid_seq;
         self.raid_seq += 1;
-        let mut rng = Rng::new(self.world_seed
-            ^ 0x9A1D_0000 ^ (seq as u64).wrapping_mul(0x9E37_79B9));
-        let side = rng.below(4);
-        let along = 20 + rng.below(60) as i32;
-        let (mw, mh) = (self.w, self.h);
-        let edge = |i: i32| -> (i32, i32) {
-            let a = (along + i * 2).clamp(1, 98);
-            match side {
-                0 => (a, 1),       // north
-                1 => (a, mh - 2),  // south
-                2 => (1, a),       // west
-                _ => (mw - 2, a),  // east
-            }
-        };
+        // border entry on the actual map size (the old
+        // along-coordinate clamp assumed a 100x100 map)
         let (wolves, raiders) = self.raid_composition();
-        let (ix, iy) = edge(0);
+        let edge_cells: Vec<(i32, i32)> =
+            (0..(wolves + raiders).max(1) as i32)
+                .map(|i| self.edge_cell(0x9A1D_0000,
+                    seq as u64, i * 2)).collect();
+        let (ix, iy) = edge_cells[0];
         let id = self.next_incident_id;
         self.next_incident_id += 1;
         self.incidents.push(Incident { id, kind: "raid".into(),
@@ -22874,17 +23384,19 @@ impl Sim {
             status: "active".into(), resolved_tick: None,
             name: String::new(), expires_tick: None,
             detail: format!("wolves:{wolves},raiders:{raiders}"),
-            preview: None });
+            preview: None, phase: String::new(),
+            dest_x: None, dest_y: None, exit_x: None,
+            exit_y: None, last_move_tick: 0 });
         let mut i = 0;
         for _ in 0..wolves {
-            let (x, y) = edge(i); i += 1;
+            let (x, y) = edge_cells[i as usize]; i += 1;
             let (x, y) = if self.walkable_at(x, y) { (x, y) }
                 else { self.nearest_walkable(x, y)
                     .unwrap_or((x, y)) };
             self.spawn_hostile("wolf", x, y, Some(id));
         }
         for _ in 0..raiders {
-            let (x, y) = edge(i); i += 1;
+            let (x, y) = edge_cells[i as usize]; i += 1;
             let (x, y) = if self.walkable_at(x, y) { (x, y) }
                 else { self.nearest_walkable(x, y)
                     .unwrap_or((x, y)) };
@@ -25466,7 +25978,11 @@ pub struct TradeParams {
     pub relay_delivery_factor: f32,
     #[serde(default = "default_relay_factor")]
     pub relay_fee_factor: f32,
+    /// Ticks per tile walking in from / out to the border.
+    #[serde(default = "default_travel_interval")]
+    pub move_interval_ticks: u64,
 }
+fn default_travel_interval() -> u64 { 6 }
 fn default_remote_markup() -> f32 { 1.35 }
 fn default_remote_fee() -> i64 { 2 }
 fn default_remote_delivery() -> u64 { 3600 }
@@ -25476,7 +25992,7 @@ impl Default for TradeParams { fn default() -> Self { TradeParams {
     stay_ticks: 3600, sell_price_factor: 0.6,
     price_fluctuation: 0.3, remote_markup: 1.35, remote_fee: 2,
     remote_delivery_ticks: 3600, relay_delivery_factor: 0.6,
-    relay_fee_factor: 0.6 } } }
+    relay_fee_factor: 0.6, move_interval_ticks: 6 } } }
 /// Animals (params.json "animals").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AnimalParams {
@@ -25493,7 +26009,13 @@ pub struct AnimalParams {
     pub hunt_base_damage: f32,
     #[serde(default = "default_hunt_hit")]
     pub hunt_base_hit_chance: f32,
+    /// Wildlife migration: every interval, if wild animals
+    /// fell below the initial population, one enters from
+    /// the border (0 = migration off).
+    #[serde(default = "default_migration_interval")]
+    pub migration_interval_ticks: u64,
 }
+fn default_migration_interval() -> u64 { 7200 }
 fn default_hunt_work() -> u32 { 45 }
 fn default_slaughter_work() -> u32 { 50 }
 fn default_hunt_damage() -> f32 { 38.0 }
@@ -25503,7 +26025,8 @@ impl Default for AnimalParams { fn default() -> Self { AnimalParams {
     tame_work: 60, tame_food_cost: 1,
     pet_belonging_per_tick: 0.01, pet_radius: 4,
     hunt_work: 45, slaughter_work: 50, hunt_base_damage: 38.0,
-    hunt_base_hit_chance: 0.62 } } }
+    hunt_base_hit_chance: 0.62,
+    migration_interval_ticks: 7200 } } }
 /// Faction demands (params.json "factions").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct FactionParams {
@@ -25731,6 +26254,9 @@ pub struct EventParams {
     pub refugee_deadline_ticks: u64,
     #[serde(default = "default_ambush_chance")]
     pub caravan_ambush_chance: f32,
+    /// Ticks per tile for a refugee walking in / out.
+    #[serde(default = "default_travel_interval")]
+    pub refugee_move_interval_ticks: u64,
 }
 fn default_story_interval() -> u64 { 7200 }
 fn default_refugee_deadline() -> u64 { 3600 }
@@ -25742,7 +26268,8 @@ impl Default for EventParams { fn default() -> Self { EventParams {
     fire_damage_per_tick: 1, fire_spread_prob: 0.25,
     fire_spread_interval: 40, tank_leak_interval: 60,
     extinguish_work: 30, repair_work: 50, story_interval_ticks: 7200,
-    refugee_deadline_ticks: 3600, caravan_ambush_chance: 0.35 } } }
+    refugee_deadline_ticks: 3600, caravan_ambush_chance: 0.35,
+    refugee_move_interval_ticks: 6 } } }
 /// L3 direction strength + AI chat throttling (params.json "ai").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AiParams {

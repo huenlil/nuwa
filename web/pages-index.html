@@ -1305,7 +1305,7 @@ const colors=['#2e4630','#1e5c2e','#888','#c9a86a','#7a5c3e','#5c7a8a'];
 const acts=['core:chop','core:gather','core:eat','core:sleep','core:socialize','core:relax','core:wash','example.survival_workshop:purify_water','example.survival_workshop:preserve_food','example.survival_workshop:repair_machine'];
 let W=null, speedV=1;
 async function initWasm(){
-  const {instance}=await WebAssembly.instantiateStreaming(fetch('nuwa_core.wasm'),{});
+  const {instance}=await WebAssembly.instantiateStreaming(fetch('nuwa_core.wasm?v='+encodeURIComponent(VERSION)),{});
   W=instance.exports; W.nuwa_init();
   let mode='free';
   try{const st=JSON.parse(localStorage.getItem(

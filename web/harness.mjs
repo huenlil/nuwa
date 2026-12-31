@@ -1441,6 +1441,10 @@ const checks = [
     && !html.includes('<div>${desc}</div>')
     && html.includes('function renderHelpList()')
     && html.includes("sec('物件說明',OBJ_INFO)")],
+  ['T-CORE-10 wasm cache-bust by VERSION (no stale core)',
+    !html.includes("fetch('nuwa_core.wasm')")
+    && (!html.includes('nuwa_core.wasm')
+      || html.includes("nuwa_core.wasm?v='+encodeURIComponent(VERSION)"))],
   ['T-WEB-11 no world seed in topbar/pop detail (settings seed tab only)',
     !html.includes("'<br>種子 '+String(snap.share_code")
     && !surv.survHtml.includes('種子')
