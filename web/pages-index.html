@@ -34,7 +34,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #survivalbar .surv{display:inline-flex;gap:4px;align-items:center;padding:3px 10px;border:1.5px solid rgba(240,232,220,.38);border-radius:999px;background:rgba(240,232,220,.09);font-size:13px}
 #survivalbar .surv.warn{color:#F2C879;border-color:var(--warn);background:rgba(185,127,46,.28)}
 #survivalbar .surv.crit{color:#FFE0D4;border-color:var(--vermillion);background:rgba(200,90,68,.38);font-weight:700}
-#topbar{top:152px;left:10px;max-width:190px;font-size:14px;line-height:1.7;max-height:58vh;overflow:auto}
+#topbar{top:346px;bottom:132px;right:10px;width:min(170px,20vw);box-sizing:border-box;font-size:13px;line-height:1.6;overflow:auto}
 #events{top:58px;right:10px;width:min(300px,32vw);box-sizing:border-box;max-height:17vh;overflow:auto;font-size:12px;color:var(--ink)}
 #clockbar{bottom:58px;right:10px;font-size:13px;text-align:right;line-height:1.6}
 #clockbar #tick{font-weight:600}
@@ -52,7 +52,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #pawnbar small{font-size:11px;line-height:1.35}
 #pawnbar .mood{width:100%;height:6px;background:var(--track);border-radius:3px;overflow:hidden}
 #pawnbar .mood i{display:block;height:100%;background:var(--moss)}
-#inspector{top:346px;bottom:132px;right:10px;width:min(300px,32vw);box-sizing:border-box;overflow:auto;font-size:12px;line-height:1.4;padding:8px 10px}
+#inspector{top:152px;bottom:132px;left:10px;width:min(300px,32vw);box-sizing:border-box;overflow:auto;font-size:12px;line-height:1.4;padding:8px 10px}
 .insptabs{display:flex;gap:4px;margin:8px 0 4px;position:sticky;top:-12px;background:var(--washi-95);padding:6px 0;z-index:2}
 .insptabs button{flex:1;padding:7px 2px;font-size:14px}
 .insptabs button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
@@ -96,7 +96,8 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #survivalbar,#bottombar{z-index:30}
 #pawnbar,#topbar,#events,#inspector,#clockbar,#terraininfo{z-index:6}
 #events{max-height:118px}
-#inspector{top:346px}
+/* T-WEB-06 left inspector / right events+minimap+stock+clock */
+#inspector{left:10px;right:auto}
 #bottombar button{min-height:44px;flex:none}
 #bottombar button.on{background:var(--vermillion);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #research,#prodwin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
@@ -113,7 +114,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #settingsbody .embedded{position:static!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;border:0;box-shadow:none;padding:0;background:transparent;backdrop-filter:none}
 #settingsbody .embedded .panelx{display:none}
 .hud{font-size:calc(14px*var(--uiscale,1))}
-@media (max-height:760px){#events{max-height:100px}#inspector{top:330px;bottom:124px}}
+@media (max-height:760px){#events{max-height:100px}#inspector{top:146px;bottom:124px}#topbar{top:306px;bottom:124px}}
 /* T-WEB-05 inspector compact + collapsible (Hu: too big, too many windows) */
 #insphead{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:13px}
 #insphead button{min-width:44px;min-height:36px;padding:2px 8px}

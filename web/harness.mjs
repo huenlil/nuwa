@@ -1072,7 +1072,7 @@ const checks = [
   ['T-WEB-04 minimap clear of inspector/events',
     html.includes('function minimapRect()')
     && html.includes('my:196')
-    && html.includes('#inspector{top:346px}')
+    && html.includes('#inspector{top:152px;bottom:132px;left:10px')
     && html.includes('#events{max-height:118px}')],
   ['T-WEB-05 inspector compact/collapsible/exclusive',
     html.includes('width:min(300px,32vw)')
@@ -1082,6 +1082,13 @@ const checks = [
     && html.includes('function openInspector()')
     && html.includes("if(except!=='inspector')setInspCollapsed(true)")
     && html.includes('id="insptoggle"')],
+  ['T-WEB-06 left/right HUD balance',
+    html.includes('#inspector{top:152px;bottom:132px;left:10px;width:min(300px,32vw)')
+    && html.includes('#topbar{top:346px;bottom:132px;right:10px')
+    && html.includes('#events{top:58px;right:10px')
+    && html.includes('#clockbar{bottom:58px;right:10px')
+    && html.includes('#terraininfo{bottom:58px;left:10px')
+    && html.includes('mx:cv.width-mw-10,my:196')],
   ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
