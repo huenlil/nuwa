@@ -1,7 +1,7 @@
 {
   "needs": {
     "hunger_decay": 0.045,
-    "sleep_decay": 0.05,
+    "sleep_decay": 0.025,
     "belonging_decay": 0.04,
     "entertainment_decay": 0.015,
     "hygiene_decay": 0.008,
@@ -12,7 +12,8 @@
     "safety_radius": 8,
     "safety_camp_radius": 16,
     "safety_recover_camp": 0.01,
-    "safety_recover_indoor": 0.02
+    "safety_recover_indoor": 0.02,
+    "hunger_decay_sleep_factor": 0.35
   },
   "thresholds": {
     "hunger_eat": 35,
@@ -34,7 +35,7 @@
   },
   "recovery": {
     "eat_hunger": 55,
-    "sleep_per_tick": 2.0,
+    "sleep_per_tick": 0.055,
     "socialize_belonging": 35,
     "socialize_other_belonging": 15,
     "wash_hygiene": 45,
@@ -163,8 +164,8 @@
     "fire_nearby": -10,
     "sleep_thought_ticks": 1800,
     "bed_comfort": 1.0,
-    "sleeping_bag_comfort": 0.65,
-    "ground_comfort": 0.4
+    "sleeping_bag_comfort": 0.95,
+    "ground_comfort": 0.55
   },
   "indoor": {
     "outdoor_base_temp": 18,

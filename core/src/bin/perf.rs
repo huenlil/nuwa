@@ -172,7 +172,86 @@ fn survival(seed: u64, days: u64, pop: Option<&str>) {
     if !ok { std::process::exit(1); }
 }
 
+/// Schedule audit probe (Hu 2026-12-31: 作息系統真的正常嗎):
+/// `perf schedule <seed> [days]` — default opening 3, no player
+/// input. Per pawn: sleep episodes (start hour, continuous
+/// ticks/hours, needs at wake), and job-category ticks inside
+/// each schedule block (sleep/work/recreation/anything), so
+/// schedule violations (work in sleep block etc.) are visible.
+fn schedule_audit(seed: u64, days: u64) {
+    let mut sim = fresh(seed, 100, None).unwrap();
+    let tpd = sim.params.daynight.ticks_per_day.max(1);
+    let total = tpd * days;
+    let n = sim.pawns.len();
+    // category: sleep | work | leisure | survival | idle
+    let cat = |a: Option<&str>| -> &'static str {
+        match a {
+            None => "idle",
+            Some("core:sleep") => "sleep",
+            Some("core:relax") | Some("core:socialize") => "leisure",
+            Some("core:eat") | Some("core:drink_water")
+            | Some("core:drink_raw") | Some("core:wash")
+            | Some("core:wash_river") | Some("core:charge") => "survival",
+            Some(_) => "work",
+        }
+    };
+    // block -> cat -> ticks, per pawn
+    let mut dist: Vec<std::collections::BTreeMap<(String, &'static str), u64>> =
+        vec![Default::default(); n];
+    let mut episodes: Vec<Vec<String>> = vec![vec![]; n];
+    let mut sleep_start: Vec<Option<u64>> = vec![None; n];
+    let mut prev_sleep: Vec<bool> = vec![false; n];
+    for _ in 0..total {
+        sim.step();
+        for i in 0..n {
+            let p = &sim.pawns[i];
+            if !p.alive { continue; }
+            let block = sim.current_schedule(p).to_string();
+            let c = cat(p.job.as_ref().map(|j| j.action_id.as_str()));
+            *dist[i].entry((block, c)).or_insert(0) += 1;
+            let sleeping = c == "sleep";
+            if sleeping && !prev_sleep[i] {
+                sleep_start[i] = Some(sim.tick);
+            }
+            if !sleeping && prev_sleep[i] {
+                if let Some(s) = sleep_start[i].take() {
+                    let dur = sim.tick - s;
+                    episodes[i].push(format!(
+                        "day{} {:02}:{:02} dur={}t/{:.1}h wake_sleep={:.0} hunger={:.0} safety={:.0} next={:?} block={}",
+                        s / tpd + 1, (s % tpd) * 24 / tpd,
+                        ((s % tpd) * 24 * 60 / tpd) % 60,
+                        dur, dur as f64 / (tpd as f64 / 24.0),
+                        p.sleep, p.hunger, p.safety,
+                        p.job.as_ref().map(|j| j.action_id.clone()),
+                        sim.current_schedule(p)));
+                }
+            }
+            prev_sleep[i] = sleeping;
+        }
+    }
+    println!("SCHEDULE seed={seed} days={days} pawns={n}");
+    for i in 0..n {
+        let p = &sim.pawns[i];
+        println!("pawn{} {} sched={:?}", p.id, p.name, p.schedule);
+        for e in &episodes[i] { println!("  sleep {e}"); }
+        if let Some(s) = sleep_start[i] {
+            println!("  sleep day{} {:02}:00 still asleep at end dur={}t",
+                s / tpd + 1, (s % tpd) * 24 / tpd, sim.tick - s);
+        }
+        for ((block, c), t) in &dist[i] {
+            println!("  {block:<10} {c:<9} {t:>6}t {:5.1}h",
+                *t as f64 / (tpd as f64 / 24.0));
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("schedule") {
+        let seed: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(42);
+        let days: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(3);
+        schedule_audit(seed, days);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("survival") {
         let seed: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(42);
         let days: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(7);

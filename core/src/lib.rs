@@ -942,7 +942,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:eat", "Eat one food from the stockpile.", 10, "stockpile", &[("food", 1)], &[]),
         mk("core:charge", "Recharge power from a colony battery, generator, or standard battery (robots/androids & cyborgs).", 15, "battery", &[], &[]),
         mk("core:research", "Research at a research bench to accumulate research points.", 40, "research_bench", &[], &[]),
-        mk("core:sleep", "Sleep in a bed to restore rest.", 60, "bed", &[], &[]),
+        mk("core:sleep", "Sleep in a bed to restore rest.", 1200, "bed", &[], &[]), // T-CORE-08: 8 game hours (150 ticks/h), early wake when rested
         mk("core:build_wall", "Build a wall segment from wood.", 25, "any", &[("wood", 2)], &[]),
         mk("core:demolish", "Demolish a wall or furniture; floor underneath remains, part of the material is refunded.", 25, "wall", &[], &[]),
         mk("core:pack_sleeping_bag", "Roll up and pack a sleeping bag into a portable item.", 15, "any", &[], &[]),
@@ -2564,6 +2564,14 @@ impl Sim {
                 intent.params["x"].as_i64().unwrap_or(-1) as i32,
                 intent.params["y"].as_i64().unwrap_or(-1) as i32);
         }
+        // T-CORE-09: autonomous intents never yank a running
+        // job (sleep included); only player orders interrupt
+        // (prioritize* calls interrupt_pawn first).
+        if intent.source != "player" && self.auto_l2
+            && self.pawns.iter().any(|p| p.id == intent.pawn_id
+                && p.job.is_some()) {
+            return Err("pawn already has a job".into());
+        }
         // Drafted pawns take only direct player orders: L2/L3
         // autonomous intents are refused until undrafted.
         if intent.source != "player"
@@ -2830,6 +2838,14 @@ impl Sim {
         } else if def.id == "core:chop" && self.is_big_tree(tx, ty) {
             def.work_ticks * 2 // big tree: double felling work
         } else { def.work_ticks };
+        // Overwriting a running job (player direct intent, or
+        // replay submitting a logged intent before the step
+        // that originally freed the pawn) must cancel it
+        // properly -- refund consumes, release reservations --
+        // not silently drop it (T-CORE-09 replay divergence).
+        if self.pawns[pi].job.is_some() {
+            self.interrupt_pawn(intent.pawn_id)?;
+        }
         self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)).or(tame_food), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: animal_target_id });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
@@ -3706,8 +3722,13 @@ impl Sim {
                 return Some(("core:drink_raw".into(), false, None));
             }
         }
-        // Priority #3: Sleep / exhaustion (0.0 threshold for robots)
+        // Priority #3: Sleep / exhaustion (0.0 threshold for robots).
+        // Eat before bed first (T-CORE-09): going to sleep at
+        // hunger ~45 guaranteed a hunger-20 wake-up mid-night.
         if !is_bot && p.sleep < self.sleep_threshold_for(p) {
+            if p.hunger < self.params.thresholds.hunger_eat_late
+                && self.edible_stock(p) > 0 {
+                return Some(("core:eat".into(), false, None)); }
             return Some(("core:sleep".into(), false, None)); }
         // Priority #4: Medical bed rest outranks direction/discretionary work
         if self.needs_bed_rest(p) {
@@ -5136,6 +5157,7 @@ impl Sim {
             self.regrow_cells.remove(&(y, x));
             self.record_object_dirty(x, y);
         }
+        self.tick_schedule_transitions(); // 作息切換打斷不合時段的工作
         self.dispatch_queued_orders(); // Shift-queued player orders first
         self.assign_rescue(); // carry bed-rest patients to a bed
         self.assign_medical(); // doctors to untreated patients
@@ -5240,12 +5262,30 @@ impl Sim {
                         (self.pawns[i].hunger - self.params.needs.hunger_decay * 0.7).max(0.0);
                 }
             } else {
+                // T-CORE-09: hunger decays at the sleep factor
+                // while asleep; full-rate decay (54 over 8h) hit
+                // the hunger-20 interrupt every single night.
+                let sleeping = self.pawns[i].job.as_ref()
+                    .map_or(false, |j| j.action_id == "core:sleep");
+                let hunger_decay = self.params.needs.hunger_decay
+                    * if sleeping {
+                        self.params.needs.hunger_decay_sleep_factor
+                    } else { 1.0 };
                 self.pawns[i].hunger =
-                    (self.pawns[i].hunger - self.params.needs.hunger_decay).max(0.0);
-                let sleep_decay = self.params.needs.sleep_decay
-                    * if self.is_night() && !Self::is_night_owl(&self.pawns[i]) {
-                        self.params.daynight.night_sleep_decay_multiplier } else { 1.0 };
-                self.pawns[i].sleep = (self.pawns[i].sleep - sleep_decay).max(0.0);
+                    (self.pawns[i].hunger - hunger_decay).max(0.0);
+                // T-CORE-08: rest does not decay while actually
+                // sleeping (recovery below is the net gain; decay
+                // previously cancelled most of it at night).
+                if !sleeping {
+                    let sleep_decay = self.params.needs.sleep_decay
+                        * if self.is_night()
+                            && !Self::is_night_owl(&self.pawns[i]) {
+                            self.params.daynight
+                                .night_sleep_decay_multiplier
+                        } else { 1.0 };
+                    self.pawns[i].sleep =
+                        (self.pawns[i].sleep - sleep_decay).max(0.0);
+                }
             }
             // personality multipliers (docs/character-parameters.md)
             let (ext, cur) = self.pawns[i].attr.as_ref()
@@ -5473,6 +5513,15 @@ impl Sim {
                 } else {
                     self.pawns[i].job = None; // boxed in; re-decide
                 }
+            } else if job.action_id == "core:sleep"
+                && self.pawns[i].sleep >= 99.5
+                && self.current_schedule(&self.pawns[i]) != "sleep"
+                && !self.needs_bed_rest(&self.pawns[i]) {
+                // T-CORE-08: fully rested outside the sleep block:
+                // wake instead of lying in bed for the job cap.
+                // Inside the sleep block the pawn stays in bed
+                // until the block ends (RW schedule behaviour).
+                self.pawns[i].job = None;
             } else if job.work_left > 0 {
                 // construction speed scales with skill: 0.5 + level*0.075
                 // work per tick (level 0 slow, level 20 = 2x base)
@@ -5538,6 +5587,24 @@ impl Sim {
                     };
                     self.pawns[i].sleep_thought = Some((key.into(), v,
                         self.tick + self.params.mood.sleep_thought_ticks));
+                    // T-CORE-09: the 1200-tick job cap must not
+                    // end sleep inside the sleep block before
+                    // the pawn is rested (measured: wake 05:52
+                    // at sleep 84, re-sleep minutes later, then
+                    // oversleep into the work block). Extend
+                    // by an hour until full or block end; the
+                    // early-wake branch above handles full.
+                    if self.pawns[i].job.as_ref()
+                        .map_or(false, |j| j.work_left == 0)
+                        && self.pawns[i].sleep < 99.5
+                        && (self.current_schedule(&self.pawns[i])
+                                == "sleep"
+                            || self.needs_bed_rest(&self.pawns[i])) {
+                        let tph = (self.params.daynight
+                            .ticks_per_day / 24).max(1);
+                        self.pawns[i].job.as_mut().unwrap()
+                            .work_left = tph as u32;
+                    }
                 }
             } else {
                 self.complete_job(i, &job);
@@ -6330,6 +6397,9 @@ impl Sim {
         let focus = self.pawns[pi].social_focus;
         let present = |sim: &Self, j: usize| sim.pawns[j].alive
             && !sim.pawns[j].drafted
+            // T-CORE-09: never talk to a sleeping pawn
+            && sim.pawns[j].job.as_ref()
+                .map_or(true, |job| job.action_id != "core:sleep")
             && (sim.pawns[j].x - px).abs()
                 + (sim.pawns[j].y - py).abs() <= radius;
         let listener = focus
@@ -7359,7 +7429,10 @@ impl Sim {
             pat.x = bx; pat.y = by;
             pat.job = Some(Job {
                 action_id: "core:sleep".into(), tx: bx, ty: by,
-                work_left: 60, stack_id: None, blueprint_id: None,
+                // registry sleep duration, not the old 60-tick
+                // leftover (T-CORE-09: bed rest ended in minutes)
+                work_left: self.registry.get("core:sleep")
+                    .map(|d| d.work_ticks).unwrap_or(1200), stack_id: None, blueprint_id: None,
                 bill_id: None, carrying: None,
                 carrying_object: None, carrying_state: None,
                 phase: 0, work_acc: 0.0, target_id: None });
@@ -12871,6 +12944,46 @@ mod tests {
             "AI system prompt must explain hunger scale and forbid relax in crisis");
     }
 
+
+    #[test]
+    fn sleep_lasts_about_eight_game_hours() {
+        // T-CORE-08 (Hu: sleep was far too short): bed recovery
+        // 0.055/tick, 150 ticks/game-hour. From the night
+        // threshold (~44 after a day awake) to full is ~7h;
+        // from exhaustion (25) ~9h. Job cap is 1200 ticks (8h).
+        let sim = Sim::new(42);
+        let per_tick = sim.params.recovery.sleep_per_tick;
+        assert!(per_tick > 0.04 && per_tick < 0.08,
+            "sleep_per_tick {per_tick} must give multi-hour sleep");
+        let hours_25_to_full = 75.0 / per_tick / 150.0;
+        assert!((6.0..=10.0).contains(&hours_25_to_full),
+            "25->100 in {hours_25_to_full:.1} game hours");
+        // awake decay: a full day awake must not hit exhaustion
+        // before the night threshold sends pawns to bed
+        let day_loss = sim.params.needs.sleep_decay * 2400.0;
+        assert!(day_loss < 75.0, "16h awake loses {day_loss} rest");
+        // functional: sleeping pawn gains slowly, not full in minutes
+        let mut sim = Sim::new(42);
+        sim.tick = 3450; // 23:00 sleep block
+        sim.pawns[0].sleep = 44.0;
+        sim.pawns[0].hunger = 90.0;
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:sleep".into(), tx: x, ty: y,
+            work_left: 1200, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None,
+        });
+        sim.run(150); // 1 game hour
+        let after_1h = sim.pawns[0].sleep;
+        assert!(after_1h > 44.0 && after_1h < 65.0,
+            "after 1h sleep={after_1h}, must not be full");
+        assert_eq!(sim.pawns[0].job.as_ref()
+            .map(|j| j.action_id.as_str()), Some("core:sleep"),
+            "still asleep after 1 game hour");
+    }
+
     #[test]
     fn hunger_outranks_sleep_and_interrupts_running_job() {
         let mut sim = Sim::new(42);
@@ -12904,6 +13017,102 @@ mod tests {
         sim.step();
         assert_eq!(sim.pawns[0].job.as_ref().map(|j| j.action_id.as_str()),
             Some("core:gather"), "step() must start core:gather when critically starving");
+    }
+
+    #[test]
+    fn sleep_not_fragmented_and_schedule_transitions() {
+        // T-CORE-09 audit (Hu: 幾乎下去就醒來 / 作息正常嗎):
+        // 3-pawn 3-day measurement showed every pawn waking at
+        // hunger exactly 20 mid-night (full-rate hunger decay
+        // while asleep), eating, then sleeping again.
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        sim.tick = 3300; // 22:00 sleep block
+        // pre-sleep meal: hungry-ish pawn eats before bed
+        sim.pawns[0].hunger = 50.0; sim.pawns[0].sleep = 50.0;
+        sim.pawns[0].safety = 90.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:eat"), "eat before bed, not wake at hunger 20");
+        sim.pawns[0].hunger = 70.0;
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
+            Some("core:sleep"));
+        // continuous sleep: hunger 50 at bedtime must not hit
+        // the hunger-20 interrupt over a full night
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[0].hunger = 50.0; sim.pawns[0].sleep = 44.0;
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:sleep".into(), tx: x, ty: y,
+            work_left: 1200, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        let mut continuous = 0u64;
+        for _ in 0..1100 {
+            sim.step();
+            if sim.pawns[0].job.as_ref()
+                .map_or(false, |j| j.action_id == "core:sleep") {
+                continuous += 1;
+            } else { break; }
+        }
+        assert_eq!(continuous, 1100,
+            "sleep must run continuously, hunger={} job={:?}",
+            sim.pawns[0].hunger,
+            sim.pawns[0].job.as_ref().map(|j| &j.action_id));
+        assert!(sim.pawns[0].hunger > 25.0,
+            "hunger after night {}", sim.pawns[0].hunger);
+        // autonomous intent never yanks a running sleep job
+        assert!(sim.submit_intent(Intent { pawn_id: 0,
+            action_id: "core:chop".into(),
+            params: serde_json::json!({}),
+            source: "l2".into() }).is_err());
+        assert_eq!(sim.pawns[0].job.as_ref()
+            .map(|j| j.action_id.as_str()), Some("core:sleep"));
+        // schedule transitions interrupt out-of-block jobs:
+        // work -> sleep block (22:00)
+        let mut sim = Sim::new(42);
+        seed_stock(&mut sim);
+        sim.tick = 3300;
+        sim.pawns[0].hunger = 90.0; sim.pawns[0].sleep = 50.0;
+        sim.pawns[0].safety = 90.0;
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:research".into(), tx: x, ty: y,
+            work_left: 500, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        sim.step();
+        assert_ne!(sim.pawns[0].job.as_ref()
+            .map(|j| j.action_id.as_str()), Some("core:research"),
+            "sleep block must interrupt work");
+        // work -> recreation block (12:00), no crisis
+        sim.tick = 1800;
+        for p in &mut sim.pawns {
+            p.hunger = 90.0; p.sleep = 90.0; p.safety = 90.0;
+            p.mood = 80.0;
+        }
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:chop".into(), tx: x, ty: y,
+            work_left: 500, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        sim.step();
+        assert_ne!(sim.pawns[0].job.as_ref()
+            .map(|j| j.action_id.as_str()), Some("core:chop"),
+            "recreation block must interrupt work");
+        // leisure -> work block (13:00)
+        sim.tick = 1950;
+        sim.pawns[0].job = Some(Job {
+            action_id: "core:relax".into(), tx: x, ty: y,
+            work_left: 500, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        sim.step();
+        assert_ne!(sim.pawns[0].job.as_ref()
+            .map(|j| j.action_id.as_str()), Some("core:relax"),
+            "work block must interrupt leisure");
     }
 
     #[test]
@@ -17757,6 +17966,67 @@ impl Sim {
                 }
             }
             t => Err(format!("unknown designation cmd {t}")),
+        }
+    }
+    /// Schedule-block transitions (T-CORE-09 audit): schedule
+    /// previously only steered idle choice + dispatch, so a job
+    /// started before 22:00 ran on into the sleep block (and
+    /// leisure ran into work, work into recreation). At the
+    /// hour boundary where a pawn's block changes, interrupt
+    /// jobs that do not belong in the new block. Exceptions:
+    /// drafted (player control), downed/bed-rest, carrying
+    /// furniture, move_object (cancel would kill the blueprint),
+    /// survival/medical/fire jobs, and survival crisis in a
+    /// recreation block (work through it). Player queued orders
+    /// are preserved by interrupt_pawn and still dispatch.
+    fn tick_schedule_transitions(&mut self) {
+        if self.tick == 0 { return; } // also in replay: transitions are deterministic
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        let hour = (self.tick % tpd) * 24 / tpd;
+        let prev_hour = ((self.tick - 1) % tpd) * 24 / tpd;
+        if hour == prev_hour { return; }
+        let mut interrupt_ids: Vec<u32> = vec![];
+        for p in &self.pawns {
+            if !p.alive || p.away || p.drafted
+                || self.pawn_downed(p) || self.needs_bed_rest(p) {
+                continue;
+            }
+            let prev = p.schedule_at(prev_hour as usize);
+            let now = p.schedule_at(hour as usize);
+            if prev == now { continue; }
+            let Some(j) = p.job.as_ref() else { continue };
+            if j.carrying_object.is_some() { continue; }
+            let a = j.action_id.as_str();
+            let exempt = matches!(a,
+                "core:sleep" | "core:eat" | "core:drink_water"
+                | "core:drink_raw" | "core:wash" | "core:wash_river"
+                | "core:charge" | "core:treat" | "core:rescue"
+                | "core:install_prosthetic" | "core:extinguish"
+                | "core:move_object" | "core:goto");
+            if exempt { continue; }
+            let leisure = matches!(a, "core:relax" | "core:socialize");
+            let stop = match now {
+                // fully rested pawns may finish; tired ones go to bed
+                "sleep" => p.sleep < 95.0,
+                "recreation" => !leisure
+                    && !self.survival_critical(p),
+                "work" => leisure,
+                _ => false,
+            };
+            if stop { interrupt_ids.push(p.id); }
+        }
+        for pid in interrupt_ids {
+            // demolish cancel withdraws the designation; the
+            // order itself should survive until tomorrow
+            let demolish = self.pawns.iter()
+                .find(|p| p.id == pid)
+                .and_then(|p| p.job.as_ref())
+                .filter(|j| j.action_id == "core:demolish")
+                .map(|j| (j.tx, j.ty));
+            let _ = self.interrupt_pawn(pid);
+            if let Some((x, y)) = demolish {
+                let _ = self.designate("demolish", x, y);
+            }
         }
     }
     fn dispatch_queued_orders(&mut self) {
@@ -25414,8 +25684,8 @@ impl Default for MoodParams { fn default() -> Self { MoodParams {
     water_shortage: -14.0, water_low: -6.0,
     food_shortage: -14.0, food_low: -6.0, resource_crisis: -8.0,
     fire_nearby: -10.0, sleep_thought_ticks: 1800,
-    bed_comfort: 1.0, sleeping_bag_comfort: 0.65,
-    ground_comfort: 0.4 } } }
+    bed_comfort: 1.0, sleeping_bag_comfort: 0.95,
+    ground_comfort: 0.55 } } }
 /// Indoor/outdoor (RW): enclosed space = indoors. Temperature is
 /// buffered indoors (heater warms), work efficiency and mood
 /// depend on room purpose. params.json "indoor".
@@ -25587,7 +25857,13 @@ impl Default for TerrainParams { fn default() -> Self { TerrainParams {
     grass: 1.0, dirt: 1.0, floor: 0.9, road: 0.75, sand: 1.3,
     shallow_water: 1.6 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
-pub struct NeedParams { pub hunger_decay: f32, pub sleep_decay: f32, pub belonging_decay: f32,
+pub struct NeedParams { pub hunger_decay: f32,
+    /// Hunger decays slower asleep (T-CORE-09 audit: full-rate
+    /// decay woke every pawn at hunger 20 mid-night, fragmenting
+    /// sleep into two episodes). 1.0 = old behaviour.
+    #[serde(default = "default_hunger_decay_sleep_factor")]
+    pub hunger_decay_sleep_factor: f32,
+    pub sleep_decay: f32, pub belonging_decay: f32,
     pub entertainment_decay: f32, pub hygiene_decay: f32, pub safety_decay_isolated: f32,
     pub safety_recover_near: f32, pub belonging_recover_near: f32, pub social_radius: i32,
     /// Safety (Hu 2026-12-31, 3-pawn stability): wider near radius than
@@ -25647,7 +25923,9 @@ impl Default for Params { fn default() -> Self {
         .expect("bundled params.json must parse") } }
 // Sub-defaults are literals matching mods/core-params/params.json;
 // partial mod overrides fall back to these, never recurse.
-impl Default for NeedParams { fn default() -> Self { NeedParams { hunger_decay: 0.045, sleep_decay: 0.05,
+fn default_hunger_decay_sleep_factor() -> f32 { 0.35 }
+impl Default for NeedParams { fn default() -> Self { NeedParams { hunger_decay: 0.045,
+    hunger_decay_sleep_factor: 0.35, sleep_decay: 0.025,
     belonging_decay: 0.04, entertainment_decay: 0.015, hygiene_decay: 0.008,
     safety_decay_isolated: 0.008, safety_recover_near: 0.03, belonging_recover_near: 0.02,
     social_radius: 4, safety_radius: 8, safety_camp_radius: 16,
@@ -25658,7 +25936,7 @@ impl Default for ThresholdParams { fn default() -> Self { ThresholdParams { hung
 impl Default for MoodWeights { fn default() -> Self { MoodWeights { hunger: 0.25, sleep: 0.20,
     belonging: 0.20, safety: 0.15, entertainment: 0.10, hygiene: 0.10 } } }
 impl Default for RecoveryParams { fn default() -> Self { RecoveryParams { eat_hunger: 55.0,
-    sleep_per_tick: 2.0, socialize_belonging: 35.0, socialize_other_belonging: 15.0,
+    sleep_per_tick: 0.055, socialize_belonging: 35.0, socialize_other_belonging: 15.0,
     wash_hygiene: 45.0, relax_entertainment: 50.0, drink_safety: 25.0 } } }
 impl Default for PersonalityParams { fn default() -> Self { PersonalityParams {
     extraversion_belonging: 0.3, curiosity_entertainment: 0.2, bravery_safety: 0.45,
