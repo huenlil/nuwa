@@ -168,7 +168,7 @@ const extra = vm.runInContext(`
   ({ar1, ar2, order: layout.order, hidden: [...layout.hidden],
     menuHtml, savedMenu})
 `, sandbox);
-// Diff merge + version + complete 96 frames (2026-12-29 batch):
+// Diff merge + version + complete 128 frames (2026-12-31 batch):
 // applySnapDiff must merge set/unset/arr/keyed and reject a stale base.
 const diffTest = vm.runInContext(`
   const base={tick:10,version:'abc1234',terrain:[0,0,0],tiles:[0,0,0],
@@ -187,7 +187,16 @@ const diffTest = vm.runInContext(`
       && merged.pawns.find(p=>p.id===1).x===9,
     stale:applySnapDiff({tick:99},{diff:true,base_tick:10,tick:11})===null,
     frames:CHARFRAMES.length===8
-      && CHARFRAMES.every(r=>r.length===12&&r.every(Boolean)),
+      && CHARFRAMES.every(r=>r.length===16&&r.every(Boolean)),
+    frameSel:(()=>{const P=(o)=>Object.assign({id:0,x:0,y:0,alive:true,mood:60,sleep:80},o);
+      return pawnFrameName(P({job:'core:eat'}),false,0)==='eat'
+      && pawnFrameName(P({job:'core:drink_water'}),false,0)==='eat'
+      && pawnFrameName(P({job:'core:attack'}),false,0)==='attack'
+      && pawnFrameName(P({job:'core:shoot'}),false,0)==='attack'
+      && pawnFrameName(P({job:'core:relax'}),false,0)==='sit'
+      && pawnFrameName(P({alive:false}),false,0)==='downed'
+      && pawnFrameName(P({health:{downed:true}}),false,0)==='downed'
+      && pawnFrameName(P({job:'core:sleep'}),false,0)==='sleep';})(),
     verEl:document.getElementById('ver').textContent})
 `, sandbox);
 const tick = els.get('tick')?.textContent || '';
@@ -360,8 +369,9 @@ const systemsUi = vm.runInContext(`
     .every(sp=>['idle','walk1','walk2','eat','sleep']
       .every(fr=>!!ANIMALFRAMES[sp][fr]));
   const walkFrame=animalFrameName({id:1,hunger:90},true,0);
-  const eatFrame=animalFrameName({id:1,hunger:10},false,0);
   const savedTime=snap.time;
+  snap.time={phase:'day'}; // eat frame must not depend on snapshot hour
+  const eatFrame=animalFrameName({id:1,hunger:10},false,0);
   snap.time={phase:'night'};
   const sleepFrame=animalFrameName({id:0,hunger:90},false,1000);
   snap.time=savedTime;
@@ -876,14 +886,16 @@ const checks = [
     && extra.order.indexOf('ai') < extra.order.indexOf('work')
     && extra.menuHtml.includes('除錯') && !!extra.savedMenu
     && html.includes('menuwin') && html.includes('nuwa_menu_layout')],
-  ['12-frame character sprites + walk/blink/expression selection',
+  ['16-frame character sprites + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
     && html.includes("'sleep'") && html.includes('FRAME_FALLBACK')
-    && html.includes('ctx.rotate(Math.PI/2)')],
+    && !html.includes('ctx.rotate(Math.PI/2)')],
+  ['eat/attack/downed/sit frame selection (Godot-aligned)',
+    diffTest.frameSel],
   ['snapshot diff merge + stale base rejected',
     diffTest.ok && diffTest.stale && html.includes('applySnapDiff')],
-  ['all 96 character frames embedded (incl. Old Mao blink/happy/angry/sad)',
+  ['all 128 character frames embedded (incl. eat/attack/downed/sit)',
     diffTest.frames],
   ['version badge from snapshot/placeholder, not hand-bumped',
     html.includes('__NUWA_VERSION__') && !html.includes("VERSION='fbaa898'")

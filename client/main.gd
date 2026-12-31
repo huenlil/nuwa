@@ -653,8 +653,8 @@ var smoke_pool: Dictionary = {}
 var particle_texture: GradientTexture2D
 var pawn_textures: Dictionary = {}  # pawn id 0..7 -> idle Texture2D (legacy)
 var pawn_frames: Dictionary = {}    # pawn id -> {frame_name: Texture2D}
-const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired"]
-const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired"}
+const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit"]
+const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired", "eat": "idle", "attack": "work", "downed": "sleep", "sit": "happy"}
 var pawn_facing: Dictionary = {}    # pawn id -> 1.0 / -1.0
 var cam_tween: Tween
 var redraw_timer := 0.0
@@ -1965,8 +1965,15 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 	if jt is Dictionary:
 		arrived = Vector2(float(p.get("x", 0)), float(p.get("y", 0))).distance_to(
 			Vector2(float(jt.get("x", 0)), float(jt.get("y", 0)))) <= 1.6
+	var health = p.get("health", null)
+	if health is Dictionary and bool(health.get("downed", false)):
+		return "downed"
 	if job_raw == "core:sleep" and arrived and not moving:
 		return "sleep"
+	if arrived and not moving and job_raw in ["core:eat", "core:drink_water"]:
+		return "eat"
+	if not moving and (job_raw == "core:attack" or job_raw.contains("shoot")):
+		return "attack"
 	var carrying = p.get("carrying", null)
 	if (carrying != null and str(carrying) != "") or job_raw in ["core:haul", "core:deliver", "core:move_object"]:
 		return "carry"
@@ -1983,7 +1990,9 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 		return "tired"
 	if float(p.get("mood", 60.0)) < 28.0:
 		return "sad"
-	if job_raw.contains("relax") or float(p.get("mood", 60.0)) > 78.0:
+	if job_raw.contains("relax"):
+		return "sit"
+	if float(p.get("mood", 60.0)) > 78.0:
 		return "happy"
 	# Blink: closed-eye frame ~140ms every ~3.4s, per-pawn phase.
 	if fmod(elapsed_total + float(pid) * 0.977, 3.4) < 0.14:
@@ -11331,7 +11340,7 @@ func _draw_pawn(p: Dictionary) -> void:
 	var job_pre := "" if (jv_pre == null or str(jv_pre) == "") else str(jv_pre)
 	var moving_pre := c.distance_to(Vector2(float(p.get("x", 0)) + 0.5,
 		float(p.get("y", 0)) + 0.5) * TILE) > 1.0
-	var frame_name := _pawn_frame_name(p, job_pre, moving_pre) if alive else "sleep"
+	var frame_name := _pawn_frame_name(p, job_pre, moving_pre) if alive else "downed"
 	var sp_pid := _pawn_sprite_id(pid, sp)
 	var frames: Dictionary = pawn_frames.get(sp_pid, {})
 	var tex: Texture2D = frames.get(frame_name, null)
@@ -11362,27 +11371,23 @@ func _draw_pawn(p: Dictionary) -> void:
 				+ float(pid) * 1.7) * 0.5 + 0.5) * 1.1
 		var modulate_col := Color(1, 1, 1, 0.32) if away else \
 			(Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
-		if frame_name == "sleep":
-			# Sleep sprite is a side-view lying pose (head left, feet
-			# right). The bed / sleeping bag is a top-down rectangle
-			# with its long axis north-south (pillow north), so rotate
-			# 90deg clockwise: head on the pillow, feet south, body
-			# axis aligned with the bed (Hu 2026-12-29: bed angle is
-			# not diagonal). Exact aspect, fitted in the bed rect.
+		if frame_name in ["sleep", "downed"]:
+			# Lying sprite is already vertical head-north/feet-south
+			# (uniform spec 2026-12-31): draw flat, NO rotation,
+			# exact aspect fitted into the bed / tile rect.
 			var cell := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 			var obj_v = obj_map.get(cell, null)
 			var bag := obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
 			var ar := float(tex.get_width()) / float(maxi(tex.get_height(), 1))
 			var max_len := TILE * (1.18 if bag else 1.42)
-			var max_wid := TILE * (0.88 if bag else 0.98)
-			var len_px := minf(max_len, max_wid * ar)
-			var wid_px := len_px / ar
-			var center := Vector2((float(cell.x) + 0.5) * TILE,
+			var max_wid := TILE * (0.88 if bag else 1.10)
+			var len_px := minf(max_len, max_wid / ar)
+			var wid_px := len_px * ar
+			var center := c if frame_name == "downed" else Vector2(
+				(float(cell.x) + 0.5) * TILE,
 				(float(cell.y) + (0.375 if bag else 0.25)) * TILE)
-			draw_set_transform(center, PI * 0.5, Vector2.ONE)
-			draw_texture_rect(tex, Rect2(-len_px * 0.5, -wid_px * 0.5,
-				len_px, wid_px), false, modulate_col)
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			draw_texture_rect(tex, Rect2(center - Vector2(wid_px, len_px) * 0.5,
+				Vector2(wid_px, len_px)), false, modulate_col)
 		else:
 			var base_y := c.y + TILE * 0.42
 			var split := 0.46  # upper slice fraction (head + shoulders)
@@ -11408,7 +11413,7 @@ func _draw_pawn(p: Dictionary) -> void:
 	else:
 		draw_circle(c, 8.5, Color(pcol, 0.32) if away else pcol)
 		draw_arc(c, 8.5, 0.0, TAU, 18, Color(0.23, 0.20, 0.16, 0.4 if away else 1.0), 1.5)
-	if alive and not away and frame_name != "sleep":
+	if alive and not away and not frame_name in ["sleep", "downed"]:
 		var carry_id := _pawn_carrying_item(p)
 		if carry_id != "" and item_textures.has(carry_id):
 			var ctex: Texture2D = item_textures[carry_id]

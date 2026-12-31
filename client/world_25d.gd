@@ -1322,8 +1322,8 @@ func _apply_sprite_frame(sp: Sprite3D, frame_key: String, r: Rect2i, sz: Vector2
 		if is_sleep:
 			sp.centered = true
 			sp.offset = Vector2.ZERO
-			sp.pixel_size = sleep_len_t / maxf(1.0, float(sz.x))
-			sp.rotation = Vector3(-PI * 0.5, -PI * 0.5, 0.0)
+			sp.pixel_size = sleep_len_t / maxf(1.0, float(sz.y))  # vertical sprite: height = body length
+			sp.rotation = Vector3(-PI * 0.5, 0.0, 0.0)  # lay flat, head north; no yaw (sprite already vertical)
 			sp.scale = Vector3.ONE
 		else:
 			sp.centered = false
@@ -1381,7 +1381,7 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		var jv = p.get("job", null)
 		var job_raw := "" if (jv == null or str(jv) == "") else str(jv)
 		var moving := (cur_elapsed - float(pawn_last_move.get(pid, -99.0))) < 0.32
-		var frame_name: String = host._pawn_frame_name(p, job_raw, moving) if alive else "sleep"
+		var frame_name: String = host._pawn_frame_name(p, job_raw, moving) if alive else "downed"
 		var sp_pid: int = host._pawn_sprite_id(pid, sp_name)
 		var key := "p%d_%s" % [sp_pid, frame_name]
 		if not rects.has(key) and host.FRAME_FALLBACK.has(frame_name):
@@ -1402,16 +1402,19 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		var mod := Color(1, 1, 1, 0.35) if away else (Color.WHITE if alive else Color(0.55, 0.55, 0.55, 0.9))
 		var entity_tint := cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.22, 0.0, 0.16))
 		sp.modulate = mod * entity_tint
-		if frame_name == "sleep":
+		if frame_name in ["sleep", "downed"]:
 			var cell := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 			var obj_v = host.obj_map.get(cell, null)
 			var bag: bool = obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
 			var ar := float(sz.x) / maxf(1.0, float(sz.y))
 			var max_len := 1.18 if bag else 1.40
-			var max_wid := 0.85 if bag else 0.96
-			var len_t := minf(max_len, max_wid * ar)
+			var max_wid := 0.85 if bag else 1.10
+			var len_t := minf(max_len, max_wid / ar)
 			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, true, len_t)
-			sp.position = Vector3(float(cell.x) + 0.5, 0.38 if not bag else 0.16, float(cell.y) + (0.38 if bag else 0.25) + z_bias)
+			if frame_name == "downed":
+				sp.position = Vector3(tx, 0.06, tz + 0.22 + z_bias)
+			else:
+				sp.position = Vector3(float(cell.x) + 0.5, 0.38 if not bag else 0.16, float(cell.y) + (0.38 if bag else 0.25) + z_bias)
 		else:
 			var bob := absf(sin(cur_elapsed * 7.5 + float(pid))) * 0.045 if (moving and alive) else 0.0
 			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, false, 0.0)
