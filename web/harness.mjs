@@ -960,21 +960,23 @@ const touchTest = vm.runInContext(`
       const tapMap = () => { suppressClick = false; camX = 50; camY = 50; T = 20;
         fire('touchstart', [[800, 450]]); fire('touchend', []); };
       bpMode = 'bed'; tapMap();
+      out.bpTapPositionsOnly = sent.length === 0 && placeConfirmCell.x === 50 && placeConfirmCell.y === 50;
+      confirmPlace();
       out.bpDeploy = sent.filter(([pp]) => pp === '/blueprint').length === 1
         && sent[0][1].structure === 'bed'
         && sent[0][1].x === 50 && sent[0][1].y === 50;
       // double-tap same cell deploys exactly once (Hu)
-      tapMap();
+      tapMap(); confirmPlace();
       out.bpDoubleTapOnce = sent.filter(([pp]) => pp === '/blueprint').length === 1;
       // prefab + rotate icon button (iPad has no R key)
       cabinRot = 0; rotatePrefab();
       out.rotateBtn = cabinRot === 1;
-      bpMode = 'prefab:cabin2'; sent.length = 0; tapMap();
+      bpMode = 'prefab:cabin2'; sent.length = 0; window._lastPlace=null; tapMap(); confirmPlace();
       out.prefabDeploy = sent.length === 1 && sent[0][0] === '/blueprint'
         && sent[0][1].prefab === 'cabin2' && sent[0][1].rotation === 1;
       cabinRot = 0;
       // move mode tap deploys too
-      bpMode = null; moveMode = { x: 1, y: 2 }; sent.length = 0; tapMap();
+      bpMode = null; moveMode = { x: 1, y: 2 }; sent.length = 0; tapMap(); confirmPlace();
       out.moveDeploy = sent.length === 1 && sent[0][0] === '/move'
         && moveMode === null;
       // designate tap: mouseup posts once, synth click must not double
@@ -985,7 +987,7 @@ const touchTest = vm.runInContext(`
       bpMode = 'bed'; sent.length = 0; suppressClick = true;
       camX = 50; camY = 50; T = 20;
       fire('touchstart', [[860, 490]]);
-      fire('touchend', [], [[860, 490]]);
+      fire('touchend', [], [[860, 490]]); window._lastPlace=null; confirmPlace();
       out.bpTapCell = sent.length === 1 && sent[0][0] === '/blueprint'
         && sent[0][1].x === 53 && sent[0][1].y === 52
         && hoverCell.x === 53 && hoverCell.y === 52;
@@ -1026,7 +1028,7 @@ const touchTest = vm.runInContext(`
       suppressClick = false;
       fire('touchstart', [[882, 512]]);
       fire('touchmove', [[884, 513]]);
-      fire('touchend', [], [[884, 513]]);
+      fire('touchend', [], [[884, 513]]); confirmPlace();
       out.bpTapAfterDrag = sent.length === 1
         && sent[0][1].x === 54 && sent[0][1].y === 53;
       out.bpReleaseCell = out.bpDragNoDeploy && out.bpTapAfterDrag;
@@ -1037,10 +1039,45 @@ const touchTest = vm.runInContext(`
         ({ left: 0, top: 0, width: 800, height: 450 });
       sent.length = 0; suppressClick = false;
       fire('touchstart', [[450, 265]]);
-      fire('touchend', [], [[450, 265]]);
+      fire('touchend', [], [[450, 265]]); window._lastPlace=null; confirmPlace();
       cvEl.getBoundingClientRect = realRect;
       out.bpScaledCell = sent.length === 1
         && sent[0][1].x === 55 && sent[0][1].y === 54;
+      // T-WEB-61 trigger-point audit: entering placement closes the
+      // arch panel that covered the map, follow off (confirm stable),
+      // minimap rect positions instead of jumping, mouse release over
+      // a panel still positions, startMove closes objpopup, confirm
+      // position includes canvas rect offset.
+      document.getElementById('archmenu').style.display = 'block';
+      follow = 123; bpMode = null; camX = 50; camY = 50; T = 20;
+      setBpMode('bed');
+      out.bp61PanelClosed = bpMode === 'bed' && follow === null
+        && document.getElementById('archmenu').style.display === 'none'
+        && hoverCell.x === 50 && hoverCell.y === 50;
+      suppressClick = false;
+      fire('touchstart', [[1500, 80]]); // inside minimap rect
+      fire('touchend', [], [[1500, 80]]);
+      out.bp61MinimapPositions = camX === 50 && camY === 50
+        && placeConfirmCell.x === 85 && placeConfirmCell.y === 31;
+      camX = 50; camY = 50; placeMouseDown = true;
+      placeMouseUp({ clientX: 860, clientY: 490 });
+      out.bp61MouseRelease = placeConfirmCell.x === 53
+        && placeConfirmCell.y === 52 && placeMouseDown === false;
+      document.getElementById('objpopup').style.display = 'block';
+      startMove(1, 2);
+      out.bp61StartMove = moveMode.x === 1 && bpMode === null
+        && document.getElementById('objpopup').style.display === 'none';
+      moveMode = null; bpMode = 'bed'; placeConfirmCell = { x: 50, y: 50 };
+      camX = 50; camY = 50;
+      const pcEl = document.getElementById('placeconfirm');
+      pcEl._pcPos = null;
+      cvEl.getBoundingClientRect = () =>
+        ({ left: 100, top: 50, width: 1600, height: 900 });
+      syncPlaceConfirm();
+      out.bp61ConfirmOffset = parseFloat(pcEl.style.left) === 851
+        && parseFloat(pcEl.style.top) === 528;
+      cvEl.getBoundingClientRect = realRect;
+      hidePlaceConfirm();
       post = realPost;
       bpMode = null;
     } finally { setTimeout = realST; clearTimeout = realCT; }
@@ -1453,7 +1490,7 @@ const checks = [
     && html.includes('fn:()=>drawCaravan(c)')
     && !html.includes('駱駝')],
   ['T-WEB-42 sleep presentation: bed-aligned blanket+Zzz, core-arrived lying',
-    html.includes('blanket over the lower body')
+    html.includes('T-WEB-57 blanket as a sheet')
     && html.includes("ctx.fillText('Z',cx+bedW*0.32")
     && html.includes('core pawn on the bed = lying')
     && html.includes('Zzz replaces icon/bubble')
@@ -1595,22 +1632,28 @@ const checks = [
     && html.includes('const stage=g<0.25?0:g<0.55?1:g<0.9?2:3;')
     && html.includes('const s=T*(OBJ_SCALE[t]||1.14); // T-WEB-56')
     && html.includes('T-WEB-56 angular faceted rocks, not round balls')],
-  ['T-WEB-55 wall corner plank post + furniture grounding shadow',
-    html.includes('T-WEB-55 corner post')
-    && html.includes('const corner=(E&&S&&!N&&!W)?[0,0,b,b]')
-    && html.includes('if(corner)arms.push(corner);')
-    && html.includes('top face as continuous runs')
+  ['T-WEB-57 blanket sheet shape + wall corner L-shape no bulge',
+    html.includes('T-WEB-57 blanket as a sheet, not a blue block')
+    && html.includes('const blY=sy+len*0.55')
+    && html.includes('curved fold')
+    && html.includes('T-WEB-57 corner: L-shape arms only')
+    && !html.includes('arms.push(corner)')],
+  ['T-WEB-55 wall top runs + furniture grounding shadow',
+    html.includes('top face') && html.includes('top face as continuous runs')
     && html.includes('exposed edges from the 3x3 zone grid')
     && html.includes('T-WEB-55 grounding')
     && html.includes('const botpad=(t===19)?0.224:0.062, baseY=y*T+T*0.97;')
     && html.includes('ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);')
     && html.includes("ctx.fillStyle='rgba(0,0,0,0.38)';")],
+  ['T-WEB-58 resource tab no top strip, sel washi light bold',
+    html.includes('.restab.sel,.restab.sel:hover{background:#F3ECE1!important;color:#3B322A!important;border-color:#5A4A3A;font-weight:700;outline:0}')
+    && !html.includes('box-shadow:inset 0 3px 0 #C85A44')],
   ['T-WEB-54 close buttons small, resource tab sel same hover/non-hover',
     html.includes('#objpopupx{float:right;width:28px;height:28px')
     && html.includes('.panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px')
     && html.includes('#stocktoggle{float:right;width:28px;height:28px')
     && !html.includes('#objpopupx{float:right;min-width:44px')
-    && html.includes('.restab.sel,.restab.sel:hover{background:#2E2924!important;color:#F0E8DC!important')
+    && html.includes('.restab.sel,.restab.sel:hover{background:#F3ECE1!important;color:#3B322A!important')
     && html.includes('.restab:hover{background:#E7DCC8!important;color:#4A4238!important')
     && html.includes('outline:0}')],
   ['T-WEB-53 screenshot audit: popup dup move/close, resource title, trend, bubble panels',
@@ -2172,6 +2215,12 @@ const checks = [
     && html.includes('changedTouches') && html.includes('function eventPos')
     && !html.includes('.offsetX')
     && html.includes('if(bpMode||moveMode){closePanels();return;}')],
+  ['T-WEB-59/60 tracker humanized + unified placement preview-confirm',
+    touchTest.bpTapPositionsOnly
+    && html.includes('wolves:') && html.includes('Math.round(h.hp)')
+    && !html.includes('警報：${esc(hostileLabel(h))} (${h.x}')
+    && html.includes('BP_ICON[c.structure]')
+    && html.includes('isPlacementMode()){const c=clampCell(x,y);x=c.x;y=c.y;hoverCell={x,y};showPlaceConfirm({x,y});return;}')],
   ['T-WEB-45 drag confirm ✓ deploys preview cell, ✕ cancels, tap kept',
     touchTest.bpConfirmShown && touchTest.bpConfirmCancel
     && touchTest.bpConfirmHoverMoved && touchTest.bpConfirmDeployPreviewCell
@@ -2179,6 +2228,16 @@ const checks = [
     && html.includes('id="placeconfirm"') && html.includes('id="placeok"')
     && html.includes('confirmPlace()') && html.includes('cancelPlaceConfirm()')
     && html.includes('showPlaceConfirm(hoverCell')],
+  ['T-WEB-61 placement trigger points (panel/minimap/release/offset)',
+    touchTest.bp61PanelClosed && touchTest.bp61MinimapPositions
+    && touchTest.bp61MouseRelease && touchTest.bp61StartMove
+    && touchTest.bp61ConfirmOffset
+    && html.includes('id="placehint"')
+    && html.includes('pointer-events:none;background:var(--charcoal)')
+    && html.includes('#events.placing a')
+    && html.includes('function placeMouseUp')
+    && html.includes('function startMove')
+    && html.includes('closePanels();follow=null;')],
   ['touch wiring present in both clients',
     html.includes("addEventListener('touchstart'")
     && html.includes("addEventListener('touchmove'")
