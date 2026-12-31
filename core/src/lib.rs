@@ -59,7 +59,8 @@ impl Terrain {
 pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lamp, Heater, WaterTank,
     ResearchBench, Stove, CraftingBench, BerryBush, Well, SleepingBag,
     SolarPanel, WindTurbine, WoodGenerator, Battery, Relay, Sprinkler,
-    Campfire, ChessTable, WashBasin, Shower, Toilet }
+    Campfire, ChessTable, WashBasin, Shower, Toilet,
+    Sandbag, Trap, Turret }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -73,7 +74,8 @@ impl ObjKind {
         ObjKind::WoodGenerator=>22, ObjKind::Battery=>23,
         ObjKind::Relay=>24, ObjKind::Sprinkler=>25,
         ObjKind::Campfire=>26, ObjKind::ChessTable=>27,
-        ObjKind::WashBasin=>28, ObjKind::Shower=>29, ObjKind::Toilet=>30 } }
+        ObjKind::WashBasin=>28, ObjKind::Shower=>29, ObjKind::Toilet=>30,
+        ObjKind::Sandbag=>31, ObjKind::Trap=>32, ObjKind::Turret=>33 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
@@ -87,13 +89,18 @@ impl ObjKind {
         25=>Some(ObjKind::Sprinkler),
         26=>Some(ObjKind::Campfire),
         27=>Some(ObjKind::ChessTable), 28=>Some(ObjKind::WashBasin),
-        29=>Some(ObjKind::Shower), 30=>Some(ObjKind::Toilet), _=>None } }
+        29=>Some(ObjKind::Shower), 30=>Some(ObjKind::Toilet),
+        31=>Some(ObjKind::Sandbag), 32=>Some(ObjKind::Trap),
+        33=>Some(ObjKind::Turret), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
         ObjKind::Tree => Some(1.5), ObjKind::BerryBush => Some(1.2),
         ObjKind::Bed => Some(1.2), ObjKind::SleepingBag => Some(1.0),
         ObjKind::Door => Some(1.1), ObjKind::Chair | ObjKind::Lamp => Some(1.0),
+        // sandbags are climbable cover: slow to cross;
+        // traps are flat ground devices
+        ObjKind::Sandbag => Some(1.8), ObjKind::Trap => Some(1.0),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
         | ObjKind::ResearchBench | ObjKind::Stove
@@ -102,7 +109,8 @@ impl ObjKind {
         | ObjKind::WoodGenerator | ObjKind::Battery
         | ObjKind::Relay | ObjKind::Sprinkler
         | ObjKind::Campfire | ObjKind::ChessTable
-        | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet => None } }
+        | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet
+        | ObjKind::Turret => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -124,6 +132,9 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
         "wall" => Some(ObjKind::Wall), "well" => Some(ObjKind::Well),
         "wash_basin" => Some(ObjKind::WashBasin),
         "shower" => Some(ObjKind::Shower), "toilet" => Some(ObjKind::Toilet),
+        "sandbag" => Some(ObjKind::Sandbag),
+        "trap" => Some(ObjKind::Trap),
+        "turret" => Some(ObjKind::Turret),
         _ => None,
     }
 }
@@ -767,6 +778,14 @@ pub struct ObjectState {
     /// For footprint member cells: the anchor (top-left) cell.
     /// The anchor itself has anchor == None.
     #[serde(default)] pub anchor: Option<(i32, i32)>,
+    /// Trap (Hu 2026-12-31): armed traps trigger on hostiles;
+    /// after triggering they disarm and re-arm at rearm_at
+    /// (None = stays disarmed / single-use destroyed).
+    #[serde(default)] pub armed: bool,
+    #[serde(default)] pub rearm_at: Option<u64>,
+    /// Turret arrow magazine + next allowed shot tick.
+    #[serde(default)] pub ammo: i64,
+    #[serde(default)] pub next_fire_tick: u64,
 }
 impl ObjectState {
     fn for_kind(k: ObjKind, berry_charges: i32) -> Self {
@@ -801,6 +820,9 @@ impl ObjectState {
             ObjKind::WashBasin => (80, 1, None, 0),
             ObjKind::Shower => (100, 1, None, 0),
             ObjKind::Toilet => (80, 1, None, 0),
+            ObjKind::Sandbag => (150, 1, None, 0),
+            ObjKind::Trap => (60, 1, None, 0),
+            ObjKind::Turret => (200, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
@@ -808,7 +830,9 @@ impl ObjectState {
                 Some("wood".into()) } else { None },
             stored_item: None, stored_count: 0, stored_amount: 0.0, uses: 0,
             uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, charge: 0.0,
-            species: None, footprint: 1, anchor: None }
+            species: None, footprint: 1, anchor: None,
+            armed: k == ObjKind::Trap, rearm_at: None,
+            ammo: 0, next_fire_tick: 0 }
     }
 }
 
@@ -4245,6 +4269,7 @@ impl Sim {
             Some(ObjKind::Lamp) => p.lamp_use,
             Some(ObjKind::Heater) => p.heater_use,
             Some(ObjKind::Sprinkler) => p.sprinkler_use,
+            Some(ObjKind::Turret) => self.params.combat.turret_power_use,
             _ => 0.0,
         }
     }
@@ -4256,7 +4281,7 @@ impl Sim {
             | ObjKind::WoodGenerator | ObjKind::Battery
             | ObjKind::Terminal | ObjKind::Relay
             | ObjKind::Lamp | ObjKind::Heater
-            | ObjKind::Sprinkler)
+            | ObjKind::Sprinkler | ObjKind::Turret)
     }
     pub fn is_conductor(&self, x: i32, y: i32) -> bool {
         self.wires.contains(&(x, y))
@@ -8933,6 +8958,26 @@ impl Sim {
         if po != 0.0 { put(&mut m, "power_output", po.into()); }
         let pu = self.object_power_use(x, y);
         if pu != 0.0 { put(&mut m, "power_use", pu.into()); }
+        if k == ObjKind::Trap {
+            put(&mut m, "armed",
+                st.map(|s| s.armed).unwrap_or(false).into());
+            if let Some(t) = st.and_then(|s| s.rearm_at) {
+                put(&mut m, "rearm_in",
+                    t.saturating_sub(self.tick).into());
+            }
+        }
+        if k == ObjKind::Turret {
+            put(&mut m, "ammo",
+                st.map(|s| s.ammo).unwrap_or(0).into());
+            put(&mut m, "ammo_capacity",
+                self.params.combat.turret_ammo_capacity.into());
+            put(&mut m, "turret_range",
+                self.params.combat.turret_range.into());
+        }
+        if k == ObjKind::Sandbag {
+            put(&mut m, "cover",
+                self.params.combat.cover_sandbag.into());
+        }
         if k == ObjKind::Sprinkler {
             put(&mut m, "sprinkler_radius",
                 self.params.agriculture.sprinkler_radius.into());
@@ -14504,6 +14549,93 @@ mod tests {
     }
 
     #[test]
+    fn defense_sandbag_trap_turret() {
+        let mut sim = Sim::new(42);
+        sim.auto_l2 = false;
+        for p in &mut sim.pawns { p.away = true; }
+        // sandbag cover: above furniture, below wall, climbable
+        sim.set_object(45, 50, Some(ObjKind::Sandbag));
+        let cover = sim.cover_value(46, 50, 40, 50);
+        assert!((cover - sim.params.combat.cover_sandbag).abs()
+            < 0.001, "sandbag cover {cover}");
+        assert!(cover > sim.params.combat.cover_furniture
+            && cover < sim.params.combat.cover_wall);
+        assert!(sim.walkable_at(45, 50), "sandbag climbable");
+        // trap: hostile triggers, takes damage, trap disarms
+        // and re-arms after trap_reset_ticks; settler safe
+        sim.set_object(50, 50, Some(ObjKind::Trap));
+        assert!(sim.object_state_at(50, 50).unwrap().armed);
+        sim.pawns[0].away = false;
+        sim.pawns[0].x = 50; sim.pawns[0].y = 50;
+        sim.step();
+        assert!(sim.object_state_at(50, 50).unwrap().armed,
+            "settler does not trigger trap by default");
+        sim.pawns[0].away = true;
+        let wolf = sim.spawn_hostile("wolf", 50, 50, None);
+        let hp0 = sim.hostiles[0].health;
+        sim.step();
+        assert!(sim.has_event("trap_triggered", None));
+        assert!(sim.hostiles.iter().find(|h| h.id == wolf)
+            .map(|h| h.health < hp0).unwrap_or(true),
+            "trap damages hostile");
+        assert!(!sim.object_state_at(50, 50).unwrap().armed,
+            "trap disarmed after triggering");
+        sim.hostiles.clear();
+        let reset = sim.params.combat.trap_reset_ticks;
+        sim.run(reset + 2);
+        assert!(sim.object_state_at(50, 50).unwrap().armed,
+            "trap re-arms after reset ticks");
+        // turret: no power = no shot + warning
+        sim.set_object(40, 50, Some(ObjKind::Turret));
+        let (sx, sy) = sim.nearest_stockpile((50, 50)).unwrap();
+        sim.spawn_item("arrow", 20, sx, sy);
+        let _w2 = sim.spawn_hostile("wolf", 46, 50, None);
+        sim.run(3);
+        assert!(sim.has_event("turret_no_power", None),
+            "unpowered turret warns");
+        assert_eq!(sim.hostiles[0].health,
+            sim.hostiles[0].max_health, "no power, no shot");
+        // connect a charged battery: turret reloads + fires
+        sim.set_object(40, 51, Some(ObjKind::Battery));
+        if let Some(st) = sim.object_state.get_mut(&(40, 51)) {
+            st.charge = 100.0;
+        }
+        sim.wires.insert((40, 50));
+        sim.wires.insert((40, 51));
+        if let Some(st) = sim.object_state.get_mut(&(40, 50)) {
+            st.next_fire_tick = 0;
+        }
+        let mut fired = false;
+        for _ in 0..400 {
+            sim.step();
+            if sim.has_event("turret_fired", None)
+                || sim.has_event("shot_missed", None) {
+                fired = true; break;
+            }
+        }
+        assert!(fired, "powered turret fires");
+        assert!(sim.object_state_at(40, 50).unwrap().ammo > 0
+            || sim.stock_of("arrow") < 20,
+            "turret consumed arrows");
+        // no ammo anywhere: warning, no shot
+        sim.hostiles.clear();
+        sim.deduct("arrow", sim.stock_of("arrow"));
+        if let Some(st) = sim.object_state.get_mut(&(40, 50)) {
+            st.ammo = 0; st.next_fire_tick = 0;
+        }
+        let _w3 = sim.spawn_hostile("wolf", 46, 50, None);
+        sim.run(3);
+        assert!(sim.has_event("turret_no_ammo", None),
+            "empty turret warns");
+        // blueprints catalogued under defense/power
+        assert!(BUILDABLE.contains(&"sandbag")
+            && BUILDABLE.contains(&"trap")
+            && BUILDABLE.contains(&"turret"));
+        assert_eq!(blueprint_category("sandbag"), "defense");
+        assert_eq!(blueprint_category("turret"), "power");
+    }
+
+    #[test]
     fn weather_shelter_and_temperature_exposure() {
         let mut sim = Sim::new(42);
         // rain: shelter pressure on, outdoor discretionary
@@ -16098,6 +16230,9 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "battery" => m(&[("parts", 2), ("steel", 1)]),
             "relay" => m(&[("parts", 2), ("steel", 1)]),
             "sprinkler" => m(&[("parts", 2), ("plank", 2)]),
+            "sandbag" => m(&[("stone", 2)]),
+            "trap" => m(&[("steel", 1), ("plank", 1)]),
+            "turret" => m(&[("parts", 3), ("steel", 3)]),
             "wire" => m(&[("scrap_metal", 1)]),
             "stockpile" => m(&[]),
             _ => m(&[("plank", 2)]),
@@ -16134,6 +16269,9 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "battery" => m(&[("parts", 2), ("steel", 1)]),
         "relay" => m(&[("parts", 2), ("steel", 1)]),
         "sprinkler" => m(&[("parts", 2), ("plank", 2)]),
+        "sandbag" => m(&[("stone", 2)]),
+        "trap" => m(&[("steel", 1), ("plank", 1)]),
+        "turret" => m(&[("parts", 3), ("steel", 3)]),
         "wire" => m(&[("scrap_metal", 1)]),
         "stockpile" | "growing" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
@@ -16152,7 +16290,9 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "wash_basin" => 60, "shower" => 100, "toilet" => 80,
         "well" => 120,
         "wire" => 20,
+        "sandbag" => 40, "trap" => 60,
         "solar_panel" | "battery" | "relay" | "sprinkler" => 100,
+        "turret" => 160,
         "wind_turbine" | "wood_generator" => 140,
         _ => 120,
     }
@@ -16172,6 +16312,7 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
     "campfire", "chess_table", "wash_basin", "shower", "toilet",
     "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler", "wire",
+    "sandbag", "trap", "turret",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
@@ -16226,6 +16367,8 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::ChessTable => "chess_table",
         ObjKind::WashBasin => "wash_basin",
         ObjKind::Shower => "shower", ObjKind::Toilet => "toilet",
+        ObjKind::Sandbag => "sandbag", ObjKind::Trap => "trap",
+        ObjKind::Turret => "turret",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -16254,7 +16397,8 @@ pub fn blueprint_category(structure: &str) -> &'static str {
         | "water_tank" | "well" | "sprinkler" => "production",
         "lamp" | "heater" | "terminal" | "solar_panel"
         | "wind_turbine" | "wood_generator" | "battery"
-        | "relay" | "wire" => "power",
+        | "relay" | "wire" | "turret" => "power",
+        "sandbag" | "trap" => "defense",
         "stockpile" | "growing" => "zone",
         _ => "structure",
     }
@@ -22251,6 +22395,7 @@ impl Sim {
         let c = &self.params.combat;
         match kind {
             ObjKind::Wall => c.cover_wall,
+            ObjKind::Sandbag => c.cover_sandbag,
             ObjKind::Tree => c.cover_tree,
             ObjKind::BerryBush => c.cover_berry,
             ObjKind::Table | ObjKind::Chair | ObjKind::Bed
@@ -22264,6 +22409,7 @@ impl Sim {
             | ObjKind::Relay | ObjKind::Sprinkler
             | ObjKind::Campfire | ObjKind::ChessTable
             | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet
+            | ObjKind::Trap | ObjKind::Turret
             | ObjKind::Door => c.cover_furniture,
         }
     }
@@ -22617,7 +22763,185 @@ impl Sim {
             * self.params.combat.skill_damage_per_level);
         self.damage_hostile(hostile_id, damage, Some(pid));
     }
+
+    /// Defense buildings (Hu 2026-12-31): traps trigger on
+    /// hostiles standing on them (settlers/animals only at
+    /// the configured chance, default safe), then disarm --
+    /// destroyed if trap_single_use, else re-arm after
+    /// trap_reset_ticks. Turrets auto-reload arrows from
+    /// colony stock and fire at the nearest hostile in
+    /// range + LOS; no power or no ammo = no shot, with a
+    /// throttled warning event while a hostile is in range.
+    fn tick_defense(&mut self) {
+        let c = self.params.combat.clone();
+        // --- traps: re-arm timers first
+        let trap_cells: Vec<(i32, i32)> = self.structure_cells.iter()
+            .map(|&(y, x)| (x, y))
+            .filter(|&(x, y)| self.object_at(x, y)
+                == Some(ObjKind::Trap))
+            .collect();
+        for (x, y) in trap_cells {
+            let (armed, rearm_at) = self.object_state_at(x, y)
+                .map(|st| (st.armed, st.rearm_at))
+                .unwrap_or((false, None));
+            if !armed {
+                if let Some(t) = rearm_at {
+                    if self.tick >= t {
+                        if let Some(st) = self.object_state
+                            .get_mut(&(x, y)) {
+                            st.armed = true;
+                            st.rearm_at = None;
+                        }
+                        self.record_object_dirty(x, y);
+                        self.emit("trap_rearmed", None,
+                            &[("x", x.to_string()),
+                              ("y", y.to_string())]);
+                    }
+                }
+                continue;
+            }
+            // who is standing on the trap?
+            let hostile = self.hostiles.iter()
+                .find(|h| h.x == x && h.y == y)
+                .map(|h| h.id);
+            let pawn = if hostile.is_none()
+                && c.trap_pawn_trigger_chance > 0.0 {
+                self.pawns.iter()
+                    .find(|q| q.alive && !q.away
+                        && q.x == x && q.y == y)
+                    .map(|q| q.id)
+            } else { None };
+            let animal = if hostile.is_none() && pawn.is_none()
+                && c.trap_animal_trigger_chance > 0.0 {
+                self.animals.iter()
+                    .find(|a| a.x == x && a.y == y)
+                    .map(|a| a.id)
+            } else { None };
+            if hostile.is_none() && pawn.is_none()
+                && animal.is_none() { continue; }
+            // chance roll for ours; hostiles always trigger
+            let chance = if hostile.is_some() { 1.0 }
+                else if pawn.is_some() {
+                    c.trap_pawn_trigger_chance
+                } else { c.trap_animal_trigger_chance };
+            let roll = Self::det_frac(0x7A9,
+                (x as u64) << 32 | (y as u32) as u64, self.tick);
+            if roll >= chance { continue; }
+            // spring the trap
+            if c.trap_single_use {
+                self.set_object(x, y, None);
+            } else if let Some(st) = self.object_state
+                .get_mut(&(x, y)) {
+                st.armed = false;
+                st.rearm_at = if c.trap_reset_ticks > 0 {
+                    Some(self.tick + c.trap_reset_ticks)
+                } else { None };
+                self.record_object_dirty(x, y);
+            }
+            self.emit("trap_triggered", pawn,
+                &[("x", x.to_string()), ("y", y.to_string()),
+                  ("damage", format!("{:.1}", c.trap_damage))]);
+            if let Some(hid) = hostile {
+                self.damage_hostile(hid, c.trap_damage, None);
+            } else if let Some(pid) = pawn {
+                self.damage_pawn_combat(pid, c.trap_damage,
+                    "trap", 0);
+            } else if let Some(aid) = animal {
+                if let Some(a) = self.animals.iter_mut()
+                    .find(|a| a.id == aid) {
+                    a.health -= c.trap_damage;
+                }
+                self.animals.retain(|a| a.health > 0.0);
+            }
+        }
+        // --- turrets
+        let turret_cells: Vec<(i32, i32)> = self.structure_cells
+            .iter().map(|&(y, x)| (x, y))
+            .filter(|&(x, y)| self.object_at(x, y)
+                == Some(ObjKind::Turret))
+            .collect();
+        for (x, y) in turret_cells {
+            // auto-reload arrows from colony stock
+            let ammo = self.object_state_at(x, y)
+                .map(|st| st.ammo).unwrap_or(0);
+            let cap = c.turret_ammo_capacity.max(0);
+            if ammo < cap && self.stock_of("arrow") > 0 {
+                let take = (cap - ammo)
+                    .min(self.stock_of("arrow"));
+                if take > 0 {
+                    self.deduct("arrow", take);
+                    if let Some(st) = self.object_state
+                        .get_mut(&(x, y)) {
+                        st.ammo += take;
+                    }
+                    self.record_object_dirty(x, y);
+                }
+            }
+            if self.hostiles.is_empty() { continue; }
+            let target = self.hostiles.iter()
+                .filter(|h| (h.x - x).abs() + (h.y - y).abs()
+                    <= c.turret_range
+                    && self.los_clear(x, y, h.x, h.y))
+                .min_by_key(|h| ((h.x - x).abs()
+                    + (h.y - y).abs(), h.id))
+                .map(|h| (h.id, h.x, h.y));
+            let Some((hid, hx, hy)) = target else { continue };
+            let (ammo, next_fire) = self.object_state_at(x, y)
+                .map(|st| (st.ammo, st.next_fire_tick))
+                .unwrap_or((0, 0));
+            if self.tick < next_fire { continue; }
+            let powered = self.object_powered(x, y);
+            let per_shot = c.turret_ammo_per_shot.max(0);
+            if !powered || ammo < per_shot {
+                // warning, throttled by the cooldown slot
+                if let Some(st) = self.object_state
+                    .get_mut(&(x, y)) {
+                    st.next_fire_tick =
+                        self.tick + c.turret_cooldown_ticks;
+                }
+                self.emit(if powered { "turret_no_ammo" }
+                          else { "turret_no_power" }, None,
+                    &[("x", x.to_string()),
+                      ("y", y.to_string()),
+                      ("hostile", hid.to_string())]);
+                continue;
+            }
+            if let Some(st) = self.object_state.get_mut(&(x, y)) {
+                st.ammo -= per_shot;
+                st.next_fire_tick =
+                    self.tick + c.turret_cooldown_ticks;
+            }
+            self.record_object_dirty(x, y);
+            let dist = (hx - x).abs() + (hy - y).abs();
+            let cover = self.cover_value(hx, hy, x, y);
+            let chance = (c.turret_hit_chance
+                - c.bow_distance_falloff
+                    * (dist - 1).max(0) as f32)
+                * (1.0 - cover);
+            let chance = chance
+                .clamp(c.min_hit_chance, c.max_hit_chance);
+            let roll = Self::det_frac(0x7E77,
+                (x as u64) << 32 | (y as u32) as u64,
+                self.tick ^ ((hid as u64) << 16));
+            if roll >= chance {
+                self.emit("shot_missed", None,
+                    &[("hostile", hid.to_string()),
+                      ("weapon", "turret".to_string()),
+                      ("cover", format!("{cover:.2}")),
+                      ("hit_chance", format!("{chance:.2}")),
+                      ("x", hx.to_string()),
+                      ("y", hy.to_string())]);
+            } else {
+                self.emit("turret_fired", None,
+                    &[("x", x.to_string()),
+                      ("y", y.to_string()),
+                      ("hostile", hid.to_string())]);
+                self.damage_hostile(hid, c.turret_damage, None);
+            }
+        }
+    }
     fn tick_combat(&mut self) {
+        self.tick_defense();
         let interval = self.params.combat.raid_interval_ticks;
         let grace = self.params.combat.raid_grace_ticks;
         // newbie protection: first week is raid-free; the first
@@ -24680,6 +25004,26 @@ pub struct CombatParams {
     /// the camp (stockpile) -- raiders know roughly where the
     /// settlement is, not where each pawn stands.
     pub hostile_search_ring_radius: i32,
+    /// Defense buildings (Hu 2026-12-31): sandbag cover
+    /// (above furniture, below wall), trap damage/trigger
+    /// rules, turret range/damage/cooldown/hit/power/ammo.
+    pub cover_sandbag: f32,
+    pub trap_damage: f32,
+    /// true = trap is destroyed when it triggers;
+    /// false = disarms and re-arms after trap_reset_ticks.
+    pub trap_single_use: bool,
+    pub trap_reset_ticks: u64,
+    /// Chance a settler / animal stepping on an armed trap
+    /// triggers it (hostiles always do). 0 = safe for ours.
+    pub trap_pawn_trigger_chance: f32,
+    pub trap_animal_trigger_chance: f32,
+    pub turret_range: i32,
+    pub turret_damage: f32,
+    pub turret_cooldown_ticks: u64,
+    pub turret_hit_chance: f32,
+    pub turret_power_use: f64,
+    pub turret_ammo_capacity: i64,
+    pub turret_ammo_per_shot: i64,
 }
 impl Default for CombatParams { fn default() -> Self { CombatParams {
     club_range: 1, club_damage: 14.0, club_cooldown_ticks: 45,
@@ -24711,7 +25055,15 @@ impl Default for CombatParams { fn default() -> Self { CombatParams {
     hostile_night_sight_factor: 0.6,
     hostile_indoor_sight_factor: 0.5,
     hostile_close_sense_radius: 3,
-    hostile_search_ring_radius: 18 } } }
+    hostile_search_ring_radius: 18,
+    cover_sandbag: 0.55, trap_damage: 35.0,
+    trap_single_use: false, trap_reset_ticks: 600,
+    trap_pawn_trigger_chance: 0.0,
+    trap_animal_trigger_chance: 0.1,
+    turret_range: 14, turret_damage: 16.0,
+    turret_cooldown_ticks: 75, turret_hit_chance: 0.75,
+    turret_power_use: 8.0, turret_ammo_capacity: 40,
+    turret_ammo_per_shot: 1 } } }
 /// Expeditions (params.json "expedition"): multi-map skeleton
 /// travel time / supplies / findings. Destination maps are
 /// generated sites, not live simulations yet.

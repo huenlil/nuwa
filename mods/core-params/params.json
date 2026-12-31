@@ -429,6 +429,19 @@
     "hostile_night_sight_factor": 0.6,
     "hostile_indoor_sight_factor": 0.5,
     "hostile_close_sense_radius": 3,
-    "hostile_search_ring_radius": 18
+    "hostile_search_ring_radius": 18,
+    "cover_sandbag": 0.55,
+    "trap_damage": 35,
+    "trap_single_use": false,
+    "trap_reset_ticks": 600,
+    "trap_pawn_trigger_chance": 0,
+    "trap_animal_trigger_chance": 0.1,
+    "turret_range": 14,
+    "turret_damage": 16,
+    "turret_cooldown_ticks": 75,
+    "turret_hit_chance": 0.75,
+    "turret_power_use": 8,
+    "turret_ammo_capacity": 40,
+    "turret_ammo_per_shot": 1
   }
 }
