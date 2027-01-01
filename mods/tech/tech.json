@@ -1,5 +1,49 @@
 [
  {
+  "id": "basic_agriculture",
+  "name_key": "tech.basic_agriculture",
+  "desc_key": "tech.basic_agriculture.desc",
+  "category": "agriculture",
+  "tier": 1,
+  "cost": 50,
+  "prereqs": [],
+  "unlocks": [
+   "herb_crop",
+   "rice_crop"
+  ],
+  "fragment_domain": "food"
+ },
+ {
+  "id": "food_preservation",
+  "name_key": "tech.food_preservation",
+  "desc_key": "tech.food_preservation.desc",
+  "category": "agriculture",
+  "tier": 1,
+  "cost": 60,
+  "prereqs": [
+   "basic_agriculture"
+  ],
+  "unlocks": [
+   "drying_rack",
+   "preserve_food",
+   "dry_food"
+  ],
+  "fragment_domain": "food"
+ },
+ {
+  "id": "passive_cooling",
+  "name_key": "tech.passive_cooling",
+  "desc_key": "tech.passive_cooling.desc",
+  "category": "power",
+  "tier": 1,
+  "cost": 50,
+  "prereqs": [],
+  "unlocks": [
+   "passive_cooler"
+  ],
+  "fragment_domain": "power"
+ },
+ {
   "id": "basic_electricity",
   "name_key": "tech.basic_electricity",
   "desc_key": "tech.basic_electricity.desc",
@@ -10,19 +54,8 @@
   "unlocks": [
    "wind_turbine",
    "wood_generator"
-  ]
- },
- {
-  "id": "comms_terminal",
-  "name_key": "tech.comms_terminal",
-  "desc_key": "tech.comms_terminal.desc",
-  "category": "comms",
-  "tier": 1,
-  "cost": 60,
-  "prereqs": [],
-  "unlocks": [
-   "terminal"
-  ]
+  ],
+  "fragment_domain": "power"
  },
  {
   "id": "basic_medicine",
@@ -35,20 +68,50 @@
   "unlocks": [
    "make_medicine",
    "medicine"
-  ]
+  ],
+  "fragment_domain": "medical"
  },
  {
-  "id": "basic_agriculture",
-  "name_key": "tech.basic_agriculture",
-  "desc_key": "tech.basic_agriculture.desc",
-  "category": "agriculture",
+  "id": "comms_terminal",
+  "name_key": "tech.comms_terminal",
+  "desc_key": "tech.comms_terminal.desc",
+  "category": "comms",
   "tier": 1,
-  "cost": 50,
+  "cost": 60,
   "prereqs": [],
   "unlocks": [
-   "herb_crop",
-   "rice_crop"
-  ]
+   "terminal"
+  ],
+  "fragment_domain": "comms"
+ },
+ {
+  "id": "stoneworking",
+  "name_key": "tech.stoneworking",
+  "desc_key": "tech.stoneworking.desc",
+  "category": "industry",
+  "tier": 1,
+  "cost": 40,
+  "prereqs": [],
+  "unlocks": [
+   "wall_stone",
+   "cut_stone_block"
+  ],
+  "fragment_domain": "industry"
+ },
+ {
+  "id": "complex_clothing",
+  "name_key": "tech.complex_clothing",
+  "desc_key": "tech.complex_clothing.desc",
+  "category": "industry",
+  "tier": 1,
+  "cost": 60,
+  "prereqs": [],
+  "unlocks": [
+   "tailor_clothing",
+   "make_leather_clothing",
+   "make_parka"
+  ],
+  "fragment_domain": "industry"
  },
  {
   "id": "batteries",
@@ -62,7 +125,8 @@
   ],
   "unlocks": [
    "battery"
-  ]
+  ],
+  "fragment_domain": "power"
  },
  {
   "id": "solar_power",
@@ -76,7 +140,40 @@
   ],
   "unlocks": [
    "solar_panel"
-  ]
+  ],
+  "fragment_domain": "power"
+ },
+ {
+  "id": "air_conditioning",
+  "name_key": "tech.air_conditioning",
+  "desc_key": "tech.air_conditioning.desc",
+  "category": "power",
+  "tier": 2,
+  "cost": 150,
+  "prereqs": [
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "cooler",
+   "vent"
+  ],
+  "fragment_domain": "power"
+ },
+ {
+  "id": "electric_heating",
+  "name_key": "tech.electric_heating",
+  "desc_key": "tech.electric_heating.desc",
+  "category": "power",
+  "tier": 2,
+  "cost": 100,
+  "prereqs": [
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "auto_door",
+   "heater_target"
+  ],
+  "fragment_domain": "power"
  },
  {
   "id": "relay_network",
@@ -91,7 +188,89 @@
   ],
   "unlocks": [
    "relay"
-  ]
+  ],
+  "fragment_domain": "comms"
+ },
+ {
+  "id": "hydroponics",
+  "name_key": "tech.hydroponics",
+  "desc_key": "tech.hydroponics.desc",
+  "category": "agriculture",
+  "tier": 2,
+  "cost": 200,
+  "prereqs": [
+   "basic_agriculture",
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "hydroponics"
+  ],
+  "fragment_domain": "food"
+ },
+ {
+  "id": "nutrient_processing",
+  "name_key": "tech.nutrient_processing",
+  "desc_key": "tech.nutrient_processing.desc",
+  "category": "agriculture",
+  "tier": 2,
+  "cost": 150,
+  "prereqs": [
+   "food_preservation"
+  ],
+  "unlocks": [
+   "make_nutrient_paste",
+   "cook_fine_meal",
+   "cook_lavish_meal"
+  ],
+  "fragment_domain": "food"
+ },
+ {
+  "id": "defense_systems",
+  "name_key": "tech.defense_systems",
+  "desc_key": "tech.defense_systems.desc",
+  "category": "defense",
+  "tier": 2,
+  "cost": 180,
+  "prereqs": [
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "turret"
+  ],
+  "fragment_domain": "defense"
+ },
+ {
+  "id": "machining",
+  "name_key": "tech.machining",
+  "desc_key": "tech.machining.desc",
+  "category": "industry",
+  "tier": 2,
+  "cost": 250,
+  "prereqs": [
+   "stoneworking",
+   "basic_electricity"
+  ],
+  "unlocks": [
+   "machining_bench",
+   "make_parts"
+  ],
+  "fragment_domain": "industry"
+ },
+ {
+  "id": "animal_husbandry",
+  "name_key": "tech.animal_husbandry",
+  "desc_key": "tech.animal_husbandry.desc",
+  "category": "bio",
+  "tier": 2,
+  "cost": 120,
+  "prereqs": [
+   "basic_agriculture"
+  ],
+  "unlocks": [
+   "animal_breeding",
+   "animal_training"
+  ],
+  "fragment_domain": "bio"
  },
  {
   "id": "advanced_medicine",
@@ -106,6 +285,7 @@
   "unlocks": [
    "make_advanced_medicine",
    "advanced_medicine"
-  ]
+  ],
+  "fragment_domain": "medical"
  }
 ]
