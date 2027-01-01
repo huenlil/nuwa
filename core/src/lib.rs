@@ -11031,10 +11031,16 @@ impl Sim {
     }
 
     fn bills_snapshot(&self) -> Vec<serde_json::Value> {
-        self.bills.iter().map(|b| serde_json::json!({
+        // ord: queue position. Keyed diff merge preserves client
+        // order and a pure reorder changes no entry content, so
+        // without ord a drag reorder never reaches the client
+        // (Hu: 拖曳可以拖但不能真的變更).
+        self.bills.iter().enumerate().map(|(ord, b)| serde_json::json!({
+            "ord": ord,
             "id": b.id, "recipe_id": b.recipe_id, "mode": b.mode,
             "amount": b.amount, "remaining": b.remaining,
             "done_count": b.done_count, "suspended": b.suspended, "auto": b.auto,
+            "x": b.bench_x, "y": b.bench_y,
             "station": recipe_def(&b.recipe_id).map(|r| r.station),
             "blocked": self.bill_blocked(b),
             "active": self.pawns.iter().any(|p| p.job.as_ref()
@@ -13196,6 +13202,80 @@ mod tests {
         println!("PURIFY_FOREVER done={} clean {}->{} raw_left={}",
             bill.done_count, clean0, sim.stock_of("clean_water"),
             sim.stock_of("raw_water"));
+    }
+
+    #[test]
+    fn bills_are_per_bench_instance() {
+        // T-CORE-19 (Hu): two crafting benches, each with its own
+        // queue, run in parallel; a bill never runs at the other bench.
+        let mut sim = Sim::new_with_size(3, 100, 100);
+        sim.set_object(54, 50, Some(ObjKind::CraftingBench));
+        sim.spawn_item("wood", 20, 50, 50);
+        // cmd path with bench coords (what the UI posts)
+        let a = sim.apply_bill_cmd(&serde_json::json!({"op":"add",
+            "recipe_id":"make_plank","mode":"forever","amount":1,
+            "x":52,"y":50})).unwrap();
+        let b = sim.apply_bill_cmd(&serde_json::json!({"op":"add",
+            "recipe_id":"make_club","mode":"forever","amount":1,
+            "x":54,"y":50})).unwrap();
+        // wrong bench kind rejected
+        assert!(sim.apply_bill_cmd(&serde_json::json!({"op":"add",
+            "recipe_id":"purify_water","mode":"count","amount":1,
+            "x":52,"y":50})).is_err());
+        for p in &mut sim.pawns { p.job = None; p.hunger = 100.0;
+            p.sleep = 100.0; }
+        sim.assign_bills();
+        let jobs: Vec<(u32, i32, i32)> = sim.pawns.iter()
+            .filter_map(|p| p.job.as_ref())
+            .filter(|j| j.action_id == "core:bill")
+            .map(|j| (j.bill_id.unwrap(), j.tx, j.ty)).collect();
+        assert!(jobs.contains(&(a, 52, 50)), "bench A bill at A: {jobs:?}");
+        assert!(jobs.contains(&(b, 54, 50)),
+            "bench B bill runs in parallel at B: {jobs:?}");
+        // snapshot carries bench coords for the UI
+        let snap = sim.bills_snapshot();
+        assert!(snap.iter().any(|v| v["id"] == a && v["x"] == 52));
+        // reorder stays inside the bench queue
+        let a2 = sim.add_bill_at("make_arrows", "count", 1,
+            Some((52, 50))).unwrap();
+        sim.move_bill(a2, -1).unwrap();
+        let order: Vec<u32> = sim.bills.iter()
+            .filter(|q| q.bench_x == Some(52)).map(|q| q.id).collect();
+        assert_eq!(order, vec![a2, a]);
+        assert_eq!(sim.bills.iter().find(|q| q.id == b).unwrap().bench_x,
+            Some(54), "other bench queue untouched");
+        // demolish bench B: its bill blocks, does not migrate to A
+        sim.set_object(54, 50, None);
+        let bb = sim.bills.iter().find(|q| q.id == b).unwrap().clone();
+        assert_eq!(sim.bill_blocked(&bb).as_deref(),
+            Some("no_crafting_bench"));
+        // clear only bench A
+        assert_eq!(sim.clear_bills_at(Some((52, 50))), 2);
+        assert!(sim.bills.iter().all(|q| q.bench_x != Some(52)));
+        assert!(sim.bills.iter().any(|q| q.id == b));
+    }
+
+    #[test]
+    fn bill_drag_reorder_reaches_client_diff() {
+        // Hu: 拖曳可以拖但不能真的變更 -- keyed diff merge preserves
+        // client order and a pure reorder changed no entry, so the
+        // diff carried nothing. ord makes reorder visible.
+        let mut sim = Sim::new_with_size(3, 100, 100);
+        let a = sim.add_bill_at("make_plank", "count", 1,
+            Some((52, 50))).unwrap();
+        let b = sim.add_bill_at("make_club", "count", 1,
+            Some((52, 50))).unwrap();
+        let prev = sim.snapshot();
+        sim.move_bill_to(b, 0).unwrap();
+        let cur = sim.snapshot();
+        let ords: Vec<(u64, u64)> = cur["bills"].as_array().unwrap()
+            .iter().map(|v| (v["id"].as_u64().unwrap(),
+                v["ord"].as_u64().unwrap())).collect();
+        assert_eq!(ords, vec![(b as u64, 0), (a as u64, 1)]);
+        let diff = snapshot_diff_from(&prev, &cur);
+        let upsert = &diff["keyed"]["bills"]["upsert"];
+        assert!(upsert.as_array().map_or(false, |u| u.len() == 2),
+            "reorder must upsert both bills with new ord: {diff}");
     }
 
     #[test]
@@ -21654,6 +21734,11 @@ pub struct Bill {
     #[serde(default)] pub suspended: bool,
     /// auto-created from blueprint material demand (not player-ordered)
     #[serde(default)] pub auto: bool,
+    /// T-CORE-19 (RW): the bench instance this bill belongs to.
+    /// None = legacy/auto unbound; binds to the bench that first
+    /// executes it. Bound bills only run at their own bench.
+    #[serde(default)] pub bench_x: Option<i32>,
+    #[serde(default)] pub bench_y: Option<i32>,
 }
 #[derive(Clone, Debug)]
 pub struct Recipe {
@@ -21736,7 +21821,20 @@ pub fn recipe_defs() -> serde_json::Value {
 impl Sim {
     pub fn add_bill(&mut self, recipe_id: &str, mode: &str, amount: i64)
         -> Result<u32, String> {
-        recipe_def(recipe_id).ok_or_else(|| format!("unknown recipe {recipe_id}"))?;
+        self.add_bill_at(recipe_id, mode, amount, None)
+    }
+    /// T-CORE-19: player bills belong to one bench instance (RW).
+    /// bench=Some((x,y)) must hold a station matching the recipe.
+    pub fn add_bill_at(&mut self, recipe_id: &str, mode: &str, amount: i64,
+        bench: Option<(i32, i32)>) -> Result<u32, String> {
+        let recipe = recipe_def(recipe_id)
+            .ok_or_else(|| format!("unknown recipe {recipe_id}"))?;
+        if let Some((x, y)) = bench {
+            if !self.object_at(x, y)
+                .map_or(false, |k| station_matches(recipe.station, k)) {
+                return Err(format!("no_{}_at_bench", recipe.station));
+            }
+        }
         if let Some(tech) = self.required_tech_for_recipe(recipe_id) {
             if !self.unlocked_tech.contains(tech) {
                 return Err(format!("locked:{tech}"));
@@ -21748,7 +21846,8 @@ impl Sim {
         let id = self.next_bill_id; self.next_bill_id += 1;
         self.bills.push(Bill { id, recipe_id: recipe_id.into(), mode: mode.into(),
             amount, remaining: if mode == "count" { amount.max(1) } else { 0 },
-            done_count: 0, suspended: false, auto: false });
+            done_count: 0, suspended: false, auto: false,
+            bench_x: bench.map(|b| b.0), bench_y: bench.map(|b| b.1) });
         Ok(id)
     }
     /// Edit a bill's repeat mode / amount in place (RW bills are
@@ -21786,26 +21885,51 @@ impl Sim {
         Ok(())
     }
     /// Delete every production order (active workers stop, refunded).
-    pub fn clear_bills(&mut self) -> usize {
-        let ids: Vec<u32> = self.bills.iter().map(|b| b.id).collect();
+    pub fn clear_bills(&mut self) -> usize { self.clear_bills_at(None) }
+    /// Clear only one bench's queue (None = every bench).
+    pub fn clear_bills_at(&mut self, bench: Option<(i32, i32)>) -> usize {
+        let ids: Vec<u32> = self.bills.iter()
+            .filter(|b| bench.map_or(true, |(x, y)|
+                b.bench_x == Some(x) && b.bench_y == Some(y)))
+            .map(|b| b.id).collect();
         let n = ids.len();
         for id in ids { let _ = self.delete_bill(id); }
         n
     }
-    pub fn move_bill(&mut self, id: u32, dir: i32) -> Result<(), String> {
-        let i = self.bills.iter().position(|b| b.id == id)
-            .ok_or_else(|| format!("no bill {id}"))?;
-        let j = (i as i32 + dir).clamp(0, self.bills.len() as i32 - 1) as usize;
-        self.bills.swap(i, j); Ok(())
+    /// Indices of the queue `id` belongs to (its bench; unbound
+    /// bills form their own group). Priority is per bench (RW).
+    fn bill_group(&self, id: u32) -> Vec<usize> {
+        let Some(b) = self.bills.iter().find(|b| b.id == id) else {
+            return vec![] };
+        let key = (b.bench_x, b.bench_y);
+        self.bills.iter().enumerate()
+            .filter(|(_, q)| (q.bench_x, q.bench_y) == key)
+            .map(|(i, _)| i).collect()
     }
-    /// Drag reorder (T-WEB-76): move bill to final index `to`
-    /// (clamped), shifting the bills in between.
-    pub fn move_bill_to(&mut self, id: u32, to: i64) -> Result<(), String> {
-        let i = self.bills.iter().position(|b| b.id == id)
+    pub fn move_bill(&mut self, id: u32, dir: i32) -> Result<(), String> {
+        let group = self.bill_group(id);
+        let pos = group.iter().position(|&i| self.bills[i].id == id)
             .ok_or_else(|| format!("no bill {id}"))?;
+        let j = (pos as i32 + dir).clamp(0, group.len() as i32 - 1) as usize;
+        self.bills.swap(group[pos], group[j]); Ok(())
+    }
+    /// Drag reorder (T-WEB-76): `to` is the final index within the
+    /// bill's own bench queue (T-CORE-19), not the global list.
+    pub fn move_bill_to(&mut self, id: u32, to: i64) -> Result<(), String> {
+        let group = self.bill_group(id);
+        if group.is_empty() { return Err(format!("no bill {id}")); }
+        let i = self.bills.iter().position(|b| b.id == id).unwrap();
         let b = self.bills.remove(i);
-        let j = to.clamp(0, self.bills.len() as i64) as usize;
-        self.bills.insert(j, b); Ok(())
+        let group = self.bill_group(id); // empty after remove; recompute by key
+        let _ = group;
+        let key = (b.bench_x, b.bench_y);
+        let peers: Vec<usize> = self.bills.iter().enumerate()
+            .filter(|(_, q)| (q.bench_x, q.bench_y) == key)
+            .map(|(k, _)| k).collect();
+        let to = to.clamp(0, peers.len() as i64) as usize;
+        let at = if to < peers.len() { peers[to] }
+            else { peers.last().map_or(self.bills.len(), |&k| k + 1) };
+        self.bills.insert(at, b); Ok(())
     }
     /// Why a bill cannot start right now (None = ready).
     pub fn bill_blocked(&self, b: &Bill) -> Option<String> {
@@ -21828,8 +21952,13 @@ impl Sim {
         for (k, v) in &recipe.consumes {
             if self.stock_of(k) < *v { return Some(format!("missing_input:{k}")); }
         }
-        // home station, or generic workbench fallback (old saves)
-        if !self.structure_cells.iter().any(|&(y, x)|
+        // T-CORE-19: a bound bill needs ITS bench, not any station
+        if let (Some(x), Some(y)) = (b.bench_x, b.bench_y) {
+            if !self.object_at(x, y)
+                .map_or(false, |k| station_matches(recipe.station, k)) {
+                return Some(format!("no_{}", recipe.station));
+            }
+        } else if !self.structure_cells.iter().any(|&(y, x)|
             self.object_at(x, y)
                 .map_or(false, |k| station_matches(recipe.station, k))) {
             return Some(format!("no_{}", recipe.station));
@@ -21840,16 +21969,24 @@ impl Sim {
     pub fn apply_bill_cmd(&mut self, v: &serde_json::Value) -> Result<u32, String> {
         let id = v["id"].as_u64().unwrap_or(0) as u32;
         match v["op"].as_str().unwrap_or("add") {
-            "add" => self.add_bill(v["recipe_id"].as_str().unwrap_or(""),
+            "add" => self.add_bill_at(v["recipe_id"].as_str().unwrap_or(""),
                 v["mode"].as_str().unwrap_or("count"),
-                v["amount"].as_i64().unwrap_or(1)),
+                v["amount"].as_i64().unwrap_or(1),
+                match (v["x"].as_i64(), v["y"].as_i64()) {
+                    (Some(x), Some(y)) if x >= 0 && y >= 0 =>
+                        Some((x as i32, y as i32)),
+                    _ => None }),
             "set" => self.set_bill(id,
                 v["mode"].as_str().unwrap_or("count"),
                 v["amount"].as_i64().unwrap_or(1)).map(|_| id),
             "suspend" => self.set_bill_suspended(id, true).map(|_| id),
             "resume" => self.set_bill_suspended(id, false).map(|_| id),
             "delete" => self.delete_bill(id).map(|_| id),
-            "clear" => Ok(self.clear_bills() as u32),
+            "clear" => Ok(self.clear_bills_at(
+                match (v["x"].as_i64(), v["y"].as_i64()) {
+                    (Some(x), Some(y)) if x >= 0 && y >= 0 =>
+                        Some((x as i32, y as i32)),
+                    _ => None }) as u32),
             "up" => self.move_bill(id, -1).map(|_| id),
             "down" => self.move_bill(id, 1).map(|_| id),
             "move" => self.move_bill_to(id, v["to"].as_i64().unwrap_or(0)).map(|_| id),
@@ -21887,7 +22024,7 @@ impl Sim {
                 let id = self.next_bill_id; self.next_bill_id += 1;
                 self.bills.push(Bill { id, recipe_id: recipe.id.into(), mode: "count".into(),
                     amount: batches, remaining: batches, done_count: 0,
-                    suspended: false, auto: true });
+                    suspended: false, auto: true, bench_x: None, bench_y: None });
             }
         }
     }
@@ -21944,7 +22081,7 @@ impl Sim {
                     recipe_id: "purify_water".into(),
                     mode: "count".into(), amount: batches,
                     remaining: batches, done_count: 0,
-                    suspended: false, auto: true });
+                    suspended: false, auto: true, bench_x: None, bench_y: None });
             }
         }
         // raw water still needed, minus stock, minus trips underway
@@ -22028,7 +22165,7 @@ impl Sim {
                 self.bills.push(Bill { id,
                     recipe_id: recipe_id.into(), mode: "count".into(),
                     amount: batches, remaining: batches,
-                    done_count: 0, suspended: false, auto: true });
+                    done_count: 0, suspended: false, auto: true, bench_x: None, bench_y: None });
             }
         }
     }
@@ -22148,6 +22285,7 @@ impl Sim {
                     done_count: 0,
                     suspended: false,
                     auto: true,
+                    bench_x: None, bench_y: None,
                 });
             }
         }
@@ -22173,20 +22311,42 @@ impl Sim {
         }
     }
     fn assign_bills(&mut self) {
-        // queue order; one pawn per station (generic reservation)
+        // T-CORE-19 (RW): each bench instance has its own queue and
+        // runs one pawn; different benches run in parallel. Queue
+        // order is priority within a bench -- a busy/blocked bench
+        // never stops another bench's queue.
         for bi in 0..self.bills.len() {
             let bill = self.bills[bi].clone();
             if self.bill_blocked(&bill).is_some() { continue; }
             if self.pawns.iter().any(|q| q.alive && q.job.as_ref()
                 .map_or(false, |j| j.bill_id == Some(bill.id))) { continue; }
+            // this bench already has a pawn on one of its bills?
+            if let (Some(bx), Some(by)) = (bill.bench_x, bill.bench_y) {
+                if self.pawns.iter().any(|q| q.alive && q.job.as_ref()
+                    .map_or(false, |j| j.action_id == "core:bill"
+                        && j.tx == bx && j.ty == by)) { continue; }
+            }
             let Some(pi) = self.idle_worker_for(Some("production"))
                 else { break };
             let pid = self.pawns[pi].id;
             let from = (self.pawns[pi].x, self.pawns[pi].y);
             let recipe = recipe_def(&bill.recipe_id).unwrap();
-            let Some((tx, ty)) = self.find_station(recipe.station, from, pid, "core:bill")
-                else { continue };
+            let target = match (bill.bench_x, bill.bench_y) {
+                (Some(x), Some(y)) => {
+                    if self.target_claimed(x, y, pid) { None }
+                    else { Some((x, y)) }
+                }
+                _ => self.find_station(recipe.station, from, pid, "core:bill"),
+            };
+            let Some((tx, ty)) = target else { continue };
             if !self.pawns[pi].in_allowed_area(tx, ty) { continue; }
+            // unbound (legacy/auto) bill binds to its first bench
+            if bill.bench_x.is_none() {
+                if let Some(b) = self.bills.iter_mut()
+                    .find(|b| b.id == bill.id) {
+                    b.bench_x = Some(tx); b.bench_y = Some(ty);
+                }
+            }
             for (k, v) in &recipe.consumes { self.deduct(k, *v); }
             self.pawns[pi].job = Some(Job { action_id: "core:bill".into(),
                 tx, ty, work_left: recipe.work_ticks, stack_id: None,
