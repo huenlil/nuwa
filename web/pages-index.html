@@ -566,6 +566,9 @@ function drawAnimal(a){const now=performance.now();
 // pack goat carries crates; emoji only as sprite-load fallback.
 function drawCaravan(c){
   const cx=c.x*T+T/2, baseY=c.y*T+T*0.88;
+  if(typeof selObj!=='undefined'&&selObj&&selObj.type==='caravan'){
+   ctx.strokeStyle='#ffd75e';ctx.lineWidth=2.5;ctx.beginPath();
+   ctx.ellipse(cx,baseY,T*1.25,T*0.24,0,0,7);ctx.stroke();}
   ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();
   ctx.ellipse(cx,baseY,T*0.95,T*0.18,0,0,7);ctx.fill();
   // pack animal (right) with cargo crates on its back
@@ -680,6 +683,11 @@ function pickHostile(fx,fy){
    &&fy>=h.y-0.85&&fy<=h.y+1.05)
   .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)
               -Math.hypot(b.x-fx,b.y-fy))[0]||null;}
+// T-WEB-64 (Hu: 商隊還是不能選取): merchant+pack goat+label
+// visual bounds are clickable like every other entity.
+function caravanNow(){return (snap&&snap.trade&&snap.trade.caravan)||null;}
+function pickCaravan(fx,fy){const c=caravanNow();if(!c)return null;
+ return (fx>=c.x-0.55&&fx<=c.x+1.7&&fy>=c.y-1.2&&fy<=c.y+1.05)?c:null;}
 function drawHostile(h){ // map sprite: icon + red ring + label + HP bar
  const cx=h.x*T+T/2, baseY=h.y*T+T*0.8;
  ctx.save();
@@ -1737,6 +1745,11 @@ cv.onclick=e=>{
   const hostile=pickHostile(fx,fy);
   if(hostile){if(String(selHostile)===String(hostile.id)){closeObjPopup();return;}
   selHostile=hostile.id;selObj=null;selObjs=[];showObjPopup(hostile.x,hostile.y,sx,sy);renderHostileInfo(hostile);return;}
+  const caravan=pickCaravan(fx,fy);
+  if(caravan){if(selObj&&selObj.type==='caravan'){closeObjPopup();return;}
+   selObj={type:'caravan',x:caravan.x,y:caravan.y,kind:'caravan',id:caravan.id};
+   selHostile=null;selObjs=[];showObjPopup(caravan.x,caravan.y,sx,sy);
+   renderObjActs();renderObjInfo();return;}
   // pawn priority: nearest pawn within reach wins over objects
   const p=snap.pawns.filter(p=>!p.away&&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-1.2&&fy<=p.y+1.05)
     .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
@@ -1967,6 +1980,7 @@ const TERRAIN_INFO={
  3:{name:'道路',desc:'鋪設的道路，移動最快。',move:'移動成本 ×0.75'},
  4:{name:'沙地',desc:'鬆軟沙地，走起來慢。',move:'移動成本 ×1.3'},
  5:{name:'淺水（河岸）',desc:'河流淺水岸／池塘：可涉水通過但很慢。站在水邊可取生水（指定取水，或缺淨水時小人自動取水→爐灶淨化）。',move:'移動成本 ×1.6'},
+ 7:{name:'雪地',desc:'雪原地表積雪：移動較慢，肥力低。',move:'移動成本 ×1.35'},
  6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'}};
 const ZONE_INFO={
  5:{name:'儲物區',desc:'集中存放資源；小人搬運物資到此入庫。區域與地形／物件分層，可疊在地板上。'},
@@ -2068,6 +2082,7 @@ function drawTree(o){
 }
 
 function objTitle(o){
+ if(o.type==='caravan'){const c=caravanNow();return '商隊'+(c&&c.name?'：'+c.name:'');}
  if(o.type==='ruin')return '遺跡：'+({house:'民宅',workshop:'工坊',clinic:'診所',depot:'倉庫',tower:'通訊塔',barracks:'營房',lab:'實驗室'}[o.kind]||o.kind);
  if(o.type==='animal')return '動物：'+o.kind;
  if(o.type==='item')return '物品：'+(STOCK_ZH[o.kind]||o.kind);
@@ -2142,6 +2157,11 @@ function renderObjActs(){
    if(_ob&&_ob.burning)h+=desBtn('滅火','extinguish');
   }
  }
+ if(selObj.type==='caravan'){const c=caravanNow();
+  h=!c?'<div style="font-size:12px">商隊已離開。</div>'
+   :c.state==='trading'
+    ?'<button onclick="openSystems(\'trade\',true)">交易</button>'
+    :`<div style="font-size:12px">${c.state==='leaving'?'商隊離開中，無法交易。':'商隊前往營地中，抵達後可交易。'}</div>`;}
  if(selObj.type==='ruin')h=desBtn('拾荒','scavenge');
  if(selObj.type==='animal')h=desBtn('狩獵','hunt')+desBtn('馴養','tame');
  if(selObj.type==='item')h=desBtn('搬運','haul');
@@ -2169,7 +2189,7 @@ function durBar(dur,max){if(dur==null||!max)return'';const pc=Math.max(0,Math.mi
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
  const ti=TERRAIN_INFO[tc]||TERRAIN_INFO[0];
- const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0}[tc]??0;
+ const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15}[tc]??0;
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
  const room=(snap.rooms||[]).find(r=>o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
  const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'';
@@ -2215,7 +2235,7 @@ function renderObjInfo(){
  }else if(o.type==='terrain'){
   const items=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
-   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0}[o.kind]??0;
+   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15}[o.kind]??0;
    extra='<div>肥力：'+fert.toFixed(2)
    +(items.length?'<br>地面物品：'+items.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'')
    +((o.kind===5||o.kind===6)?'<br> 取水：生水 ×'+((snap.water&&snap.water.fetch_yield)||4)+'／次':'')
@@ -2266,6 +2286,16 @@ function renderObjInfo(){
   if(d&&d.durability!=null)extra+=durBar(d.durability,d.max_durability)
    +`<div>剩餘數量：${d.quantity}<br>預估產量：${YIELD_ZH[d.yield_item]||d.yield_item} ×${d.yield_count}／次</div>`;
  }
+ if(o.type==='caravan'){const c=caravanNow();
+  if(!c){closeObjPopup();return;}
+  o.x=c.x;o.y=c.y; // caravan walks; popup follows its cell
+  const st={arriving:'前往營地中',trading:'停留交易中',leaving:'離開中'}[c.state]||c.state||'停留中';
+  const goods=Object.keys(c.stock||{}).filter(k=>(c.stock[k]||0)>0).sort()
+   .map(k=>(STOCK_ZH[k]||itemZh(k))+' ×'+c.stock[k]
+     +((c.prices||{})[k]?'（買價 '+c.prices[k].buy+'）':'')).join('、');
+  extra=`<div>狀態：${st}<br>停留至 ${fmtDayTime(c.leaves_tick)}`
+   +`<br>持有標準電池：${(snap.trade&&snap.trade.batteries)??0}`
+   +(goods?`<br>貨物：${goods}`:'')+'</div>';}
  if(o.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===o.id);
   if(r)extra=`<div>領域：${r.domain}<br>剩餘拾荒次數：${r.charges}<br>${r.discovered?'已發現':'未探索'}</div>`;}
  if(o.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===o.id);
@@ -2532,9 +2562,10 @@ function buildRiverField(){
          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
   return v+0.028*Math.sin(x*1.7+Math.sin(y*1.25)*2.1)
           +0.017*Math.sin(y*2.9+x*0.7+1.7);};
+ const snowMap=snap.map_type==='snow';
  const layers=[ // [threshold, colour] outer -> inner = depth gradient
-  [0.165,'rgba(205,182,128,0.88)'],   // dry sand, irregular width
-  [0.265,'rgba(178,152,102,0.95)'],   // wet sand at the waterline
+  [0.165,snowMap?'rgba(238,243,248,0.88)':'rgba(205,182,128,0.88)'], // dry sand / snow bank
+  [0.265,snowMap?'rgba(198,216,235,0.95)':'rgba(178,152,102,0.95)'], // wet sand / ice edge
   [0.40,'rgba(110,160,188,0.95)'],    // shoreline shallows
   [0.46,'rgba(94,145,178,0.96)'],
   [0.52,'rgba(77,130,168,0.97)'],     // shallow
@@ -2619,6 +2650,13 @@ function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
   ctx.strokeStyle='rgba(70,50,30,0.55)';ctx.lineWidth=1;
   for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(px,py+T*i/4);ctx.lineTo(px+T,py+T*i/4);ctx.stroke();}
   ctx.strokeStyle='rgba(60,42,24,0.8)';ctx.strokeRect(px+0.5,py+0.5,T-1,T-1);}
+ else if(tc===7){ // T-CORE-15 snow surface: white-blue drift,
+  // soft shadow hollow + sparkle, no grid seam (neighbours same)
+  ctx.fillStyle=hsh<0.5?'#eef3f8':'#e6edf5';ctx.fillRect(px,py,T,T);
+  ctx.fillStyle='rgba(170,190,215,0.35)';
+  ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.72,T*0.42,T*0.16,0,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.beginPath();ctx.arc(px+T*(0.2+hsh*0.6),py+T*(0.25+hsh*0.4),Math.max(1,T*0.035),0,7);ctx.fill();}
  else if(tc===3){ctx.fillStyle='#7d7668';ctx.fillRect(px,py,T,T);
   ctx.fillStyle='rgba(90,84,74,0.6)';
   ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.22,T*0.16);
@@ -2665,14 +2703,14 @@ const OBJ_KIND={3:'bed',19:'sleeping_bag',9:'table',10:'chair',26:'campfire',
  24:'relay',28:'wash_basin',29:'shower',30:'toilet',31:'sandbag',32:'trap',
  33:'turret',34:'cooler',35:'passive_cooler',36:'vent',37:'drying_rack',
  38:'hydroponics',39:'tent',40:'auto_door',41:'machining_bench'};
-const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:1.9,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
+const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:2.0,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
 function drawObjSprite(x,y,t){
  const img=(typeof OBJSPRITES!=='undefined')?OBJSPRITES[OBJ_KIND[t]]:null;
  if(!img||!img.complete||!img.naturalWidth)return false;
  const s=T*(OBJ_SCALE[t]||1.14); // T-WEB-56 unified scale
  // T-WEB-55 grounding: align CONTENT bottom (transparent padding
  // ~6.2%, sleeping bag 22.4%) to tile baseline 0.97T + contact shadow
- const botpad=(t===19)?0.224:0.062, baseY=y*T+T*0.97;
+ const botpad=0.042, baseY=y*T+T*0.97; // T-ART-06 content bottom 184/192
  ctx.fillStyle='rgba(0,0,0,0.30)';
  ctx.beginPath();ctx.ellipse(x*T+T/2,baseY-T*0.03,s*0.40,T*0.14,0,0,7);ctx.fill();
  ctx.fillStyle='rgba(0,0,0,0.38)';
@@ -2772,7 +2810,7 @@ function drawBed(x,y){ // top-down: frame + mattress + pillow + blanket, drawn 0
  ctx.fillStyle='#5d7d99';rr(mx,my+mh*0.34,mw,mh*0.66,T*0.05);ctx.fill(); // blanket
  ctx.fillStyle='rgba(255,255,255,0.18)';ctx.fillRect(mx,my+mh*0.34,mw,T*0.05); // fold
  ctx.strokeStyle='rgba(0,0,0,0.25)';ctx.lineWidth=1;rr(px,py,w,h,T*0.07);ctx.stroke();}
-function drawSleepingBag(x,y){const w=T*0.75,h=T*1.85,px=x*T+T/2-w/2,py=y*T+T-h;
+function drawSleepingBag(x,y){const w=T*1.18,h=T*1.85,px=x*T+T/2-w/2,py=y*T+T*0.97-h; // T-WEB-65 same rect as sprite/sleeper
  ctx.fillStyle='rgba(0,0,0,0.25)';rr(px+T*0.03,py+T*0.04,w,h,T*0.16);ctx.fill();
  ctx.fillStyle='#7a6a4a';rr(px,py,w,h,T*0.16);ctx.fill();
  ctx.fillStyle='#8f7d58';rr(px+T*0.06,py+T*0.2,w-T*0.12,h-T*0.26,T*0.12);ctx.fill();
@@ -2850,49 +2888,96 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
  // never a full tile): wood 0.30 / metal 0.40 / stone 0.50 tile
  const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30;
  const a=(1-th)/2,b=(1+th)/2;
- const arms=[[a,a,b-a,b-a]]; // centre block always
- if(N)arms.push([a,0,b-a,a]); if(S)arms.push([a,b,b-a,1-b]);
- if(W)arms.push([0,a,a,b-a]); if(E)arms.push([b,a,1-b,b-a]);
- if(N||S){arms[0]=[a,a,b-a,b-a];}
- // T-WEB-57 corner: L-shape arms only. The T-WEB-55 quadrant post
- // made corners bulge to 0.65 tile (Hu: 轉角還是很奇怪); a thin
- // wall corner is just the two arms meeting at the centre block.
+ // T-WEB-66 (Hu: 轉角木板還是沒做好): draw the wall as two
+ // continuous runs (horizontal + vertical), not centre+arm
+ // rects. Plank grain follows its run and the two runs meet at
+ // a 45-degree mitre across the corner block -- grain never
+ // crosses into the other run (old code drew both grain sets
+ // full-tile, so corners showed a # grid).
+ const hRun=(E||W||(!N&&!S))?[W?0:a,a,(E?1:b)-(W?0:a),th]:null;
+ const vRun=(N||S)?[a,N?0:a,th,(S?1:b)-(N?0:a)]:null;
+ const runs=[hRun,vRun].filter(Boolean);
  const corner=(E&&S&&!N&&!W)||(W&&S&&!N&&!E)
    ||(E&&N&&!S&&!W)||(W&&N&&!S&&!E);
- const fillArms=(style,inset,dy)=>{ctx.fillStyle=style;
-   for(const r of arms)ctx.fillRect(px+(r[0]+inset)*T,py+(r[1]+inset+dy)*T,
-     (r[2]-2*inset)*T,(r[3]-2*inset)*T);};
- fillArms('rgba(0,0,0,0.30)',0,0.07); // ground shadow
- fillArms(pal.base,0,0);
- // top face as continuous runs (inset only on exposed sides)
- ctx.fillStyle=pal.top;
- for(const r of arms)ctx.fillRect(px+(r[0]+(r[0]<=0.01?0.05:0))*T,
-   py+(r[1]+(r[1]<=0.01?0.03:0)-0.02)*T,
-   (r[2]-(r[0]<=0.01?0.05:0)-(r[0]+r[2]>=0.99?0.05:0))*T,
-   (r[3]-(r[1]<=0.01?0.03:0)-(r[1]+r[3]>=0.99?0.03:0))*T);
- // material texture clipped to the wall shape
- ctx.save();ctx.beginPath();
- for(const r of arms)ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);
- ctx.clip();ctx.strokeStyle=pal.tex;ctx.lineWidth=1;ctx.beginPath();
- if(mat==='wood'){ // plank grain along the wall run
-   if(E||W||(!N&&!S)){for(const f of [a+th*0.3,b-th*0.3]){
-     ctx.moveTo(px,py+f*T);ctx.lineTo(px+T,py+f*T);}}
-   if(N||S){for(const f of [a+th*0.3,b-th*0.3]){
-     ctx.moveTo(px+f*T,py);ctx.lineTo(px+f*T,py+T);}}}
- else if(mat==='stone'){ // block joints
-   ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);
-   ctx.moveTo(px+0.5*T,py);ctx.lineTo(px+0.5*T,py+T);
-   ctx.moveTo(px+0.25*T,py+0.5*T);ctx.lineTo(px+0.25*T,py+T);
-   ctx.moveTo(px+0.75*T,py);ctx.lineTo(px+0.75*T,py+0.5*T);}
- else{ // metal panel seam
-   ctx.moveTo(px+0.5*T,py);ctx.lineTo(px+0.5*T,py+T);
-   ctx.moveTo(px,py+0.5*T);ctx.lineTo(px+T,py+0.5*T);}
- ctx.stroke();
- if(mat==='metal'){ctx.fillStyle=pal.tex;
-   for(const [fx,fy] of [[a+0.1,a+0.1],[b-0.1,a+0.1],[a+0.1,b-0.1],[b-0.1,b-0.1]]){
-     ctx.beginPath();ctx.arc(px+fx*T,py+fy*T,Math.max(1,T*0.035),0,7);
-     ctx.fill();}}
- ctx.restore();
+ // mitre diagonal: convex corner -> concave corner of centre block
+ const mitre=!corner?null
+   :(E&&S)?[[a,a],[b,b],[1,a]]      // horiz grain NE of diagonal
+   :(W&&N)?[[a,a],[b,b],[0,b]]      // horiz grain SW
+   :(W&&S)?[[b,a],[a,b],[0,a]]      // horiz grain NW
+   :[[b,a],[a,b],[1,b]];            // E&&N horiz grain SE
+ const fillRuns=(style,rects,dy)=>{ctx.fillStyle=style;
+   for(const r of rects)ctx.fillRect(px+r[0]*T,py+(r[1]+dy)*T,r[2]*T,r[3]*T);};
+ fillRuns('rgba(0,0,0,0.30)',runs,0.07); // ground shadow
+ fillRuns(pal.base,runs,0);
+ // top face: same runs inset only on exposed perpendicular
+ // sides, so the top is one continuous L with no step/seam.
+ const topRuns=[];
+ if(hRun)topRuns.push([hRun[0],a+(N?0:0.04),hRun[2],
+   th-(N?0:0.04)-(S?0:0.04)]);
+ if(vRun)topRuns.push([a+(W?0:0.04),vRun[1],
+   th-(W?0:0.04)-(E?0:0.04),vRun[3]]);
+ fillRuns(pal.top,topRuns,0);
+ // texture per run, clipped to that run and to its mitre side
+ const clipRun=(r,horiz)=>{ctx.beginPath();
+   ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);ctx.clip();
+   if(mitre){ctx.beginPath();const [p1,p2,test]=mitre;
+     const tp=horiz?test:[test[0]===0?1:0,test[1]===0?1:0];
+     // half-plane through p1-p2 containing tp (opposite for vert)
+     const dx=p2[0]-p1[0],dy=p2[1]-p1[1];
+     let nx=-dy,ny=dx;
+     if((tp[0]-p1[0])*nx+(tp[1]-p1[1])*ny<0){nx=-nx;ny=-ny;}
+     ctx.moveTo(px+p1[0]*T,py+p1[1]*T);
+     ctx.lineTo(px+p2[0]*T,py+p2[1]*T);
+     ctx.lineTo(px+(p2[0]+nx*2)*T,py+(p2[1]+ny*2)*T);
+     ctx.lineTo(px+(p1[0]+nx*2)*T,py+(p1[1]+ny*2)*T);
+     ctx.closePath();ctx.clip();}};
+ ctx.strokeStyle=pal.tex;ctx.lineWidth=1;
+ if(mat==='wood'){
+  if(hRun){ctx.save();clipRun(hRun,true);ctx.beginPath();
+   for(const f of [a+th*0.3,b-th*0.3]){
+     ctx.moveTo(px+hRun[0]*T,py+f*T);
+     ctx.lineTo(px+(hRun[0]+hRun[2])*T,py+f*T);}
+   // butt joint seam mid-cell on straight runs (not at corner)
+   if(!corner){ctx.moveTo(px+0.5*T,py+a*T);ctx.lineTo(px+0.5*T,py+b*T);}
+   ctx.stroke();ctx.restore();}
+  if(vRun){ctx.save();clipRun(vRun,false);ctx.beginPath();
+   for(const f of [a+th*0.3,b-th*0.3]){
+     ctx.moveTo(px+f*T,py+vRun[1]*T);
+     ctx.lineTo(px+f*T,py+(vRun[1]+vRun[3])*T);}
+   if(!corner){ctx.moveTo(px+a*T,py+0.5*T);ctx.lineTo(px+b*T,py+0.5*T);}
+   ctx.stroke();ctx.restore();}
+ }else if(mat==='stone'){
+  if(hRun){ctx.save();clipRun(hRun,true);ctx.beginPath();
+   ctx.moveTo(px+hRun[0]*T,py+0.5*T);
+   ctx.lineTo(px+(hRun[0]+hRun[2])*T,py+0.5*T);
+   ctx.moveTo(px+0.25*T,py+a*T);ctx.lineTo(px+0.25*T,py+b*T);
+   ctx.moveTo(px+0.75*T,py+a*T);ctx.lineTo(px+0.75*T,py+b*T);
+   ctx.stroke();ctx.restore();}
+  if(vRun){ctx.save();clipRun(vRun,false);ctx.beginPath();
+   ctx.moveTo(px+0.5*T,py+vRun[1]*T);
+   ctx.lineTo(px+0.5*T,py+(vRun[1]+vRun[3])*T);
+   ctx.moveTo(px+a*T,py+0.25*T);ctx.lineTo(px+b*T,py+0.25*T);
+   ctx.moveTo(px+a*T,py+0.75*T);ctx.lineTo(px+b*T,py+0.75*T);
+   ctx.stroke();ctx.restore();}
+ }else{ // metal panel seam per run + rivets
+  ctx.beginPath();
+  if(hRun){ctx.moveTo(px+0.5*T,py+a*T);ctx.lineTo(px+0.5*T,py+b*T);}
+  if(vRun){ctx.moveTo(px+a*T,py+0.5*T);ctx.lineTo(px+b*T,py+0.5*T);}
+  ctx.stroke();
+  ctx.fillStyle=pal.tex;
+  for(const [fx,fy] of [[a+0.1,a+0.1],[b-0.1,a+0.1],[a+0.1,b-0.1],[b-0.1,b-0.1]]){
+    ctx.beginPath();ctx.arc(px+fx*T,py+fy*T,Math.max(1,T*0.035),0,7);
+    ctx.fill();}}
+ if(mitre){ // mitre joint line + corner nails
+  ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1,T*0.045);
+  ctx.beginPath();
+  ctx.moveTo(px+mitre[0][0]*T,py+mitre[0][1]*T);
+  ctx.lineTo(px+mitre[1][0]*T,py+mitre[1][1]*T);ctx.stroke();
+  ctx.fillStyle=pal.line;
+  for(const t of [0.3,0.7]){ctx.beginPath();
+    ctx.arc(px+(mitre[0][0]+(mitre[1][0]-mitre[0][0])*t)*T,
+      py+(mitre[0][1]+(mitre[1][1]-mitre[0][1])*t)*T,
+      Math.max(1,T*0.04),0,7);ctx.fill();}}
  // exposed edges from the 3x3 zone grid (no internal seams)
  ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1.5,T*0.07);
  ctx.beginPath();
@@ -3476,18 +3561,21 @@ function drawRestAnim(p,px,py,face,img,ph,ar,now){
  const bag=obj&&obj.kind===19;
  // T-WEB-42: align to the bed/bag rectangle (drawBed: 0.85x1.5
  // tile, bottom at cell bottom; bag 0.7x1.25), head on pillow.
- const bedW=T*(bag?0.7:0.85), bedH=T*(bag?1.25:1.5);
- const bedX=cellX*T+T/2-bedW/2, bedY=cellY*T+T-bedH;
- const cx=cellX*T+T/2, cy=bedY+bedH/2;
- const maxLen=bedH*0.95, maxWid=bedW*1.05;
+ // T-WEB-65: sleeper lies IN the bag/bed rect actually drawn
+ // (bag 1.18x1.85 pillow north foot 0.97T; bed 1.15x1.55):
+ // head on the pillow, feet at the foot, blanket over legs.
+ const bedW=T*(bag?1.18:1.15), bedH=T*(bag?1.85:1.55);
+ const bedY=cellY*T+T*0.97-bedH;
+ const cx=cellX*T+T/2;
+ const maxLen=bedH*0.91, maxWid=T*0.85;
  let len=maxLen, wid=len*ar; if(wid>maxWid){wid=maxWid;len=wid/ar;} // T-WEB-40 keep aspect
- const sx=cx-wid/2, sy=cy-len/2;
+ const sx=cx-wid/2, sy=bedY+T*0.10; // head inset on pillow
  ctx.drawImage(img,sx,sy,wid,len); // sleep frame: closed eyes, supine
  // T-WEB-57 blanket as a sheet, not a blue block (Hu screenshot):
  // only the lower body, narrower than the bed, curved fold edge,
  // tapered drape, woven stripes, soft shadow; head/arms visible.
- const blY=sy+len*0.55, blBot=sy+len*0.98;
- const blW=bedW*0.86, blX=cx-blW/2;
+ const blY=sy+len*0.52, blBot=bedY+bedH-T*0.03;
+ const blW=bedW*0.94, blX=cx-blW/2;
  ctx.save();
  ctx.fillStyle='rgba(30,22,14,0.28)'; // contact shadow under sheet
  ctx.beginPath();ctx.ellipse(cx,blBot+T*0.02,blW*0.52,T*0.07,0,0,7);ctx.fill();
@@ -3581,11 +3669,14 @@ async function loopOnce(){
   ctx.save();
   ctx.translate(cv.width/2-camX*T, cv.height/2-camY*T);
   ctx.drawImage(window._terrain,0,0,snap.w*T,snap.h*T);
+  if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
+    for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++)
+    if(snap.terrain[y*snap.w+x]===7)drawTerrainTile(x,y,7); // snow under shoreline
   drawWaterField(); // continuous river/sand under terrain tiles
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
-    const tc=snap.terrain[y*snap.w+x]; if(tc)drawTerrainTile(x,y,tc);}
+    const tc=snap.terrain[y*snap.w+x]; if(tc&&tc!==7)drawTerrainTile(x,y,tc);}
   // layer 2: zones on the ground (stockpile frame), under items/pawns
   const stockSet=new Set((snap.zones||[]).filter(z=>z.kind===5).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===5&&inView(z.x,z.y))drawStockpile(z.x,z.y,stockSet);
@@ -3913,7 +4004,7 @@ async function loopOnce(){
         g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===1?'#6a5638':'#55663f';
+          :tc===7?'#eef3f8':tc===1?'#6a5638':'#55663f';
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
         g.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
