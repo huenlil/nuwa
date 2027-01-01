@@ -265,7 +265,9 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #acts .equipbtn{display:flex;justify-content:space-between;align-items:center;width:100%;box-sizing:border-box;min-height:32px;padding:3px 8px;margin:2px 0;font-size:12px;text-align:left}
 
 /* T-WEB-72 production bills (RW style) + popup action bar */
-#prodwin{width:min(760px,94vw);max-height:88dvh;padding:0;overflow:auto;font-size:13px}
+#prodwin{width:min(680px,calc(100vw - 24px));max-height:calc(100dvh - 112px);padding:0;overflow:auto;overflow-x:hidden;font-size:13px}
+/* T-WEB-82 filters stay visible while scrolling (Hu screenshot: filters gone, panel full width) */
+#prodfilters{position:sticky;top:39px;z-index:2;background:#F3ECE1;padding:4px 0 2px;margin:-2px 0 2px}
 #prodwin .prodhead{position:sticky;top:0;z-index:3;background:var(--charcoal);color:var(--ink-on-dark);display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px 6px 0 0}
 #prodwin .prodhead b{font-size:16px;flex:1}
 #prodwin .prodhead .cnt{font-size:12px;opacity:.85}
@@ -322,21 +324,25 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .billctl .seg button{margin:0;border-radius:0;padding:2px 8px;font-size:12px}
 .billctl .seg button:first-child{border-radius:4px 0 0 4px}
 .billctl .seg button:last-child{border-radius:0 4px 4px 0}
-.billctl .seg button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
-.billctl input[type=number]{width:46px;height:28px;box-sizing:border-box;padding:2px 4px;text-align:center}
+.billctl .seg button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700;box-shadow:inset 0 0 0 1px var(--ink-on-dark)}
+.billctl input[type=number]{width:44px;height:30px;min-height:30px;box-sizing:border-box;padding:2px 4px;text-align:center;font-size:13px}
 .billstep{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto} /* T-WEB-81 stepper always visible */
 .billstep button{flex:0 0 auto}
 .billctl .sp{flex:1}
-.billctl button{min-height:28px;padding:2px 8px;white-space:nowrap}
-.reciperow{display:grid;grid-template-columns:minmax(110px,.9fr) minmax(170px,1.5fr) auto;gap:6px;align-items:center;background:var(--washi-bright);border:1.5px solid rgba(90,74,58,.55);border-radius:6px;padding:4px 8px;margin:3px 0}
+.billctl button{min-height:30px;padding:2px 7px;white-space:nowrap}
+.billstep button{width:30px;padding:2px 0}
+.reciperow{display:grid;grid-template-columns:minmax(92px,.65fr) minmax(0,1.35fr) auto;gap:6px;align-items:center;background:var(--washi-bright);border:1.5px solid rgba(90,74,58,.55);border-radius:6px;padding:4px 8px;margin:3px 0}
+.reciperow .rhead{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .reciperow.locked{opacity:.55}
 .reciperow .rname{font-weight:700}
-.reciperow .rio{font-size:12.5px;line-height:1.6}
+.reciperow .rio{font-size:12.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .reciperow .rio .stk{color:var(--ink-soft);font-size:11.5px}
 @media (max-width:640px){.reciperow{grid-template-columns:1fr}}
 #objacts{position:sticky;top:-8px;z-index:2;background:var(--washi-92);border-bottom:2px solid rgba(90,74,58,.45);padding:2px 0 7px;margin-bottom:7px;display:flex;flex-wrap:wrap;gap:4px}
 #objacts:empty{display:none;border:0;padding:0;margin:0}
 #objacts button{flex:1 1 auto;min-height:40px}
+/* T-WEB-82 touch: hover style eats first tap + mimics selection (淨水無限) */
+@media (hover:none){#prodwin button:hover{background:var(--washi-bright);color:var(--ink);border-color:var(--wood)}#prodwin .seg button.on:hover,#prodwin .prodfilters button.on:hover{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}}
 .segpick{display:inline-flex;flex-wrap:wrap;gap:0;vertical-align:middle}.segpick button{margin:0;border-radius:0;padding:5px 9px;font-size:12.5px}.segpick button:first-child{border-radius:4px 0 0 4px}.segpick button:last-child{border-radius:0 4px 4px 0}.segpick button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 </style></head><body>
 <div id="stage">
@@ -3531,7 +3537,7 @@ function billDragEnd(ev){
  if(d.i<g)g-=1;
  if(g!==d.i)post('/bill',{op:'move',id:d.id,to:g});
  renderBills();}
-function billSet(id,mode,amount){post('/bill',{op:'set',id,mode,amount:Math.max(1,amount|0)});}
+function billSet(id,mode,amount){amount=Math.max(1,amount|0);/* T-WEB-82 optimistic: selection shows at once (Hu: 淨水不能選擇無限 -- tap looked dead until snapshot roundtrip) */const b=(snap&&snap.bills||[]).find(x=>x.id===id);if(b){b.mode=mode;b.amount=amount;if(mode==='count')b.remaining=Math.max(0,amount-(b.done_count||0));}post('/bill',{op:'set',id,mode,amount});renderBills();}
 function billDraftOf(rid){return billDraft[rid]||(billDraft[rid]={mode:'count',amount:5});}
 function addBill(rid){const d=billDraftOf(rid);
  post('/bill',{op:'add',recipe_id:rid,mode:d.mode,amount:d.amount});}
@@ -3617,7 +3623,7 @@ function renderBills(){
  rEl.innerHTML=rshown.length?rshown.map(r=>{
   const d=billDraftOf(r.id),locked=r.unlocked===false;
   return `<div class="reciperow${locked?' locked':''}">
-   <div><span class="rname">${billShortName(r.id)}</span><br>
+   <div class="rhead"><span class="rname">${billShortName(r.id)}</span> 
    <span class="billbadge">${BP_ZH[r.station]||r.station||''}</span>
    ${locked?`<span class="billbadge blk">需研究 ${techZh(r.required_tech)}</span>`:''}</div>
    <div class="rio">${billIoHtml(r)}</div>
