@@ -220,3 +220,5 @@
 - T-ART-04（2027-01-01）：新設施 ObjKind 34-41 八張暖水彩 PNG（cooler/passive_cooler/vent/drying_rack/hydroponics/tent/auto_door/machining_bench）192x192 透明底，web/assets-js/obj-sprites.js base64 接入（OBJ_KIND 既有映射，幾何 fallback 保留），harness 新增 T-ART-04 斷言，兩版 175 checks ALL OK。PNG 在 ~/workspace/your_files/nuwa-obj-png/（連同先前 6 張共 14 張）待 Hu 手動上傳 client/assets/，Godot 接線待上傳後。未 push。
 
 - T-ART-05（2027-01-01）：物件比例審計（Hu「現在幾乎物件都沒考慮過比例」）：web 兩版 OBJ_SCALE 全物件逐項定尺寸（人物 1.5 格基準；帳篷 2.35 格繪製約 2.1x1.7 內容、床/睡袋 1.85/1.9 長、淋浴/自動門 1.85/1.9 高、椅/廁所 0.95、通風口 0.85 等），帳篷/床/睡袋幾何 fallback 同步放大，Godot 帳篷幾何 2.2x1.55、2.5D 2.1x1.9。比例對照圖 ~/workspace/your_files/nuwa-proportion-audit.png。core footprint 維持 1 格（帳篷遮蔽區本為 3x3）。
+
+- T-WEB-63（2027-01-01）：所有物件可選取（Hu「所有物件都應該要能選取」「包括動物跟角色」）：OBJ_INFO 補 34-41（原缺失致 popup throw）、pickObject 視覺範圍點選（帳篷/床/淋浴等大 sprite）、遺跡/動物/地面物品 popup＋拾荒/狩獵/馴養/搬運按鈕、角色點選範圍加高至 sprite 全高（inspector 本已開啟）。harness T-WEB-63 斷言，兩版 ALL OK。

@@ -1701,6 +1701,9 @@ const checks = [
   ['T-ART-05 object proportion audit scales',
     html.includes('39:2.35') && html.includes('3:1.85') && html.includes('29:1.85')
     && html.includes('10:0.95') && html.includes('T-ART-05 proportion audit')],
+  ['T-WEB-63 all objects/animals/ruins selectable',
+    html.includes("39:{name:'帳篷'") && html.includes("type:'ruin'")
+    && html.includes("type:'animal'") && html.includes('visual bounds: every object selectable')],
   ['T-WEB-51 resource panel tab strip + table name/qty/trend',
     html.includes('class="restable"') && html.includes('<th>名稱</th>')
     && html.includes('<th class="num">數量</th>') && html.includes('<th class="num">趨勢</th>')

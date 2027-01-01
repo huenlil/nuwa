@@ -217,3 +217,5 @@
 - 權威規格：[docs/Godot_spec.md](docs/Godot_spec.md)、[docs/spec.md](docs/spec.md)、[docs/decisions.md](docs/decisions.md)
 
 - T-ART-05（2027-01-01）：物件比例審計（Hu「現在幾乎物件都沒考慮過比例」）：web 兩版 OBJ_SCALE 全物件逐項定尺寸（人物 1.5 格基準；帳篷 2.35 格繪製約 2.1x1.7 內容、床/睡袋 1.85/1.9 長、淋浴/自動門 1.85/1.9 高、椅/廁所 0.95、通風口 0.85 等），帳篷/床/睡袋幾何 fallback 同步放大，Godot 帳篷幾何 2.2x1.55、2.5D 2.1x1.9。比例對照圖 ~/workspace/your_files/nuwa-proportion-audit.png。core footprint 維持 1 格（帳篷遮蔽區本為 3x3）。
+
+- T-WEB-63 所有物件/動物/角色可選取（見 session.md）。
