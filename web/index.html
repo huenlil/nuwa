@@ -356,7 +356,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div id="chiptip"></div>
 <div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
-<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b>生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝優先級，同一工作站 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button onclick="billOp('clear',0)">取消全部訂單</button><span style="flex:1"></span><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div></div></div>
+<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b id="prodtitle">生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝此台優先級，每台 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button id="prodclear" onclick="clearProd()">取消全部訂單</button><span style="flex:1"></span><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div></div></div>
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
 <div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史"> 警示</button><div id="trackerlines"></div></div>
 <div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
@@ -2181,13 +2181,14 @@ function renderObjActs(){
     const owner=(snap.objects||[]).find(o=>o.x===selObj.x&&o.y===selObj.y)?.bed_owner;
     if(pawn&&owner!==pawn.id)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${pawn.id},x:${selObj.x},y:${selObj.y}})">指派此床給${who}</button>`;
     if(owner!=null)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${owner},clear:true})">取消床位指派</button>`;}
-  else if(selObj.kind===4)h='<button onclick="openProd()">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
+  else if(selObj.kind===4)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food')+btn('維修','example.survival_workshop:repair_machine');
   else if(selObj.kind===14)h=btn('研究','core:research')
     +'<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
-  else if(selObj.kind===15)h='<button onclick="openProd()">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
+  else if(selObj.kind===15)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food');
-  else if(selObj.kind===16)h='<button onclick="openProd()">生產佇列</button>'+btn('維修','example.survival_workshop:repair_machine');
+  else if(selObj.kind===16)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('維修','example.survival_workshop:repair_machine');
+  else if(selObj.kind===37||selObj.kind===41)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>';
   else if(selObj.kind===6)h='<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
   else if(selObj.kind===18)h=desBtn('取水','fetch_water');
   if(selObj.kind!==1&&selObj.kind!==17){
@@ -3484,6 +3485,23 @@ function segSet(id,v,options){const el=document.getElementById(id);if(!el)return
 // status), editable repeat mode+amount (core bill op "set"),
 // recipe rows with per-recipe mode+amount draft.
 let prodStation='all',prodCat='all';
+let prodBench=null; // T-WEB-86 {x,y,kind}: each bench its own queue (RW)
+const BENCH_KIND={4:'workbench',15:'stove',16:'crafting_bench',37:'drying_rack',41:'machining_bench'};
+function benchList(){const objs=(snap&&snap.objects||[]).filter(o=>BENCH_KIND[o.kind]);
+ const tot={};objs.forEach(o=>tot[o.kind]=(tot[o.kind]||0)+1);
+ const seen={};return objs.map(o=>{seen[o.kind]=(seen[o.kind]||0)+1;
+  const name=BP_ZH[BENCH_KIND[o.kind]]||BENCH_KIND[o.kind];
+  return{x:o.x,y:o.y,kind:o.kind,
+   label:name+(tot[o.kind]>1?' '+seen[o.kind]:''),
+   n:(snap.bills||[]).filter(b=>b.x===o.x&&b.y===o.y).length};});}
+function benchLabel(x,y){const b=benchList().find(b=>b.x===x&&b.y===y);
+ return b?b.label:'未綁定';}
+function benchRecipeOk(r){if(!prodBench)return true;
+ const st=BENCH_KIND[prodBench.kind];
+ return st==='workbench'?(r.station==='stove'||r.station==='crafting_bench')
+  :r.station===st;}
+function setProdBench(x,y,kind){prodBench=x==null?null:{x,y,kind};renderBills();}
+function clearProd(){post('/bill',prodBench?{op:'clear',x:prodBench.x,y:prodBench.y}:{op:'clear'});}
 const billDraft={};
 function recipeCat(r){const id=r.id;
  if(['purify_water','preserve_food','cook_meal','make_cheese','cook_potato_meal','cook_rice_meal','dry_food','make_nutrient_paste','cook_fine_meal','cook_lavish_meal'].includes(id))return'food';
@@ -3503,8 +3521,11 @@ function billIoHtml(r){ // T-WEB-74 stock once as (n), legend in header
 function billModeSeg(cur,expr){return '<span class="seg">'
  +[['forever','無限'],['count','做 N 個'],['until','指定庫存']] /* T-WEB-81 forever leftmost */.map(([m,lb])=>
   `<button class="${cur===m?'on':''}" onclick="${expr.replace('MODE',"'"+m+"'")}">${lb}</button>`).join('')+'</span>';} /* T-WEB-84: onclick must be a call, not an arrow-function definition (m=>...('forever') never runs, tap only flashes :active red) */
-function openProd(station){closePanels('prodwin');
+function openProd(station){closePanels('prodwin');prodBench=null;
  if(station)prodStation=station;
+ document.getElementById('prodwin').style.display='block';renderBills();}
+function openProdBench(x,y,kind){closePanels('prodwin');
+ prodBench={x,y,kind};
  document.getElementById('prodwin').style.display='block';renderBills();}
 function billOp(op,id){post('/bill',{op,id});}
 // T-WEB-76 drag reorder: vertical handle at card front replaces up/down
@@ -3537,15 +3558,27 @@ function billDragEnd(ev){
  document.querySelectorAll('#billlist .billcard').forEach(c=>c.classList.remove('drop-before','drop-after'));
  if(d.insert===null)return;
  const cards=[...document.querySelectorAll('#billlist .billcard')];
- const total=(snap&&snap.bills||[]).length;
- let g=d.insert<cards.length?parseInt(cards[d.insert].dataset.billI):total;
+ let g=d.insert; // T-WEB-86 bench-local final index
  if(d.i<g)g-=1;
+ if(g!==d.i){/* optimistic local reorder within bench group */
+  const grp=(snap.bills||[]).filter(b=>{const me=(snap.bills||[]).find(x=>x.id===d.id);
+   return me&&b.x===me.x&&b.y===me.y;}).sort((a,b)=>(a.ord||0)-(b.ord||0));
+  const me=grp[d.i];if(me){const ords=grp.map(b=>b.ord||0);
+   grp.splice(d.i,1);grp.splice(g,0,me);
+   grp.forEach((b,k)=>b.ord=ords[k]);}}
  if(g!==d.i)post('/bill',{op:'move',id:d.id,to:g});
  renderBills();}
 function billSet(id,mode,amount){amount=Math.max(1,amount|0);/* T-WEB-82 optimistic: selection shows at once (Hu: 淨水不能選擇無限 -- tap looked dead until snapshot roundtrip) */const b=(snap&&snap.bills||[]).find(x=>x.id===id);if(b){b.mode=mode;b.amount=amount;if(mode==='count')b.remaining=Math.max(0,amount-(b.done_count||0));}post('/bill',{op:'set',id,mode,amount});renderBills();}
 function billDraftOf(rid){return billDraft[rid]||(billDraft[rid]={mode:'count',amount:5});}
 function addBill(rid){const d=billDraftOf(rid);
- post('/bill',{op:'add',recipe_id:rid,mode:d.mode,amount:d.amount});}
+ const r=(snap.recipes||[]).find(r=>r.id===rid);
+ let bench=prodBench;
+ if(!bench&&r){const m=benchList().filter(b=>{
+   const st=BENCH_KIND[b.kind];
+   return st==='workbench'?(r.station==='stove'||r.station==='crafting_bench'):r.station===st;});
+  if(m.length===1)bench=m[0];}
+ post('/bill',{op:'add',recipe_id:rid,mode:d.mode,amount:d.amount,
+  ...(bench?{x:bench.x,y:bench.y}:{})});}
 let stockOverviewExpanded=false; // T-WEB-80 whole overview collapsed by default
 function fmtStockNum(n){ // T-WEB-79 abbreviate so chips stay narrow
  if(n>=100000)return Math.floor(n/10000)+'萬';
@@ -3553,7 +3586,8 @@ function fmtStockNum(n){ // T-WEB-79 abbreviate so chips stay narrow
  return ''+n;}
 function stockOverviewHtml(recipes,stock){ // T-WEB-77 direct stock, no made-count
  const keys=new Set();
- recipes.filter(r=>(prodStation==='all'||r.station===prodStation)
+ recipes.filter(r=>benchRecipeOk(r)
+  &&(prodBench||prodStation==='all'||r.station===prodStation)
   &&(prodCat==='all'||recipeCat(r)===prodCat))
   .forEach(r=>{Object.keys(r.consumes||{}).forEach(k=>keys.add(k));
    Object.keys(r.produces||{}).forEach(k=>keys.add(k));
@@ -3575,25 +3609,40 @@ function stockOverviewHtml(recipes,stock){ // T-WEB-77 direct stock, no made-cou
   +'</div>';}
 function renderBills(){
  if(!snap||billDrag)return; // T-WEB-76 don't rebuild mid-drag
- const recipes=snap.recipes||[],bills=snap.bills||[],stock=snap.stock||{};
+ const recipes=snap.recipes||[],bills=[...(snap.bills||[])].sort((a,b)=>(a.ord||0)-(b.ord||0)),stock=snap.stock||{}; // ord: keyed-diff merge keeps client order, sort by core queue position
  const byId={};recipes.forEach(r=>byId[r.id]=r);
  const stations=[...new Set(recipes.map(r=>r.station).filter(Boolean))];
  if(prodStation!=='all'&&!stations.includes(prodStation))prodStation='all';
  const cats=[['all','全部'],['food','食物'],['material','材料'],['textile','紡織'],['medical','醫療'],['combat','戰鬥']];
+ const benches=benchList();
+ if(prodBench&&!benches.some(b=>b.x===prodBench.x&&b.y===prodBench.y))prodBench=null;
+ const title=document.getElementById('prodtitle');
+ if(title)title.textContent='生產佇列'+(prodBench?'・'+benchLabel(prodBench.x,prodBench.y):'');
+ const clr=document.getElementById('prodclear');
+ if(clr)clr.textContent=prodBench?'取消此台訂單':'取消全部訂單';
  const fEl=document.getElementById('prodfilters');
  if(fEl)fEl.innerHTML=
-  '<div class="prodfilters"><span class="flab">工作站</span>'
+  '<div class="prodfilters"><span class="flab">工作台</span>'
+  +`<button class="${!prodBench?'on':''}" onclick="setProdBench(null)">全部</button>`
+  +benches.map(b=>`<button class="${prodBench&&prodBench.x===b.x&&prodBench.y===b.y?'on':''}" onclick="setProdBench(${b.x},${b.y},${b.kind})">${b.label}（${b.n}）</button>`).join('')
+  +'</div>'
+  +(prodBench?'':'<div class="prodfilters"><span class="flab">工作站</span>'
   +`<button class="${prodStation==='all'?'on':''}" onclick="prodStation='all';renderBills()">全部（${recipes.length}）</button>`
   +stations.map(st=>`<button class="${prodStation===st?'on':''}" onclick="prodStation='${st}';renderBills()">${BP_ZH[st]||st}（${recipes.filter(r=>r.station===st).length}）</button>`).join('')
-  +'</div><div class="prodfilters"><span class="flab">分類</span>'
+  +'</div>')
+  +'<div class="prodfilters"><span class="flab">分類</span>'
   +cats.map(([c,lb])=>`<button class="${prodCat===c?'on':''}" onclick="prodCat='${c}';renderBills()">${lb}</button>`).join('')
   +'</div>'+stockOverviewHtml(recipes,stock);
- const cnt=document.getElementById('billcount');
- if(cnt)cnt.textContent=bills.length?bills.length+' 筆訂單':'佇列空';
  const shown=bills.map((b,i)=>({b,i})).filter(({b})=>{
   const r=byId[b.recipe_id]||{};
+  if(prodBench)return b.x===prodBench.x&&b.y===prodBench.y
+   &&(prodCat==='all'||recipeCat(r)===prodCat);
   return (prodStation==='all'||r.station===prodStation)
    &&(prodCat==='all'||recipeCat(r)===prodCat);});
+ const cnt=document.getElementById('billcount');
+ if(cnt)cnt.textContent=shown.length?shown.length+' 筆訂單':'佇列空';
+ const localIdx={};{const c={};bills.forEach(b=>{const k=b.x+','+b.y;
+  localIdx[b.id]=c[k]||0;c[k]=(c[k]||0)+1;});}
  const el=document.getElementById('billlist');if(!el)return;
  el.innerHTML=shown.length?shown.map(({b,i})=>{
   const r=byId[b.recipe_id]||{id:b.recipe_id,consumes:{},produces:{}};
@@ -3609,12 +3658,12 @@ function renderBills(){
    :b.suspended?'<span class="billbadge wait">已暫停</span>'
    :blk?`<span class="billbadge blk">${blk}</span>`
    :'<span class="billbadge wait">等待派工</span>';
-  return `<div class="billcard${b.suspended?' susp':''}" data-bill-i="${i}">
-   <div class="billdrag" title="拖曳調整優先級" aria-label="拖曳調整優先級" onpointerdown="billDragStart(event,${b.id},${i})" onpointermove="billDragMove(event)" onpointerup="billDragEnd(event)" onpointercancel="billDragEnd(event)"></div>
+  return `<div class="billcard${b.suspended?' susp':''}" data-bill-i="${localIdx[b.id]}">
+   <div class="billdrag" title="拖曳調整優先級" aria-label="拖曳調整優先級" onpointerdown="billDragStart(event,${b.id},${localIdx[b.id]})" onpointermove="billDragMove(event)" onpointerup="billDragEnd(event)" onpointercancel="billDragEnd(event)"></div>
    <div class="billmain">
-   <div class="billtop"><span class="billpri">${i+1}</span>
+   <div class="billtop"><span class="billpri">${localIdx[b.id]+1}</span>
    <span class="billname">${billShortName(b.recipe_id)}</span>
-   <span class="billbadge">${BP_ZH[r.station]||r.station||''}</span>
+   <span class="billbadge">${b.x!=null?benchLabel(b.x,b.y):'未綁定'}</span>
    ${b.auto?'<span class="billbadge auto">自動訂單</span>':''}${st}<span class="billio">${billIoHtml(r)}</span></div>
    <div class="billctl"><span class="billmeta">${meta}</span><span class="sp"></span>${billModeSeg(b.mode,`billSet(${b.id},MODE,${b.amount})`)}
    ${b.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billSet(${b.id},'${b.mode}',${b.amount-1})">−</button><input type="number" min="1" value="${b.amount}" aria-label="數量" onchange="billSet(${b.id},'${b.mode}',parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billSet(${b.id},'${b.mode}',${b.amount+1})">＋</button></span>`:''}
@@ -3623,7 +3672,8 @@ function renderBills(){
    <button onclick="billOp('delete',${b.id})">刪除</button></div></div><div class="billprog"><i class="${warn?'warn':''}" style="width:${pct}%"></i></div></div>`;}).join('')
   :'<div style="opacity:.8;padding:6px 2px">（此篩選下無訂單——從下方配方新增）</div>';
  const rEl=document.getElementById('recipelist');if(!rEl)return;
- const rshown=recipes.filter(r=>(prodStation==='all'||r.station===prodStation)
+ const rshown=recipes.filter(r=>benchRecipeOk(r)
+  &&(prodBench||prodStation==='all'||r.station===prodStation)
   &&(prodCat==='all'||recipeCat(r)===prodCat));
  rEl.innerHTML=rshown.length?rshown.map(r=>{
   const d=billDraftOf(r.id),locked=r.unlocked===false;
@@ -3635,7 +3685,10 @@ function renderBills(){
    <div class="billctl" style="border:0;margin:0;padding:0">
    ${billModeSeg(d.mode,`billDraftOf('${r.id}').mode=MODE;renderBills()`)}
    ${d.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billDraftOf('${r.id}').amount=Math.max(1,billDraftOf('${r.id}').amount-1);renderBills()">−</button><input type="number" min="1" value="${d.amount}" aria-label="數量" onchange="billDraftOf('${r.id}').amount=Math.max(1,parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billDraftOf('${r.id}').amount++;renderBills()">＋</button></span>`:''}
-   <button ${locked?'disabled':''} onclick="addBill('${r.id}')">新增訂單</button></div></div>`;}).join('')
+   ${(()=>{const m=benchList().filter(b=>{const st=BENCH_KIND[b.kind];
+     return st==='workbench'?(r.station==='stove'||r.station==='crafting_bench'):r.station===st;});
+    const needBench=!prodBench&&m.length!==1;
+    return `<button ${locked||needBench?'disabled':''} onclick="addBill('${r.id}')">${needBench?'先選工作台':'新增訂單'}</button>`;})()}</div></div>`;}).join('')
   :'<div style="opacity:.8;padding:6px 2px">（此篩選下無配方）</div>';
 }
 
@@ -4897,8 +4950,8 @@ cv.addEventListener('contextmenu',e=>{
   if(o.kind===18)items.push(...workItems('fetch_water','取水',o.x,o.y));
   if((o.kind===3||o.kind===19)&&primary)items.push({label:'優先睡覺'+who,
    fn:()=>prioritize(null,o.x,o.y,queue,'core:sleep')});
-  if(o.kind===4||o.kind===15||o.kind===16)items.push(
-   {label:'生產佇列',fn:()=>{selObj=o;renderObjActs();renderObjInfo();openProd();}});
+  if([4,15,16,37,41].includes(o.kind))items.push(
+   {label:'生產佇列',fn:()=>{selObj=o;renderObjActs();renderObjInfo();openProdBench(o.x,o.y,o.kind);}});
   if(o.kind===14){if(primary)items.push({label:'優先研究'+who,
      fn:()=>prioritize(null,o.x,o.y,queue,'core:research')});
    items.push({label:'開啟研究視窗',fn:()=>{closePanels('research');document.getElementById('research').style.display='block';renderResearch(true);}});}
