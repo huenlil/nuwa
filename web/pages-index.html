@@ -105,13 +105,22 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #inspector{left:10px;right:auto}
 #bottombar button{min-height:44px;flex:none}
 #bottombar button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
-#research,#prodwin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
+#research,#prodwin,#historywin,#dialoguewin,#missionwin,#syswin,#expeditionwin,#savewin,#menuwin,#workwin,#schedwin,#assignwin,#aiwin,#seedwin,#settingswin,#charselwin{
  z-index:20;max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain}
 #menuwin{width:min(400px,94vw)}
 #settingswin{width:min(640px,96vw)}
 #archmenu{z-index:20;max-width:min(560px,94vw);max-height:calc(100dvh - 190px);overflow:auto;bottom:64px}
 #debugwin{z-index:20;max-height:calc(100dvh - 190px);overflow:auto;bottom:64px}
 #tutorialwin{z-index:20}
+.miss{color:#B42318;background:#FBE3DC;font-weight:700;padding:0 3px;border-radius:3px}
+.tgl{min-width:64px}.tgl.on{background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)}
+#uiconfirm{display:none;position:fixed;inset:0;z-index:60;background:rgba(46,41,36,.45);align-items:center;justify-content:center}
+#uiconfirm .box{background:var(--washi);border:var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:16px;width:min(420px,92vw);font-size:14px;line-height:1.6}
+#uiconfirm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+#uitoast{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:61;background:var(--charcoal);color:var(--ink-on-dark);border:1px solid #9A7A52;border-radius:6px;padding:8px 16px;font-size:13px;max-width:92vw}
+.menurow{display:flex;gap:6px;align-items:center;padding:2px 0;background:var(--washi)}
+.menurow .grip{flex:0 0 18px;align-self:stretch;cursor:grab;touch-action:none;border-right:2px solid var(--wood);background-image:radial-gradient(circle,var(--wood) 1.6px,transparent 1.7px);background-size:6px 8px;background-position:center}
+.menurow.dragging{opacity:.55}
 .panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;font-size:13px;line-height:1;font-weight:700}
 /* T-WEB-73: close buttons are render-drawn (two CSS bars), never a
    text glyph -- the injected .panelx had textContent='' (empty box
@@ -330,7 +339,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .billctl .seg button:first-child{border-radius:4px 0 0 4px}
 .billctl .seg button:last-child{border-radius:0 4px 4px 0}
 .billctl .seg button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700;box-shadow:inset 0 0 0 1px var(--ink-on-dark)}
-.billctl input[type=number]{width:44px;height:30px;min-height:30px;box-sizing:border-box;padding:2px 4px;text-align:center;font-size:13px}
+.billctl input[type=text]{width:44px;height:30px;min-height:30px;box-sizing:border-box;padding:2px 4px;text-align:center;font-size:13px}
 .billstep{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto} /* T-WEB-81 stepper always visible */
 .billstep button{flex:0 0 auto}
 .billctl .sp{flex:1}
@@ -355,20 +364,21 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock(this)">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">||</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">1x</button><button data-speed="3" onclick="setSpeed(3)" title="3x">3x</button><button data-speed="6" onclick="setSpeed(6)" title="6x">6x</button></span></div>
 <div id="chiptip"></div>
 <div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button><div id="chipdetail"></div><div id="resources"></div></div>
-<div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
+<div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:680px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
 <div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b id="prodtitle">生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝此台優先級，每台 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button id="prodclear" onclick="clearProd()">取消全部訂單</button><span style="flex:1"></span><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div></div></div>
-<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
+<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div></div>
 <div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史"> 警示</button><div id="trackerlines"></div></div>
-<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
+<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
 <div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉"></button><div id="objacts"></div><div id="objinfo"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
 <div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:52px;height:52px;border-radius:8px;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
 <div id="ctxmenu"></div>
+<div id="uiconfirm"><div class="box"><div id="uiconfirmmsg"></div><div class="row"><button onclick="uiConfirmDone(false)">取消</button><button id="uiconfirmok" onclick="uiConfirmDone(true)">確認</button></div></div></div>
+<div id="uitoast"></div>
 <div id="placehint" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:29;pointer-events:none;background:var(--charcoal);color:var(--ink-on-dark);border:1px solid #9A7A52;border-radius:6px;padding:6px 14px;font-size:13px;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis"></div>
-<div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">砍</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">採</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">礦</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">水</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">搬</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">播</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">收</button><button class="orderbtn" data-order="scavenge" title="指定拾荒遺跡（科技碎片）" onclick="setBpMode('designate:scavenge',this)">拾</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">拆</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals',true)" data-menu="animals">Animals</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">Wildlife</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">Research</button><button onclick="openMissions(true)" data-menu="mission">Missions</button><button onclick="openSystems('trade',true)" data-menu="world">World</button><button onclick="openExpeditions(true)" data-menu="expedition">Expedition</button><button onclick="openHistory()" data-menu="history">History</button><button onclick="openSystems('factions',true)" data-menu="factions">Factions</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
+<div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">砍</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">採</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">礦</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">水</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">搬</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">播</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">收</button><button class="orderbtn" data-order="scavenge" title="指定拾荒遺跡（科技碎片）" onclick="setBpMode('designate:scavenge',this)">拾</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">拆</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">建築</button><button onclick="openArch('prefab')" data-menu="prefab">預製藍圖</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">工作</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">作息</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">指派</button><button onclick="openSystems('animals',true)" data-menu="animals">動物</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">野生動物</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">研究</button><button onclick="openMissions(true)" data-menu="mission">任務</button><button onclick="openSystems('trade',true)" data-menu="world">貿易</button><button onclick="openExpeditions(true)" data-menu="expedition">遠征</button><button onclick="openHistory()" data-menu="history">歷史</button><button onclick="openSystems('factions',true)" data-menu="factions">派系</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">指揮官任務</h3>
-<div style="font-size:12px;opacity:.85;line-height:1.6">發布目標 → 系統解析成藍圖/工作分解 → 小人施工 → 進度追蹤/完成判定。獎勵只有社會面：指揮官信任/好感/心情/地位/影響力，不給實體物資、不無中生有。戰役/劇情任務是分開的系統。</div>
 <div style="display:flex;gap:6px;margin:8px 0"><input id="missioninput" placeholder="例：建造可住4人的房子／建造四個工作間的工作室" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')createMissionUI()"><button onclick="createMissionUI()">發布任務</button></div>
 <div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="quickMission('建造可住4人的房子')">可住4人的房子</button><button onclick="quickMission('建造四個工作間的工作室')">四個工作間</button><button onclick="quickMission('建造2個水缸')">2個水缸</button><button onclick="quickMission('建造4張床')">4張床</button></div>
 <div id="missionmsg" style="font-size:12px;min-height:16px;margin:6px 0"></div><div id="missionlist"></div>
@@ -377,15 +387,14 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div id="sysmsg" style="font-size:12px;min-height:16px"></div><div id="sysbody"></div>
 <button onclick="document.getElementById('syswin').style.display='none'">關閉</button></div>
 <div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0"> 遠征（多地圖）</h3>
-<div style="font-size:12px;opacity:.85;line-height:1.6">選 1–3 名閒置小人，帶食物／淨水前往種子生成的目的地地圖；遠征中不在營地（暫停派工／需求／社交），到期帶發現返回，也可召回。目的地種子相同＝同一張地圖，可分享種子。</div>
 <h4 style="margin:10px 0 4px">地圖</h4><div id="expmaps"></div>
 <h4 style="margin:10px 0 4px">組隊出發</h4>
 <div id="expmembers"></div>
 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
 <label>目的地 <input id="expdest" placeholder="例：北境廢墟" style="width:130px"></label>
 <label>種子 <input id="expseed" placeholder="數字（空＝隨機）" style="width:130px"></label>
-<label> 食物 <input id="expfood" type="number" value="6" min="0" style="width:56px"></label>
-<label> 淨水 <input id="expwater" type="number" value="4" min="0" style="width:56px"></label>
+<span>食物 <span class="billstep"><button aria-label="減少食物" onclick="expSupply('expfood',-1)">−</button><b id="expfood" style="min-width:28px;text-align:center">6</b><button aria-label="增加食物" onclick="expSupply('expfood',1)">＋</button></span></span>
+<span>淨水 <span class="billstep"><button aria-label="減少淨水" onclick="expSupply('expwater',-1)">−</button><b id="expwater" style="min-width:28px;text-align:center">4</b><button aria-label="增加淨水" onclick="expSupply('expwater',1)">＋</button></span></span>
 <button onclick="launchExpedition()"> 發射遠征</button></div>
 <div id="expmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div>
 <h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
@@ -398,24 +407,24 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <button onclick="exportSaveUI('')">匯出目前進度</button>
 <label style="border:2px solid var(--wood);border-radius:var(--radius-sm);padding:5px 9px;cursor:pointer;background:var(--washi-bright)">匯入 JSON<input type="file" accept=".json,application/json" style="display:none" onchange="importSaveFile(this)"></label></div>
 <div id="savelist"></div><div id="savemsg" style="font-size:12px;opacity:.9;min-height:16px"></div>
-<div style="font-size:12px;opacity:.8">自動存檔槽位：自由模式 autosave、鐵人模式 ironman。開機自動載入最近存檔；自動存檔啟用時至少每 60 秒寫入一次。</div>
+
 </div>
-<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><div id="menusettings"></div><div style="font-size:12px;opacity:.85">勾選顯示、↑↓ 調順序，自動存本機（localStorage）。「設定」本身永遠顯示。</div><button onclick="resetMenuLayout()">恢復預設</button></div>
-<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button><div style="font-size:12px;opacity:.85">開始新聚落會進入選人畫面；確認開始後目前未存進度會消失，建議先到「存檔」分頁存檔。</div></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button><div style="font-size:12px;opacity:.85">字級存本機，重新整理保留。</div></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div id="helplist" style="font-size:12px;max-height:46vh;overflow:auto;margin-top:8px"></div></div></div>
-<div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後， 禁用）</h3><div id="workgrid"></div><div style="font-size:12px;opacity:.8">點格子循環 1→2→3→4→。禁用後小人不會自主做該類工作；右鍵直接命令不受影響。生存需求（吃／睡）永遠優先。</div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
-<div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><div style="font-size:12px;opacity:.85">睡眠時段去睡、工作時段不放鬆、娛樂時段不派工；夜貓子有夜間作息預設。</div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
-<div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><div style="font-size:12px;opacity:.85">床位專屬主人；飲食政策決定進食吃什麼；允許區限制自主工作目標（玩家直接命令不受限）；服裝政策影響穿著偏好（保暖優先皮衣）。</div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
+<div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><div id="menusettings"></div><button onclick="resetMenuLayout()">恢復預設</button></div>
+<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div id="helplist" style="font-size:12px;max-height:46vh;overflow:auto;margin-top:8px"></div></div></div>
+<div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後， 禁用）</h3><div id="workgrid"></div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
+<div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
+<div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
 <div class="hud" id="aiwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:94vw">
 <div style="font-size:13px;line-height:2">
-<label><input type="checkbox" id="aienabled" style="width:auto"> 啟用 AI 方向（本地模型）</label><br>
+<button class="tgl" id="aienabled" aria-pressed="false" onclick="aiToggleEnabled()">停用</button> AI 方向（本地模型）<br>
 Endpoint <input id="aiendpoint" placeholder="http://localhost:11434/v1"><br>
 模型 <input id="aimodel" placeholder="Ollama / LM Studio 模型名"><br>
 API Key <input id="aikey" type="password" placeholder="本地模型可留空"><br>
-Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"><br>
+逾時 <span class="segpick" id="aitimeout" data-value="30000"></span><br>
 <button onclick="aiSave()">儲存設定</button><button onclick="aiTestBtn()">測試連線</button>
 <button onclick="aiManualBtn(false)">選中角色更新方向</button><button onclick="aiManualBtn(true)">全體更新方向</button>
 <div id="aistatus" style="line-height:1.5"></div><div id="aiinfo" style="line-height:1.5;opacity:.85"></div>
-<div style="line-height:1.5;opacity:.8;font-size:12px">Ollama 預設 http://localhost:11434/v1；LM Studio http://localhost:1234/v1。AI 只決定方向，失敗自動 fallback 預設方向；決策反查在除錯視窗。</div>
+
 </div></div>
 <div class="hud" id="charselwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:1020px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0">選擇開局成員</h3>
 <div id="charselhint" style="font-size:13px;margin-bottom:8px"></div>
@@ -424,11 +433,11 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <div class="charsel-actions" style="display:flex;gap:8px;justify-content:center;margin-top:10px"><button onclick="charSelRandom()">隨機選 3 人</button><button id="charselconfirm" onclick="confirmCharSelect()">確認開始</button><button onclick="closeCharSelect()">取消</button></div>
 <div id="charselmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink);text-align:center"></div></div>
 <div class="hud" id="seedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:440px;max-width:94vw">
-<div style="font-size:13px;line-height:2">世界種子 world_seed：<b id="worldseed">（尚未載入）</b> <button onclick="copySeed('world_seed')">複製種子</button><br>
-分享碼 share_code：<br>
+<div style="font-size:13px;line-height:2">世界種子：<b id="worldseed">（尚未載入）</b> <button onclick="copySeed('world_seed')">複製種子</button><br>
+分享碼：<br>
 <input id="sharecodeinput" readonly style="width:250px"> <button onclick="copySeed('share_code')">複製分享碼</button></div>
-<div style="margin-top:8px;font-size:13px">匯入 seed／分享碼<br><input id="seedimport" placeholder="貼上分享碼或種子" style="width:250px" onkeydown="if(event.key==='Enter')importSeed()"> <button onclick="importSeed()">匯入 seed</button>
-<div style="font-size:12px;opacity:.85">相同種子＝同一張世界地圖，可分享給別人重現。匯入會依核心規則生成／切換世界，未存進度可能消失。</div>
+<div style="margin-top:8px;font-size:13px">匯入種子／分享碼<br><input id="seedimport" placeholder="貼上分享碼或種子" style="width:250px" onkeydown="if(event.key==='Enter')importSeed()"> <button onclick="importSeed()">匯入</button>
+
 <div id="seedmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div></div>
 </div>
 <div class="hud" id="tutorialwin" style="display:none;bottom:150px;left:10px;width:310px;max-width:92vw;max-height:62vh;overflow:auto"><h3 style="margin:4px 0"> 教學</h3><div id="tutbody">（尚未載入）</div>
@@ -438,9 +447,9 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <div id="acts"></div></div></div>
 <div class="hud embedded" id="debugwin" style="display:none"><div class="dbg-head">
 <span class="segpick" id="dbgpawn" data-value=""></span><span class="segpick" id="dbgsrc" data-value=""></span>
-<label><input type="checkbox" id="dbgauto" checked> 自動捲動</label>
-<label><input type="checkbox" id="dbgcollision" onchange="dbgCollision=this.checked"> 角色碰撞框</label>
-<label><input type="checkbox" id="dbganchor" onchange="dbgAnchor=this.checked"> 錨點</label>
+<button class="tgl on" id="dbgauto" data-on="1" aria-pressed="true" onclick="dbgToggle(this)">自動捲動</button>
+<button class="tgl" id="dbgcollision" data-on="0" aria-pressed="false" onclick="dbgToggle(this);dbgCollision=this.dataset.on==='1'">角色碰撞框</button>
+<button class="tgl" id="dbganchor" data-on="0" aria-pressed="false" onclick="dbgToggle(this);dbgAnchor=this.dataset.on==='1'">錨點</button>
 <button onclick="clearDebug()">清空</button>
 </div>
 <pre id="debuglog"></pre></div>
@@ -756,8 +765,8 @@ function reasonZh(r){return REASON_ZH[r]||(/[\u4e00-\u9fff]/.test(r||'')?r:'聚�
 const ASSIGN_STATUS_ZH={pending:'待接受',accepted:'已接受',active:'進行中',refused:'已拒絕',completed:'已完成',done:'已完成',expired:'已逾期'};
 function leaderAssignmentText(a){if(!a)return'';return ' 組長分工：'+jobZh(a.action_id)+'（'+(ASSIGN_STATUS_ZH[a.status]||a.status||'')+'）'+(a.reason?'，理由：'+reasonZh(a.reason):'')+'，組長 '+pawnNameById(a.leader_id)+'，分工 '+fmtDayTime(a.assigned_tick)+'，到期 '+fmtDayTime(a.expires_tick);}
 const INCIDENT_ZH={fire:' 火災',tank_leak:' 水缸破損漏水',equipment_failure:' 設備故障',equipment_break:' 設備故障',caravan_ambush:' 商隊遇襲',refugee:' 難民求助',raid:' 襲擊',hostile:' 敵對接近',wolf:' 狼群'};
-async function incidentCmd(op,id){const r=await postJson('/incident',{op,id});if(r&&r.ok===false)alert('處理失敗：'+(r.error||'未知錯誤'));}
-async function installProsthetic(pawnId,item){const r=await postJson('/pawn',{op:'install_prosthetic',pawn_id:pawnId,item});if(r&&r.ok===false)alert('安裝失敗：'+(r.error||'未知錯誤'));renderActs();}
+async function incidentCmd(op,id){const r=await postJson('/incident',{op,id});if(r&&r.ok===false)uiToast('處理失敗：'+(r.error||'未知錯誤'));}
+async function installProsthetic(pawnId,item){const r=await postJson('/pawn',{op:'install_prosthetic',pawn_id:pawnId,item});if(r&&r.ok===false)uiToast('安裝失敗：'+(r.error||'未知錯誤'));renderActs();}
 // ---- combat / hostiles / seed / tutorial / previews (2026-12-29) ----
 // Contract (core parallel): snapshot.hostiles[{id,kind,x,y,hp,max_hp}],
 // pawn.weapon, incidents[].preview{name,background,skills,traits},
@@ -904,18 +913,18 @@ function availableWeapons(p){
 async function equipWeapon(pawnId,weapon){
  const r=await postJson('/combat',
   {op:'equip',pawn_id:pawnId,weapon});
- if(r&&r.ok===false)alert('裝備失敗：'+(r.error||'未知錯誤'));
+ if(r&&r.ok===false)uiToast('裝備失敗：'+(r.error||'未知錯誤'));
  renderActs();return r;}
 async function attackHostile(hostileId){
  const ps=selectedPawns();
- if(!ps.length){alert('先選一名小人（徵召後）再右鍵敵對攻擊');
+ if(!ps.length){uiToast('先選一名小人（徵召後）再右鍵敵對攻擊');
   return {ok:false,error:'no pawn selected'};}
  let last=null;
  for(const p of ps){
   last=await postJson('/combat',
    {op:'attack',pawn_id:p.id,hostile_id:hostileId});
   if(last&&last.ok===false)
-   alert('攻擊命令失敗：'+(last.error||'未知錯誤'));}
+   uiToast('攻擊命令失敗：'+(last.error||'未知錯誤'));}
  return last;}
 function combatHintHtml(p){
  if(!p||p.away)return'';
@@ -961,7 +970,7 @@ function weaponDetailText(p){const c=pawnCombat(p);const parts=[];
  return parts.length?'　'+parts.join('　'):'';}
 async function reloadWeapon(pawnId){
  const r=await postJson('/combat',{op:'reload',pawn_id:pawnId});
- if(r&&r.ok===false)alert('補箭失敗：'+(r.error||'未知錯誤'));
+ if(r&&r.ok===false)uiToast('補箭失敗：'+(r.error||'未知錯誤'));
  renderActs();return r;}
 function powerNetworks(){const pw=snap&&snap.power;
  return (pw&&Array.isArray(pw.networks))?pw.networks:[];}
@@ -1057,8 +1066,7 @@ function expDetailHtml(e){if(!e)return'';
   +'階段：<b>'+esc(EXP_PHASE_ZH[phase]||phase||'—')+'</b></div>';
  if(members.length)h+='<div style="font-size:12px">隊員：'
   +members.map(m=>'<div>● '+esc(m.name||pawnNameById(m.pawn_id))
-   +'（'+(m.x??'—')+','+(m.y??'—')+'）'+esc(expActionZh(m.action))
-   +(m.target_x!=null?' → ('+m.target_x+','+m.target_y+')':'')
+   +' '+esc(expActionZh(m.action))
    +(m.carrying?'　攜帶 '+esc(typeof m.carrying==='string'
       ?itemZh(m.carrying):JSON.stringify(m.carrying)):'')
    +(m.hunger!=null?'　飢餓 '+Math.round(m.hunger):'')
@@ -1066,8 +1074,7 @@ function expDetailHtml(e){if(!e)return'';
   +'</div>';
  if(nodes.length)h+='<div style="font-size:12px">資源節點：'
   +nodes.map(n=>esc(itemZh(n.kind||n.item||'資源'))
-   +' ('+(n.x??'—')+','+(n.y??'—')+') 剩 '
-   +(n.quantity??n.count??'—')).join('、')+'</div>';
+   +' 剩 '+(n.quantity??n.count??'—')).join('、')+'</div>';
  h+='<div style="font-size:12px"> 戰利品：'+(loot||'（尚無）')+'</div>';
  if(log.length)h+='<div style="font-size:12px">最近紀錄：'
   +log.map(l=>'<div style="opacity:.9">'+fmtDayTime(l.tick)+' '
@@ -1131,11 +1138,11 @@ function mapPreviewHtml(e){
  const resText=res.length?res.map(r=>
    esc(itemZh(r.kind||r.item||'資源'))
    +((r.quantity??r.count)!=null?'×'+(r.quantity??r.count):'')
-   +(r.x!=null?' ('+r.x+','+r.y+')':'')).join('、')
+   ).join('、')
   :'（無標記資源）';
- return `<div style="margin:6px 0"><div style="font-size:12px;font-weight:bold"> 目的地小地圖（${mp.w}×${mp.h}）${party&&party.x!=null?'　 隊伍位置 ('+party.x+','+party.y+')':''}</div>`
+ return `<div style="margin:6px 0"><div style="font-size:12px;font-weight:bold">目的地小地圖</div>`
   +`<canvas class="expminimap" data-exp="${esc(String(e.id))}" width="180" height="140" style="position:static;width:180px;height:140px;display:block;background:#2e4630;border:2px solid var(--wood);border-radius:var(--radius-sm)"></canvas>`
-  +`<div style="font-size:12px">資源：${resText}　<span style="color:#B97F2E">●</span> 資源　<span style="color:var(--vermillion-ink)">◎</span> 隊伍平均位置　● 每位隊員（名字／動作）</div></div>`;}
+  +`<div style="font-size:12px">資源：${resText}</div></div>`;}
 function drawExpPreview(cv,mp,exp){
  if(!cv||!mp||!mp.w||!mp.h||!cv.getContext)return null;
  const g=cv.getContext('2d');if(!g)return null;
@@ -1236,10 +1243,10 @@ async function importSeed(){
  const code=inp?inp.value.trim():'';
  if(!code){seedMsg('請先輸入要匯入的 seed／分享碼');
   return {ok:false,error:'empty code'};}
- if(typeof confirm==='function'
-  &&!confirm('匯入 seed「'+code+'」？核心會依此生成／切換世界，'
-   +'未存進度可能消失。'))
-  return {ok:false,error:'cancelled'};
+ if(!window._seedImportOk){uiConfirm('匯入「'+code+'」？未存進度可能消失。',
+   ()=>{window._seedImportOk=true;importSeed();});
+  return {ok:false,error:'confirming'};}
+ window._seedImportOk=false;
  const r=await postJson('/seed',{op:'import',code});
  seedMsg(r&&r.ok===false
   ?('匯入失敗：'+(r.error||'未知錯誤')):('已匯入 seed：'+code));
@@ -1265,9 +1272,10 @@ function charPool(){
  return (snap&&Array.isArray(snap.character_pool))
   ?snap.character_pool:[];}
 function confirmNewGame(){
- if(!confirm('開始新聚落？將進入選人畫面，確認開始後目前未存進度會消失。'))return false;
- document.getElementById('settingswin').style.display='none';
- openCharSelect();return true;}
+ uiConfirm('開始新聚落？確認開始後目前未存進度會消失。',()=>{
+  document.getElementById('settingswin').style.display='none';
+  openCharSelect();});
+ return true;}
 function openCharSelect(){closePanels('charselwin');
  charSel=new Set(charPool().slice(0,3).map(c=>c.id));
  document.getElementById('charselwin').style.display='block';
@@ -1295,7 +1303,7 @@ function renderCharSelect(){
   const img=CHARSPRITES[c.char_index];
   const skills=(c.top_skills||[]).slice(0,3).map(sk=>
    esc(SKILL_ZH[sk.id]||sk.id)+' '+sk.level
-   +''.repeat(sk.passion||0)).join('　');
+   +'★'.repeat(sk.passion||0)).join('　');
   const pers=((c.personality&&c.personality.summary)||'')
    .split(',').map(t=>t.trim()).filter(Boolean)
    .map(t=>I18N.personality[t]||t).join('、');
@@ -1330,7 +1338,7 @@ async function confirmCharSelect(){
  return r;}
 async function prisonerCmd(op,pawnId){
  const r=await postJson('/prisoner',{op,pawn_id:pawnId});
- if(r&&r.ok===false)alert('俘虜操作失敗：'+(r.error||'未知錯誤'));
+ if(r&&r.ok===false)uiToast('俘虜操作失敗：'+(r.error||'未知錯誤'));
  return r;}
 // Tutorial panel: current step highlighted, done steps checked,
 // skip/reset via POST /tutorial. steps may be strings or objects;
@@ -1376,7 +1384,7 @@ async function tutorialCmd(op){
  if(op==='skip')tutMarkSeen();
  const r=await postJson('/tutorial',{op});
  if(r&&r.ok===false)
-  alert('教學操作失敗：'+(r.error||'未知錯誤'));
+  uiToast('教學操作失敗：'+(r.error||'未知錯誤'));
  renderTutorial();return r;}
 // Tutorial never resident: auto-shows once ever (localStorage
 // nuwa_tutorial_seen), afterwards only via Settings > tutorial.
@@ -1408,9 +1416,9 @@ function maybeAutoTutorial(){
 // expected-action text, e.g. 前往 (52,46) 砍樹 → 回儲物區
 function expectedText(p){
  const jt=p.job_target; if(!jt)return '閒置（依方向/需求決定下一步）';
- let s=`前往 (${jt.x},${jt.y}) ${jobZh(jt.action)}`;
+ let s='前往'+jobZh(jt.action);
  if(jt.carrying)s+=`（攜帶 ${ITEM_ZH[jt.carrying.item]||jt.carrying.item}×${jt.carrying.count}）`;
- if(jt.then)s+=' → '+(jt.then.kind==='blueprint'?`送到藍圖 (${jt.then.x},${jt.then.y})`:'回儲物區');
+ if(jt.then)s+=' → '+(jt.then.kind==='blueprint'?'送到藍圖':'回儲物區');
  return s;
 }
 // RimWorld-style target line for the selected pawn: pawn -> target (yellow),
@@ -1472,7 +1480,23 @@ const ZONE_MODES=['zone:stockpile','zone:dumping','zone:growing',
  'shrink'];
 function isBoxMode(){return typeof bpMode==='string'
  &&(bpMode.startsWith('designate:')||bpMode.startsWith('allowed:')
+   ||bpMode==='wire' // T-CORE-20 drag-line, lays under walls
    ||ZONE_MODES.includes(bpMode));}
+function wireLineCells(a){ // L path: horizontal then vertical
+ const cells=[];const dx=Math.sign(a.x2-a.x1),dy=Math.sign(a.y2-a.y1);
+ for(let x=a.x1;;x+=dx){cells.push([x,a.y1]);if(x===a.x2)break;}
+ for(let y=a.y1+dy;dy&&y!==a.y2+dy;y+=dy)cells.push([a.x2,y]);
+ return cells;}
+function wireCellOk(x,y){
+ if(!snap||x<0||y<0||x>=snap.w||y>=snap.h)return false;
+ const tc=(snap.terrain||[])[y*snap.w+x]??0;
+ return tc!==6&&!(snap.wires||[]).some(w=>w.x===x&&w.y===y)
+  &&!(snap.blueprints||[]).some(b=>!b.done&&b.structure==='wire'
+    &&b.x===x&&b.y===y);}
+function postWireLine(a){
+ post('/blueprint',{structure:'wire',x:a.x1,y:a.y1,x2:a.x2,y2:a.y1});
+ if(a.y2!==a.y1)post('/blueprint',
+  {structure:'wire',x:a.x2,y:a.y1,x2:a.x2,y2:a.y2});}
 function zoneCellOk(mode,x,y){
  if(!snap||x<0||y<0||x>=snap.w||y>=snap.h)return false;
  const tc=(snap.terrain||[])[y*snap.w+x]??0;
@@ -1685,6 +1709,9 @@ cv.addEventListener('mouseup',e=>{
       x:designateDrag.x1,y:designateDrag.y1,
       x2:designateDrag.x2,y2:designateDrag.y2});
     bpMode=null;designateDrag=null;suppressClick=true;}
+  else if(designateDrag&&bpMode==='wire'){
+    postWireLine(designateDrag);
+    designateDrag=null;suppressClick=true;}
   else if(designateDrag&&ZONE_MODES.includes(bpMode)){
     postBoxDrag(designateDrag);
     designateDrag=null;suppressClick=true;}
@@ -2028,11 +2055,10 @@ function renderSurvival(){
  const lvl=(v,warn,crit)=>v<=crit?'crit':v<warn?'warn':'';
  const perDay=(total,per)=>per>0?(total/(pop*per)).toFixed(1):'—';
  _chipDetail={
-  food:'<b> 食物細節</b><br>約可撐 '+perDay(food,2.9)+' 天（人均 2.9 份/日）'
-   +'<br>警示：合計 &lt; 人口×2 黃色、&lt; 人口 紅色',
-  drink:'<b> 飲水細節</b><br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天（人均 1.5L/日含衛生）'
-   +'<br>警示：淨水 0 紅色、&lt; 人口 黃色；生水需爐灶淨化',
-  pop:'<b> 人口細節</b><br>存活 '+pop+' 人'
+  food:'<b>食物</b> '+food+'<br>約可撐 '+perDay(food,2.9)+' 天',
+  drink:'<b>飲水</b> 淨水 '+(st.clean_water||0)+'／生水 '+(st.raw_water||0)
+   +'<br>約可撐 '+perDay(st.clean_water||0,1.5)+' 天',
+  pop:'<b>人口</b> '+pop+' 人'
    +((snap.pawns||[]).filter(p=>p.away).length?'，遠征中 '+(snap.pawns||[]).filter(p=>p.away).length+' 人':'')
 ,
  };
@@ -2050,12 +2076,11 @@ function renderSurvival(){
  if(snap.power){const pw=snap.power,net=(pw.gen||0)-(pw.use||0);
   const nets=powerNetworks();
   const outage=pw.outage||nets.some(n=>n.outage);
-  _chipDetail.power='<b> 電力細節</b><br>儲存 '+Math.floor(pw.stored||0)+'/'+Math.floor(pw.cap||0)
+  _chipDetail.power='<b>電力</b><br>儲存 '+Math.floor(pw.stored||0)+'/'+Math.floor(pw.cap||0)
    +'<br>發電 '+(pw.gen||0).toFixed(0)+'／耗電 '+(pw.use||0).toFixed(0)+'（淨 '+(net>=0?'+':'')+net.toFixed(0)+'）'
    +(nets.length?'<br>電網 '+nets.length+' 個'+(pw.wire_count!=null?'、電線 '+pw.wire_count+' 格':'')
-     +nets.map(n=>'<br>電網#'+n.id+' 發'+Math.round(n.gen||0)+'/耗'+Math.round(n.use||0)
-       +' 儲'+Math.floor(n.stored||0)+'/'+Math.floor(n.cap||0)+(n.outage?' 停電':'')).join(''):'')
-   +'<br>警示：停電紅色、淨耗電黃色；未連線裝置未供電';
+     +nets.map((n,i)=>'<br>電網 '+(i+1)+' 發'+Math.round(n.gen||0)+'/耗'+Math.round(n.use||0)
+       +' 儲'+Math.floor(n.stored||0)+'/'+Math.floor(n.cap||0)+(n.outage?' <span class="miss">停電</span>':'')).join(''):'');
   h+=chip('power',outage?'停電':'電力',Math.floor(pw.stored||0)+'/'+Math.floor(pw.cap||0),
    outage?'crit':net<0?'warn':'');}
  const awayN=(snap.pawns||[]).filter(p=>p.away).length;
@@ -2083,7 +2108,7 @@ function renderSurvival(){
  const trendCell=d=>d>0?`<span class="up">▲ +${d}</span>`:d<0?`<span class="down">▼ ${d}</span>`:'<span class="flat">—</span>';
  const rows=shown.map(e=>`<tr><td>${e.name}</td>`
   +(tab==='all'?`<td class="cat">${catLabel(e.cat)}</td>`:'')
-  +`<td class="num"><b>${e.qty}</b></td><td class="num">${trendCell(e.delta)}</td></tr>`).join('');
+  +`<td class="num"><b>${typeof e.qty==='number'?Math.floor(e.qty):e.qty}</b></td><td class="num">${trendCell(e.delta)}</td></tr>`).join('');
  setHtmlCached('resources','<div class="restabs" role="tablist">'+tabs+'</div>'
   +(shown.length?'<table class="restable"><thead><tr><th>名稱</th>'
     +(tab==='all'?'<th>分類</th>':'')
@@ -2618,7 +2643,7 @@ function renderDialogue(){
  const log=document.getElementById('dialoguelog');
  if(!title||!status||!log)return;
  if(!p){title.textContent='指揮官對話（先選角色）';status.textContent='';log.innerHTML='';return;}
- const cov={camp:'營地通訊覆蓋內',terminal:'終端通訊覆蓋內',relay:'中繼通訊覆蓋內',none:' 通訊未覆蓋（回營地附近或蓋終端/中繼；停電時終端/中繼失效）'}[p.comm_coverage]||p.comm_coverage||'';
+ const cov={camp:'營地通訊覆蓋內',terminal:'終端通訊覆蓋內',relay:'中繼通訊覆蓋內',none:'通訊未覆蓋'}[p.comm_coverage]||'';
  title.textContent=' 指揮官對話 — '+p.name;
  status.textContent=cov;
  const entries=(snap.player_dialogue||[]).filter(e=>e.pawn_id===p.id).slice().reverse();
@@ -2634,7 +2659,7 @@ function sendDialogue(){
  if(!text||dialoguePawn==null)return;
  const p=snap&&(snap.pawns||[]).find(q=>q.id===dialoguePawn);
  if(p&&p.comm_coverage==='none'){
-  document.getElementById('dialoguestatus').textContent=' 通訊未覆蓋：訊息送不出去（無終端時只能聯絡營地附近；終端 25 格／中繼 40 格，停電失效）。';return;}
+  document.getElementById('dialoguestatus').innerHTML='<span class="miss">通訊未覆蓋，訊息送不出去</span>';return;}
  post('/dialogue',{pawn_id:dialoguePawn,text});
  if(inp)inp.value='';
  setTimeout(renderDialogue,350);}
@@ -3585,7 +3610,19 @@ function blockedZh(b){if(!b)return'';
  return b;}
 // T-WEB-72 rendered picker (Hu: UI components are rendered, no
 // native dropdown): segmented buttons, value in dataset.
-function segPick(id,options,cur,onpick){
+// T-WEB-88 rendered confirm/toast: no native confirm()/alert()
+ // dialogs (proportion + iOS native sheet breaks the washi UI).
+ let _uiConfirmFn=null,_uiToastTimer=null;
+ function uiConfirm(msg,fn){_uiConfirmFn=fn;
+  document.getElementById('uiconfirmmsg').textContent=msg;
+  document.getElementById('uiconfirm').style.display='flex';}
+ function uiConfirmDone(ok){document.getElementById('uiconfirm').style.display='none';
+  const fn=_uiConfirmFn;_uiConfirmFn=null;if(ok&&fn)fn();}
+ function uiToast(msg){const t=document.getElementById('uitoast');if(!t)return;
+  t.textContent=msg;t.style.display='block';
+  if(_uiToastTimer)clearTimeout(_uiToastTimer);
+  _uiToastTimer=setTimeout(()=>{t.style.display='none';},3600);}
+ function segPick(id,options,cur,onpick){
  return `<span class="segpick" id="${id}" data-value="${cur}">`
  +options.map(([v,lb])=>`<button class="${String(v)===String(cur)?'on':''}" onclick="segPickSet('${id}','${v}');${onpick||''}">${lb}</button>`).join('')
  +'</span>';}
@@ -3785,7 +3822,7 @@ function renderBills(){
    <span class="billbadge">${b.x!=null?benchLabel(b.x,b.y):'未綁定'}</span>
    ${b.auto?'<span class="billbadge auto">自動訂單</span>':''}${st}<span class="billio">${billIoHtml(r)}</span></div>
    <div class="billctl"><span class="billmeta">${meta}</span><span class="sp"></span>${billModeSeg(b.mode,`billSet(${b.id},MODE,${b.amount})`)}
-   ${b.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billSet(${b.id},'${b.mode}',${b.amount-1})">−</button><input type="number" min="1" value="${b.amount}" aria-label="數量" onchange="billSet(${b.id},'${b.mode}',parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billSet(${b.id},'${b.mode}',${b.amount+1})">＋</button></span>`:''}
+   ${b.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billSet(${b.id},'${b.mode}',${b.amount-1})">−</button><input type="text" inputmode="numeric" pattern="[0-9]*" value="${b.amount}" aria-label="數量" onchange="billSet(${b.id},'${b.mode}',parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billSet(${b.id},'${b.mode}',${b.amount+1})">＋</button></span>`:''}
    <span class="sp"></span>
    <button onclick="billOp('${b.suspended?'resume':'suspend'}',${b.id})">${b.suspended?'繼續':'暫停'}</button>
    <button onclick="billOp('delete',${b.id})">刪除</button></div></div><div class="billprog"><i class="${warn?'warn':''}" style="width:${pct}%"></i></div></div>`;}).join('')
@@ -3803,7 +3840,7 @@ function renderBills(){
    <div class="rio">${billIoHtml(r)}</div>
    <div class="billctl" style="border:0;margin:0;padding:0">
    ${billModeSeg(d.mode,`billDraftOf('${r.id}').mode=MODE;renderBills()`)}
-   ${d.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billDraftOf('${r.id}').amount=Math.max(1,billDraftOf('${r.id}').amount-1);renderBills()">−</button><input type="number" min="1" value="${d.amount}" aria-label="數量" onchange="billDraftOf('${r.id}').amount=Math.max(1,parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billDraftOf('${r.id}').amount++;renderBills()">＋</button></span>`:''}
+   ${d.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billDraftOf('${r.id}').amount=Math.max(1,billDraftOf('${r.id}').amount-1);renderBills()">−</button><input type="text" inputmode="numeric" pattern="[0-9]*" value="${d.amount}" aria-label="數量" onchange="billDraftOf('${r.id}').amount=Math.max(1,parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billDraftOf('${r.id}').amount++;renderBills()">＋</button></span>`:''}
    ${(()=>{const m=benchList().filter(b=>{const st=BENCH_KIND[b.kind];
      return st==='workbench'?(r.station==='stove'||r.station==='crafting_bench'):r.station===st;});
     const needBench=!prodBench&&m.length!==1;
@@ -4324,6 +4361,24 @@ async function loopOnce(){
      ctx.fillText('允許區：'+ap.name.split('（')[0],a.x1*T+3,a.y1*T-4);
      ctx.restore();}}
   drawWires(); // wires under objects (物件下層)
+  postDraws.push(()=>{ // T-CORE-20 wire through wall stays visible
+   const wallCells=new Set((snap.objects||[])
+     .filter(o=>[2,8,40].includes(o.kind)).map(o=>o.x+','+o.y));
+   const ws=new Set((snap.wires||[]).map(w=>w.x+','+w.y));
+   ctx.save();ctx.lineCap='round';
+   for(const w of (snap.wires||[])){
+     if(!wallCells.has(w.x+','+w.y)||!inView(w.x,w.y,1))continue;
+     const cx=w.x*T+T/2,cy=w.y*T+T*0.82;
+     ctx.strokeStyle=w.powered===false?'#4a4036':'#ffb747';
+     ctx.lineWidth=Math.max(2,T*0.11);
+     let linked=false;
+     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+       if(!ws.has((w.x+dx)+','+(w.y+dy)))continue;linked=true;
+       ctx.beginPath();ctx.moveTo(cx,cy);
+       ctx.lineTo(cx+dx*T/2,cy+dy*T*0.18);ctx.stroke();}
+     ctx.fillStyle=w.powered===false?'#5a4a3a':'#ffd75e';
+     ctx.beginPath();ctx.arc(cx,cy,Math.max(2,T*0.1),0,7);ctx.fill();}
+   ctx.restore();});
   // layer 3: objects, y-sorted (trees overhang tiles, depth by base y)
   lampGlow=[];overlayDraws=[];postDraws=[];
   const drawables=[];
@@ -4556,7 +4611,23 @@ async function loopOnce(){
   if(designateDrag){const a=designateDrag;
    const xa=Math.min(a.x1,a.x2),xb=Math.max(a.x1,a.x2),
          ya=Math.min(a.y1,a.y2),yb=Math.max(a.y1,a.y2);
-   if(ZONE_MODES.includes(bpMode)){
+   if(bpMode==='wire'){ // T-CORE-20 line preview through walls
+     let okN=0,skipN=0;
+     for(const [x,y] of wireLineCells(a)){
+       const ok=wireCellOk(x,y);
+       if(ok)okN++;else skipN++;
+       ctx.fillStyle=ok?'rgba(255,215,94,0.55)'
+         :'rgba(230,70,70,0.5)';
+       ctx.fillRect(x*T+1,y*T+1,T-2,T-2);
+       ctx.fillStyle=ok?'#ffd75e':'#e5484d';
+       ctx.beginPath();ctx.arc(x*T+T/2,y*T+T/2,
+         Math.max(2,T*0.12),0,7);ctx.fill();}
+     const scrap=Math.floor((snap.stock||{}).scrap_metal||0);
+     ctx.font='bold 12px sans-serif';ctx.textAlign='left';
+     ctx.fillStyle=scrap>=okN?'#eaffea':'#ffb0b0';
+     ctx.fillText('電線 '+okN+' 格・廢金屬×'+okN+'（庫存 '+scrap+'）'
+       +(skipN?'・跳過 '+skipN+' 格':''),xa*T+4,ya*T-6);
+   }else if(ZONE_MODES.includes(bpMode)){
      // RW box preview: green = deploy, red = blocked/skipped
      let okN=0,skipN=0;
      for(let y=ya;y<=yb;y++)for(let x=xa;x<=xb;x++){
@@ -4810,6 +4881,7 @@ async function loopOnce(){
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
      ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
+  :bpMode==='wire'?'電線：拖曳拉線部署，可直接穿過牆與物件下層；Esc／右鍵取消'
   :bpMode?'移動/拖曳/點按定位預覽，點 ✓ 部署「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
   const ph=document.getElementById('placehint');
   if(ph){const ht=(typeof bpMode==='string'&&bpMode.startsWith('allowed:'))
@@ -4839,23 +4911,22 @@ function renderResearch(force){
  const pw=snap.power;
  let h='<div>研究點 <b>'+Math.floor(r.points||0)+'</b>'
   +'　目前研究：<b>'+(r.current?techZh(r.current):'無')+'</b></div>'
-  +'<div style="font-size:12px;opacity:.85;margin:4px 0">研究台累積研究點；先研究前置科技才能選後續。開局舊太陽能板＋電池可直接用，研究是解鎖新建。</div>';
+  ;
  const cats=[['power',' 電力'],['comms',' 通訊'],['medicine',' 醫療'],['agriculture',' 農業']];
  for(const [cat,label] of cats){
   const list=defs.filter(d=>(d.category||'')===cat);
   if(!list.length)continue;
-  h+='<h4 style="margin:10px 0 4px">'+label+'</h4><div style="display:flex;gap:8px;flex-wrap:wrap">';
+  h+='<h4 style="margin:8px 0 4px">'+label+'</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(198px,1fr));gap:6px">';
   for(const d of list){
    const st=d.state||'locked';
    const color=st==='unlocked'?'var(--moss-ink)':st==='current'?'var(--warn-ink)':st==='available'?'var(--ink)':'var(--ink-soft)';
    const stateZh={unlocked:' 已解鎖',current:' 研究中',available:'可研究',locked:' 未解鎖'}[st]||st;
-   h+='<div style="border:2px solid '+color+';border-radius:var(--radius-sm);padding:12px;width:205px;background:var(--washi-bright)">'
+   h+='<div style="border:2px solid '+color+';border-radius:var(--radius-sm);padding:7px 9px;background:var(--washi-bright)">'
     +'<b>'+techZh(d.id)+'</b> <span style="opacity:.75">T'+d.tier+'・成本 '+Math.ceil(d.cost)+'</span><br>'
     +'<span style="color:'+color+'">'+stateZh+'</span>'
     +(st==='current'?' '+Math.round((d.progress||0)*100)+'%':'')+'<br>'
-    +'<small>前置：'+((d.prereqs||[]).length?d.prereqs.map(techZh).join('、'):'無')
-    +((d.missing_prereqs||[]).length?'（缺 '+d.missing_prereqs.map(techZh).join('、')+'）':'')+'<br>'
-    +'解鎖：'+((d.unlocks||[]).map(unlockZh).join('、')||'無')+'</small>'
+    +((d.missing_prereqs||[]).length?'<small class="miss">缺前置：'+d.missing_prereqs.map(techZh).join('、')+'</small><br>':'')
+    +((d.unlocks||[]).length?'<small>解鎖：'+d.unlocks.map(unlockZh).join('、')+'</small>':'')
     +(st==='current'?'<div style="height:7px;background:var(--track);border-radius:4px;margin-top:5px"><div style="height:7px;border-radius:4px;background:var(--warn-ink);width:'+Math.round((d.progress||0)*100)+'%"></div></div>':'')
     +(st==='available'?'<br><button onclick="post(\'/tech\',{id:\''+d.id+'\'})">開始研究</button>':'')
     +'</div>';
@@ -4902,7 +4973,7 @@ function setArchCat(c){archCat=c;archBuilt=false;buildArchMenu();}
 let archSig='';
 function buildArchMenu(){
  if(!snap||!snap.blueprint_defs)return;
- const sig=archTab+'/'+archCat+'/'+snap.blueprint_defs.map(d=>d.structure+':'+(d.unlocked?1:0)).join('|');
+ const sig=archTab+'/'+archCat+'/'+snap.blueprint_defs.map(d=>d.structure+':'+(d.unlocked?1:0)).join('|')+'/'+Object.values(snap.stock||{}).map(v=>Math.floor(v)).join(',');
  if(archBuilt&&archSig===sig)return; archBuilt=true;archSig=sig;
  const el=document.getElementById('archbtns'); if(!el)return;
  el.innerHTML='';
@@ -4924,8 +4995,6 @@ function buildArchMenu(){
    const r=row('預製');
    mkBtn(r,'小木屋（2人）',e=>setBpMode('prefab:cabin2',e.target),bpMode==='prefab:cabin2');
    mkBtn(r,'工作間（工作站＋儲物＋燈）',e=>setBpMode('prefab:workshop',e.target),bpMode==='prefab:workshop');
-   const note=row('');note.innerHTML='<span style="opacity:.75;font-size:12px">'
-     +'整組放置、逐格交付施工；重疊格跳過不收費，地面資源先清除再施工。</span>';
    return;}
  const cats=row('分類');
  for(const [c,label] of ARCH_CATS)
@@ -4951,10 +5020,6 @@ function buildArchMenu(){
    if(selP)mkBtn(items,'允許區：'+selP.name.split('（')[0]+'（框選）',
      e=>{bpMode='allowed:'+selP.id;closePanels();follow=null;},
      typeof bpMode==='string'&&bpMode.startsWith('allowed:'));
-   const note=row('');note.innerHTML='<span style="opacity:.75;font-size:12px">'
-     +'拖曳框選部署；紅格（物件／他區／水）自動跳過不覆蓋。'
-     +'儲存區點選可設優先級與物品分類；種植區點選換作物；'
-     +'允許區在指派面板逐人設定。</span>';
    return;}
  if(archCat==='erase'){
    mkBtn(items,'刪除工具（框選）',e=>setBpMode('erase',e.target),
@@ -4963,14 +5028,16 @@ function buildArchMenu(){
  for(const d of snap.blueprint_defs){
   if(d.unlocked===false)continue; // unimplemented/locked: hidden, not greyed
   if((d.category||'structure')!==archCat)continue;
+  const stock=snap.stock||{};
   const cost=Object.entries(d.needs||{})
-    .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v).join(' ');
-  const dur=d.durability?'・耐久'+d.durability:'';
+    .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v+'('+Math.floor(stock[k]||0)+')').join(' ');
+  const short=Object.entries(d.needs||{}).some(([k,v])=>(stock[k]||0)<v);
   const b=mkBtn(items,(BP_ZH[d.structure]||d.structure)
-    +(cost?'（'+cost+dur+'）':'（免費）')
+    +(cost?'（'+cost+'）':'（免費）')
     +(d.unlocked===false?' 需研究'+techZh(d.required_tech):''),
     e=>setBpMode(d.structure,e.target),bpMode===d.structure);
-   if(d.structure==='wire')b.title='電線：鋪在物件下層，連通發電／電池／耗電裝置成同一電網；未連線裝置未供電';
+   if(short)b.classList.add('miss'); // T-WEB-88 shortage red like bills
+   if(d.structure==='wire')b.title='電線：拖曳拉線，可穿牆與物件下層，每格廢金屬×1';
    if(d.unlocked===false){b.disabled=true;b.title='需先研究：'+techZh(d.required_tech);}}}
 let ctxHandlers=[];
 function hideCtx(){const m=document.getElementById('ctxmenu');
@@ -5010,10 +5077,9 @@ cv.addEventListener('contextmenu',e=>{
  const hostile=pickHostile(fx,fy);
  if(hostile){ // right-click hostile = attack with selected (drafted)
   if(primary){attackHostile(hostile.id);return;}
-  showCtx((HOSTILE_ICON[hostile.kind]||'')+' '+hostileLabel(hostile)
-   +' ('+hostile.x+','+hostile.y+')'
-   +(hostile.hp!=null?' HP '+hostile.hp
-     +(hostile.max_hp!=null?'/'+hostile.max_hp:''):''),
+  showCtx(hostileLabel(hostile)
+   +(hostile.hp!=null?' HP '+Math.round(hostile.hp)
+     +(hostile.max_hp!=null?'/'+Math.round(hostile.max_hp):''):''),
    [{label:' 攻擊（先選小人／徵召）',disabled:true,fn:()=>{}},
     {label:'查看資訊',fn:()=>{selHostile=hostile.id;selObj=null;
       renderHostileInfo(hostile);}},
@@ -5048,7 +5114,7 @@ cv.addEventListener('contextmenu',e=>{
    {label:'取消整組（退還材料）',fn:()=>post('/cancel_blueprint',{group_id:bpHit.group_id})});
   if(primary)bitems.push({label:'移動到此處'+who,
     fn:()=>gotoSelected(x,y,queue)});
-  showCtx('藍圖：'+(BP_ZH[bpHit.structure]||bpHit.structure)+' ('+x+','+y+')',
+  showCtx('藍圖：'+(BP_ZH[bpHit.structure]||bpHit.structure),
    bitems,e.clientX,e.clientY);return;}
  const o=pickObject(x,y,fx,fy);
  // work-target menu: selected pawn -> prioritize; none -> designate
@@ -5060,7 +5126,7 @@ cv.addEventListener('contextmenu',e=>{
    ...workItems('mine','開採',o.x,o.y)];
   if(primary)items.push({label:'移動到此處'+who,
     fn:()=>gotoSelected(x,y,queue)});
-  showCtx(objTitle(o)+' ('+o.x+','+o.y+')',items,e.clientX,e.clientY);return;}
+  showCtx(objTitle(o),items,e.clientX,e.clientY);return;}
  if(o&&o.type==='object'){
   const items=[{label:'查看資訊',fn:()=>{selObj=o;renderObjActs();renderObjInfo();}}];
   if(o.kind===1||o.kind===17){items.push(
@@ -5088,7 +5154,7 @@ cv.addEventListener('contextmenu',e=>{
    else items.push(...workItems('demolish','拆除（退部分材料）',o.x,o.y));}
   if(primary)items.push({label:'移動到此處'+who,
     fn:()=>gotoSelected(x,y,queue)});
-  showCtx(objTitle(o)+' ('+o.x+','+o.y+')',items,e.clientX,e.clientY);return;}
+  showCtx(objTitle(o),items,e.clientX,e.clientY);return;}
  // ground / zone / loose items
  const zone=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
  const loose=(snap.items||[]).some(i=>i.x===x&&i.y===y)
@@ -5114,7 +5180,7 @@ cv.addEventListener('contextmenu',e=>{
    items.push({label:'刪除區域（物品保留在地面）',
      fn:()=>deleteZone(x,y)});}
  if(!items.length)return;
- showCtx((zone?ZONE_INFO[zone.kind].name+'／':'')+terr+' ('+x+','+y+')',
+ showCtx((zone?ZONE_INFO[zone.kind].name+'／':'')+terr,
   items,e.clientX,e.clientY);
 });
 
@@ -5147,7 +5213,7 @@ function renderSchedule(){
  el.innerHTML=h+'</table>'
   +'<div style="font-size:12px;margin-top:4px">'
   +SCHED_CYCLE.map(k=>`<span style="background:${SCHED_BG[k]};border:1.5px solid var(--wood);padding:1px 8px;border-radius:var(--radius-sm)">${I18N.sched[k]}</span>`).join(' ')
-  +'　黃框＝目前時刻</div>';}
+  +'　紅框＝目前時刻</div>';}
 
 // ---- Assign panel: bed / outfit / diet / allowed area ----
 function assignBedUI(pawnId,val){
@@ -5190,7 +5256,7 @@ function renderAssign(){
  const outfit={anything:'任意',work:'工作服',warm:'保暖',light:'輕便'};
  const diet={anything:'任意',fresh:'新鮮',preserved:'保存食物',vegetarian:'素食'};
  let h='<table style="border-collapse:collapse;font-size:13px"><tr>'
-  +['小人','床位','服裝政策','飲食政策','允許區'].map(t=>
+  +['小人','床位','服裝','飲食','允許區'].map(t=>
     `<th style="padding:4px 8px;text-align:left">${t}</th>`).join('')+'</tr>';
  for(const p of snap.pawns){
   const bedVal=p.bed?p.bed.x+','+p.bed.y:'';
@@ -5198,7 +5264,7 @@ function renderAssign(){
    +`<td><button onclick="cycleBedUI(${p.id},'${bedVal}')">${bedVal?(beds.find(b=>b.x+','+b.y===bedVal)?.kind===19?'睡袋':'床'):'未指派'} ▸</button></td>`
    +`<td><span class="segpick">${Object.entries(outfit).map(([k,v])=>`<button class="${p.outfit_policy===k?'on':''}" onclick="setPolicyUI(${p.id},'outfit','${k}')">${v}</button>`).join('')}</span></td>`
    +`<td><span class="segpick">${Object.entries(diet).map(([k,v])=>`<button class="${p.diet_policy===k?'on':''}" onclick="setPolicyUI(${p.id},'diet','${k}')">${v}</button>`).join('')}</span></td>`
-   +`<td>${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'} `
+   +`<td>${p.allowed_area?'已限制':'全圖'} `
    +`<button onclick="startAllowed(${p.id})">框選</button>`
    +(p.allowed_area?`<button onclick="clearAllowed(${p.id})">清除</button>`:'')
    +'</td></tr>';}
@@ -5218,7 +5284,7 @@ function renderWork(){
   h+=`<tr><td style="padding:4px 8px;text-align:left">${p.name.split('（')[0]}<br><small style="opacity:.7">建造 ${p.skills?.construction?.level??0}・採集 ${p.skills?.gathering?.level??0}・製作 ${p.skills?.crafting?.level??0}</small></td>`
    +groups.map(g=>{const v=p.work_priorities?.[g]??3;
      const bg=v===0?'#E8BBAE':v===1?'#9DBE92':v===2?'#C4D6BC':v===3?'#E9DCC2':'#F3ECE1';
-     return `<td><button style="min-width:44px;background:${bg}" title="${I18N.work[g]||g}：${v===0?'禁用':'優先級 '+v}（點按循環）" onclick="cycleWork(${p.id},'${g}',${v})">${v===0?'':v}</button></td>`}).join('')
+     return `<td><button style="min-width:44px;background:${bg}" title="${I18N.work[g]||g}：${v===0?'禁用':'優先級 '+v}（點按循環）" onclick="cycleWork(${p.id},'${g}',${v})">${v===0?'禁':v}</button></td>`}).join('')
    +'</tr>';}
  el.innerHTML=h+'</table>';}
 
@@ -5237,20 +5303,26 @@ let aiSettings={enabled:false,endpoint:'http://localhost:11434/v1',
 try{const saved=JSON.parse(localStorage.getItem('nuwa_ai_settings')||'null');
  if(saved)aiSettings={...aiSettings,...saved};}catch(e){}
 function aiReadForm(){
- aiSettings={enabled:document.getElementById('aienabled').checked,
+ aiSettings={enabled:document.getElementById('aienabled').dataset.on==='1',
   endpoint:document.getElementById('aiendpoint').value.trim(),
   model:document.getElementById('aimodel').value.trim(),
   api_key:document.getElementById('aikey').value,
-  timeout_ms:Math.max(1000,Math.min(120000,
-   +document.getElementById('aitimeout').value||30000)),
+  timeout_ms:+segVal('aitimeout')||30000,
   temperature:0.7};
  return aiSettings;}
+function aiToggleEnabled(){const b=document.getElementById('aienabled');
+ const on=b.dataset.on!=='1';b.dataset.on=on?'1':'0';
+ b.classList.toggle('on',on);b.textContent=on?'啟用':'停用';
+ b.setAttribute('aria-pressed',String(on));}
 function aiFillForm(){
- document.getElementById('aienabled').checked=!!aiSettings.enabled;
+ const _ab=document.getElementById('aienabled');
+ _ab.dataset.on=aiSettings.enabled?'1':'0';
+ _ab.classList.toggle('on',!!aiSettings.enabled);
+ _ab.textContent=aiSettings.enabled?'啟用':'停用';
  document.getElementById('aiendpoint').value=aiSettings.endpoint||'';
  document.getElementById('aimodel').value=aiSettings.model||'';
  document.getElementById('aikey').value=aiSettings.api_key||'';
- document.getElementById('aitimeout').value=aiSettings.timeout_ms||30000;}
+ segSet('aitimeout',String(aiSettings.timeout_ms||30000),[['10000','10 秒'],['30000','30 秒'],['60000','60 秒'],['120000','120 秒']]);}
 function aiStatus(msg){document.getElementById('aistatus').textContent=msg;}
 async function aiSave(){
  aiReadForm();
@@ -5315,15 +5387,32 @@ function saveMenuLayout(order,hidden){
 function renderMenuSettings(){
  const el=document.getElementById('menusettings');if(!el)return;
  const {order,hidden}=menuLayout();
- el.innerHTML=order.map((id,i)=>
-  `<div style="display:flex;gap:6px;align-items:center;line-height:2">`
-  +`<label style="flex:1"><input type="checkbox" style="width:auto" `
-  +`${hidden.has(id)?'':'checked'} ${id==='settings'?'disabled':''} `
-  +`onchange="toggleMenuItem('${id}',this.checked)"> `
-  +`${I18N.menu[id]||id}</label>`
-  +`<button onclick="moveMenuItem('${id}',-1)" ${i===0?'disabled':''}>↑</button>`
-  +`<button onclick="moveMenuItem('${id}',1)" `
-  +`${i===order.length-1?'disabled':''}>↓</button></div>`).join('');}
+ el.innerHTML=order.map(id=>
+  `<div class="menurow" data-menurow="${id}">`
+  +`<span class="grip" title="拖曳調整順序" onpointerdown="menuDragStart(event,'${id}')"></span>`
+  +`<span style="flex:1">${I18N.menu[id]||id}</span>`
+  +`<button class="tgl${hidden.has(id)?'':' on'}" ${id==='settings'?'disabled':''} aria-pressed="${!hidden.has(id)}" onclick="toggleMenuItem('${id}',${hidden.has(id)})">${hidden.has(id)?'隱藏':'顯示'}</button>`
+  +`</div>`).join('');}
+let _menuDrag=null;
+function menuDragStart(ev,id){ // T-WEB-88 drag strip (like bills), really reorders
+ ev.preventDefault();
+ const row=ev.target.closest('.menurow');if(!row)return;
+ _menuDrag={id,row,y0:ev.clientY};
+ row.classList.add('dragging');
+ const move=e=>{if(!_menuDrag)return;
+  const rows=[...document.querySelectorAll('.menurow')];
+  for(const r of rows){if(r===row)continue;
+   const b=r.getBoundingClientRect();
+   if(e.clientY<b.top+b.height/2){r.parentNode.insertBefore(row,r);break;}
+   if(r===rows[rows.length-1])r.parentNode.appendChild(row);}};
+ const up=()=>{document.removeEventListener('pointermove',move);
+  document.removeEventListener('pointerup',up);
+  if(!_menuDrag)return;_menuDrag=null;
+  const order=[...document.querySelectorAll('.menurow')]
+   .map(r=>r.dataset.menurow);
+  const {hidden}=menuLayout();saveMenuLayout(order,hidden);};
+ document.addEventListener('pointermove',move);
+ document.addEventListener('pointerup',up);}
 function toggleMenuItem(id,show){
  const {order,hidden}=menuLayout();
  if(show)hidden.delete(id);else if(id!=='settings')hidden.add(id);
@@ -5448,6 +5537,9 @@ function settingsTab(name){settingsTabCur=name;
  if(tab&&tab[3])tab[3]();}
 function setUiScale(v){
  document.documentElement.style.setProperty('--uiscale',v);
+ document.querySelectorAll('#displaytab button').forEach(b=>
+  b.classList.toggle('on',b.textContent===
+   ({'0.9':'小','1':'標準','1.15':'大','1.3':'特大'})[String(v)]));
  try{localStorage.setItem('nuwa_uiscale',String(v));}catch(e){}}
 try{const _us=parseFloat(localStorage.getItem('nuwa_uiscale'));
  if(_us>0)document.documentElement.style.setProperty('--uiscale',_us);}catch(e){}
@@ -5488,11 +5580,14 @@ function renderHistory(){
  if(decEl)decEl.innerHTML=[...dbgLog].reverse().slice(0,80).map(d=>
   '<div>'+fmtDayTime(d.tick)+' '+esc(dbgNames[d.pawn_id]||('#'+d.pawn_id))+' '
   +esc(jobZh(d.action_id))+' ← '+esc(sourceZh(d.decided_by))
-  +(d.direction_influence?' ':'')+'</div>').join('')
+  +(d.direction_influence?'（方向影響）':'')+'</div>').join('')
   ||'（尚無決策紀錄）';}
 
 // ---- debug console: decision audit log (docs/ui-spec.md) ----
 let dbgLog=[], dbgSeen=new Set(), dbgNames={};
+function dbgToggle(b){const on=b.dataset.on!=='1';
+ b.dataset.on=on?'1':'0';b.classList.toggle('on',on);
+ b.setAttribute('aria-pressed',String(on));}
 function clearDebug(){dbgLog=[];renderDebug();}
 function dbgRawBullets(raw){
  // raw_summary is JSON text; show fields as bullets. Debug log is
@@ -5520,7 +5615,7 @@ function renderDebug(){
     +' ← '+sourceZh(d.decided_by)+(d.direction_influence?' 方向影響':'')];});
  const el=document.getElementById('debuglog');
  el.textContent=lines.join('\n')||'（無符合的決策）';
- if(document.getElementById('dbgauto').checked)el.scrollTop=el.scrollHeight;
+ if(document.getElementById('dbgauto').dataset.on==='1')el.scrollTop=el.scrollHeight;
 }
 function feedDebug(snap){
  for(const p of snap.pawns)dbgNames[p.id]=p.name;
@@ -5679,7 +5774,7 @@ function leaderHtml(){
   +(L&&L.work_bonus!=null?`　工作加成 ${L.work_bonus}`:'')
   +(mode==='appointed'&&appt?`　指定對象：${esc(appt.name.split('（')[0])}`:'')
   +`<div style="font-size:12px;margin:4px 0">得票：${votes.length
-    ?votes.map(v=>`${esc((v.name||('#'+v.pawn_id)).split('（')[0])} ${v.votes??0} 票（分數 ${typeof v.score==='number'?v.score.toFixed(1):(v.score??'—')}）`).join('、')
+    ?votes.map(v=>`${esc((v.name||pawnNameById(v.pawn_id)).split('（')[0])} ${v.votes??0} 票`).join('、')
     :'（尚無推選紀錄）'}</div>`
   +`<div style="font-size:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">`
   +(snap.pawns||[]).filter(p=>p.alive!==false).map(p=>
@@ -5694,7 +5789,7 @@ function leaderHtml(){
   h+=`<div style="font-size:12px;margin-top:6px"><b>目前分工表</b>`
    +(lastTick!=null?'（最近分工 '+fmtDayTime(lastTick)+'）':'')
    +(assigns.length?assigns.map(a=>
-     `<div>${esc(pawnNameById(a.pawn_id??a.member_id))}：${esc(jobZh(a.action_id))}（${ASSIGN_STATUS_ZH[a.status]||a.status||''}）${a.reason?'，'+esc(reasonZh(a.reason)):''}，組長 ${esc(pawnNameById(a.leader_id))}，到期 ${fmtDayTime(a.expires_tick)}</div>`).join('')
+     `<div>${esc(pawnNameById(a.pawn_id??a.member_id))}：${esc(jobZh(a.action_id))}（${ASSIGN_STATUS_ZH[a.status]||''}）${a.reason?'，'+esc(reasonZh(a.reason)):''}，到期 ${fmtDayTime(a.expires_tick)}</div>`).join('')
     :'<div style="opacity:.8">（尚無分工：組長會依短缺主動分工）</div>')
    +'</div></div>';
  return h;}
@@ -5709,7 +5804,7 @@ function renderSystems(){if(!snap)return;
   const list=(snap.animals||[]).filter(a=>
    sysMode==='animals'?a.tamed:!a.tamed);
   el.innerHTML=(list.length?list.map(a=>`<div style="display:flex;gap:8px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:5px 0">
-   <span style="min-width:130px">${ANIMAL_ZH[a.species]||a.species} #${a.id}（${a.x},${a.y}）</span>
+   <span style="min-width:90px"><b>${ANIMAL_ZH[a.species]||a.species}</b></span>
    <span style="flex:1;font-size:12px">${a.tamed
      ?(a.pet?' 寵物':' 畜牧')+' 主人：'+(a.owner_id!=null?pawnName(a.owner_id):'無')
        +(a.product?' 產出 '+itemZh(a.product):'')
@@ -5729,7 +5824,7 @@ function renderSystems(){if(!snap)return;
        :`<button onclick="sysCmd('/animal',{op:'designate_hunt',animal_id:${a.id}})">指定狩獵</button>`)}
    </div>`).join('')
    :'<div>（無）</div>')
-   +`<div style="font-size:12px;opacity:.85;margin-top:6px">雞產蛋、山羊產奶、兔子產羊毛；兔子與狐狸是寵物，會跟隨主人並提升歸屬感。馴養由「動物」工作組派工，每次嘗試耗 1 食物。野生可指定狩獵、已馴養可指定屠宰，產出肉與皮革。</div>`;
+   +'';
   return;}
  if(sysMode==='trade'){
   const t=snap.trade||{}, c=t.caravan;
@@ -5740,8 +5835,8 @@ function renderSystems(){if(!snap)return;
    shipped:'已出貨',delivered:'已送達',cancelled:'已取消',
    completed:'已完成'};
   const orderRows=orders.length?orders.map(o=>
-   `<div style="font-size:13px;margin:3px 0">#${o.id} ${itemZh(o.item)} ×${o.count}`
-   +`　費用 ${o.cost} 標準電池　狀態 ${orderStatusZh[o.status]||o.status||'待送'}`
+   `<div style="font-size:13px;margin:3px 0">${itemZh(o.item)} ×${o.count}`
+   +`　費用 ${fmtPrice(o.cost)} 標準電池　${orderStatusZh[o.status]||'待送'}`
    +`　預計 ${fmtDayTime(o.eta_tick)}`
    +(o.eta_tick!=null&&snap.tick!=null
      ?`（${fmtDur(o.eta_tick-snap.tick)}後）`:'')
@@ -5751,39 +5846,42 @@ function renderSystems(){if(!snap)return;
    :'<div style="font-size:12px;opacity:.85">（無待送訂單）</div>';
   let remote=`<h4 style="margin:12px 0 4px"> 遠端訂購</h4>`;
   if(!t.comm_available){
-   remote+=`<div style="font-size:13px">尚無通訊覆蓋：需建造通訊終端或中繼（中繼網路）並供電，才能遠端訂購。</div>`
+   remote+=`<div style="font-size:13px"><span class="miss">尚無通訊覆蓋</span>（需通訊終端／中繼並供電）</div>`
     +(orders.length?orderRows:'');
   }else{
    const commZh={terminal:'通訊終端',relay:'中繼',comms_terminal:'通訊終端',
     relay_network:'中繼網路'}[t.comm_kind]||t.comm_kind||'可用';
    remote+=`<div style="font-size:13px">通訊：${esc(commZh)}`
-    +`　遠端加價係數 ${t.remote_markup??'—'}`
-    +`　運費 ${t.remote_fee??0} 標準電池`
-    +`　送達約 ${fmtDur(t.remote_delivery_ticks)}</div>`
+    +`　加價 ×${fmtPrice(t.remote_markup??1)}`
+    +`　運費 ${fmtPrice(t.remote_fee??0)} 標準電池`
+    +`　送達約 ${fmtDur(t.remote_delivery_ticks)}`
+    +`　持有 <b>${fmtPrice(t.batteries??0)}</b></div>`
     +`<table style="width:100%;font-size:13px"><tr><th style="text-align:left">物品</th><th>單價（標準電池）</th><th>我方庫存</th><th></th></tr>`
-    +(t.remote_catalogue||[]).map(e=>
-      `<tr><td>${itemZh(e.item)}</td>`
-      +`<td style="text-align:center">${e.price}</td>`
-      +`<td style="text-align:center">${(snap.stock||{})[e.item]??0}</td>`
-      +`<td style="white-space:nowrap"><button onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:1})">訂購1</button>`
-      +` <button onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:5})">訂購5</button></td></tr>`).join('')
-    +`</table><div style="font-size:12px;opacity:.85">下單即扣標準電池（含運費），送達後入庫；待送訂單可取消退款。</div>`
+    +(t.remote_catalogue||[]).map(e=>{const afford=n=>(t.batteries??0)>=e.price*n+(t.remote_fee??0);
+      return `<tr><td>${itemZh(e.item)}</td>`
+      +`<td style="text-align:center" class="${afford(1)?'':'miss'}">${fmtPrice(e.price)}</td>`
+      +`<td style="text-align:center">${Math.floor((snap.stock||{})[e.item]||0)}</td>`
+      +`<td style="white-space:nowrap"><button ${afford(1)?'':'disabled'} onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:1})">訂購1</button>`
+      +` <button ${afford(5)?'':'disabled'} onclick="sysCmd('/trade',{op:'order',item:'${e.item}',amount:5})">訂購5</button></td></tr>`;}).join('')
+    +`</table>`
     +`<div style="margin-top:6px"><b>待送訂單</b></div>`+orderRows;
   }
   if(!c){el.innerHTML=`<div>商隊未到。下次抵達約 ${fmtDayTime(t.next_arrival_tick)}。</div>`
-   +`<div style="font-size:12px;opacity:.85">持有標準電池：${t.batteries??0}。標準電池可在製作台以零件+鋼材製作，也是貿易結算貨幣。</div>`
+   +`<div style="font-size:12px">持有標準電池：<b>${fmtPrice(t.batteries??0)}</b></div>`
    +remote;return;}
-  el.innerHTML=`<div>商隊停留至 ${fmtDayTime(c.leaves_tick)}　持有標準電池：<b>${t.batteries??0}</b></div>`
+  el.innerHTML=`<div>商隊停留至 ${fmtDayTime(c.leaves_tick)}　持有標準電池：<b>${fmtPrice(t.batteries??0)}</b></div>`
    +`<table style="width:100%;font-size:13px"><tr><th style="text-align:left">物品</th><th>商隊庫存</th><th>買價</th><th>賣價</th><th>我方庫存</th><th></th></tr>`
    +Object.keys(c.prices||{}).sort().map(item=>{const pr=c.prices[item];
-     return `<tr><td>${itemZh(item)}</td><td style="text-align:center">${c.stock[item]??0}</td>
-      <td style="text-align:center">${fmtPrice(pr.buy)}</td><td style="text-align:center">${fmtPrice(pr.sell)}</td>
-      <td style="text-align:center">${(snap.stock||{})[item]??0}</td>
-      <td style="white-space:nowrap"><button onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:1})">買1</button>
-      <button onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:5})">買5</button>
-      <button onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:1})">賣1</button>
-      <button onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:5})">賣5</button></td></tr>`;}).join('')
-   +`</table><div style="font-size:12px;opacity:.85">價格每趟浮動 ±30%，賣價為買價 60%。以標準電池結算。</div>`
+     const cs=c.stock[item]??0,own=Math.floor((snap.stock||{})[item]||0),bat=t.batteries??0;
+     const canBuy=n=>cs>=n&&bat>=pr.buy*n,canSell=n=>own>=n;
+     return `<tr><td>${itemZh(item)}</td><td style="text-align:center" class="${cs?'':'miss'}">${cs}</td>
+      <td style="text-align:center" class="${canBuy(1)?'':'miss'}">${fmtPrice(pr.buy)}</td><td style="text-align:center">${fmtPrice(pr.sell)}</td>
+      <td style="text-align:center" class="${own?'':'miss'}">${own}</td>
+      <td style="white-space:nowrap"><button ${canBuy(1)?'':'disabled'} onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:1})">買1</button>
+      <button ${canBuy(5)?'':'disabled'} onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:5})">買5</button>
+      <button ${canSell(1)?'':'disabled'} onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:1})">賣1</button>
+      <button ${canSell(5)?'':'disabled'} onclick="sysCmd('/trade',{op:'sell',item:'${item}',amount:5})">賣5</button></td></tr>`;}).join('')
+   +`</table>`
    +remote;
   return;}
  // factions
@@ -5798,7 +5896,7 @@ function renderSystems(){if(!snap)return;
     ${d.status==='pending'?`<button onclick="sysCmd('/faction',{op:'accept',demand_id:${d.id}})">接受</button>
      <button onclick="sysCmd('/faction',{op:'refuse',demand_id:${d.id}})">拒絕</button>`:''}
    </div>`).join('')
-  :'<div>目前沒有派系訴求。成員傷病未治、缺水缺糧、疲勞或被忽視累積不滿時，派系會提出訴求；滿足提升信任，拒絕/逾期增加嫉妒與抗命。</div>');
+  :'<div style="opacity:.8">（目前沒有派系訴求）</div>');
 }
 function factionZh(f){return {commander_circle:'指揮官圈',autonomists:'自治派',independents:'獨立派'}[f]||f||'（無派系）';}
 function openMissions(fromBar){const w=document.getElementById('missionwin');if(fromBar&&w.style.display==='block'){w.style.display='none';return;}closePanels('missionwin');w.style.display='block';renderMissions();}
@@ -5813,7 +5911,9 @@ async function createMissionUI(){
   :('發布失敗：'+((r&&r.error)||'unknown')));
  renderMissions();}
 async function cancelMissionUI(id){
- if(!confirm('取消任務 #'+id+'？未完成藍圖會一併取消。'))return;
+ if(!window._missionCancelOk){uiConfirm('取消此任務？未完成藍圖會一併取消。',
+   ()=>{window._missionCancelOk=true;cancelMissionUI(id);});return;}
+ window._missionCancelOk=false;
  const r=await missionApi('cancel',{id});
  missionMsg(r&&r.ok!==false?('已取消任務 #'+id)
   :('取消失敗：'+((r&&r.error)||'')));
@@ -5821,13 +5921,11 @@ async function cancelMissionUI(id){
 function renderMissions(){
  const el=document.getElementById('missionlist');if(!el)return;
  const ms=(snap&&snap.missions)||[];
- el.innerHTML=(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:12px;margin:6px 0;background:var(--washi-bright)">
+ el.innerHTML=(ms.length?ms.map(m=>`<div style="border:2px solid var(--wood);border-radius:var(--radius);padding:8px 10px;margin:6px 0;background:var(--washi-bright)">
    <b>${esc(m.title)}</b>　${{active:'進行中',completed:' 已完成',cancelled:'已取消'}[m.status]||m.status}
-   <div style="height:10px;background:var(--track);border-radius:5px;margin:6px 0"><div style="height:10px;width:${m.progress_pct||0}%;background:${m.status==='completed'?'var(--moss-ink)':'var(--warn-ink)'};border-radius:5px"></div></div>
-   <div style="font-size:12px;opacity:.9">藍圖 ${m.blueprint_done}/${m.blueprint_total}（${m.progress_pct||0}%）　目標 ${m.goal_current}/${m.target_count}
-   ${m.anchors&&m.anchors.length?'　 '+m.anchors.map(a=>`(${a.x},${a.y})`).join(' '):''}</div>
+   <div style="height:7px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:7px;width:${Math.round(m.progress_pct||0)}%;background:${m.status==='completed'?'var(--moss-ink)':'var(--warn-ink)'};border-radius:4px"></div></div>
+   <div style="font-size:12px">藍圖 ${m.blueprint_done}/${m.blueprint_total}　目標 ${m.goal_current}/${m.target_count}　獎勵信任 +${m.reward?m.reward.trust:''}</div>
    <div style="font-size:12px;opacity:.8">${(m.steps||[]).map(esc).join('<br>')}</div>
-   <div style="font-size:12px;color:var(--warn-ink)">獎勵：信任 +${m.reward?m.reward.trust:''}（社會面，不給實體物資）</div>
    ${m.status==='active'?`<button onclick="cancelMissionUI(${m.id})">取消任務</button>`:''}
   </div>`).join(''):'<div style="opacity:.8">（尚無任務）</div>');}
 
@@ -5843,6 +5941,10 @@ const MAP_STATUS_ZH={home:' 本營地',unexplored:'未探索',explored:'已探�
 const EXP_STATUS_ZH={travelling:' 前往中',traveling:' 前往中',exploring:' 探索中',returning:'↩ 返回中',completed:' 已完成',recalled:'↩ 已召回',cancelled:'已取消',pending:'待出發',active:'進行中'};
 function openExpeditions(fromBar){const w=document.getElementById('expeditionwin');if(fromBar&&w.style.display==='block'){w.style.display='none';return;}closePanels('expeditionwin');w.style.display='block';renderExpeditions();}
 function expMsg(t){const el=document.getElementById('expmsg');if(el)el.textContent=t;}
+function expSupply(id,d){const el=document.getElementById(id);
+ const v=Math.max(0,(parseInt(el.textContent)||0)+d);el.textContent=v;
+ const stock=(snap&&snap.stock)||{};
+ el.classList.toggle('miss',v>(id==='expfood'?(stock.food||0):(stock.clean_water||0)));}
 function toggleExpMember(id,checked){
  if(checked){if(expSelected.size>=3){expMsg('最多選 3 名小人');renderExpeditions();return;}
   expSelected.add(id);}
@@ -5856,13 +5958,13 @@ function expProgress(e){
 function pickExpMap(name,seed){
  document.getElementById('expdest').value=name||'';
  if(seed!=null)document.getElementById('expseed').value=seed;
- expMsg('已選目的地：'+name+'（種子 '+seed+'）');}
+ expMsg('已選目的地：'+name);}
 async function launchExpedition(){
  const member_ids=[...expSelected];
  const destination=document.getElementById('expdest').value.trim();
  const seedRaw=document.getElementById('expseed').value.trim();
- const food=Math.max(0,parseInt(document.getElementById('expfood').value)||0);
- const clean_water=Math.max(0,parseInt(document.getElementById('expwater').value)||0);
+ const food=Math.max(0,parseInt(document.getElementById('expfood').textContent)||0);
+ const clean_water=Math.max(0,parseInt(document.getElementById('expwater').textContent)||0);
  if(member_ids.length<1||member_ids.length>3){expMsg('請選 1–3 名閒置小人');return;}
  if(!destination){expMsg('請輸入目的地名稱（或點地圖「選為目的地」）');return;}
  if(seedRaw&&!/^\d+$/.test(seedRaw)){expMsg('種子要是數字（空＝隨機）');return;}
@@ -5877,11 +5979,11 @@ async function launchExpedition(){
   {op:'launch',member_ids,destination,seed,food,clean_water});
  if(r&&r.ok===false){expMsg('發射失敗：'+(r.error||'未知錯誤'));return;}
  expSelected=new Set();
- expMsg(' 遠征已出發：'+destination+'（種子 '+seed+'）');
+ expMsg('遠征已出發：'+destination);
  renderExpeditions();}
 async function recallExpedition(id){
  const r=await postJson('/expedition',{op:'recall',id});
- expMsg(r&&r.ok===false?'召回失敗：'+(r.error||'未知錯誤'):'↩ 已召回遠征 #'+id);
+ expMsg(r&&r.ok===false?'召回失敗：'+(r.error||'未知錯誤'):'已召回遠征');
  renderExpeditions();}
 function renderExpeditions(){
  if(!snap)return;
@@ -5895,31 +5997,30 @@ function renderExpeditions(){
     ?m.known_resources.map(k=>itemZh(k)).join('、')
     :Object.entries(m.known_resources||{}).map(([k,v])=>itemZh(k)+'×'+v).join('、');
    return `<div style="display:flex;gap:6px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:4px 0;font-size:13px">`
-    +`<span style="flex:1"><b>${esc(m.name||('#'+m.id))}</b>　${BIOME_ZH[m.biome]||esc(m.biome||'')}　種子 ${m.seed??'—'}　${MAP_STATUS_ZH[m.status]||esc(m.status||'')}${res?'　已知資源：'+esc(res):''}</span>`
+    +`<span style="flex:1"><b>${esc(m.name||'未命名')}</b>　${BIOME_ZH[m.biome]||''}　${MAP_STATUS_ZH[m.status]||''}${res?'　資源：'+esc(res):''}</span>`
     +(m.status==='home'?'':`<button onclick="pickExpMap('${esc(String(m.name||'').replace(/'/g,''))}',${m.seed??'null'})">選為目的地</button>`)
     +'</div>';}).join('')
-  :'<div style="font-size:12px;opacity:.8">（尚無地圖清單：輸入目的地名稱＋種子即可出發，核心會生成目的地地圖）</div>';
+  :'<div style="font-size:12px;opacity:.8">（尚無地圖清單）</div>';
  const idle=p=>p.alive!==false&&!p.away&&!p.job;
  expSelected=new Set([...expSelected].filter(id=>{
    const p=(snap.pawns||[]).find(q=>q.id===id);return p&&idle(p);}));
  memEl.innerHTML=(snap.pawns||[]).map(p=>{
    const why=p.away?' 遠征中':p.job?jobZh(p.job):'閒置';
-   return `<label style="display:inline-block;margin:2px 8px 2px 0;font-size:13px;${idle(p)?'':'opacity:.55'}">`
-    +`<input type="checkbox" ${expSelected.has(p.id)?'checked':''} ${idle(p)?'':'disabled'} onchange="toggleExpMember(${p.id},this.checked)"> `
-    +`${esc(p.name.split('（')[0])}（${esc(why)}）</label>`;}).join('')
+   const on=expSelected.has(p.id);
+   return `<button class="tgl${on?' on':''}" ${idle(p)?'':'disabled'} aria-pressed="${on}" onclick="toggleExpMember(${p.id},${!on})">${esc(p.name.split('（')[0])}（${esc(why)}）</button>`;}).join('')
   +'<div style="font-size:12px;opacity:.8">只能選閒置小人，最多 3 名；庫存 食物 '+((snap.stock||{}).food||0)+'／淨水 '+((snap.stock||{}).clean_water||0)+'</div>';
  const exps=snap.expeditions||[];
  listEl.innerHTML=exps.length?exps.map(e=>{
    const pct=Math.round(expProgress(e));
    const sup=e.supplies||{};
-   const findings=(e.findings||[]).map(f=>esc(typeof f==='string'?f:(f.text||f.kind||JSON.stringify(f)))).join('；');
+   const findings=(e.findings||[]).map(f=>esc(typeof f==='string'?f:(f.text||itemZh(f.kind||'')))).filter(Boolean).join('；');
    const canRecall=['travelling','traveling','exploring','returning','active','pending'].includes(e.status);
    return `<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0;background:var(--washi-bright);font-size:13px">`
     +`<b> ${esc(e.name||e.destination||('遠征 #'+e.id))}</b>　${EXP_PHASE_ZH[e.phase||e.status]||esc(e.phase||e.status||'')}`
-    +`　目的地 ${esc(e.destination||'')}（${BIOME_ZH[e.biome]||esc(e.biome||'')}，種子 ${e.seed??'—'}）`
+    +`　${BIOME_ZH[e.biome]||''}`
     +`<div style="height:8px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:8px;border-radius:4px;background:var(--moss-ink);width:${pct}%"></div></div>`
     +`<div style="font-size:12px">進度 ${pct}%　成員 ${(e.member_ids||[]).map(pawnNameById).join('、')||'—'}`
-    +`　補給 ${sup.food??0} ${sup.clean_water??0}`
+    +`　補給 食物 ${sup.food??0}／淨水 ${sup.clean_water??0}`
     +`　出發 ${fmtDayTime(e.depart_tick)}　預計返回 ${fmtDayTime(e.eta_tick)}${e.eta_tick!=null?'（約剩 '+fmtDur(e.eta_tick-snap.tick)+'）':''}</div>`
     +mapPreviewHtml(e)+expDetailHtml(e)
     +(findings?`<div style="font-size:12px">發現：${findings}</div>`:'')
@@ -5969,12 +6070,16 @@ async function saveSlotUI(){
  saveMsg(r&&r.ok!==false?('已存檔：'+slot):('存檔失敗：'+((r&&r.error)||'')));
  renderSave();}
 async function loadSlotUI(slot){
- if(!confirm('讀取存檔「'+slot+'」？目前未存進度會消失。'))return;
+ if(!window._saveLoadOk){uiConfirm('讀取存檔「'+slot+'」？目前未存進度會消失。',
+   ()=>{window._saveLoadOk=true;loadSlotUI(slot);});return;}
+ window._saveLoadOk=false;
  const r=await saveApi('load',{slot});
  saveMsg(r&&r.ok!==false?('已讀取：'+slot):('讀取失敗：'+((r&&r.error)||'')));
  renderSave();}
 async function deleteSlotUI(slot){
- if(!confirm('刪除存檔「'+slot+'」？'))return;
+ if(!window._saveDelOk){uiConfirm('刪除存檔「'+slot+'」？',
+   ()=>{window._saveDelOk=true;deleteSlotUI(slot);});return;}
+ window._saveDelOk=false;
  const r=await saveApi('delete',{slot});
  saveMsg(r&&r.ok!==false?('已刪除：'+slot):('刪除失敗：'+((r&&r.error)||'')));
  renderSave();}
@@ -5992,7 +6097,7 @@ async function exportSaveUI(slot){
 async function importSaveFile(input){
  const f=input.files&&input.files[0];if(!f)return;
  const text=await f.text();
- if(!confirm('匯入存檔並立即讀取？目前未存進度會消失。'))return;
+ if(!window._saveImportOk){window._saveImportFile=input;uiConfirm('匯入存檔並立即讀取？目前未存進度會消失。',()=>{window._saveImportOk=true;importSaveFile(window._saveImportFile);});return;}window._saveImportOk=false;
  const r=await saveApi('import',{data:text});
  saveMsg(r&&r.ok!==false?'已匯入並讀取':('匯入失敗：'+((r&&r.error)||'')));
  input.value='';renderSave();}
