@@ -13176,6 +13176,29 @@ mod tests {
     }
 
     #[test]
+    fn purify_water_forever_bill_repeats() {
+        // Hu 2027-01-02: verify infinite purify actually executes.
+        let mut sim = Sim::new_with_size(3, 100, 100);
+        sim.spawn_item("raw_water", 40, 50, 50);
+        let clean0 = sim.stock_of("clean_water");
+        let bid = sim.add_bill("purify_water", "forever", 1).unwrap();
+        for _ in 0..4000 {
+            sim.step();
+            if sim.bills.iter().find(|b| b.id == bid)
+                .map_or(0, |b| b.done_count) >= 3 { break; }
+        }
+        let bill = sim.bills.iter().find(|b| b.id == bid)
+            .expect("forever bill must not be removed after batches");
+        assert_eq!(bill.mode, "forever");
+        assert!(bill.done_count >= 3,
+            "forever purify done_count={} clean {}->{}",
+            bill.done_count, clean0, sim.stock_of("clean_water"));
+        println!("PURIFY_FOREVER done={} clean {}->{} raw_left={}",
+            bill.done_count, clean0, sim.stock_of("clean_water"),
+            sim.stock_of("raw_water"));
+    }
+
+    #[test]
     fn walls_block_pawns_doors_pass() {
         // Enclosed 3x3 room, pawn inside, goto outside: no door ->
         // pawn stays inside; with a door -> pawn walks out through it.
