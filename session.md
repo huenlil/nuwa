@@ -224,3 +224,30 @@
 - T-WEB-63（2027-01-01）：所有物件可選取（Hu「所有物件都應該要能選取」「包括動物跟角色」）：OBJ_INFO 補 34-41（原缺失致 popup throw）、pickObject 視覺範圍點選（帳篷/床/淋浴等大 sprite）、遺跡/動物/地面物品 popup＋拾荒/狩獵/馴養/搬運按鈕、角色點選範圍加高至 sprite 全高（inspector 本已開啟）。harness T-WEB-63 斷言，兩版 ALL OK。
 
 - 2027-01-01 夜（Muse）：T-WEB-64/65/66、T-CORE-15/16/17、T-ART-06 完成本地未 push。cargo 150/150、harness 181 ok x2、Godot check 過。待 Hu：push 批准、Pages workflow、34 張設施 PNG 上傳 client/assets/、iPad 驗藍圖/商隊/睡袋/牆/雪原。
+
+- T-ART-07（2027-01-02，Muse，未 push；Hu「角色使用工具桌這些，沒有背面視角嗎」）：8 角色背面工作幀 char{N}_work_back.png（3/4 俯視背面、雙手向前作業、無工作台本體、暖水彩、透明底、高 160 對齊既有 idle/work 幀、寬 95–112；髮型/衣色背面對應 char0 白襯衫/char1 藍西裝/char2 灰髮紅圍巾/char3 護目鏡帶皮夾克/char4 白機器人/char5 黑短髮戰術服/char6 橘紅馬尾/char7 黑雙馬尾白裝）。web：FRAME_NAMES 追加 work_back（第 17 幀，index 不位移）、char-frames-{0..3}.js 各角色陣列尾端 base64（136 幀，逐張 hash 核對與 PNG 一致）、STATION_JOBS（core:bill/research/repair_object＋purify_water/preserve_food/repair_machine，涵蓋 workbench/crafting/stove/research/machining 台）到達時用 work_back，設施在角色南側（面對玩家）改用正面 work，砍樹等戶外工作維持 work；web 兩版同步。Godot：main.gd FRAME_NAMES/STATION_JOBS/_pawn_frame_name 同邏輯、FRAME_FALLBACK work_back->work（PNG 未上傳前正面幀不破圖）；world_25d 經 host._pawn_frame_name＋pawn_frames atlas key 自動接線（註解標明），臨時放入 PNG --import＋check 驗證 loader 吃得到後已移除。PNG 8 張在 ~/workspace/your_files/nuwa-char-back-png/ 待 Hu 手動上傳 client/assets/；對照圖 your_files/nuwa-char-back-compare.png（idle/work/work_back 三列）、情境 mock your_files/nuwa-char-back-mock.png（站工作台南側）。驗證：harness 兩版 181 checks ALL OK（新增 station 背面/南側正面/chop 正面斷言、136 幀斷言；real snapshot tick 4599）、node --check char-frames×4＋harness、Godot headless --check-only main/world_25d 通過。未 push、未真機 iPad 驗證。
+
+- T-WEB-67（2027-01-02，Muse，未 push）：RW 區域全套＋操作一致（框選拖曳、儲存設定、種植作物、縮小工具），詳 PROGRESS。cargo 151/151、harness 兩版 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗框選。
+
+- T-WEB-68（2027-01-02，Muse，未 push）：Hu 截圖牆壁/商隊 popup/浮點/藍圖字全面修，詳 PROGRESS。harness 兩版 ALL OK，離線渲染 your_files/nuwa-wall-floor-68.png（地板滿覆蓋至牆基、轉角斜切）。待 Hu push 批准+iPad 驗。
+
+- T-WEB-69/70/71（2027-01-02，Muse，未 push）：地板/門/室外鋪面銜接自動補完（同材全球紋理連續、異材過渡帶+接縫線、草地收邊/路緣、牆基無收邊貼合、對角補角楔形、凹角缺口、門檻板+門口鋪面延伸、自動門下門檻、floorUnderlay 逐側聯集含隔間牆兩側/室外牆基）；睡袋袋內姿態（頭肩出袋口、絎縫袋身拉鍊）與床上毯子姿態分開、地面素躺；動物選取 id 鍵 popup+金圈跟隨移動不失效。驗證 harness 兩版 184 checks ALL OK、離線渲染 your_files/nuwa-floor-junction-69.png + nuwa-sleep-poses-70.png。待 Hu push 批准+iPad 驗。
+
+- T-WEB-72（2027-01-02，Muse，未 push）：生產佇列重做+popup 精簡+全站去原生 select，詳 PROGRESS。cargo 151/151、harness 兩版 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗。
+
+- T-WEB-73（2027-01-02，Muse，未 push；Hu「你這右上方的關閉還是沒render」）：根因注入式 .panelx textContent='' 空框、其餘關閉鈕靠文字 ✕ 字元。web 兩版所有面板關閉鈕（.panelx 注入式/#objpopupx/#stocktoggle/生產佇列 panelx）統一改 CSS render 繪製 X（::before/::after 雙斜線 14×2.5px ±45°、currentColor、pointer-events none），HTML 移除 ✕ 文字保留 aria-label/title，注入式補 aria-label，inspector 收合鈕去 ✕。harness 新增 T-WEB-73、T-WEB-24/50/53 舊斷言同步，兩版 188 checks ALL OK；離線渲染 your_files/nuwa-closebtn-73.png。未 push、未真機 iPad 驗證。
+- T-WEB-72/73 最終結果圖（2027-01-02，Muse，未 push；Hu「我要看的是最終結果」）：依 web/index.html 實際 CSS/renderBills 標籤離線渲染生產佇列完整頁（篩選、3 訂單卡含模式分段/數量步進/上下移/暫停/刪除、配方列、取消全部/關閉、右上關閉鈕 CSS 雙斜線 render X），自檢目視後存 ~/workspace/your_files/nuwa-bills-final.png。離線渲染非 iPad 真機截圖，未 push、未真機驗證。
+
+- T-WEB-74（2027-01-02，Muse，未 push；Hu「庫存為何要重複顯示」+DPI/資訊密度）：庫存去重——材料/產出只顯示 (數字)、標題列圖例「(數字)=庫存」一次、until meta 改「目標 N・已做」不重複目前庫存；密度——prodwin 900→760 CSS px（iPad 1180 CSS 寬、88dvh 上限）、卡片 padding/進度條/字級收緊、meta 併入控制列少一行。web 兩版同步。驗證 harness 兩版 189 checks ALL OK（新增 T-WEB-74）；最終圖 your_files/nuwa-bills-final.png 以 760 CSS px×2 retina 離線渲染自檢（非真機截圖）。未 push、未真機 iPad 驗證。
+
+- T-WEB-75（2027-01-02，Muse，未 push；Hu「缺材料的顏色要不一樣」）：生產佇列/配方缺料整段亮紅 #B42318+淺紅底（含庫存數字，原僅材料名棕紅、庫存灰）、缺工具同色、圖例「紅色=缺料」、藍圖 popup 缺料行同紅。web 兩版同步，harness 兩版 190 checks ALL OK（新增 T-WEB-75）。未 push、未真機 iPad 驗證。
+
+- T-WEB-76/77（2027-01-02，Muse，未 push；Hu「上下改成拖曳條，垂直顯示在最前」「上面很空」「直接顯示庫存，不用顯示製作多少了」）：生產佇列上下鈕移除，卡片最前垂直拖曳條（CSS grip、pointer 拖曳、drop 線、core move_bill_to/op move）；篩選區填庫存總覽 chips（0 紅）；meta 去已做。驗證 cargo 151/151、harness 兩版 192 checks ALL OK。未 push、未真機 iPad 驗證。
+
+- T-WEB-78（2027-01-02，Muse，未 push；Hu「拖曳條應該跟外框一體化，希望能精簡到兩行結束」）：拖曳條改卡片左框一體（flush、無內嵌邊框/圓角、18px grip、右界同框色），訂單卡四行壓兩行（資訊行：優先級/名稱/工作站/狀態/材料→產出；控制行：meta/模式/數量/暫停/刪除；進度改底框 3px 條）。web 兩版同步，harness 兩版 193 checks ALL OK（新增 T-WEB-78）。最終圖 your_files/nuwa-bills-final.png（760 CSS px×2 離線渲染自檢，非真機截圖）。未 push、未真機 iPad 驗證。
+
+- T-WEB-79（2027-01-02，Muse，未 push；Hu「庫存這樣數量一多還是會超過寬度」）：庫存總覽框 capped（max-width:100%、max-height 58px 兩行、wrap+overflow-y auto/overflow-x hidden）、預設 16 chips 收合「+N 展開」（展開 118px 上限捲動）、零庫存最前、大數字 fmtStockNum 萬縮寫（title 原數）、chip ellipsis。web 兩版同步，harness 兩版 194 checks ALL OK（新增 T-WEB-79）。最終圖 your_files/nuwa-bills-final.png（離線渲染，非真機截圖）。未 push、未真機 iPad 驗證。
+
+- T-WEB-80（2027-01-02，Muse，未 push；Hu「預設整個折疊吧」）：庫存總覽預設整個折疊只剩標題列（庫存 N 項・缺 M・▸ 展開），點擊展開全部 chips（捲動 capped），移除 16 chips 部分收合。web 兩版同步，harness 兩版 195 checks ALL OK。最終圖 your_files/nuwa-bills-final.png（離線渲染，非真機截圖）。未 push、未真機 iPad 驗證。
+
+- T-WEB-81（2027-01-02，Muse，未 push；Hu「看起來有東西消失了」「無限放到最左邊才合理」）：生產佇列模式順序改 無限/做 N 個/指定庫存（原做到庫存），數量步進以 .billstep 包裝 flex:0 0 auto 明確恢復顯示（訂單卡+配方列，aria-label），web 兩版同步；harness 新增 T-WEB-81、T-WEB-72 標籤斷言同步，兩版 196 checks ALL OK。最終圖 your_files/nuwa-bills-final.png 離線渲染自檢（無限最左、步進 − 數量 ＋ 可見，非真機截圖）。未 push、未真機 iPad 驗證。

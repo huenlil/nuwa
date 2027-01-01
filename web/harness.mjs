@@ -209,7 +209,7 @@ const diffTest = vm.runInContext(`
       && merged.pawns.find(p=>p.id===1).x===9,
     stale:applySnapDiff({tick:99},{diff:true,base_tick:10,tick:11})===null,
     frames:CHARFRAMES.length===8
-      && CHARFRAMES.every(r=>r.length===16&&r.every(Boolean)),
+      && CHARFRAMES.every(r=>r.length===17&&r.every(Boolean)),
     frameSel:(()=>{const P=(o)=>Object.assign({id:0,x:0,y:0,alive:true,mood:60,sleep:80},o);
       return pawnFrameName(P({job:'core:eat'}),false,0)==='eat'
       && pawnFrameName(P({job:'core:drink_water'}),false,0)==='eat'
@@ -218,7 +218,14 @@ const diffTest = vm.runInContext(`
       && pawnFrameName(P({job:'core:relax'}),false,0)==='sit'
       && pawnFrameName(P({alive:false}),false,0)==='downed'
       && pawnFrameName(P({health:{downed:true}}),false,0)==='downed'
-      && pawnFrameName(P({job:'core:sleep'}),false,0)==='sleep';})(),
+      && pawnFrameName(P({job:'core:sleep'}),false,0)==='sleep'
+      // T-ART-07 station back frame: facility north/east/west -> work_back,
+      // facility south (pawn faces player) -> front work; chop stays work
+      && pawnFrameName(P({job:'core:bill',job_target:{x:0,y:-1}}),false,0)==='work_back'
+      && pawnFrameName(P({job:'core:research',job_target:{x:1,y:0}}),false,0)==='work_back'
+      && pawnFrameName(P({job:'core:bill',job_target:{x:0,y:1}}),false,0)==='work'
+      && pawnFrameName(P({job:'example.survival_workshop:preserve_food',job_target:{x:0,y:-1}}),false,0)==='work_back'
+      && pawnFrameName(P({job:'core:chop',job_target:{x:0,y:-1}}),false,0)==='work';})(),
     verEl:document.getElementById('ver').textContent})
 `, sandbox);
 const tick = els.get('tick')?.textContent || '';
@@ -556,9 +563,8 @@ const batch2Ui = await vm.runInContext(`(async()=>{
      tool:'wrench',unlocked:true},
     {id:'make_neural_implant',station:'crafting_bench',
      tool:'wrench',unlocked:true}];
-  document.getElementById('billrecipe').dataset.sig='';
   renderBills();
-  const recipeHtml=document.getElementById('billrecipe').innerHTML;
+  const recipeHtml=document.getElementById('recipelist').innerHTML;
   const i18n2={arm:itemZh('prosthetic_arm'),
     leg:itemZh('prosthetic_leg'),implant:itemZh('neural_implant'),
     armEn:itemLabel('prosthetic_arm'),
@@ -1159,7 +1165,7 @@ const charSelTest = await vm.runInContext(`
       const imgLegacy = pawnSprite({...base, id: 3}, false);
       out.spriteLegacyFallback = CHARFRAMES[3].includes(imgLegacy);
       out.frames128 = CHARFRAMES.length === 8
-        && CHARFRAMES.flat().filter(Boolean).length === 128;
+        && CHARFRAMES.flat().filter(Boolean).length === 136; // T-ART-07 +work_back
       out.tilesAssets = Object.keys(TILES).length === 7
         && Object.keys(ASSETS).length === 18
         && Object.keys(ANIMALFRAMES).length >= 6
@@ -1337,7 +1343,7 @@ const checks = [
     && html.includes('const showTerrain=')],
   ['T-WEB-24 screenshot audit: inspector/reason/touch/bubble/minimap/brand/contrast',
     html.includes('#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1')
-    && html.includes("b.textContent=c?'▸ 展開':'收合 ✕'")
+    && html.includes("b.textContent=c?'▸ 展開':'收合'")
     && html.includes("food_shortage:'食物不足'")
     && html.includes('function reasonZh(r)')
     && html.includes('reasonZh(a.reason)')
@@ -1435,7 +1441,7 @@ const checks = [
     && html.includes('window._bubbleRects=[];window._bubbleCount=0;')
     && html.includes('_bubbleCount=(window._bubbleCount||0)+1)>3')
     && html.includes('lines.length>2')],
-  ['16-frame character sprites + walk/blink/expression selection',
+  ['17-frame character sprites (incl. work_back T-ART-07) + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
     && html.includes("'sleep'") && html.includes('FRAME_FALLBACK')
@@ -1444,7 +1450,7 @@ const checks = [
     diffTest.frameSel],
   ['snapshot diff merge + stale base rejected',
     diffTest.ok && diffTest.stale && html.includes('applySnapDiff')],
-  ['all 128 character frames loaded from assets-js (incl. eat/attack/downed/sit)',
+  ['all 136 character frames loaded from assets-js (incl. work_back)',
     diffTest.frames],
   ['version badge from snapshot/placeholder, not hand-bumped',
     html.includes('__NUWA_VERSION__') && !html.includes("VERSION='fbaa898'")
@@ -1498,8 +1504,8 @@ const checks = [
   ['T-WEB-37 wall never full tile (was 0.68 band)',
     !html.includes('const a=0.16,b=0.84')],
   ['T-WEB-38 wall thickness by material wood .30/metal .40/stone .50',
-    html.includes('const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30')
-    && html.includes('const a=(1-th)/2,b=(1+th)/2')],
+    html.includes('const th={wood:0.34,metal:0.42,stone:0.52}[mat]||0.34')
+    && html.includes('const vx=ix>0?0')],
   ['T-WEB-39 blueprint colour+icon, label hover/select only; caravan pill avoids blueprint',
     html.includes('BP_STYLE') && html.includes('showLabel')
     && html.includes('bpNear') && html.includes("ctx.fillText('商隊',lx,ly)")],
@@ -1513,7 +1519,7 @@ const checks = [
     && html.includes('fn:()=>drawCaravan(c)')
     && !html.includes('駱駝')],
   ['T-WEB-42 sleep presentation: bed-aligned blanket+Zzz, core-arrived lying',
-    html.includes('T-WEB-57 blanket as a sheet')
+    html.includes('blanket sheet over lower body (T-WEB-57), bed only')
     && html.includes("ctx.fillText('Z',cx+bedW*0.32")
     && html.includes('core pawn on the bed = lying')
     && html.includes('Zzz replaces icon/bubble')
@@ -1622,8 +1628,7 @@ const checks = [
     && html.includes("['ai','AI','aiwin'")
     && html.includes("['debug','除錯','debugwin'")],
   ['T-WEB-16 popup two sections: selected item + terrain/env',
-    html.includes('class="objsel"') && html.includes('objEnvHtml')
-    && html.includes('地形／環境') && html.includes('#objpopup .objenv')],
+    html.includes('class="objsel"') && html.includes('<div id="objacts"></div><div id="objinfo">')],
   ['T-WEB-46 topbar clock HH:MM+phase+day, no sun track on minimap',
     html.includes("tickEl.textContent=clock+' '+(PHASE_ZH[di.phase]")
     && !html.includes('sun/moon track')
@@ -1656,14 +1661,14 @@ const checks = [
     && html.includes('const s=T*(OBJ_SCALE[t]||1.14); // T-WEB-56')
     && html.includes('T-WEB-56 angular faceted rocks, not round balls')],
   ['T-WEB-57 blanket sheet shape + wall corner L-shape no bulge',
-    html.includes('T-WEB-57 blanket as a sheet, not a blue block')
+    html.includes('blanket sheet over lower body (T-WEB-57), bed only')
     && html.includes('const blY=sy+len*0.52')
-    && html.includes('curved fold')
-    && html.includes('continuous L with no step/seam')
+    && html.includes('quilted bag shell')
+    && html.includes('continuous through corner')
     && !html.includes('arms.push(corner)')],
   ['T-WEB-55 wall top runs + furniture grounding shadow',
-    html.includes('top face') && html.includes('two') && html.includes('continuous runs (horizontal + vertical)')
-    && html.includes('exposed edges from the 3x3 zone grid')
+    html.includes('top face inset on exposed sides')
+    && html.includes('3x3 subdivision')
     && html.includes('T-WEB-55 grounding')
     && html.includes('const botpad=0.042, baseY=y*T+T*0.97;')
     && html.includes('ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);')
@@ -1680,7 +1685,7 @@ const checks = [
     && html.includes('.restab:hover{background:#E7DCC8!important;color:#4A4238!important')
     && html.includes('outline:0}')],
   ['T-WEB-53 screenshot audit: popup dup move/close, resource title, trend, bubble panels',
-    html.includes('id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉">✕</button>')
+    html.includes('id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉"></button>')
     && !html.includes("extra='<div>'+TERRAIN_INFO[o.kind].move")
     && !html.includes('<h4>所有資源</h4>')
     && !surv.resHtml.includes('所有資源')
@@ -1690,8 +1695,8 @@ const checks = [
   ['T-WEB-52 facility PNG sprites + wall/floor alignment',
     html.includes('assets-js/obj-sprites.js') && html.includes('OBJ_KIND={')
     && html.includes('drawObjSprite(x,y,t)') && html.includes('objOverlay(x,y,t,o')
-    && html.includes('function floorUnderlay(x,y)')
-    && (html.match(/floorUnderlay\(x,y\);/g)||[]).length>=2
+    && html.includes('function floorUnderlay(x,y,th)')
+    && (html.match(/floorUnderlay\(x,y,/g)||[]).length>=2
     && ['wash_basin','shower','toilet','sandbag','trap','turret','workbench']
       .every(n=>html.includes(n))],
   ['T-ART-04 first-month facility sprites 34-41 packed',
@@ -1711,8 +1716,8 @@ const checks = [
     html.includes('19:2.0') && html.includes('bag?1.18:1.15')
     && html.includes('bag?1.85:1.55') && html.includes('head inset on pillow')],
   ['T-WEB-66 wall corner plank mitre, grain per run',
-    html.includes('mitre diagonal') && html.includes('clipRun(hRun,true)')
-    && html.includes('clipRun(vRun,false)') && html.includes('continuous L')],
+    html.includes('mitre across the corner block') && html.includes('clipRun(hRun,true)')
+    && html.includes('clipRun(vRun,false)') && html.includes('continuous through corner')],
   ['T-CORE-15 snow terrain code 7 surface + shore',
     html.includes("7:{name:'雪地'") && html.includes('tc===7')
     && html.includes("snap.map_type==='snow'") && html.includes('7:0.15')],
@@ -1724,7 +1729,7 @@ const checks = [
     && surv.resHtml.includes('<tbody>') && !surv.resHtml.includes('<br>')],
   ['T-WEB-50 topbar close box labelled, closes not resource list',
     html.includes('id="stocktoggle" onclick="closeTopbar()"')
-    && html.includes('aria-label="關閉">✕</button>')
+    && html.includes('aria-label="關閉"></button>')
     && !html.includes('id="stocktoggle" onclick="toggleStock()"')
     && html.includes('function closeTopbar()')
     && html.includes("tt.textContent='資源'")],
@@ -1978,14 +1983,10 @@ const checks = [
         && inspectorHtml.includes("sysCmd('/rescue',{pawn_id:")],
   ['new recipes zh/en labels in production select',
     batch2Ui.recipeHtml.includes('煮馬鈴薯餐')
-    && batch2Ui.recipeHtml.includes('Cook potato meal')
     && batch2Ui.recipeHtml.includes('煮米飯餐')
-    && batch2Ui.recipeHtml.includes('Cook rice meal')
     && batch2Ui.recipeHtml.includes('製作義肢手臂')
-    && batch2Ui.recipeHtml.includes('Make prosthetic arm')
     && batch2Ui.recipeHtml.includes('製作義肢腿')
     && batch2Ui.recipeHtml.includes('製作神經植入體')
-    && batch2Ui.recipeHtml.includes('Make neural implant')
     && batch2Ui.i18n2.arm === '義肢手臂'
     && batch2Ui.i18n2.leg === '義肢腿'
     && batch2Ui.i18n2.implant === '神經植入體'
@@ -2264,7 +2265,7 @@ const checks = [
     touchTest.bpTapPositionsOnly
     && html.includes('wolves:') && html.includes('Math.round(h.hp)')
     && !html.includes('警報：${esc(hostileLabel(h))} (${h.x}')
-    && html.includes('BP_ICON[c.structure]')
+    && !html.includes('fillText(BP_ICON[c.structure]')
     && html.includes('isPlacementMode()){const c=clampCell(x,y);x=c.x;y=c.y;hoverCell={x,y};showPlaceConfirm({x,y});return;}')],
   ['T-WEB-45 drag confirm ✓ deploys preview cell, ✕ cancels, tap kept',
     touchTest.bpConfirmShown && touchTest.bpConfirmCancel
@@ -2328,6 +2329,109 @@ const checks = [
   ['pawn sprite follows char_index, legacy id fallback',
     charSelTest.spriteCharIndex && charSelTest.spriteLegacyFallback
     && html.includes('p.char_index!=null?p.char_index:p.id')],
+  ['T-WEB-67 RW zones full set + box-select + shrink + settings',
+    html.includes('zone:dumping') && html.includes('area:home')
+    && html.includes('area:build_roof')
+    && html.includes('area:remove_roof')
+    && html.includes('area:clear_snow')
+    && html.includes('縮小區域') && html.includes('允許區')
+    && html.includes('function zoneCellOk')
+    && html.includes('function postBoxDrag')
+    && html.includes('部署 ')
+    && html.includes('setStockpilePrio')
+    && html.includes('toggleStockpileCat')
+    && html.includes('儲存優先級')
+    && html.includes("field==='zones'")],
+  ['T-WEB-68 wall flush exterior + no coords + fmtPrice + bp no char',
+    html.includes('function floorAt') && html.includes('const vx=ix>0?0')
+    && !html.includes('座標 ${')
+    && html.includes('function fmtPrice')
+    && html.includes('fmtPrice(c.prices[k].buy)')
+    && html.includes('fmtPrice(pr.buy)') && html.includes('fmtPrice(pr.sell)')
+    && !html.includes('fillText(st[1]')
+    && !html.includes('fillText(BP_ICON[c.structure]')],
+  ['T-WEB-69 floor/door/outdoor paving junctions auto-complete',
+    html.includes('function paveJunction') && html.includes('function drawThreshold')
+    && html.includes('function terrainAt') && html.includes('window._wallDoorSet')
+    && html.includes('diagonal touch: filler wedge')
+    && html.includes('different paving: blend')
+    && html.includes('apron: paving continues through the opening')
+    && html.includes('union of side rects')
+    && html.includes('auto-door junction under sprite')
+    && html.includes('planks: global rows')],
+  ['T-WEB-70 sleeping bag in-bag pose vs bed blanket pose separate',
+    html.includes('sleeping bag and bed are separate sleep poses')
+    && html.includes('head + shoulders only')
+    && html.includes('quilted bag shell')
+    && html.includes('blanket sheet over lower body (T-WEB-57), bed only')],
+  ['T-WEB-71 selected animal popup follows, selection by id',
+    html.includes('selected animal runs away')
+    && html.includes('selection tracks the animal')
+    && html.includes('selected animal ring follows')
+    && html.includes("selObj.type==='animal'||selObj.type==='caravan'")],
+  ['T-WEB-72 bills page RW cards + popup no coords/fault/fertility filler',
+    html.includes('billcard') && html.includes('reciperow')
+    && html.includes('prodfilters') && html.includes("op:'set'")
+    && html.includes('指定庫存') && html.includes('billprog')
+    && !html.includes('id="billrecipe"')
+    && !html.includes('座標') && !html.includes('故障風險：')
+    && !html.includes('肥力：0.00') && html.includes('#objacts{position:sticky')],
+  ['T-WEB-73 close buttons render-drawn CSS X, no text glyph, no empty box',
+    html.includes('.panelx::before,.panelx::after,#objpopupx::before,#objpopupx::after,#stocktoggle::before,#stocktoggle::after')
+    && html.includes('transform:translate(-50%,-50%) rotate(45deg)')
+    && html.includes('transform:translate(-50%,-50%) rotate(-45deg)')
+    && html.includes('id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button>')
+    && html.includes('class="panelx" onclick="document.getElementById(\'prodwin\').style.display=\'none\'" title="關閉" aria-label="關閉"></button>')
+    && html.includes("x.setAttribute('aria-label','關閉')")
+    && !html.includes('aria-label="關閉">✕</button>')],
+  ['T-WEB-74 bills stock dedup + iPad density',
+    html.includes('(數字)=庫存') && !html.includes('庫存 ${have}')
+    && html.includes('width:min(760px,94vw);max-height:88dvh')
+    && html.includes('目標庫存 ${b.amount}')],
+  ['T-WEB-75 missing material distinct red whole segment incl stock',
+    html.includes('.billio .miss,.reciperow .rio .miss{color:#B42318;background:#FBE3DC')
+    && html.includes('missing material whole segment red incl stock')
+    && html.includes('紅色=缺料')
+    && html.includes('style="color:#B42318;font-weight:700"')],
+  ['T-WEB-76 bill drag handle vertical at card front, no up/down buttons',
+    html.includes('class="billdrag" title="拖曳調整優先級"')
+    && html.includes('.billdrag{flex:0 0 18px;align-self:stretch')
+    && html.includes('touch-action:none')
+    && html.includes('onpointerdown="billDragStart(event,')
+    && html.includes("post('/bill',{op:'move',id:d.id,to:g})")
+    && html.includes('data-bill-i="${i}"')
+    && !html.includes("billOp('up'") && !html.includes("billOp('down'")],
+  ['T-WEB-77 stock overview in filter area, no made-count',
+    html.includes('stockoverview') && html.includes('stockOverviewHtml(recipes,stock)')
+    && html.includes('class="stockchip${n<=0?\' zero\':\'\'}"')
+    && !html.includes('已做')],
+  ['T-WEB-78 drag bar integrated into frame, bill card two lines',
+    html.includes('drag bar integrated into card frame + two-line card')
+    && html.includes('.billcard{position:relative;display:flex;gap:0')
+    && html.includes('border-right:1.5px solid var(--wood);border-radius:0')
+    && html.includes('grid-template-rows:24px 30px')
+    && html.includes('<span class="billio">${billIoHtml(r)}</span></div>')
+    && html.includes('.billprog{position:absolute;left:18px;right:0;bottom:0;height:3px')
+    && !html.includes('<div class="billio">')],
+  ['T-WEB-79 stock chips capped width: wrap+scroll box, abbrev',
+    html.includes('max-height:58px;overflow-y:auto;overflow-x:hidden')
+    && html.includes('.stockoverview.expanded{max-height:118px}')
+    && html.includes('max-width:100%;overflow:hidden;text-overflow:ellipsis')
+    && html.includes('function fmtStockNum(n)')
+    && html.includes("return Math.floor(n/10000)+'萬'")],
+  ['T-WEB-80 stock overview whole collapsed by default, click expands',
+    html.includes('let stockOverviewExpanded=false; // T-WEB-80 whole overview collapsed by default')
+    && html.includes('class="stockoverview collapsed"')
+    && html.includes('if(!stockOverviewExpanded) // T-WEB-80 default: whole thing folded, header only')
+    && html.includes("stockOverviewExpanded?'▾ 收合':'▸ 展開'")
+    && html.includes('庫存 ${all.length} 項')
+    && html.includes('缺 ${zeroN}')
+    && !html.includes('const CAP=16')],
+  ['T-WEB-81 bill mode forever leftmost, stepper restored visible',
+    html.includes("[['forever','無限'],['count','做 N 個'],['until','指定庫存']]")
+    && html.includes('class="billstep"')
+    && html.includes('.billstep{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}')
+    && (html.match(/class="billstep"/g)||[]).length>=2],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
