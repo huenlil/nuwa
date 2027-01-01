@@ -613,6 +613,8 @@ var sys_built_sig := ""
 var sys_tab_btns: Dictionary = {}
 var prod_station_filter := "all"
 var prod_cat_filter := "all"
+var prod_bench_x := -999999  # T-CORE-19 per-bench queue; -999999 = all
+var prod_bench_y := -999999
 var animal_species_filter := "all"
 var trade_cat_filter := "all"
 const ANIMAL_SPECIES: Array[String] = ["rabbit", "chicken", "fox",
@@ -4690,7 +4692,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			_style_filter_btn(tbtn, str(tk) == sys_mode)
 	var extra_sig := ""
 	if sys_mode == "production":
-		extra_sig = "|" + prod_station_filter + "|" + prod_cat_filter
+		extra_sig = "|" + prod_station_filter + "|" + prod_cat_filter + "|" + str(prod_bench_x) + "," + str(prod_bench_y)
 	elif sys_mode == "animals" or sys_mode == "wildlife":
 		extra_sig = "|" + animal_species_filter
 	elif sys_mode == "trade":
@@ -4936,6 +4938,55 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		filter_v.add_theme_constant_override("separation", 5)
 		filter_wrap.add_child(filter_v)
 
+		# T-CORE-19: bench instances, each with its own queue (RW)
+		var bench_kind_name := {4: "workbench", 15: "stove",
+			16: "crafting_bench", 37: "drying_rack", 41: "machining_bench"}
+		var benches: Array = []
+		var bench_tot := {}
+		for o in snap.get("objects", []):
+			if o is Dictionary and bench_kind_name.has(int(o.get("kind", -1))):
+				bench_tot[int(o.kind)] = int(bench_tot.get(int(o.kind), 0)) + 1
+		var bench_seen := {}
+		for o in snap.get("objects", []):
+			if o is Dictionary and bench_kind_name.has(int(o.get("kind", -1))):
+				var bk := int(o.kind)
+				bench_seen[bk] = int(bench_seen.get(bk, 0)) + 1
+				var blabel := I18n.structure_name(bench_kind_name[bk])
+				if int(bench_tot[bk]) > 1:
+					blabel += " " + str(int(bench_seen[bk]))
+				benches.append({"x": int(o.x), "y": int(o.y),
+					"station": bench_kind_name[bk], "label": blabel})
+		if prod_bench_x != -999999 and not benches.any(func(b):
+			return b.x == prod_bench_x and b.y == prod_bench_y):
+			prod_bench_x = -999999
+			prod_bench_y = -999999
+		var bench_row := HFlowContainer.new()
+		bench_row.add_theme_constant_override("h_separation", 6)
+		var bench_all := Button.new()
+		bench_all.text = tr_key("ui.s0145")
+		bench_all.focus_mode = Control.FOCUS_NONE
+		_style_filter_btn(bench_all, prod_bench_x == -999999)
+		bench_all.pressed.connect(func() -> void:
+			prod_bench_x = -999999
+			prod_bench_y = -999999
+			sys_built_sig = ""
+			_rebuild_systems_window(true))
+		bench_row.add_child(bench_all)
+		for b in benches:
+			var cap_b: Dictionary = b
+			var bb := Button.new()
+			bb.text = str(b.label)
+			bb.focus_mode = Control.FOCUS_NONE
+			_style_filter_btn(bb, prod_bench_x == int(b.x)
+				and prod_bench_y == int(b.y))
+			bb.pressed.connect(func() -> void:
+				prod_bench_x = int(cap_b.x)
+				prod_bench_y = int(cap_b.y)
+				sys_built_sig = ""
+				_rebuild_systems_window(true))
+			bench_row.add_child(bb)
+		filter_v.add_child(bench_row)
+
 		var st_row := HFlowContainer.new()
 		st_row.add_theme_constant_override("h_separation", 6)
 		st_row.add_theme_constant_override("v_separation", 4)
@@ -5004,10 +5055,16 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var b_rid := str(b.get("recipe_id", ""))
 			var b_rec: Dictionary = recipe_by_id.get(b_rid, {})
 			var b_st := str(b_rec.get("station", ""))
-			if prod_station_filter != "all" and b_st != prod_station_filter:
+			if prod_bench_x != -999999:
+				if int(b.get("x", -999998)) != prod_bench_x \
+					or int(b.get("y", -999998)) != prod_bench_y:
+					continue
+			elif prod_station_filter != "all" and b_st != prod_station_filter:
 				continue
 			filtered_bills.append(b)
 
+		filtered_bills.sort_custom(func(a, b):
+			return int(a.get("ord", 0)) < int(b.get("ord", 0)))
 		var bill_head := Label.new()
 		bill_head.text = tr_key("ui.s0188") % filtered_bills.size() \
 			+ ("" if prod_station_filter == "all" else tr_key("ui.s0189") % I18n.structure_name(prod_station_filter))
@@ -5098,7 +5155,16 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		for r in recipes:
 			if not (r is Dictionary) or str(r.get("id", "")) == "":
 				continue
-			if prod_station_filter != "all" and str(r.get("station", "")) != prod_station_filter:
+			if prod_bench_x != -999999:
+				var bst := ""
+				for b in benches:
+					if int(b.x) == prod_bench_x and int(b.y) == prod_bench_y:
+						bst = str(b.station)
+				var rst := str(r.get("station", ""))
+				if not (rst == bst or (bst == "workbench"
+					and rst in ["stove", "crafting_bench"])):
+					continue
+			elif prod_station_filter != "all" and str(r.get("station", "")) != prod_station_filter:
 				continue
 			if prod_cat_filter != "all" and _recipe_category(r) != prod_cat_filter:
 				continue
@@ -5158,10 +5224,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"io_maps": {"in": r.get("consumes", {}), "out": r.get("produces", {})}, "min_w": 210, "expand": true, "ratio": 1.45},
 					{"text": cond_txt, "min_w": 145, "expand": true, "ratio": 0.95, "color": cond_col, "lock_icon": not unlocked},
 					{"min_w": 230, "buttons": [
-						[tr_key("ui.s0211"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1}, not unlocked, tr_key("ui.s0212")],
-						[tr_key("ui.s0213"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5}, not unlocked, tr_key("ui.s0212")],
-						["做到庫存10", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "until", "amount": 10}, not unlocked, tr_key("ui.s0212")],
-						[tr_key("ui.s0214"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0}, not unlocked, tr_key("ui.s0212")],
+						[tr_key("ui.s0211"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1, "x": prod_bench_x, "y": prod_bench_y}, not unlocked, tr_key("ui.s0212")],
+						[tr_key("ui.s0213"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5, "x": prod_bench_x, "y": prod_bench_y}, not unlocked, tr_key("ui.s0212")],
+						["做到庫存10", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "until", "amount": 10, "x": prod_bench_x, "y": prod_bench_y}, not unlocked, tr_key("ui.s0212")],
+						[tr_key("ui.s0214"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0, "x": prod_bench_x, "y": prod_bench_y}, not unlocked, tr_key("ui.s0212")],
 					]},
 				], false, ri, not unlocked)
 		sys_box.add_child(rec_tbl[0])
