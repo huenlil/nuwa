@@ -221,6 +221,7 @@
     "heater_use": 3,
     "robot_use": 3,
     "wood_per_tick": 0.0016666666666666668,
+    "coal_fuel_value": 3,
     "relay_radius": 40,
     "use_interval_ticks": 300,
     "sprinkler_use": 2,

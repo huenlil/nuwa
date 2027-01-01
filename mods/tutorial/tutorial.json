@@ -1,6 +1,204 @@
 [
- {"id":"chop","text_key":"tutorial.chop","event_kind":"action_completed","event_params":{"action":"core:chop"}},
- {"id":"blueprint","text_key":"tutorial.blueprint","event_kind":"blueprint_placed"},
- {"id":"build","text_key":"tutorial.build","event_kind":"structure_completed"},
- {"id":"social","text_key":"tutorial.social","event_kind":"action_completed","event_params":{"action":"core:socialize"}}
+ {
+  "id": "warm_campfire",
+  "text_key": "tutorial.warm_campfire",
+  "map_types": [
+   "snow"
+  ],
+  "goal": {
+   "kind": "structure",
+   "ids": [
+    "campfire"
+   ],
+   "count": 1
+  }
+ },
+ {
+  "id": "desert_water",
+  "text_key": "tutorial.desert_water",
+  "map_types": [
+   "desert"
+  ],
+  "goal": {
+   "kind": "stock",
+   "ids": [
+    "clean_water"
+   ],
+   "count": 15
+  }
+ },
+ {
+  "id": "forest_planks",
+  "text_key": "tutorial.forest_planks",
+  "map_types": [
+   "forest"
+  ],
+  "goal": {
+   "kind": "stock",
+   "ids": [
+    "plank"
+   ],
+   "count": 20
+  }
+ },
+ {
+  "id": "mountain_stone",
+  "text_key": "tutorial.mountain_stone",
+  "map_types": [
+   "mountain"
+  ],
+  "goal": {
+   "kind": "stock",
+   "ids": [
+    "stone"
+   ],
+   "count": 20
+  }
+ },
+ {
+  "id": "river_food",
+  "text_key": "tutorial.river_food",
+  "map_types": [
+   "river"
+  ],
+  "goal": {
+   "kind": "stock",
+   "ids": [
+    "food",
+    "meal",
+    "preserved_food"
+   ],
+   "count": 20
+  }
+ },
+ {
+  "id": "coast_food",
+  "text_key": "tutorial.coast_food",
+  "map_types": [
+   "coast"
+  ],
+  "goal": {
+   "kind": "stock",
+   "ids": [
+    "food",
+    "meal",
+    "preserved_food"
+   ],
+   "count": 20
+  }
+ },
+ {
+  "event_kind": "action_completed",
+  "event_params": {
+   "action": "core:chop"
+  },
+  "id": "chop",
+  "text_key": "tutorial.chop"
+ },
+ {
+  "goal": {
+   "count": 30,
+   "ids": [
+    "wood"
+   ],
+   "kind": "stock"
+  },
+  "id": "gather_wood",
+  "text_key": "tutorial.gather_wood"
+ },
+ {
+  "goal": {
+   "count": 15,
+   "ids": [
+    "food",
+    "meal",
+    "preserved_food"
+   ],
+   "kind": "stock"
+  },
+  "id": "gather_food",
+  "text_key": "tutorial.gather_food"
+ },
+ {
+  "goal": {
+   "count": 12,
+   "ids": [
+    "stockpile"
+   ],
+   "kind": "zone"
+  },
+  "id": "stockpile",
+  "text_key": "tutorial.stockpile"
+ },
+ {
+  "event_kind": "blueprint_placed",
+  "id": "blueprint",
+  "text_key": "tutorial.blueprint"
+ },
+ {
+  "event_kind": "structure_completed",
+  "id": "build",
+  "text_key": "tutorial.build"
+ },
+ {
+  "goal": {
+   "count": 3,
+   "ids": [
+    "bed"
+   ],
+   "kind": "structure"
+  },
+  "id": "beds",
+  "text_key": "tutorial.beds"
+ },
+ {
+  "goal": {
+   "count": 1,
+   "ids": [
+    "campfire"
+   ],
+   "kind": "structure"
+  },
+  "id": "campfire",
+  "text_key": "tutorial.campfire"
+ },
+ {
+  "goal": {
+   "count": 20,
+   "ids": [
+    "clean_water"
+   ],
+   "kind": "stock"
+  },
+  "id": "clean_water",
+  "text_key": "tutorial.clean_water"
+ },
+ {
+  "goal": {
+   "count": 12,
+   "ids": [
+    "growing"
+   ],
+   "kind": "zone"
+  },
+  "id": "growing",
+  "text_key": "tutorial.growing"
+ },
+ {
+  "event_kind": "action_completed",
+  "event_params": {
+   "action": "core:socialize"
+  },
+  "id": "social",
+  "text_key": "tutorial.social"
+ },
+ {
+  "goal": {
+   "count": 1,
+   "ids": [],
+   "kind": "tech"
+  },
+  "id": "research",
+  "text_key": "tutorial.research"
+ }
 ]
