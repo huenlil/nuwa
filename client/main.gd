@@ -4164,6 +4164,12 @@ func _refresh_tutorial() -> void:
 		if total > 0:
 			lbl_tutorial_progress.text = tr_key("ui.s0133") % [
 				clampi(idx + 1, 1, total), total]
+			# quantity quest progress (collect/build goals)
+			var target := int(step.get("target", 0))
+			if target > 1:
+				lbl_tutorial_progress.text += "　%d/%d" % [
+					mini(int(step.get("progress", 0)), target),
+					target]
 		elif t.get("progress", null) != null:
 			lbl_tutorial_progress.text = tr_key("ui.s0134") % int(round(
 				_pct(t.get("progress"))))
