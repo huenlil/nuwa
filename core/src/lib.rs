@@ -37,23 +37,24 @@ impl Rng {
 // leaves the floor. Movement cost = terrain cost x object factor;
 // blocking objects make the cell impassable regardless of terrain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater, Snow }
+pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater, Snow, Rock }
 impl Terrain {
     pub fn code(self) -> u8 { match self { Terrain::Grass=>0, Terrain::Dirt=>1,
         Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5,
-        Terrain::DeepWater=>6, Terrain::Snow=>7 } }
+        Terrain::DeepWater=>6, Terrain::Snow=>7, Terrain::Rock=>8 } }
     pub fn from_code(c: u64) -> Terrain { match c { 1=>Terrain::Dirt, 2=>Terrain::Floor,
         3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater,
-        6=>Terrain::DeepWater, 7=>Terrain::Snow, _=>Terrain::Grass } }
+        6=>Terrain::DeepWater, 7=>Terrain::Snow, 8=>Terrain::Rock, _=>Terrain::Grass } }
     /// Base move-cost multiplier (spec: distance/terrain; tunable via params).
     pub fn base_cost(self, p: &TerrainParams) -> f32 { match self {
         Terrain::Grass => p.grass, Terrain::Dirt => p.dirt, Terrain::Floor => p.floor,
         Terrain::Road => p.road, Terrain::Sand => p.sand,
         Terrain::ShallowWater => p.shallow_water,
         Terrain::Snow => p.snow,
-        // deep water is impassable (move_cost_at returns None);
-        // cost is infinite so no path ever prefers it
-        Terrain::DeepWater => f32::INFINITY } }
+        // deep water / mountain rock are impassable
+        // (move_cost_at returns None); cost is infinite so no
+        // path ever prefers them
+        Terrain::DeepWater | Terrain::Rock => f32::INFINITY } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -215,12 +216,41 @@ pub fn item_category(item: &str) -> &'static str {
         | "milk" | "cheese" | "potato" | "rice" | "raw_water"
         | "clean_water" => "food",
         "wood" | "plank" | "stone" | "stone_block" | "steel"
-        | "scrap_metal" | "parts" | "iron_ore" | "gold_ore"
+        | "scrap_metal" | "parts" | "iron_ore" | "copper_ore" | "gold_ore"
         | "coal" | "bamboo" => "materials",
         "cloth" | "leather" | "wool" | "clothing" => "textiles",
         "herb" | "medicine" | "bandage" => "medicine",
         _ => "other",
     }
+}
+/// Wire material alternatives (Hu 2027-01-02: copper and iron
+/// must both be able to make wire). A wire blueprint's need key
+/// is the virtual "wire_metal"; delivery accepts any of these
+/// physical items (scrap first -- it has no other use -- then
+/// copper, then iron which also feeds steel), delivered is
+/// recorded under the actual item so cancel refunds are exact,
+/// and stock/demand/alerts sum the alternatives.
+pub const WIRE_METALS: &[&str] = &["scrap_metal", "copper_ore", "iron_ore"];
+pub fn material_alternatives(item: &str) -> &[&str] {
+    if item == "wire_metal" { WIRE_METALS } else { &[] }
+}
+/// How much of a blueprint need key is already delivered,
+/// summing alternative physical items for virtual keys.
+pub fn delivered_for(bp: &Blueprint, item: &str) -> i64 {
+    let alts = material_alternatives(item);
+    if alts.is_empty() {
+        bp.delivered.get(item).copied().unwrap_or(0)
+    } else {
+        alts.iter().map(|a| bp.delivered.get(*a).copied().unwrap_or(0)).sum()
+    }
+}
+pub fn blueprint_ready(bp: &Blueprint) -> bool {
+    bp.needs.iter().all(|(k, v)| delivered_for(bp, k) >= *v)
+}
+pub fn blueprint_missing(bp: &Blueprint) -> Option<String> {
+    bp.needs.iter()
+        .find(|(k, v)| delivered_for(bp, k) < **v)
+        .map(|(k, _)| k.clone())
 }
 /// Waste items a dumping zone accepts by default (RW dumping
 /// stockpile preset: corpses/chunks; here scrap/stone/coal).
@@ -1667,6 +1697,85 @@ impl Sim {
                 }
             }
         }
+        // Mountains (T-CORE-23, Hu: "minerals have no mountain"):
+        // value-noise ridges of impassable Rock terrain on every
+        // map type (mountain type far more), camp clearing kept
+        // flat, water/sea untouched. Mineral nodes embed in the
+        // rock face below instead of scattering on flat grass.
+        {
+            let threshold: f32 = match map_type {
+                "mountain" => 0.60, "snow" => 0.72,
+                "desert" => 0.74, "coast" => 0.76,
+                "forest" => 0.80, _ => 0.78,
+            };
+            let hash = |gx: i32, gy: i32, salt: u64| -> f32 {
+                let mut z = seed ^ salt
+                    ^ (gx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ (gy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                ((z ^ (z >> 31)) % 10000) as f32 / 10000.0
+            };
+            let noise = |x: i32, y: i32, cell: i32, salt: u64| -> f32 {
+                let (gx, gy) = (x.div_euclid(cell), y.div_euclid(cell));
+                let (fx, fy) = ((x.rem_euclid(cell)) as f32 / cell as f32,
+                                (y.rem_euclid(cell)) as f32 / cell as f32);
+                let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx),
+                                fy * fy * (3.0 - 2.0 * fy));
+                let a = hash(gx, gy, salt);
+                let b = hash(gx + 1, gy, salt);
+                let c = hash(gx, gy + 1, salt);
+                let d = hash(gx + 1, gy + 1, salt);
+                a + (b - a) * sx + (c - a) * sy
+                    + (a - b - c + d) * sx * sy
+            };
+            for y in 2..h - 2 { for x in 2..w - 2 {
+                if (x - camp_x).abs() + (y - camp_y).abs() <= 24 {
+                    continue;
+                }
+                let i = (y * w + x) as usize;
+                if !matches!(terrain[i], Terrain::Grass
+                        | Terrain::Dirt | Terrain::Sand
+                        | Terrain::Snow) { continue; }
+                let n = noise(x, y, 22, 0x4D4F_554E_5441_494E) * 0.72
+                    + noise(x, y, 7, 0x5249_4447_4500_0001) * 0.28;
+                if n > threshold { terrain[i] = Terrain::Rock; }
+            }}
+            // guaranteed stone outcrops near camp (2x2 rock knolls
+            // at the diagonals; nodes placed on them below)
+            for (dx, dy) in [(-15,-15),(14,-15),(-15,14),(14,14)] {
+                for oy in 0..2 { for ox in 0..2 {
+                    let (x, y) = (camp_x + dx + ox, camp_y + dy + oy);
+                    if x >= 0 && x < w && y >= 0 && y < h {
+                        let i = (y * w + x) as usize;
+                        if matches!(terrain[i], Terrain::Grass
+                                | Terrain::Dirt | Terrain::Sand
+                                | Terrain::Snow) {
+                            terrain[i] = Terrain::Rock;
+                        }
+                    }
+                }}
+            }
+            // banks/fords stay passable: no rock within 2 cells
+            // of water, so mountains never seal the river crossing
+            let mut clear: Vec<usize> = Vec::new();
+            for y in 0..h { for x in 0..w {
+                let i = (y * w + x) as usize;
+                if terrain[i] != Terrain::Rock { continue; }
+                let near_water = (-2..=2).any(|dy| (-2..=2).any(|dx| {
+                    let (nx, ny) = (x + dx, y + dy);
+                    nx >= 0 && nx < w && ny >= 0 && ny < h
+                        && matches!(terrain[(ny * w + nx) as usize],
+                            Terrain::ShallowWater
+                            | Terrain::DeepWater)
+                }));
+                if near_water { clear.push(i); }
+            }}
+            for i in clear {
+                terrain[i] = if map_type == "snow" {
+                    Terrain::Snow } else { Terrain::Grass };
+            }
+        }
         let mut objects = vec![None; area_cells];
         for _ in 0..scaled(880, tree_f) {
             let x = rng.below(w as u64) as i32;
@@ -1697,7 +1806,8 @@ impl Sim {
         // scatter dropped into the river or ponds
         for i in 0..area_cells {
             if matches!(terrain[i],
-                        Terrain::ShallowWater | Terrain::DeepWater) {
+                        Terrain::ShallowWater | Terrain::DeepWater
+                        | Terrain::Rock) {
                 objects[i] = None;
             }
         }
@@ -1784,16 +1894,17 @@ impl Sim {
             st.charge = 50.0;
         }
         // Mineral/scrap/stone nodes (deterministic; separate stream).
-        // Stone is weighted heavily and four stone nodes are
-        // guaranteed near camp: Hu could not find any stone source
-        // (the client also lacked a stone sprite -- fixed there).
-        // Nodes sit on integer cells with the object layer cleared,
-        // so they are visible and clickable, never hidden under a tree.
+        // T-CORE-23 (Hu: minerals had no mountain): stone/iron/
+        // copper/gold/coal embed in mountain rock faces (Rock
+        // cells with a walkable neighbour to mine from); scrap/
+        // wreck/parts are old-world debris and stay on flat land.
+        // Four stone nodes guaranteed on the camp outcrops.
         {
             let mut rr = Rng::new(seed ^ 0x51AB_C0DE);
             // (kind, yield_item, count, yield per mine)
-            let plan: [(&str, &str, usize, i64); 7] = [
+            let plan: [(&str, &str, usize, i64); 8] = [
                 ("stone", "stone", 24, 2), ("iron", "iron_ore", 12, 1),
+                ("copper", "copper_ore", 12, 1),
                 ("gold", "gold_ore", 6, 1), ("coal", "coal", 10, 1),
                 ("scrap", "scrap_metal", 12, 1), ("wreck", "parts", 8, 1),
                 ("parts", "parts", 8, 1)];
@@ -1814,38 +1925,141 @@ impl Sim {
                     quantity, yield_item: yield_item.into(), yield_count,
                 });
             };
-            for (dx, dy) in [(-8,-8),(8,-8),(-8,8),(8,8)] {
-                place(&mut sim, "stone", "stone", 2, camp_x + dx, camp_y + dy, &mut used);
+            for (dx, dy) in [(-14,-14),(14,-14),(-14,14),(14,14)] {
+                let (x, y) = (camp_x + dx, camp_y + dy);
+                if sim.terrain_at(x, y) != Terrain::Rock {
+                    sim.set_terrain(x, y, Terrain::Rock);
+                }
+                place(&mut sim, "stone", "stone", 2, x, y, &mut used);
+            }
+            // rock-face cells: mineable from a walkable neighbour,
+            // shuffled deterministically; spaced pass first so
+            // veins spread along the range, then a dense pass.
+            let mut faces: Vec<(i32, i32)> = Vec::new();
+            for y in 1..h - 1 { for x in 1..w - 1 {
+                if sim.terrain_at(x, y) != Terrain::Rock { continue; }
+                if (x - camp_x).abs() + (y - camp_y).abs() <= 5 {
+                    continue;
+                }
+                if [(1,0),(-1,0),(0,1),(0,-1)].iter().any(|&(dx, dy)|
+                        sim.walkable_at(x + dx, y + dy)) {
+                    faces.push((x, y));
+                }
+            }}
+            for i in (1..faces.len()).rev() {
+                let j = rr.below((i + 1) as u64) as usize;
+                faces.swap(i, j);
             }
             let span_x = (w - 6).max(1) as u64;
             let span_y = (h - 6).max(1) as u64;
             for (kind, yield_item, count, yield_count) in plan {
                 let want = (scale_count(count) as f32 * match kind {
-                        "stone" => stone_f, "iron" => iron_f,
+                        "stone" => stone_f,
+                        "iron" | "copper" => iron_f,
                         _ => 1.0 }).round() as usize;
                 let want = want.saturating_sub(
                     if kind == "stone" { 4 } else { 0 });
-                let max_guard = want * 60 + 4000;
+                let in_rock = matches!(kind,
+                    "stone" | "iron" | "copper" | "gold" | "coal");
                 let mut placed = 0;
-                let mut guard = 0;
-                while placed < want && guard < max_guard {
-                    guard += 1;
-                    let x = 3 + rr.below(span_x) as i32;
-                    let y = 3 + rr.below(span_y) as i32;
-                    if (x - camp_x).abs() + (y - camp_y).abs() <= 5 { continue; }
-                    if matches!(sim.terrain_at(x, y),
-                        Terrain::ShallowWater | Terrain::DeepWater) {
-                        continue;
+                if in_rock {
+                    for spaced in [true, false] {
+                        let mut i = 0usize;
+                        while placed < want && i < faces.len() {
+                            let (x, y) = faces[i];
+                            i += 1;
+                            if used.contains(&(x, y)) { continue; }
+                            if spaced && [(1,0),(-1,0),(0,1),(0,-1),
+                                    (1,1),(1,-1),(-1,1),(-1,-1)]
+                                    .iter().any(|&(dx, dy)|
+                                        used.contains(&(x + dx, y + dy))) {
+                                continue;
+                            }
+                            place(&mut sim, kind, yield_item,
+                                  yield_count, x, y, &mut used);
+                            placed += 1;
+                        }
+                        if placed >= want { break; }
                     }
-                    if used.contains(&(x, y)) { continue; }
-                    place(&mut sim, kind, yield_item, yield_count,
-                          x, y, &mut used);
-                    placed += 1;
+                    // tiny/flat maps: raise a knoll where needed
+                    let mut guard = 0;
+                    while placed < want && guard < want * 60 + 4000 {
+                        guard += 1;
+                        let x = 3 + rr.below(span_x) as i32;
+                        let y = 3 + rr.below(span_y) as i32;
+                        if (x - camp_x).abs() + (y - camp_y).abs() <= 32 {
+                            continue;
+                        }
+                        if matches!(sim.terrain_at(x, y),
+                            Terrain::ShallowWater
+                            | Terrain::DeepWater | Terrain::Floor) {
+                            continue;
+                        }
+                        if used.contains(&(x, y)) { continue; }
+                        sim.set_terrain(x, y, Terrain::Rock);
+                        sim.set_object(x, y, None);
+                        place(&mut sim, kind, yield_item,
+                              yield_count, x, y, &mut used);
+                        placed += 1;
+                    }
+                } else {
+                    let max_guard = want * 60 + 4000;
+                    let mut guard = 0;
+                    while placed < want && guard < max_guard {
+                        guard += 1;
+                        let x = 3 + rr.below(span_x) as i32;
+                        let y = 3 + rr.below(span_y) as i32;
+                        if (x - camp_x).abs() + (y - camp_y).abs() <= 5 {
+                            continue;
+                        }
+                        if matches!(sim.terrain_at(x, y),
+                            Terrain::ShallowWater
+                            | Terrain::DeepWater | Terrain::Rock) {
+                            continue;
+                        }
+                        if used.contains(&(x, y)) { continue; }
+                        place(&mut sim, kind, yield_item,
+                              yield_count, x, y, &mut used);
+                        placed += 1;
+                    }
                 }
             }
         }
         sim.grow_forest(seed);
         sim.generate_ruins(seed);
+        // every rock-face vein keeps a walkable mining neighbour
+        // (big trees / ruin walls may have claimed the face)
+        {
+            let veins: Vec<(i32, i32)> = sim.resources.iter()
+                .filter(|r| matches!(r.kind.as_str(),
+                    "stone" | "iron" | "copper" | "gold" | "coal"))
+                .map(|r| (r.x.floor() as i32, r.y.floor() as i32))
+                .collect();
+            for (x, y) in veins {
+                if [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                        .any(|&(dx, dy)|
+                            sim.walkable_at(x + dx, y + dy)) {
+                    continue;
+                }
+                for (dx, dy) in [(0,1),(1,0),(0,-1),(-1,0)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if !sim.in_bounds(nx, ny) { continue; }
+                    if matches!(sim.terrain_at(nx, ny),
+                        Terrain::ShallowWater
+                        | Terrain::DeepWater) { continue; }
+                    if sim.resources.iter().any(|r|
+                            r.x.floor() as i32 == nx
+                            && r.y.floor() as i32 == ny) {
+                        continue; // never flatten another vein
+                    }
+                    if sim.terrain_at(nx, ny) == Terrain::Rock {
+                        sim.set_terrain(nx, ny, Terrain::Grass);
+                    }
+                    sim.set_object(nx, ny, None);
+                    break;
+                }
+            }
+        }
         sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
@@ -1890,7 +2104,7 @@ impl Sim {
     /// None = impassable (blocking object or out of bounds).
     pub fn move_cost_at(&self, x: i32, y: i32) -> Option<f32> {
         if !self.in_bounds(x, y) { return None; }
-        if self.terrain_at(x, y) == Terrain::DeepWater { return None; }
+        if matches!(self.terrain_at(x, y), Terrain::DeepWater | Terrain::Rock) { return None; }
         let base = self.terrain_at(x, y).base_cost(&self.params.terrain);
         match self.object_at(x, y) {
             None => Some(base),
@@ -2734,11 +2948,30 @@ impl Sim {
         scaled.clamp(base, base * pr.target_cap_multiplier.max(1))
     }
     fn stock_of(&self, k: &str) -> i64 {
+        let alts = material_alternatives(k);
+        if !alts.is_empty() {
+            return alts.iter().map(|a| self.stock_of(a)).sum();
+        }
         // ground/stockpile stacks + water tank contents: tank water
         // IS stock (production targets, known_stock, alerts, top bar
         // all read this one source)
         self.items.iter().filter(|s| s.item == k).map(|s| s.count).sum::<i64>()
             + self.tank_stored(k)
+    }
+    /// First unreserved stack satisfying a material need key,
+    /// honouring alternatives (wire_metal -> scrap/copper/iron
+    /// in that preference order).
+    fn find_material_stack(&self, item: &str) -> Option<ItemStack> {
+        let alts = material_alternatives(item);
+        let keys: &[&str] = if alts.is_empty() { &[item] } else { alts };
+        for k in keys {
+            if let Some(s) = self.items.iter()
+                .find(|s| s.item == *k && s.reserved_by.is_none()
+                    && s.count > 0) {
+                return Some(s.clone());
+            }
+        }
+        None
     }
     pub fn stock_map(&self) -> BTreeMap<String, i64> {
         let mut m = BTreeMap::new();
@@ -3709,6 +3942,7 @@ impl Sim {
             Terrain::ShallowWater => a.fertility_shallow_water,
             Terrain::DeepWater => a.fertility_deep_water,
             Terrain::Snow => a.fertility_snow,
+            Terrain::Rock => a.fertility_rock,
         }
     }
     pub fn crop_at(&self, x: i32, y: i32) -> Option<&CropPlant> {
@@ -5036,8 +5270,7 @@ impl Sim {
             }
             let Some(pi) = self.idle_worker_for_target(Some("construction"), Some((bp.x, bp.y)), None)
                 else { break };
-            let ready = bp.needs.iter()
-                .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v);
+            let ready = blueprint_ready(&bp);
             if ready && self.blueprint_cell_blocked(bp.x, bp.y) {
                 // clear resources first (chop/gather/mine/haul);
                 // construction never makes them vanish
@@ -5055,11 +5288,8 @@ impl Sim {
                 self.pawns[pi].job = Some(Job { action_id: "core:build_blueprint".into(),
                     tx: bp.x, ty: bp.y, work_left: bp.work_left,
                     stack_id: None, blueprint_id: Some(bp.id), bill_id: None, carrying: None, carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: None });
-            } else if let Some(item) = bp.needs.iter()
-                .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
-                .map(|(k, _)| k.clone()) {
-                if let Some(stack) = self.items.iter()
-                    .find(|s| s.item == item && s.reserved_by.is_none() && s.count > 0).cloned() {
+            } else if let Some(item) = blueprint_missing(&bp) {
+                if let Some(stack) = self.find_material_stack(&item) {
                     let pid = self.pawns[pi].id;
                     if let Some(st) = self.items.iter_mut().find(|s| s.id == stack.id) {
                         st.reserved_by = Some(pid); }
@@ -6843,8 +7073,17 @@ impl Sim {
                 if let Some((item, count)) = &job.carrying {
                     if job.action_id == "core:deliver" {
                         let bid = job.blueprint_id.unwrap() as usize;
-                        let need = self.blueprints[bid].needs.get(item).copied().unwrap_or(0)
-                            - self.blueprints[bid].delivered.get(item).copied().unwrap_or(0);
+                        // virtual need keys (wire_metal): the
+                        // carried physical item satisfies the
+                        // alternative group, delivered records
+                        // the actual item for exact refunds
+                        let bp = &self.blueprints[bid];
+                        let need = bp.needs.iter()
+                            .filter(|(k, _)| *k == item
+                                || material_alternatives(k)
+                                    .contains(&item.as_str()))
+                            .map(|(k, v)| v - delivered_for(bp, k))
+                            .sum::<i64>();
                         let give = (*count).min(need.max(0));
                         *self.blueprints[bid].delivered.entry(item.clone()).or_insert(0) += give;
                         if count - give > 0 { self.spawn_item(item, count - give, job.tx, job.ty); }
@@ -9729,7 +9968,8 @@ impl Sim {
             "rice" => 3.0, "herb" => 3.0, "medicine" => 12.0,
             "advanced_medicine" => 25.0, "wood" => 1.0,
             "plank" => 2.0, "stone" => 2.0, "stone_block" => 4.0,
-            "iron_ore" => 4.0, "gold_ore" => 15.0, "coal" => 3.0,
+            "iron_ore" => 4.0, "copper_ore" => 4.0,
+            "gold_ore" => 15.0, "coal" => 3.0,
             "scrap_metal" => 3.0, "parts" => 8.0, "steel" => 10.0,
             "raw_water" => 1.0, "clean_water" => 2.0,
             "egg" => 3.0, "milk" => 4.0, "wool" => 5.0,
@@ -9774,7 +10014,8 @@ impl Sim {
         }
         // sellable colony goods get prices too (same visit market)
         for item in ["wood", "plank", "stone", "stone_block",
-                     "iron_ore", "gold_ore", "coal", "scrap_metal",
+                     "iron_ore", "copper_ore", "gold_ore", "coal",
+                     "scrap_metal",
                      "potato", "rice", "egg", "milk", "wool",
                      "meal", "cheese", "meat", "leather", "cloth",
                      "clothing", "leather_clothing", "raw_water"] {
@@ -12439,15 +12680,19 @@ mod tests {
         assert_eq!(berry["yield_item"], "food");
         assert_eq!(berry["yield_count"], 2);
         let resources = snap["resources"].as_array().unwrap();
-        assert_eq!(resources.len(), 80);
+        assert_eq!(resources.len(), 92,
+            "80 + 12 copper nodes (T-CORE-21)");
+        assert_eq!(resources.iter()
+            .filter(|r| r["kind"] == "copper").count(), 12,
+            "copper nodes for wire");
         let stone: Vec<_> = resources.iter()
             .filter(|r| r["kind"] == "stone").collect();
         assert_eq!(stone.len(), 24, "plenty of stone nodes");
         assert!(stone.iter().all(|r| r["quantity"] == 8
             && r["yield_item"] == "stone" && r["yield_count"] == 2));
         assert!(stone.iter().filter(|r|
-            (r["x"].as_f64().unwrap() - 50.0).abs() <= 9.0
-            && (r["y"].as_f64().unwrap() - 50.0).abs() <= 9.0).count() >= 4,
+            (r["x"].as_f64().unwrap() - 50.0).abs() <= 15.0
+            && (r["y"].as_f64().unwrap() - 50.0).abs() <= 15.0).count() >= 4,
             "guaranteed stone near camp");
         // deplete a berry bush: regrow restores charges
         let (tx, ty) = (0..100).flat_map(|y| (0..100).map(move |x| (x, y)))
@@ -12785,6 +13030,63 @@ mod tests {
 
 
     #[test]
+    #[test]
+    fn mountains_host_minerals_and_block_building() {
+        // T-CORE-23 (Hu: minerals had no mountain): every map
+        // type has Rock ridges, stone/iron/copper/gold/coal all
+        // embed in rock faces with a walkable mining neighbour,
+        // scrap/wreck/parts stay on flat land, rock is
+        // impassable/unbuildable (wire excepted), mountain type
+        // has far more rock than plains.
+        let rock_count = |sim: &Sim| (0..sim.h)
+            .flat_map(|y| (0..sim.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| sim.terrain_at(x, y) == Terrain::Rock)
+            .count();
+        let plains = Sim::new_with_options(42, 250, "plains");
+        let mountain = Sim::new_with_options(42, 250, "mountain");
+        assert!(rock_count(&plains) > 1000,
+            "plains has mountains: {}", rock_count(&plains));
+        assert!(rock_count(&mountain) > rock_count(&plains) * 3,
+            "mountain type far rockier");
+        for ty in Sim::MAP_TYPES {
+            let sim = Sim::new_with_options(2026, 250, ty);
+            assert!(rock_count(&sim) > 500, "{ty} has rock");
+            for r in &sim.resources {
+                let (x, y) = (r.x.floor() as i32, r.y.floor() as i32);
+                if matches!(r.kind.as_str(),
+                        "stone" | "iron" | "copper" | "gold" | "coal") {
+                    assert_eq!(sim.terrain_at(x, y), Terrain::Rock,
+                        "{ty} {} embeds in rock at {x},{y}", r.kind);
+                    assert!([(1,0),(-1,0),(0,1),(0,-1)].iter()
+                        .any(|&(dx, dy)|
+                            sim.walkable_at(x + dx, y + dy)),
+                        "{ty} {} mineable from a neighbour", r.kind);
+                } else {
+                    assert_ne!(sim.terrain_at(x, y), Terrain::Rock,
+                        "{ty} {} debris stays flat", r.kind);
+                }
+            }
+        }
+        let mut sim = Sim::new_with_options(42, 250, "plains");
+        let node = sim.resources.iter()
+            .find(|r| r.kind == "iron").unwrap().clone();
+        let (x, y) = (node.x.floor() as i32, node.y.floor() as i32);
+        assert!(!sim.walkable_at(x, y), "rock impassable");
+        assert!(sim.place_blueprint("wall_wood", x, y).is_err(),
+            "cannot build on rock");
+        sim.spawn_item("scrap_metal", 2, 125, 125);
+        assert!(sim.place_blueprint("wire", x, y).is_ok(),
+            "wire conduit may run through rock");
+        // camp clearing stays flat for the opening build area
+        assert!((113..138).all(|cy| (113..138).all(|cx|
+            sim.terrain_at(cx, cy) != Terrain::Rock
+            || (cx - 125).abs() == 14 && (cy - 125).abs() == 14
+            || (cx - 125).abs() == 15 && (cy - 125).abs() >= 14
+            || (cy - 125).abs() == 15 && (cx - 125).abs() >= 14)),
+            "only the guaranteed outcrops near camp");
+    }
+
+    #[test]
     fn blueprint_without_planks_auto_saws_and_builds() {
         // Regression (Hu): cabin + workbench blueprints placed with zero
         // planks and NO manual bill -> nobody sawed, nobody built, pawns
@@ -12835,7 +13137,7 @@ mod tests {
         let defs = prefab_defs();
         assert_eq!(defs[0]["total_needs"]["plank"], 77);
         assert!(defs[0]["total_needs"].get("parts").is_none(), "cabin must be buildable: parts have no source yet");
-        assert_eq!(defs[0]["total_needs"]["scrap_metal"], 5, "pre-wired cabin: 5 wire cells");
+        assert_eq!(defs[0]["total_needs"]["wire_metal"], 5, "pre-wired cabin: 5 wire cells");
         sim.spawn_item("plank", 90, 50, 50);
         sim.spawn_item("parts", 4, 50, 50);
         sim.spawn_item("scrap_metal", 10, 50, 50);
@@ -13284,8 +13586,9 @@ mod tests {
         // pawn stays inside; with a door -> pawn walks out through it.
         let build_room = |door: bool| {
             let mut sim = Sim::new_with_size(5, 100, 100);
-                for y in 20..=24 { for x in 20..=24 {
+            for y in 18..=30 { for x in 18..=26 {
                 sim.set_object(x, y, None);
+                sim.set_terrain(x, y, Terrain::Grass);
             }}
             for x in 20..=24 {
                 sim.set_object(x, 20, Some(ObjKind::Wall));
@@ -14038,7 +14341,12 @@ mod tests {
             // path exists from camp to a bank cell beside the source
             assert!(sim.next_step(50, 50, src.0, src.1).is_some(),
                 "seed {seed}: bank reachable");
-            assert!(sim.next_step(50, 50, 20, 20).is_some(),
+            // ford crossing: some walkable west-bank cell (x<30)
+            // is reachable -- mountains must not seal the river
+            let west = (5..30).flat_map(|x| (5..95).map(move |y| (x, y)))
+                .find(|&(x, y)| sim.walkable_at(x, y)
+                    && sim.next_step(50, 50, x, y).is_some());
+            assert!(west.is_some(),
                 "seed {seed}: ford crossing to west bank exists");
             // nothing stands in water
             assert!(!(0..100).any(|y| (0..100).any(|x|
@@ -14512,7 +14820,21 @@ mod tests {
         sim.place_blueprint("floor", 45, 44).unwrap();
         assert!(sim.designations.iter().any(|d|
             d.kind == "gather" && d.x == 45 && d.y == 44));
-        let (nx, ny) = (42, 42); // guaranteed stone node
+        // mineral in mountain rock: blueprint refused (mine the
+        // face, build on the flat); flat debris node: clearing
+        // designation first, as before
+        let rock_node = sim.resources.iter()
+            .find(|r| r.kind == "stone").unwrap();
+        let (rx, ry) = (rock_node.x.floor() as i32,
+                        rock_node.y.floor() as i32);
+        assert_eq!(sim.terrain_at(rx, ry), Terrain::Rock,
+            "stone embeds in mountain rock");
+        assert!(sim.place_blueprint("floor", rx, ry).is_err(),
+            "cannot build on mountain rock");
+        let flat = sim.resources.iter()
+            .find(|r| r.kind == "scrap").unwrap();
+        let (nx, ny) = (flat.x.floor() as i32,
+                        flat.y.floor() as i32);
         sim.set_object(nx, ny, None);
         sim.place_blueprint("floor", nx, ny).unwrap();
         assert!(sim.designations.iter().any(|d|
@@ -14524,7 +14846,12 @@ mod tests {
         assert!(sim.designations.iter().any(|d|
             d.kind == "haul" && d.x == 46 && d.y == 44),
             "loose items hauled away first");
-        // workshop prefab exists and overlaps skip
+        // workshop prefab exists and overlaps skip (clear the
+        // test plot first: prefab on mountain rock is refused)
+        for y in 28..42 { for x in 60..76 {
+            sim.set_terrain(x, y, Terrain::Grass);
+            sim.set_object(x, y, None);
+        }}
         let g = sim.place_prefab("workshop", 62, 30, 0).unwrap();
         let cells1 = sim.blueprints.iter()
             .filter(|b| b.group_id == Some(g)).count();
@@ -14839,6 +15166,10 @@ mod tests {
         assert_eq!(target, Some((45, 45)));
         assert!(via);
         // build direction + cabin blueprint, no wood/planks -> chop
+        for y in 58..72 { for x in 58..72 {
+            sim.set_terrain(x, y, Terrain::Grass);
+            sim.set_object(x, y, None);
+        }}
         sim.place_prefab("cabin2", 60, 60, 0).unwrap();
         sim.set_direction(0, "direction.build",
             Some("core:build_wall".into()), "l3").unwrap();
@@ -17904,6 +18235,61 @@ mod tests {
     }
 
     #[test]
+    fn wire_accepts_copper_iron_and_scrap() {
+        // Hu: 銅跟鐵應該都能製作電線. One wire cell each paid
+        // with copper ore, iron ore and scrap metal; copper
+        // nodes exist on a fresh map; shortage alerts sum the
+        // alternatives instead of crying scrap-only shortage.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        assert!(sim.resources.iter().any(|r| r.kind == "copper"
+            && r.yield_item == "copper_ore"),
+            "fresh map has copper nodes");
+        for y in 56..=64 { for x in 60..=70 {
+            sim.set_object(x, y, None);
+        } }
+        sim.spawn_item("copper_ore", 1, 62, 58);
+        sim.spawn_item("iron_ore", 1, 62, 59);
+        sim.spawn_item("scrap_metal", 1, 62, 60);
+        for x in 64..=66 {
+            assert!(sim.place_blueprint("wire", x, 60).is_ok());
+        }
+        assert_eq!(sim.blueprint_demand("wire_metal"), 3);
+        assert_eq!(sim.stock_of("wire_metal"), 3);
+        assert!(!sim.material_alerts().as_array().unwrap().iter()
+            .any(|a| a["item"] == "wire_metal"),
+            "no false shortage: alternatives cover demand");
+        for _ in 0..6000 {
+            if [64, 65, 66].iter()
+                .all(|x| sim.wires.contains(&(*x, 60))) { break; }
+            sim.step();
+        }
+        for x in 64..=66 {
+            assert!(sim.wires.contains(&(x, 60)),
+                "wire at {x} never built; pending: {:?}",
+                sim.blueprints.iter().filter(|b| !b.done)
+                    .map(|b| (b.structure.clone(), b.x, b.y,
+                        b.needs.clone(), b.delivered.clone()))
+                    .collect::<Vec<_>>());
+        }
+        assert_eq!(sim.stock_of("copper_ore"), 0, "copper consumed");
+        assert_eq!(sim.stock_of("iron_ore"), 0, "iron consumed");
+        assert_eq!(sim.stock_of("scrap_metal"), 0, "scrap consumed");
+        // cancel refund returns the actual metal, never a
+        // virtual wire_metal item
+        sim.spawn_item("copper_ore", 1, 62, 58);
+        let bid = sim.place_blueprint("wire", 68, 60).unwrap();
+        sim.blueprints[bid as usize].delivered
+            .insert("copper_ore".into(), 1);
+        sim.cancel_blueprint(bid).unwrap();
+        assert_eq!(sim.stock_of("copper_ore"), 2,
+            "delivered copper refunded as copper");
+        assert_eq!(sim.stock_of("wire_metal"), 2);
+        assert!(!sim.items.iter().any(|i| i.item == "wire_metal"),
+            "no virtual item ever spawns");
+    }
+
+    #[test]
     fn wire_through_wall_end_to_end() {
         // Hu: 電線怎麼穿牆 / 我測試沒辦法. Wall column separates a
         // battery (west) from a lamp (east); wire blueprints on the
@@ -17983,7 +18369,7 @@ mod tests {
             .find(|d| d["structure"] == "wire").unwrap().clone();
         assert_eq!(wire_def["category"], "power");
         assert_eq!(wire_def["layer"], "wire");
-        assert_eq!(wire_def["needs"]["scrap_metal"], 1);
+        assert_eq!(wire_def["needs"]["wire_metal"], 1);
         assert_eq!(wire_def["work"], 20);
         assert!(BUILDABLE.contains(&"wire"));
         sim.set_object(61, 60, Some(ObjKind::Wall));
@@ -19020,7 +19406,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "tent" => m(&[("cloth", 2)]),
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
-            "wire" => m(&[("scrap_metal", 1)]),
+            "wire" => m(&[("wire_metal", 1)]),
             "stockpile" => m(&[]),
             _ => m(&[("plank", 2)]),
         };
@@ -19067,7 +19453,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "tent" => m(&[("cloth", 2)]),
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
-        "wire" => m(&[("scrap_metal", 1)]),
+        "wire" => m(&[("wire_metal", 1)]),
         "stockpile" | "growing" | "dumping" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
@@ -19376,6 +19762,13 @@ impl Sim {
         if self.terrain_at(x, y) == Terrain::DeepWater {
             return Err("cannot build on deep water".into());
         }
+        if self.terrain_at(x, y) == Terrain::Rock
+            && structure != "wire" {
+            // T-CORE-23 (Hu: minerals had no mountain): rock is
+            // mountain -- mine the face, build on the flat.
+            // Wire may still run through rock (conduit).
+            return Err("cannot build on mountain rock".into());
+        }
         if structure == "wire" {
             // wire layer: lays under objects/walls/trees,
             // existing wire skips (no double charge)
@@ -19438,7 +19831,7 @@ impl Sim {
             (BTreeMap::from([("leather".to_string(), 2)]),
              blueprint_work(structure))
         } else if structure == "wire" {
-            (BTreeMap::from([("scrap_metal".to_string(),
+            (BTreeMap::from([("wire_metal".to_string(),
                 self.params.power.wire_scrap_cost.max(0))]),
              self.params.power.wire_work)
         } else {
@@ -20113,8 +20506,7 @@ impl Sim {
                 work_left: 0, stack_id: None, blueprint_id: Some(bp.id),
                 bill_id: None, carrying: None, carrying_object: None,
                 carrying_state: None, phase: 0, work_acc: 0.0, target_id: None }
-        } else if bp.needs.iter()
-            .all(|(k, v)| bp.delivered.get(k).copied().unwrap_or(0) >= *v) {
+        } else if blueprint_ready(&bp) {
             if self.blueprint_cell_blocked(bp.x, bp.y) {
                 // direct order: this pawn clears the cell first
                 // (chop/gather/mine/haul), then can be re-ordered
@@ -20157,12 +20549,8 @@ impl Sim {
                 carrying_object: None, carrying_state: None, phase: 0,
                 work_acc: 0.0, target_id: None }
         } else {
-            let item = bp.needs.iter()
-                .find(|(k, v)| bp.delivered.get(*k).copied().unwrap_or(0) < **v)
-                .map(|(k, _)| k.clone()).unwrap();
-            let stack = self.items.iter()
-                .find(|st| st.item == item && st.reserved_by.is_none()
-                    && st.count > 0).cloned()
+            let item = blueprint_missing(&bp).unwrap();
+            let stack = self.find_material_stack(&item)
                 .ok_or_else(|| format!("missing material {item}"))?;
             if let Some(st) = self.items.iter_mut().find(|st| st.id == stack.id) {
                 st.reserved_by = Some(pawn_id);
@@ -21508,6 +21896,16 @@ impl Sim {
             // broken shell: floor + partial perimeter walls
             for y in ry..ry + rh { for x in rx..rx + rw {
                 if !self.in_bounds(x, y) { continue; }
+                // ruins never pave over mountain rock, water, or
+                // a mineral node embedded in the rock face
+                if matches!(self.terrain_at(x, y), Terrain::Rock
+                        | Terrain::ShallowWater
+                        | Terrain::DeepWater)
+                    || self.resources.iter().any(|r|
+                        r.x.floor() as i32 == x
+                        && r.y.floor() as i32 == y) {
+                    continue;
+                }
                 self.set_terrain(x, y, Terrain::Floor);
                 let perimeter = x == rx || x == rx + rw - 1
                     || y == ry || y == ry + rh - 1;
@@ -22041,7 +22439,7 @@ impl Sim {
     pub fn blueprint_demand(&self, item: &str) -> i64 {
         self.blueprints.iter().filter(|b| !b.done && b.move_from.is_none())
             .map(|b| (b.needs.get(item).copied().unwrap_or(0)
-                - b.delivered.get(item).copied().unwrap_or(0)).max(0)).sum()
+                - delivered_for(b, item)).max(0)).sum()
     }
     /// Material chain must not dead-end: a placed blueprint that needs
     /// planks auto-orders sawing (and chopping via utility priority),
@@ -25815,6 +26213,17 @@ impl Sim {
             }
         }
         self.blueprints = serde_json::from_value(v["blueprints"].clone()).map_err(|e| e.to_string())?;
+        // T-CORE-21 migration: pending wire blueprints in old
+        // saves need scrap_metal only; rename to the virtual
+        // wire_metal key so copper/iron also satisfy them
+        // (delivered stays keyed by the actual item).
+        for bp in self.blueprints.iter_mut() {
+            if bp.structure == "wire" && !bp.done {
+                if let Some(n) = bp.needs.remove("scrap_metal") {
+                    bp.needs.insert("wire_metal".into(), n);
+                }
+            }
+        }
         self.bills = serde_json::from_value(v["bills"].clone()).unwrap_or_default();
         self.demolish_orders = serde_json::from_value(
             v["demolish_orders"].clone()).unwrap_or_default();
@@ -26524,7 +26933,8 @@ impl Sim {
         let mut err = dx + dy;
         loop {
             if (x, y) != (ax, ay) && (x, y) != (bx, by)
-                && self.object_at(x, y) == Some(ObjKind::Wall) {
+                && (self.object_at(x, y) == Some(ObjKind::Wall)
+                    || self.terrain_at(x, y) == Terrain::Rock) {
                 return false;
             }
             if x == bx && y == by { return true; }
@@ -29737,6 +30147,7 @@ fn default_item_kg() -> BTreeMap<String, f32> {
      ("rice", 0.3), ("herb", 0.1), ("medicine", 0.2),
      ("advanced_medicine", 0.2), ("wood", 2.0), ("plank", 1.5),
      ("stone", 3.0), ("stone_block", 4.0), ("iron_ore", 3.0),
+     ("copper_ore", 3.0),
      ("gold_ore", 3.0), ("coal", 1.5), ("scrap_metal", 2.5),
      ("parts", 1.0), ("steel", 3.0), ("raw_water", 1.0),
      ("clean_water", 1.0), ("saw", 1.5), ("pot", 1.0),
@@ -29773,7 +30184,8 @@ pub struct PowerParams {
     pub use_interval_ticks: u64,
     #[serde(default = "default_sprinkler_use")]
     pub sprinkler_use: f64,
-    /// Wire blueprint: scrap_metal cost + build work per cell.
+    /// Wire blueprint: wire-metal (copper/iron/scrap) cost +
+    /// build work per cell.
     #[serde(default = "default_wire_cost")]
     pub wire_scrap_cost: i64,
     #[serde(default = "default_wire_work")]
@@ -29915,6 +30327,7 @@ pub struct AgricultureParams {
     pub fertility_sand: f32, pub fertility_shallow_water: f32,
     #[serde(default)] pub fertility_deep_water: f32,
     #[serde(default = "default_fertility_snow")] pub fertility_snow: f32,
+    #[serde(default)] pub fertility_rock: f32,
     #[serde(default = "default_irrigation_work")]
     pub irrigation_work: u32,
     #[serde(default = "default_irrigation_cost")]
@@ -29951,7 +30364,7 @@ impl Default for AgricultureParams { fn default() -> Self { AgricultureParams {
     fertility_grass: 0.7, fertility_dirt: 1.0, fertility_floor: 0.0,
     fertility_road: 0.0, fertility_sand: 0.25,
     fertility_shallow_water: 0.9, fertility_deep_water: 0.0,
-    fertility_snow: 0.15,
+    fertility_snow: 0.15, fertility_rock: 0.0,
     irrigation_work: 30, irrigation_water_cost: 1,
     irrigation_radius: 2, moisture_decay_per_day: 0.55,
     irrigation_growth_bonus: 0.6, dry_growth_factor: 0.55,
@@ -30442,7 +30855,7 @@ impl Sim {
                 "material": wall_material(st),
                 "durability": wall_material(st).map(wall_durability),
                 "needs": if *st == "wire" {
-                    BTreeMap::from([("scrap_metal".to_string(),
+                    BTreeMap::from([("wire_metal".to_string(),
                         self.params.power.wire_scrap_cost)])
                 } else { blueprint_cost(st, false) },
                 "work": if *st == "wire" {
