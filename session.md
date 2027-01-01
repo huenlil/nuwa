@@ -277,3 +277,12 @@
 - T-WEB-89（2027-01-02，Muse，未 push；Hu 截圖雪原）：雪地格紋（逐格橢圓）改無縫、cabin2→小木屋、警示去冗餘+雪地對比底襯、藍圖連續足跡去棋盤/黑條紋、指定圖示字色、小地圖資源點柔化。web 兩版，harness 208x2 ALL OK。待 Hu push 批准+iPad 驗。
 
 - T-WEB-90（2027-01-02，Muse，未 push；Hu 截圖岩層/雪原）：岩層三角格紋改連續岩體、雪地格線接縫外擴消除、警示統一右欄+生產阻塞精簡+藍圖資訊移出、礦標去重角徽章、小地圖噪訊降、泡泡避底欄、小人列閒置矛盾、雪地樹雪塵。web 兩版，harness 209x2 ALL OK（新雪原局快照）。待 Hu push 批准+iPad 驗。
+- T-CORE-27 七天新手任務規劃（2027-01-02，Muse，未 push；Hu「先規劃七天的任務，讓小人就算沒有控制也能做到」）：docs/seven-day-onboarding-plan.md——原則自主優先/軟窗口/3人校準，逐日2-3項（收集/建造/生活），自主機制依據表（filler+人均目標/遮蔽慾望帳篷→小木屋/洗手台自動藍圖/ambient社交），待補自主機制三處（研究無目標自動選科技、自動種植區、營火/防禦自主藍圖），現有12步對應與調整建議（stockpile秒完成改儲存物品數、beds改睡眠位置、clean_water分級），新增goal kind需求。驗證 perf survival 7天3人 seed42/2026 PASS（日末食物~51-56/淨水32-37/木材79-91，門檻約實測1/3-1/2；binary為1/1版，實作驗收須重跑4 seed+沙漠雪原）。只規劃未實作，排T-CORE-24/25/26後。
+
+- T-CORE-24（2027-01-02，Muse，未 push；Hu「藍圖豐富一點，包括簡化版的無電小屋」）：預製藍圖 2→12 種（簡化小屋無電 5x4 木板44/小木屋/四人宿舍/帳篷營地/廚房/倉庫/衛浴間/醫療間/交誼間/工作間/農田/防禦哨），core enclosed_cells+PREFAB_IDS、prefab 成本補齊、全避科技門檻結構防繞過研究；web 兩版選單資料驅動+PREFAB_ZH（預覽/取消/缺料/事件名）、Godot 資料驅動既有+locales 補名（core/client zh/en）。驗證新 core 測試（12x4 旋轉全格放置）、HTTP 放置/取消、harness 210x2 ALL OK、Godot check exit 0。待 Hu push 批准+iPad 驗藍圖選單/預覽。
+
+- T-CORE-25（2027-01-02，Muse，未 push；Hu「設定為更高效燃料」）：煤接發電機高效燃料——優先燒煤、1 煤=`power.coal_fuel_value` 預設 3 木材單位（params 可調）、fuel_coal portion 比例燃燒+拆除精確退還、snapshot/hash 帶出；web 煤礦說明/popup 燃料標籤、production-chains 同步。驗證新測試+physical_power 過、harness 兩版 ALL OK；全套 cargo 159/161，2 個 tutorial 失敗屬平行 T-CORE-26/27 進行中。待 Hu push 批准。
+
+- T-CORE-27（2027-01-02，Muse，未 push；Hu「還要根據地圖類型變更，比如雪地應該要先取暖」）：教學 map_types 變體首任務（雪營火取暖/沙漠儲水/森林木板/山地石材/河岸海岸食物，平原基準鏈），ensure_warmth 雪地自主藍圖營火，舊存檔 done remap，locales +6。新測試通過；tutorial_events hash 失敗為平行 T-CORE-26 既有。待 Hu push 批准+iPad 驗雪地開局。
+
+- T-CORE-26（2027-01-02，Muse，未 push）：新手導引任務鏈 12 步（收集木材30/食物15/淨水20、儲存區12/種植區12、床3/營火1、研究1，穿插原砍樹/藍圖/建成/社交事件步）。tutorial.json goal 資料驅動、core 數量判定 latch、snapshot progress/target、web 進度條、Godot x/y、locales +8。cargo 162/162、harness 212x2 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗教學面板。

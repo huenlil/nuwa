@@ -2514,11 +2514,20 @@ const checks = [
   ['T-WEB-89 screenshot snow/cabin2/alert/blueprint',
     html.includes('T-WEB-89 snow seamless')
     && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
-    && html.includes("replace(/\\bcabin2\\b/g,'小木屋')")
+    && html.includes('prefabZh(id)')
     && html.includes('g.demand!==g.missing')
     && html.includes('background:rgba(46,41,36,0.72)')
     && html.includes('T-WEB-89 contiguous prefab')
     && html.includes('no black stripe on untouched')],
+  ['T-CORE-24 rich prefab catalogue + simple unpowered cabin',
+    (htmlPath.includes('pages') // pages WASM rebuilt by CI from source
+      || (extraUi.prefabs.split(',').length === 12
+        && extraUi.prefabs.includes('cabin_simple')
+        && extraUi.prefabs.includes('defense_post')))
+    && html.includes('T-CORE-24 rich prefab catalogue')
+    && html.includes("cabin_simple:'簡化小屋（無電・2人）'")
+    && html.includes('for(const d of (snap.prefabs||[]))')
+    && !html.includes("mkBtn(r,'工作間")],
   ['T-WEB-90 screenshot rock/snow/alert/designation',
     html.includes('T-WEB-90 continuous')
     && !html.includes("ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55)")
@@ -2529,6 +2538,14 @@ const checks = [
     && html.includes('T-WEB-90 minimap speckle down')
     && html.includes('T-WEB-90 above bottombar')
     && html.includes('T-WEB-90 snow dusting')],
+  ['T-CORE-25 coal higher-efficiency fuel',
+    html.includes('煤是高效燃料，發電機優先燒煤，1 煤抵 3 木材')
+    && html.includes('ob.fuel_coal')
+    && !html.includes('燃料系統之後接')
+    && !html.includes('燃料（木材）')],
+  ['T-CORE-26 tutorial goal quests progress bar',
+    html.includes('const hasGoal=s.goal_kind&&s.target>1')
+    && html.includes('(s.progress||0)/s.target')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
