@@ -247,7 +247,9 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .insptabs button{padding:4px 2px;font-size:12px;min-height:34px}
 #events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
 #alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A;font-weight:700;font-size:13px;min-height:0;margin:0;padding:2px 0;pointer-events:auto;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
-.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;margin-top:2px;background:rgba(46,41,36,0.62);padding:1px 6px;display:inline-block;clear:both;float:right;text-shadow:0 1px 2px #000}
+/* T-WEB-90 tracker uniform column (Hu screenshot ragged chips) */
+#trackerlines{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;background:rgba(46,41,36,0.72);padding:2px 7px;display:block;max-width:100%;text-align:left;text-shadow:0 1px 2px #000;border-radius:3px}
 .trackerline.warn{color:#FFD98A}
 #trackerlines a,#trackerlines span{color:#FFE9A8!important;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000}
 #trackerlines a{pointer-events:auto;text-decoration:none}
@@ -2871,31 +2873,36 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  else if(tc===7){ // T-WEB-89 snow seamless (Hu screenshot grid
   // of ovals): uniform base, sparse multi-tile drifts keyed by
   // 4x3 blocks (overflow cell, no per-tile pattern), rare sparkle
-  ctx.fillStyle='#edf2f8';ctx.fillRect(px,py,T,T);
-  if(x%4===0&&y%3===0){const bh=((x*13+y*29)%89)/89;
-   ctx.fillStyle='rgba(175,195,220,0.16)';
+  ctx.fillStyle='#edf2f8';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-90 overdraw: fractional tile seams showed as grid lines
+  if(x%5===0&&y%4===0&&((x*7+y*11)%3!==0)){const bh=((x*13+y*29)%89)/89;
+   ctx.fillStyle='rgba(175,195,220,0.10)';
    ctx.beginPath();ctx.ellipse(px+T*(0.5+bh),py+T*(0.4+bh*0.8),
     T*(1.3+bh),T*0.42,bh*0.5-0.25,0,7);ctx.fill();}
   if(hsh<0.16){ctx.fillStyle='rgba(255,255,255,0.9)';
    ctx.beginPath();ctx.arc(px+T*(0.2+hsh*3),py+T*(0.25+hsh*2),
     Math.max(1,T*0.035),0,7);ctx.fill();}}
- else if(tc===8){ // T-CORE-23 mountain rock: faceted cliff,
-  // lit upper-left facet, shadowed lower-right, strata lines;
-  // south face darker where the cell below is not rock
-  ctx.fillStyle=hsh<0.5?'#7a6f63':'#74685c';ctx.fillRect(px,py,T,T);
-  ctx.fillStyle='rgba(214,200,178,0.55)';
-  ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px+T,py);
-  ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55);ctx.lineTo(px,py+T*0.8);
-  ctx.closePath();ctx.fill();
-  ctx.fillStyle='rgba(52,44,36,0.45)';
-  ctx.beginPath();ctx.moveTo(px+T,py+T*0.25);ctx.lineTo(px+T,py+T);
-  ctx.lineTo(px+T*0.3,py+T);ctx.lineTo(px+T*(0.55+hsh*0.2),py+T*0.5);
-  ctx.closePath();ctx.fill();
-  ctx.strokeStyle='rgba(46,38,30,0.5)';ctx.lineWidth=Math.max(1,T*0.04);
-  for(const f of [0.3,0.58,0.84]){ctx.beginPath();
-   ctx.moveTo(px,py+T*f);ctx.lineTo(px+T,py+T*(f-0.08));ctx.stroke();}
-  if(terrainAt(x,y+1)!==8){ctx.fillStyle='rgba(40,32,24,0.55)';
-   ctx.fillRect(px,py+T*0.86,T,T*0.14);}}
+ else if(tc===8){ // T-CORE-23 mountain rock; T-WEB-90 continuous
+  // massif (Hu screenshot per-tile triangles): uniform body,
+  // multi-tile tonal blotches, cliff face only at exposed edges
+  ctx.fillStyle='#776b5e';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  if(x%4===0&&y%3===0){const bh=((x*17+y*23)%89)/89;
+   ctx.fillStyle=bh<0.5?'rgba(214,200,178,0.13)':'rgba(52,44,36,0.13)';
+   ctx.beginPath();ctx.ellipse(px+T*(0.4+bh*1.6),py+T*(0.3+bh),
+    T*(1.5+bh),T*(0.7+bh*0.5),bh*0.6-0.3,0,7);ctx.fill();}
+  if(x%3===0&&y%2===0&&hsh<0.6){ // sparse crack crossing cells
+   ctx.strokeStyle='rgba(46,38,30,0.35)';ctx.lineWidth=Math.max(1,T*0.035);
+   ctx.beginPath();ctx.moveTo(px+T*hsh,py-T*0.2);
+   ctx.lineTo(px+T*(0.4+hsh*0.8),py+T*0.7);
+   ctx.lineTo(px+T*(0.2+hsh),py+T*1.2);ctx.stroke();}
+  if(terrainAt(x,y-1)!==8){ctx.fillStyle='rgba(226,214,192,0.5)';
+   ctx.fillRect(px,py,T,Math.max(2,T*0.09));} // lit north rim
+  if(terrainAt(x,y+1)!==8){const g=ctx.createLinearGradient(0,py+T*0.55,0,py+T);
+   g.addColorStop(0,'rgba(52,44,36,0)');g.addColorStop(1,'rgba(40,32,24,0.62)');
+   ctx.fillStyle=g;ctx.fillRect(px,py+T*0.55,T,T*0.45);} // south cliff
+  if(terrainAt(x-1,y)!==8){ctx.fillStyle='rgba(226,214,192,0.28)';
+   ctx.fillRect(px,py,Math.max(1.5,T*0.06),T);}
+  if(terrainAt(x+1,y)!==8){ctx.fillStyle='rgba(40,32,24,0.35)';
+   ctx.fillRect(px+T-Math.max(1.5,T*0.06),py,Math.max(1.5,T*0.06),T);}}
  else if(tc===3){ // T-WEB-69 road slabs: global staggered courses
   for(let r=0;r<3;r++){const row=y*3+r;
    const rh=((row*41)%83)/83;
@@ -2968,6 +2975,10 @@ function drawObjSprite(x,y,t){
  ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);
  return true;}
 function objOverlay(x,y,t,o,active){const px=x*T,py=y*T;
+ if((t===1||t===17)&&terrainAt(x,y)===7){ // T-WEB-90 snow dusting on canopy
+  ctx.fillStyle='rgba(240,246,252,0.55)';
+  for(const [ox,oy,r] of [[0.38,0.18,0.2],[0.62,0.3,0.16],[0.5,0.08,0.14]]){
+   ctx.beginPath();ctx.ellipse(px+T*ox,py+T*oy-T*0.55,T*r,T*r*0.45,0,0,7);ctx.fill();}}
  if(active&&[4,14,15,16].includes(t))drawSparks(px+T*0.55,py+T*0.45,animHash(x,y));
  if(t===15&&active){drawFlames(px+T*0.5,py+T*0.55,animHash(x,y),0.5);
   drawSmokePuffs(px+T*0.72,py+T*0.05,animHash(x,y),0.7,false);}
@@ -3545,6 +3556,7 @@ function drawCabinPreview(){
 const RECIPE_ZH={make_standard_battery:'製作標準電池',cook_meal:'烹煮餐點',make_cheese:'製作起司',weave_cloth:'織布',tailor_clothing:'裁縫衣物',make_leather_clothing:'製作皮衣',make_club:'製作木棒',make_bow:'製作弓',make_arrows:'製作箭矢',dry_food:'晾曬食物',make_nutrient_paste:'製作營養膏',cook_fine_meal:'烹煮精緻餐',cook_lavish_meal:'烹煮豪華餐',make_parka:'製作派克大衣',make_parts:'加工零件',make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
 const RECIPE_EN={cook_potato_meal:'Cook potato meal',cook_rice_meal:'Cook rice meal',make_prosthetic_arm:'Make prosthetic arm',make_prosthetic_leg:'Make prosthetic leg',make_neural_implant:'Make neural implant',make_plank:'Saw planks',purify_water:'Purify water',preserve_food:'Preserve food',make_medicine:'Make medicine',make_advanced_medicine:'Make advanced medicine'};
 function recipeZh(id){return (RECIPE_ZH[id]||id)+(RECIPE_EN[id]?' · '+RECIPE_EN[id]:'')}
+function recipeShort(id){return (RECIPE_ZH[id]||id).replace(/（[^）]*）/g,'')} // T-WEB-90
 function blockedZh(b){if(!b)return'';
  if(b==='suspended')return'已暫停'; if(b==='stock_reached')return'庫存已達標';
  if(b==='no_workbench')return'無工作台';
@@ -4044,7 +4056,7 @@ function drawSpeech(p,cx,topY){
  let placed=false;
  for(const [px,py] of cands){
   const qx=Math.max(6-ox,Math.min(px,cv.width-w-6-ox));
-  const qy=Math.max(52-oy,py);
+  const qy=Math.min(Math.max(52-oy,py),cv.height-h-64-oy); // T-WEB-90 above bottombar
   if(rects.some(r=>qx<r.x+r.w+4&&qx+w+4>r.x&&qy<r.y+r.h+4&&qy+h+4>r.y))continue;
   if(panelRects.some(r=>qx+ox<r.right+4&&qx+ox+w+4>r.left
    &&qy+oy<r.bottom+4&&qy+oy+h+4>r.top))continue;
@@ -4434,12 +4446,16 @@ async function loopOnce(){
     ctx.restore();}});
   postDraws.push(()=>{const icons={chop:'砍',gather:'採',mine:'礦',haul:'儲',fetch_water:'水',scavenge:'拾'};
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
-   for(const d of (snap.designations||[])){
-     if(!icons[d.kind]||!inView(d.x,d.y))continue; // build/demolish already drawn
-     ctx.fillStyle='rgba(46,41,36,0.88)';
-     ctx.beginPath();ctx.arc(d.x*T+T/2,d.y*T+T*0.32,T*0.3,0,7);ctx.fill();
-     ctx.fillStyle='#FFF8EC';
-     ctx.fillText(icons[d.kind],d.x*T+T/2,d.y*T+T*0.52);}});
+   const seenDes=new Set(),pawnCells=new Set((snap.pawns||[]).map(p=>p.x+','+p.y));
+   for(const d of (snap.designations||[])){ // T-WEB-90 dedupe + corner badge (Hu: overlapping mine icons on pawn)
+     const dk=d.kind+','+d.x+','+d.y;
+     if(!icons[d.kind]||!inView(d.x,d.y)||seenDes.has(dk))continue;
+     seenDes.add(dk);
+     if(pawnCells.has(d.x+','+d.y))continue; // worker standing there = in progress
+     ctx.fillStyle='rgba(46,41,36,0.85)';
+     ctx.beginPath();ctx.arc(d.x*T+T*0.24,d.y*T+T*0.24,T*0.21,0,7);ctx.fill();
+     ctx.fillStyle='#FFF8EC';ctx.font='bold '+Math.max(9,T*0.34)+'px sans-serif';
+     ctx.fillText(icons[d.kind],d.x*T+T*0.24,d.y*T+T*0.36);}});
   for(const d of decorNow())if(inView(d.x,d.y,1))drawables.push({y:d.y+0.55,
     fn:()=>drawResource(d)});
   for(const a of (snap.animals||[]))if(inView(a.x,a.y,1))drawables.push({y:a.y+0.8,
@@ -4664,11 +4680,11 @@ async function loopOnce(){
         g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===7?'#eef3f8':tc===8?'#6e6259':tc===1?'#6a5638':'#55663f';
+          :tc===7?'#dfe8f2':tc===8?'#5d5247':tc===1?'#6a5638':'#55663f';
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
-        g.fillStyle=r.kind==='stone'?'rgba(140,140,150,0.8)':'rgba(220,150,60,0.75)';
-        g.fillRect(r.x*ms-0.75,r.y*ms-0.75,1.5,1.5);}
+        g.fillStyle=r.kind==='stone'?'rgba(120,120,132,0.45)':'rgba(200,140,60,0.45)'; // T-WEB-90 minimap speckle down
+        g.fillRect(r.x*ms-0.5,r.y*ms-0.5,1,1);}
       window._mmCache={canvas:mc,counts:mmCounts,at:mmNow};}
     ctx.globalAlpha=1;ctx.drawImage(window._mmCache.canvas,mx,my);}
   for(const p of snap.pawns){if(p.away)continue;ctx.fillStyle=THEME.moss;
@@ -4682,7 +4698,7 @@ async function loopOnce(){
   ctx.strokeRect(mx+(camX-cv.width/2/T)*ms,my+(camY-cv.height/2/T)*ms,cv.width/T*ms,cv.height/T*ms);
   // T-WEB-46: no sun track above minimap; time is in topbar clock
   setHtmlCached('pawnbar',snap.pawns.map(p=>
-    `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?' 遠征中':(p.job?jobZh(p.job):'閒置'))+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?' ':''}${esc(p.name.split('（')[0].split('·')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':(p.job?jobZh(p.job):'閒置')+(p.direction&&p.direction.focus?' '+jobZh(p.direction.focus):''))}</small></button>`).join(''));
+    `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?' 遠征中':(p.job?jobZh(p.job):'閒置'))+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?' ':''}${esc(p.name.split('（')[0].split('·')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':p.job?jobZh(p.job):(p.direction&&p.direction.focus?jobZh(p.direction.focus):'閒置'))}</small></button>`).join(''));
   const hostileSel=selHostile!=null
    ?hostilesNow().find(h=>String(h.id)===String(selHostile)):null;
   if(selHostile!=null&&!hostileSel)selHostile=null;
@@ -4768,7 +4784,7 @@ async function loopOnce(){
     snap.events=window._ev;snap.decisions=window._dec;}
   else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
   renderResearch(false);
-  const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|建成|藍圖|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/;
+  const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/; // T-WEB-90 blueprint/build info is not an alert
   // T-WEB-31: blueprint material shortage aggregated per item
   // (one tracker line), not one warning per blueprint cell.
   const matAgg={};
@@ -4780,10 +4796,10 @@ async function loopOnce(){
   const matArr=[
    ...(snap.zone_alerts||[]).map(a=>' 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
    ...(snap.material_alerts||[]).filter(a=>a.kind&&a.kind.startsWith('bill')).map(a=>
-     a.kind==='bill'?' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing+(a.auto?'（自動訂單）':'')
-     :a.kind==='bill_tool'?' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工具 '+(STOCK_ZH[a.item]||a.item)
-     :a.kind==='bill_station'?' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
-     :' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)),
+     a.kind==='bill'?'生產阻塞：'+recipeShort(a.label)+' 缺'+(STOCK_ZH[a.item]||a.item)+'×'+a.missing
+     :a.kind==='bill_tool'?'生產阻塞：'+recipeShort(a.label)+' 缺工具 '+(STOCK_ZH[a.item]||a.item)
+     :a.kind==='bill_station'?'生產阻塞：'+recipeShort(a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
+     :'生產阻塞：'+recipeShort(a.label)), // T-WEB-90 short name, no recipe formula/auto tag
    ...Object.entries(matAgg).map(([item,g])=>' 缺'+(STOCK_ZH[item]||item)+'×'+g.missing
      +'（'+[...g.labels].join('、')+(g.demand&&g.demand!==g.missing?'，共需 '+g.demand:'')+'）')
   ];
