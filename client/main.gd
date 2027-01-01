@@ -276,7 +276,7 @@ var tool_designate_kind := ""
 var tool_move_from := Vector2i(-1, -1)
 var tool_move_name := ""
 const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
-const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25, 33]
+const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25, 33, 34, 38, 40, 41]
 const DRAG_BLUEPRINT_STRUCTURES := ["wall", "floor", "wire", "stockpile", "growing"]
 var tool_drag_active := false
 var tool_drag_start := Vector2i(-1, -1)
@@ -551,6 +551,10 @@ var char_select_selected: Dictionary = {}  # character id -> true
 var char_select_pool_sig := ""
 var char_select_card_btns: Dictionary = {}  # character id -> Button
 var char_select_card_checks: Dictionary = {}  # character id -> Label
+var map_size_selected := 250
+var map_type_selected := "plains"
+var map_size_btns: Dictionary = {}
+var map_type_btns: Dictionary = {}
 var pause_overlay: Control
 var save_win: PanelContainer
 var save_list_box: VBoxContainer
@@ -7888,6 +7892,46 @@ func _setup_char_select_overlay(root: Control) -> void:
 	char_select_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	char_select_hint.add_theme_color_override("font_color", COL_MUTED)
 	v.add_child(char_select_hint)
+	# Map size/type opening choices (Hu): 200-400, default 250;
+	# plains/forest/mountain/desert/snow/river/coast.
+	var map_row := HBoxContainer.new()
+	map_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	map_row.add_theme_constant_override("separation", 6)
+	v.add_child(map_row)
+	var size_lbl := Label.new()
+	size_lbl.text = tr_key("map.size")
+	size_lbl.add_theme_color_override("font_color", COL_MUTED)
+	map_row.add_child(size_lbl)
+	for n in [200, 250, 300, 350, 400]:
+		var sb := Button.new()
+		sb.text = str(n)
+		sb.toggle_mode = true
+		sb.focus_mode = Control.FOCUS_NONE
+		sb.custom_minimum_size = Vector2(64, 36)
+		var size_val: int = n
+		sb.pressed.connect(func() -> void:
+			map_size_selected = size_val
+			_refresh_map_select_state())
+		map_size_btns[n] = sb
+		map_row.add_child(sb)
+	var type_lbl := Label.new()
+	type_lbl.text = tr_key("map.type")
+	type_lbl.add_theme_color_override("font_color", COL_MUTED)
+	map_row.add_child(type_lbl)
+	for t in ["plains", "forest", "mountain", "desert", "snow",
+			"river", "coast"]:
+		var tb := Button.new()
+		tb.text = tr_key("map." + t)
+		tb.toggle_mode = true
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.custom_minimum_size = Vector2(72, 36)
+		var type_val: String = t
+		tb.pressed.connect(func() -> void:
+			map_type_selected = type_val
+			_refresh_map_select_state())
+		map_type_btns[t] = tb
+		map_row.add_child(tb)
+	_refresh_map_select_state()
 	char_select_grid = GridContainer.new()
 	char_select_grid.columns = 4
 	char_select_grid.add_theme_constant_override("h_separation", 10)
@@ -7910,6 +7954,14 @@ func _setup_char_select_overlay(root: Control) -> void:
 		func() -> void: _close_char_select())
 	btn_back.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	btn_row.add_child(btn_back)
+
+func _refresh_map_select_state() -> void:
+	for n in map_size_btns:
+		(map_size_btns[n] as Button).button_pressed = \
+			int(n) == map_size_selected
+	for t in map_type_btns:
+		(map_type_btns[t] as Button).button_pressed = \
+			str(t) == map_type_selected
 
 func _open_char_select() -> void:
 	# Preselect the default opening 3; player adjusts from there.
@@ -8121,7 +8173,9 @@ func _char_select_confirm() -> void:
 		return
 	if not _send_json_line({"type": "new_game",
 			"seed": int(Time.get_unix_time_from_system()) % 100000,
-			"characters": characters}):
+			"characters": characters,
+			"map_size": map_size_selected,
+			"map_type": map_type_selected}):
 		_show_toast(tr_key("ui.char_select.offline"), true)
 		return
 	_close_char_select()
@@ -13415,7 +13469,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 		19: # SleepingBag: top-down 0.7x1.25 tile, pillow north
 			# (same geometry as web drawSleepingBag).
 			var gw := TILE * 0.7
-			var gh := TILE * 1.25
+			var gh := TILE * 1.85
 			var gp := Vector2(c.x - gw * 0.5, r.position.y + TILE - gh)
 			canvas.draw_rect(Rect2(gp + Vector2(1, 1), Vector2(gw, gh)), Color(0, 0, 0, 0.25))
 			canvas.draw_rect(Rect2(gp, Vector2(gw, gh)), Color(0.48, 0.42, 0.29))
@@ -13528,6 +13582,26 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			canvas.draw_line(c + Vector2(0, -1), r.position + Vector2(TILE * 0.92, TILE * 0.3), Color(0.17, 0.18, 0.20), 4.0)
 			canvas.draw_circle(c + Vector2(0, -1), 3.0, Color(1.0, 0.84, 0.36) if ton else Color(0.4, 0.4, 0.4))
 			canvas.draw_string(ui_font, c + Vector2(-8, TILE * 0.48), str(int(obj.get("ammo", 0))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+		39: # Tent: canvas triangle + door flap
+			canvas.draw_colored_polygon(PackedVector2Array([
+				r.position + Vector2(TILE * 0.06, TILE * 0.92),
+				r.position + Vector2(TILE * 0.5, TILE * 0.1),
+				r.position + Vector2(TILE * 0.94, TILE * 0.92)]),
+				Color(0.54, 0.48, 0.32))
+			canvas.draw_colored_polygon(PackedVector2Array([
+				r.position + Vector2(TILE * 0.38, TILE * 0.92),
+				r.position + Vector2(TILE * 0.5, TILE * 0.48),
+				r.position + Vector2(TILE * 0.62, TILE * 0.92)]),
+				Color(0.29, 0.24, 0.16))
+		34, 35, 36, 37, 38, 40, 41:
+			var fm_col: Color = {34: Color(0.49, 0.55, 0.59),
+				35: Color(0.60, 0.54, 0.41), 36: Color(0.42, 0.45, 0.49),
+				37: Color(0.69, 0.42, 0.29), 38: Color(0.36, 0.42, 0.48),
+				40: Color(0.42, 0.50, 0.58),
+				41: Color(0.38, 0.42, 0.46)}[kind]
+			canvas.draw_rect(r.grow(-TILE * 0.14), fm_col)
+			canvas.draw_rect(r.grow(-TILE * 0.14),
+				Color(0.16, 0.14, 0.12, 0.6), false, 1.5)
 		_:
 			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 
