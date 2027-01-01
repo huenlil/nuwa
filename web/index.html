@@ -247,7 +247,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .insptabs button{padding:4px 2px;font-size:12px;min-height:34px}
 #events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
 #alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A;font-weight:700;font-size:13px;min-height:0;margin:0;padding:2px 0;pointer-events:auto;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
-.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;margin-top:2px;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
+.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;margin-top:2px;background:rgba(46,41,36,0.62);padding:1px 6px;display:inline-block;clear:both;float:right;text-shadow:0 1px 2px #000}
 .trackerline.warn{color:#FFD98A}
 #trackerlines a,#trackerlines span{color:#FFE9A8!important;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000}
 #trackerlines a{pointer-events:auto;text-decoration:none}
@@ -757,6 +757,7 @@ function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
   .replace(/承諾 \d+ (違約|兌現)/g,'承諾 $1')
   .replace(/wolves:(\d+),raiders:(\d+)/g,(m,w,r)=>'狼×'+w+(+r?'、襲擊者×'+r:''))
   .replace(/ \(\d+,\d+\)/g,'')
+  .replace(/\bcabin2\b/g,'小木屋').replace(/\bworkshop\b/g,'工作間')
   .replace(/(\d+)\.\d{4,}(?=\/)/g,'$1');}
 function pawnNameById(id){const q=snap&&(snap.pawns||[]).find(p=>p.id===id);return q?q.name.split('（')[0]:'#'+id}
 function prostheticLabel(x){const k=typeof x==='string'?x:((x&&(x.item||x.kind||x.id))||'');return itemLabel(k)}
@@ -2735,7 +2736,43 @@ function drawWaterField(){ // continuous river, drawn once under terrain tiles
   const dx=Math.sin(flow+hs*9)*0.08,dy=Math.cos(flow*0.8+hs*7)*0.04;
   ctx.moveTo((x+dx)*T,(y+dy)*T);
   ctx.quadraticCurveTo((x+dx+0.16)*T,(y+dy-0.07)*T,(x+dx+0.34)*T,(y+dy)*T);}
- ctx.stroke();}
+ ctx.stroke();
+ // T-ART-08 caustics + rain ripples (pseudo-3d pipeline step 05)
+ const ct=performance.now()/700;
+ ctx.strokeStyle='rgba(220,245,255,0.35)';ctx.lineWidth=1;
+ for(const [x,y,hs] of crests){if(!inV(x,y))continue;
+  const ph=(ct+hs*3)%1,r=T*(0.08+ph*0.22);
+  ctx.globalAlpha=0.5*(1-ph);ctx.beginPath();
+  ctx.ellipse(x*T,y*T,r,r*0.38,0,0,7);ctx.stroke();}
+ ctx.globalAlpha=1;
+ if(weatherFxKind(snap.weather)==='rain'){
+  ctx.strokeStyle='rgba(200,230,255,0.55)';
+  for(const [x,y,hs] of crests){if(!inV(x,y))continue;
+   const ph=(ct*1.6+hs*7)%1,r=T*(0.05+ph*0.3);
+   ctx.globalAlpha=0.7*(1-ph);ctx.beginPath();
+   ctx.ellipse((x+0.3)*T,(y+0.2)*T,r,r*0.4,0,0,7);ctx.stroke();}
+  ctx.globalAlpha=1;}}
+
+function drawSnowDualGrid(){ // T-ART-08 dual-grid pilot (snow/grass):
+ // render cell offset (+0.5,+0.5), 16 cases from 4 logic corners;
+ // snow blob through edge midpoints smooths the hard tile edge.
+ if(!snap.terrain)return;
+ const isSnow=(x,y)=>terrainAt(x,y)===7;
+ ctx.fillStyle='#e9eff6';
+ for(let y=Math.max(0,_view.y0-1);y<=Math.min(snap.h-1,_view.y1);y++)
+ for(let x=Math.max(0,_view.x0-1);x<=Math.min(snap.w-1,_view.x1);x++){
+  const c=[isSnow(x,y),isSnow(x+1,y),isSnow(x,y+1),isSnow(x+1,y+1)];
+  const n=c.filter(Boolean).length; if(n===0||n===4)continue;
+  const px=(x+0.5)*T,py=(y+0.5)*T,h=T/2;
+  const corners=[[px,py],[px+T,py],[px,py+T],[px+T,py+T]];
+  const mids=[[px+h,py],[px+T,py+h],[px+h,py+T],[px,py+h]]; // T R B L
+  ctx.beginPath();
+  for(let i=0;i<4;i++){ if(!c[i])continue;
+   const [cx,cy]=corners[i];
+   ctx.moveTo(cx,cy);
+   ctx.quadraticCurveTo(cx,cy,mids[i===0?0:i===1?1:i===2?3:2][0],mids[i===0?0:i===1?1:i===2?3:2][1]);
+   ctx.quadraticCurveTo(px+h,py+h,cx,cy); }
+  ctx.fill();}}
 function terrainAt(x,y){if(!snap||!snap.terrain)return 0;
  return (x>=0&&y>=0&&x<snap.w&&y<snap.h)?snap.terrain[y*snap.w+x]:0;}
 function wallDoorAt(x,y){const set=window._wallDoorSet;
@@ -2831,13 +2868,17 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
    const jx=((row*53)%10)/10; // joint position within the row span
    ctx.beginPath();ctx.moveTo(px+T*jx,py+T*r/4);
    ctx.lineTo(px+T*jx,py+T*(r+1)/4);ctx.stroke();}}
- else if(tc===7){ // T-CORE-15 snow surface: white-blue drift,
-  // soft shadow hollow + sparkle, no grid seam (neighbours same)
-  ctx.fillStyle=hsh<0.5?'#eef3f8':'#e6edf5';ctx.fillRect(px,py,T,T);
-  ctx.fillStyle='rgba(170,190,215,0.35)';
-  ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.72,T*0.42,T*0.16,0,0,7);ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,0.9)';
-  ctx.beginPath();ctx.arc(px+T*(0.2+hsh*0.6),py+T*(0.25+hsh*0.4),Math.max(1,T*0.035),0,7);ctx.fill();}
+ else if(tc===7){ // T-WEB-89 snow seamless (Hu screenshot grid
+  // of ovals): uniform base, sparse multi-tile drifts keyed by
+  // 4x3 blocks (overflow cell, no per-tile pattern), rare sparkle
+  ctx.fillStyle='#edf2f8';ctx.fillRect(px,py,T,T);
+  if(x%4===0&&y%3===0){const bh=((x*13+y*29)%89)/89;
+   ctx.fillStyle='rgba(175,195,220,0.16)';
+   ctx.beginPath();ctx.ellipse(px+T*(0.5+bh),py+T*(0.4+bh*0.8),
+    T*(1.3+bh),T*0.42,bh*0.5-0.25,0,7);ctx.fill();}
+  if(hsh<0.16){ctx.fillStyle='rgba(255,255,255,0.9)';
+   ctx.beginPath();ctx.arc(px+T*(0.2+hsh*3),py+T*(0.25+hsh*2),
+    Math.max(1,T*0.035),0,7);ctx.fill();}}
  else if(tc===8){ // T-CORE-23 mountain rock: faceted cliff,
   // lit upper-left facet, shadowed lower-right, strata lines;
   // south face darker where the cell below is not rock
@@ -4212,6 +4253,7 @@ async function loopOnce(){
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++)
     if(snap.terrain[y*snap.w+x]===7)drawTerrainTile(x,y,7); // snow under shoreline
+  drawSnowDualGrid(); // T-ART-08 snow/grass dual-grid pilot
   drawWaterField(); // continuous river/sand under terrain tiles
   window._wallDoorSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8||o.kind===40).map(o=>o.x+','+o.y)); // T-WEB-69 junction lookup
   // layer 1: terrain tiles (floor/road/dirt over grass base)
@@ -4347,11 +4389,12 @@ async function loopOnce(){
   ctx.fillStyle='#ffd75e';
   for(const it of snap.items){if(!inView(it.x,it.y))continue;ctx.beginPath();ctx.arc(it.x*T+3,it.y*T+3,2,0,7);ctx.fill()}
   // T-WEB-39: blueprint cells use colour+icon, text only on hover/select
-  const BP_STYLE={wall:['rgba(160,110,70,0.45)','牆'],wall_wood:['rgba(160,110,70,0.45)','牆'],wall_stone:['rgba(130,130,140,0.5)','牆'],wall_metal:['rgba(110,140,170,0.5)','牆'],floor:['rgba(154,122,82,0.45)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.5)','門'],wire:['rgba(240,200,80,0.45)','電'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種'],dumping:['rgba(150,130,110,0.4)','傾']};
+  const BP_STYLE={wall:['rgba(160,110,70,0.55)','牆'],wall_wood:['rgba(160,110,70,0.55)','牆'],wall_stone:['rgba(130,130,140,0.55)','牆'],wall_metal:['rgba(110,140,170,0.55)','牆'],floor:['rgba(176,140,92,0.38)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.55)','門'],wire:['rgba(240,200,80,0.45)','電'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種'],dumping:['rgba(150,130,110,0.4)','傾']};
   for(const b of snap.blueprints)if(!b.done&&inView(b.x,b.y,1)){
-    const st=BP_STYLE[b.structure]||['rgba(90,160,220,0.40)','建'];
+    const st=BP_STYLE[b.structure]||['rgba(200,150,90,0.42)','建'];
     ctx.fillStyle=st[0];
-    const inset=Math.max(2,T*0.09);
+    // T-WEB-89 contiguous prefab footprint: no inset checkerboard
+    const inset=(b.structure==='floor'||String(b.structure).startsWith('wall'))?0:Math.max(2,T*0.09);
     ctx.fillRect(b.x*T+inset,b.y*T+inset,T-inset*2,T-inset*2);
     ctx.strokeStyle='rgba(160,220,255,0.85)';ctx.lineWidth=1.5;
     ctx.setLineDash([4,3]);
@@ -4367,10 +4410,11 @@ async function loopOnce(){
      ctx.beginPath();ctx.arc(b.x*T+T/2,b.y*T+T/2,Math.max(2,T*0.09),0,7);ctx.fill();}
     // construction progress bar (work done / work_total)
     if(b.work_total>0){const prog=Math.max(0,Math.min(1,1-(b.work_left??b.work_total)/b.work_total));
+     if(prog>0){ // T-WEB-89 no black stripe on untouched cells
      ctx.fillStyle='rgba(10,14,18,0.75)';ctx.fillRect(b.x*T+1,b.y*T+T-6,T-2,5);
      ctx.fillStyle=prog>=1?THEME.moss:THEME.warn;ctx.fillRect(b.x*T+1,b.y*T+T-6,(T-2)*prog,5);
      if(prog>0&&showLabel){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.36)+'px sans-serif';
-      ctx.textAlign='center';ctx.fillText(Math.round(prog*100)+'%',b.x*T+T/2,b.y*T+T-8);}}
+      ctx.textAlign='center';ctx.fillText(Math.round(prog*100)+'%',b.x*T+T/2,b.y*T+T-8);}}}
     } // T-WEB-31: no per-cell material warning; aggregated tracker line only
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
@@ -4392,8 +4436,9 @@ async function loopOnce(){
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
    for(const d of (snap.designations||[])){
      if(!icons[d.kind]||!inView(d.x,d.y))continue; // build/demolish already drawn
-     ctx.fillStyle='#2E2924';
+     ctx.fillStyle='rgba(46,41,36,0.88)';
      ctx.beginPath();ctx.arc(d.x*T+T/2,d.y*T+T*0.32,T*0.3,0,7);ctx.fill();
+     ctx.fillStyle='#FFF8EC';
      ctx.fillText(icons[d.kind],d.x*T+T/2,d.y*T+T*0.52);}});
   for(const d of decorNow())if(inView(d.x,d.y,1))drawables.push({y:d.y+0.55,
     fn:()=>drawResource(d)});
@@ -4622,8 +4667,8 @@ async function loopOnce(){
           :tc===7?'#eef3f8':tc===8?'#6e6259':tc===1?'#6a5638':'#55663f';
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
-        g.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
-        g.fillRect(r.x*ms-1,r.y*ms-1,2.5,2.5);}
+        g.fillStyle=r.kind==='stone'?'rgba(140,140,150,0.8)':'rgba(220,150,60,0.75)';
+        g.fillRect(r.x*ms-0.75,r.y*ms-0.75,1.5,1.5);}
       window._mmCache={canvas:mc,counts:mmCounts,at:mmNow};}
     ctx.globalAlpha=1;ctx.drawImage(window._mmCache.canvas,mx,my);}
   for(const p of snap.pawns){if(p.away)continue;ctx.fillStyle=THEME.moss;
@@ -4740,7 +4785,7 @@ async function loopOnce(){
      :a.kind==='bill_station'?' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
      :' 生產阻塞：'+(RECIPE_ZH[a.label]||a.label)),
    ...Object.entries(matAgg).map(([item,g])=>' 缺'+(STOCK_ZH[item]||item)+'×'+g.missing
-     +'（'+[...g.labels].join('、')+(g.demand?'，共需 '+g.demand:'')+'）')
+     +'（'+[...g.labels].join('、')+(g.demand&&g.demand!==g.missing?'，共需 '+g.demand:'')+'）')
   ];
   const inc=(snap.incidents||[]).filter(i=>i.status!=='resolved').map(i=>{
      const label=INCIDENT_ZH[i.kind]||(' '+i.kind);
