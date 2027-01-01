@@ -113,6 +113,14 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #debugwin{z-index:20;max-height:calc(100dvh - 190px);overflow:auto;bottom:64px}
 #tutorialwin{z-index:20}
 .panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;font-size:13px;line-height:1;font-weight:700}
+/* T-WEB-73: close buttons are render-drawn (two CSS bars), never a
+   text glyph -- the injected .panelx had textContent='' (empty box
+   top-right, Hu) and font ✕ renders inconsistently per platform. */
+.panelx,#objpopupx,#stocktoggle{color:var(--ink)}
+#objpopupx,#stocktoggle{position:relative}
+.panelx::before,.panelx::after,#objpopupx::before,#objpopupx::after,#stocktoggle::before,#stocktoggle::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:2.5px;border-radius:2px;background:currentColor;pointer-events:none}
+.panelx::before,#objpopupx::before,#stocktoggle::before{transform:translate(-50%,-50%) rotate(45deg)}
+.panelx::after,#objpopupx::after,#stocktoggle::after{transform:translate(-50%,-50%) rotate(-45deg)}
 .settabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
 .settabs button{flex:1;min-width:72px}
 .settabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
@@ -255,18 +263,93 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #inspector #insphead button{background:#9E3B28;color:#F0E8DC;border-color:#9E3B28}
 #acts button{min-height:34px;padding:4px 8px;font-size:12px}
 #acts .equipbtn{display:flex;justify-content:space-between;align-items:center;width:100%;box-sizing:border-box;min-height:32px;padding:3px 8px;margin:2px 0;font-size:12px;text-align:left}
+
+/* T-WEB-72 production bills (RW style) + popup action bar */
+#prodwin{width:min(760px,94vw);max-height:88dvh;padding:0;overflow:auto;font-size:13px}
+#prodwin .prodhead{position:sticky;top:0;z-index:3;background:var(--charcoal);color:var(--ink-on-dark);display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px 6px 0 0}
+#prodwin .prodhead b{font-size:16px;flex:1}
+#prodwin .prodhead .cnt{font-size:12px;opacity:.85}
+#prodwin .prodbody{padding:6px 10px 8px}
+#prodwin h4{margin:8px 0 4px;font-size:13px;color:var(--vermillion-ink);border-bottom:2px solid rgba(90,74,58,.35);padding-bottom:4px}
+.prodfilters{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 4px}
+.prodfilters .flab{font-size:12px;color:var(--ink-soft);align-self:center;min-width:40px}
+.prodfilters button{padding:4px 9px;font-size:12px}
+.prodfilters button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+/* T-WEB-77 stock overview fills filter area (Hu: 上面很空/直接顯示庫存)
+   T-WEB-79 many items must not exceed width: wrap inside a capped,
+   scrollable box (max 2 rows), collapse beyond 16 chips behind a
+   toggle, large counts abbreviated, chip never wider than the box */
+.stockoverview{display:flex;flex-wrap:wrap;gap:3px;align-items:center;margin:3px 0 5px;padding:5px 6px;background:rgba(239,230,216,.65);border:1.5px solid rgba(90,74,58,.4);border-radius:6px;box-sizing:border-box;max-width:100%;max-height:58px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+.stockoverview.expanded{max-height:118px}
+/* T-WEB-80 whole stock overview collapsed by default (Hu: 預設整個折疊吧):
+   one header row (項數/缺料數), click to expand chips */
+.stockoverview.collapsed{max-height:none;overflow:hidden;cursor:pointer;padding:3px 6px}
+.stockoverview .stockhead{font-size:12px;color:var(--ink-soft);flex:1 1 auto;text-align:left;background:none;border:0;padding:2px 0;cursor:pointer}
+.stockoverview .stockhead .zero-n{color:#B42318;font-weight:700}
+.stockoverview .flab{font-size:12px;color:var(--ink-soft);min-width:40px;flex:0 0 auto}
+.stockchip{font-size:12px;border:1px solid rgba(90,74,58,.45);border-radius:4px;padding:1px 6px;background:var(--washi-bright);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.stockchip b{font-variant-numeric:tabular-nums}
+.stockchip.zero{color:#B42318;background:#FBE3DC;border-color:#B42318;font-weight:700}
+.stockmore{font-size:12px;padding:1px 8px;border:1.5px solid var(--wood);border-radius:4px;background:#EFE6D8;white-space:nowrap;flex:0 0 auto}
+/* T-WEB-78 drag bar integrated into card frame + two-line card (Hu):
+   drag strip is the card's left frame edge (flush, no inset box),
+   line1 = identity+io, line2 = controls, progress = bottom frame strip */
+.billcard{position:relative;display:flex;gap:0;background:var(--washi-bright);border:1.5px solid var(--wood);border-radius:6px;padding:0;margin:4px 0;overflow:hidden}
+.billcard.dragging{opacity:.85;box-shadow:0 4px 14px rgba(46,41,36,.35);z-index:5}
+.billcard.drop-before{box-shadow:0 -3px 0 0 var(--vermillion-ink)}
+.billcard.drop-after{box-shadow:0 3px 0 0 var(--vermillion-ink)}
+.billdrag{flex:0 0 18px;align-self:stretch;border:0;border-right:1.5px solid var(--wood);border-radius:0;background-color:#E7DCC6;background-image:radial-gradient(circle at 50% 50%,#8A755C 1.6px,transparent 1.7px);background-size:8px 9px;background-position:center;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.billdrag:active{cursor:grabbing;background-color:#DCC9A8}
+.billmain{flex:1;min-width:0;display:grid;grid-template-rows:24px 30px;row-gap:1px;padding:3px 7px 6px}
+.billcard.susp{opacity:.62}
+.billtop{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+.billpri{background:var(--vermillion-ink);color:var(--ink-on-dark);font-weight:700;border-radius:4px;padding:0 7px;font-size:13px;line-height:20px;flex:0 0 auto}
+.billname{font-weight:700;font-size:14px;white-space:nowrap;flex:0 0 auto}
+.billbadge{font-size:11px;border:1.5px solid var(--wood);border-radius:4px;padding:0 6px;line-height:18px;background:#EFE6D8;white-space:nowrap;flex:0 0 auto}
+.billbadge.auto{background:#F2DCAC;border-color:var(--warn)}
+.billbadge.act{background:var(--moss-ink);color:#fff;border-color:var(--moss-ink)}
+.billbadge.blk{background:var(--vermillion-ink);color:#fff;border-color:var(--vermillion-ink)}
+.billbadge.wait{background:#E7DFD2;color:var(--ink-soft)}
+.billio{font-size:12.5px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.billio .miss,.reciperow .rio .miss{color:#B42318;background:#FBE3DC;border-radius:3px;padding:0 3px;font-weight:800}
+.billio .stk{color:var(--ink-soft);font-size:12px}
+.billprog{position:absolute;left:18px;right:0;bottom:0;height:3px;background:var(--track);margin:0}
+.billprog i{display:block;height:100%;background:var(--moss-ink)}
+.billprog i.warn{background:var(--warn)}
+.billmeta{font-size:12px;color:var(--ink-soft);white-space:nowrap}
+.billctl{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin:0;border:0;padding:0;min-width:0;overflow:hidden}
+.billctl .seg{display:flex;gap:0;flex:0 0 auto}
+.billctl .seg button{margin:0;border-radius:0;padding:2px 8px;font-size:12px}
+.billctl .seg button:first-child{border-radius:4px 0 0 4px}
+.billctl .seg button:last-child{border-radius:0 4px 4px 0}
+.billctl .seg button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
+.billctl input[type=number]{width:46px;height:28px;box-sizing:border-box;padding:2px 4px;text-align:center}
+.billstep{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto} /* T-WEB-81 stepper always visible */
+.billstep button{flex:0 0 auto}
+.billctl .sp{flex:1}
+.billctl button{min-height:28px;padding:2px 8px;white-space:nowrap}
+.reciperow{display:grid;grid-template-columns:minmax(110px,.9fr) minmax(170px,1.5fr) auto;gap:6px;align-items:center;background:var(--washi-bright);border:1.5px solid rgba(90,74,58,.55);border-radius:6px;padding:4px 8px;margin:3px 0}
+.reciperow.locked{opacity:.55}
+.reciperow .rname{font-weight:700}
+.reciperow .rio{font-size:12.5px;line-height:1.6}
+.reciperow .rio .stk{color:var(--ink-soft);font-size:11.5px}
+@media (max-width:640px){.reciperow{grid-template-columns:1fr}}
+#objacts{position:sticky;top:-8px;z-index:2;background:var(--washi-92);border-bottom:2px solid rgba(90,74,58,.45);padding:2px 0 7px;margin-bottom:7px;display:flex;flex-wrap:wrap;gap:4px}
+#objacts:empty{display:none;border:0;padding:0;margin:0}
+#objacts button{flex:1 1 auto;min-height:40px}
+.segpick{display:inline-flex;flex-wrap:wrap;gap:0;vertical-align:middle}.segpick button{margin:0;border-radius:0;padding:5px 9px;font-size:12.5px}.segpick button:first-child{border-radius:4px 0 0 4px}.segpick button:last-child{border-radius:0 4px 4px 0}.segpick button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 </style></head><body>
 <div id="stage">
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
 <div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock(this)">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">||</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">1x</button><button data-speed="3" onclick="setSpeed(3)" title="3x">3x</button><button data-speed="6" onclick="setSpeed(6)" title="6x">6x</button></span></div>
 <div id="chiptip"></div>
-<div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉">✕</button><div id="chipdetail"></div><div id="resources"></div></div>
+<div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button><div id="chipdetail"></div><div id="resources"></div></div>
 <div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:760px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
-<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:92vw"><h3 style="margin:4px 0">生產佇列（依工作站）</h3><div id="billlist"></div><div style="margin-top:8px"><select id="billrecipe"></select> <select id="billmode"><option value="count">做 N 個</option><option value="until">做到庫存 X</option><option value="forever">無限</option></select> <input id="billamount" type="number" value="5" min="1" style="width:56px"> <button onclick="addBill()">新增訂單</button></div><div style="font-size:12px;opacity:.8">缺工具／材料／工作站會顯示阻塞原因；同一工作站 1 人依序執行。</div><button onclick="billOp('clear',0)">取消全部訂單</button><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div>
+<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b>生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝優先級，同一工作站 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button onclick="billOp('clear',0)">取消全部訂單</button><span style="flex:1"></span><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div></div></div>
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div><div style="font-size:12px;opacity:.8;margin-top:4px">AI 啟用時角色以 L3 生成回覆，否則模板；接受／拒絕由角色需求、性格與關係決定。</div></div>
 <div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史"> 警示</button><div id="trackerlines"></div></div>
 <div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><h4 style="margin:8px 0 4px">歷史事件</h4><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div><div style="font-size:12px;opacity:.8">決策反查明細（來源/AI 理由）在設定「除錯」分頁。</div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
-<div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉">✕</button><div id="objinfo"></div><div id="objacts"></div></div>
+<div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉"></button><div id="objacts"></div><div id="objinfo"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
 <div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:52px;height:52px;border-radius:8px;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
@@ -297,8 +380,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
 <button onclick="document.getElementById('expeditionwin').style.display='none'">關閉</button></div>
 <div class="hud" id="savewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw">
-<div style="font-size:13px;line-height:2">模式 <select id="savemode"><option value="free">自由（多槽位、隨時讀檔）</option><option value="ironman">鐵人（承諾：單槽、自動存檔覆寫）</option></select>
-自動存檔 <select id="saveautosave"><option value="off">關閉</option><option value="daily">每日</option><option value="half_daily">半日</option><option value="event">事件（建成／科技／死亡）</option></select>
+<div style="font-size:13px;line-height:2">模式 <span class="segpick" id="savemode" data-value="free"></span><br>自動存檔 <span class="segpick" id="saveautosave" data-value="off"></span>
 <button onclick="applySaveSettings()">套用設定</button></div>
 <div style="margin:6px 0"><input id="saveslotname" placeholder="槽位名（英數字，如 slot1）" style="padding:5px;width:200px">
 <button onclick="saveSlotUI()">存檔</button>
@@ -344,8 +426,7 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 <div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸ 展開</button></div><div id="inspbody"><div id="info">點角色看方向與決策；點地形／物件彈出資訊卡。</div>
 <div id="acts"></div></div></div>
 <div class="hud embedded" id="debugwin" style="display:none"><div class="dbg-head">
-<select id="dbgpawn" onchange="renderDebug()"><option value="">全部角色</option></select>
-<select id="dbgsrc" onchange="renderDebug()"><option value="">全部來源</option><option value="l2">L2 模擬</option><option value="l3">L3 AI 方向</option><option value="player">玩家</option></select>
+<span class="segpick" id="dbgpawn" data-value=""></span><span class="segpick" id="dbgsrc" data-value=""></span>
 <label><input type="checkbox" id="dbgauto" checked> 自動捲動</label>
 <label><input type="checkbox" id="dbgcollision" onchange="dbgCollision=this.checked"> 角色碰撞框</label>
 <label><input type="checkbox" id="dbganchor" onchange="dbgAnchor=this.checked"> 錨點</label>
@@ -368,7 +449,8 @@ const VERSION='__NUWA_VERSION__';document.getElementById('ver').textContent=VERS
 // merges into the retained snapshot. Returns null on base mismatch
 // (caller refetches a full snapshot).
 function diffId(field,e){
-  if(['objects','zones','resources','crops'].includes(field))
+  if(field==='zones')return e.x+','+e.y+','+(e.kind||0);
+  if(['objects','resources','crops'].includes(field))
     return e.x+','+e.y;
   return e.id===undefined?null:String(e.id);}
 function applySnapDiff(base,d){
@@ -531,6 +613,10 @@ function animalSprite(sp,frame){
 
 function drawAnimal(a){const now=performance.now();
   const v=animalVisual(a,now);
+  if(typeof selObj!=='undefined'&&selObj&&selObj.type==='animal'
+     &&selObj.id===a.id){ // T-WEB-71 selected animal ring follows it
+   ctx.strokeStyle='#ffd75e';ctx.lineWidth=2.5;ctx.beginPath();
+   ctx.ellipse(a.x*T+T/2,a.y*T+T*0.88,T*0.55,T*0.16,0,0,7);ctx.stroke();}
   const moving=now-v.lastMove<700;
   const frame=animalFrameName(a,moving,now);
   const img=animalSprite(a.species,frame)||ASSETS[a.species];
@@ -608,7 +694,7 @@ function drawCaravan(c){
   ctx.fillStyle=THEME.ink;ctx.fillText('商隊',lx,ly);}
 
 // FRAMES/SPRITES images: web/assets-js/frames-sprites.js (T-WEB-01)
-const FRAME_NAMES=["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit"];
+const FRAME_NAMES=["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back"];
 // CHARFRAMES images: web/assets-js/char-frames-{0..3}.js (T-WEB-01)
 const CHARSPRITES=CHARFRAMES.map(r=>r[0]);
 // ---- central i18n table: every command/skill/item/structure name goes
@@ -737,8 +823,16 @@ function showObjPopup(x,y,sx,sy){
  const el=document.getElementById('objpopup');if(!el)return;
  const key=selHostile!=null?'h'+selHostile
   :(typeof selObj!=='undefined'&&selObj
-    ?selObj.type+selObj.x+','+selObj.y+':'+selObj.kind:null);
- if(sx!=null){objPopupPos={x:sx,y:sy};objPopupKey=key;}
+    ?(selObj.type==='animal'||selObj.type==='caravan'
+      ?selObj.type+':'+selObj.id
+      :selObj.type+selObj.x+','+selObj.y+':'+selObj.kind):null);
+ // T-WEB-71 (Hu: selected animal runs away): moving selections
+ // (animal/caravan) popup follows the cell every render, keyed by
+ // id so movement never invalidates the selection.
+ const moving=typeof selObj!=='undefined'&&selObj
+  &&(selObj.type==='animal'||selObj.type==='caravan');
+ if(moving&&x!=null){objPopupPos=cellScreen(x,y);objPopupKey=key;}
+ else if(sx!=null){objPopupPos={x:sx,y:sy};objPopupKey=key;}
  else if(key!==objPopupKey){
   objPopupPos=x!=null?cellScreen(x,y):null;objPopupKey=key;}
  const vw=(typeof innerWidth!=='undefined'&&innerWidth)||cv.width;
@@ -763,7 +857,7 @@ function renderHostileInfo(h){
  const acts=document.getElementById('objacts');
  if(info)info.innerHTML=
   `<b>${HOSTILE_ICON[h.kind]||''} ${esc(hostileLabel(h))}</b> `
-  +`<span style="opacity:.7">座標 ${h.x},${h.y}</span>`
+  +``
   +`<div>HP ${h.hp!=null?Math.round(h.hp):'—'}${h.max_hp!=null?'／'+Math.round(h.max_hp):''}${coverPct(h.cover)!=null?'　 掩體 '+coverPct(h.cover)+'%':''}</div>`
   +'';
  if(acts){const ps=selectedPawns();
@@ -1357,6 +1451,58 @@ function setSel(id,add){if(add){selSet.has(id)?selSet.delete(id):selSet.add(id);
 function selectedPawns(){return snap?snap.pawns.filter(p=>p.alive&&!p.away&&selSet.has(p.id)):[];}
 function designate(kind,x,y,x2,y2){post('/designate',
   x2===undefined?{kind,x,y}:{kind,x,y,x2,y2});}
+// T-WEB-67 RW zones: box-select drag deployment. Ground zones
+// (stockpile/dumping/growing) never cover objects/other zones/
+// water -- blocked cells paint red and are skipped. Overlay
+// areas (home/roof/snow) layer by design. Shrink tool removes
+// zone/area cells only.
+const ZONE_MODES=['zone:stockpile','zone:dumping','zone:growing',
+ 'area:home','area:build_roof','area:remove_roof','area:clear_snow',
+ 'shrink'];
+function isBoxMode(){return typeof bpMode==='string'
+ &&(bpMode.startsWith('designate:')||bpMode.startsWith('allowed:')
+   ||ZONE_MODES.includes(bpMode));}
+function zoneCellOk(mode,x,y){
+ if(!snap||x<0||y<0||x>=snap.w||y>=snap.h)return false;
+ const tc=(snap.terrain||[])[y*snap.w+x]??0;
+ const obj=(snap.objects||[]).some(o=>o.x===x&&o.y===y);
+ const zones=(snap.zones||[]).filter(z=>z.x===x&&z.y===y);
+ const ground=zones.find(z=>[5,7,9].includes(z.kind));
+ if(mode.startsWith('zone:')){
+   const want={stockpile:5,growing:7,dumping:9}[mode.slice(5)];
+   return !obj&&tc!==5&&tc!==6&&(!ground||ground.kind===want)
+     &&!(snap.blueprints||[]).some(b=>!b.done&&b.x===x&&b.y===y
+       &&['stockpile','growing','dumping'].includes(b.structure));}
+ if(mode==='area:home')return tc!==6
+   &&!zones.some(z=>z.kind===10);
+ if(mode==='area:build_roof')return tc!==6
+   &&!zones.some(z=>z.kind===11||z.kind===12)
+   &&(snap.objects||[]).some(o=>Math.abs(o.x-x)<=6
+     &&Math.abs(o.y-y)<=6&&[2,8,34,36,39,40].includes(o.kind));
+ if(mode==='area:remove_roof')return zones.some(z=>z.kind===11)
+   ||((snap.rooms||[]).some(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)
+     &&!zones.some(z=>z.kind===13));
+ if(mode==='area:clear_snow')return tc===7&&!obj
+   &&!zones.some(z=>z.kind===14);
+ if(mode==='shrink')return zones.length>0;
+ return true;}
+function postBoxDrag(a){
+ const r={x:a.x1,y:a.y1,x2:a.x2,y2:a.y2};
+ if(bpMode.startsWith('zone:'))
+   post('/blueprint',{structure:bpMode.slice(5),...r});
+ else if(bpMode.startsWith('area:'))
+   post('/area',{kind:bpMode.slice(5),...r});
+ else if(bpMode==='shrink')post('/shrink_area',r);}
+function setStockpilePrio(x,y,priority){
+ post('/stockpile_settings',{x,y,priority});}
+function toggleStockpileCat(x,y,cat){
+ const z=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
+ const all=['food','materials','textiles','medicine','other'];
+ let allowed=(z&&z.allowed&&z.allowed.length)?[...z.allowed]:[...all];
+ allowed=allowed.includes(cat)?allowed.filter(c=>c!==cat)
+   :[...allowed,cat];
+ post('/stockpile_settings',{x,y,
+   allowed:allowed.length===all.length?[]:allowed});}
 function prioritize(kind,x,y,queue,action){const p=selectedPawns()[0];if(!p)return;
   post(queue?'/queue':'/prioritize',
     {pawn_id:p.id,kind,x,y,action_id:action||''});}
@@ -1430,6 +1576,9 @@ async function post(p,b){
   else if(p==='/schedule')cmd({type:'schedule',...b});
   else if(p==='/assign')cmd({type:'assign',...b});
   else if(p==='/crop')cmd({type:'crop',...b});
+  else if(p==='/area')cmd({type:'area',...b});
+  else if(p==='/shrink_area')cmd({type:'shrink_area',...b});
+  else if(p==='/stockpile_settings')cmd({type:'stockpile_settings',...b});
   else if(p==='/dialogue')cmd({type:'dialogue',...b});
 }
 async function postJson(p,b){
@@ -1503,9 +1652,7 @@ cv.addEventListener('mousedown',e=>{
   if(e.button!==0)return;
   if(bpMode==='erase'){const c=cell();
    eraseDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};drag=null;return;}
-  if(typeof bpMode==='string'&&bpMode.startsWith('designate:')){
-   const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
-  if(typeof bpMode==='string'&&bpMode.startsWith('allowed:')){
+  if(isBoxMode()){
    const c=cell();designateDrag={x1:c.x,y1:c.y,x2:c.x,y2:c.y};return;}
   if(isPlacementMode()){placeMouseDown=true;hidePlaceConfirm();} // T-WEB-61 release may land on a panel/bar; T-WEB-62 new press = reposition, unlock
   if(bpMode||moveMode)return; // placement click handled in onclick
@@ -1527,6 +1674,9 @@ cv.addEventListener('mouseup',e=>{
       x:designateDrag.x1,y:designateDrag.y1,
       x2:designateDrag.x2,y2:designateDrag.y2});
     bpMode=null;designateDrag=null;suppressClick=true;}
+  else if(designateDrag&&ZONE_MODES.includes(bpMode)){
+    postBoxDrag(designateDrag);
+    designateDrag=null;suppressClick=true;}
   else if(designateDrag){const kind=bpMode.split(':')[1];
     if(kind==='cancel')post('/cancel_designation',designateDrag);
     else designate(kind,designateDrag.x1,designateDrag.y1,
@@ -1635,8 +1785,7 @@ function touchEnd(e){e.preventDefault();if(!touchSt)return;
   // Designate/erase/allowed post on mouseup; their click stays
   // suppressed. Placement must not be eaten by a stale
   // suppressClick from an earlier tap.
-  const postsOnUp=bpMode==='erase'||(typeof bpMode==='string'
-   &&(bpMode.startsWith('designate:')||bpMode.startsWith('allowed:')));
+  const postsOnUp=bpMode==='erase'||isBoxMode();
   // T-WEB-32: placement drag = preview only, no deploy on release
   // (designate/erase/allowed box drags still post on mouseup).
   const dragged=!postsOnUp&&(st.moved
@@ -1678,17 +1827,14 @@ cv.addEventListener('mousemove',e=>{
 // deployed cell always equals the preview cell (Hu: tapping beside
 // the preview deployed at the tap cell and the position was lost).
 function isPlacementMode(){return !!(moveMode||(bpMode&&bpMode!=='erase'
- &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
-   ||bpMode.startsWith('allowed:')))));}
+ &&!isBoxMode()));}
 function deployAt(x,y){
   if(moveMode){post('/move',{from_x:moveMode.x,from_y:moveMode.y,x,y});
     moveMode=null;hidePlaceConfirm();return true;}
   // T-WEB-26 double-tap deploy (Hu: originally double-click deployed):
   // first tap/click places, the second of a double-tap on the same
   // cell+mode within 500ms must not double-post.
-  if(bpMode&&bpMode!=='erase'
-     &&!(typeof bpMode==='string'&&(bpMode.startsWith('designate:')
-        ||bpMode.startsWith('allowed:')))){
+  if(bpMode&&bpMode!=='erase'&&!isBoxMode()){
     const pk=bpMode+'@'+x+','+y,now=Date.now();
     if(window._lastPlace&&window._lastPlace.k===pk
        &&now-window._lastPlace.t<500){hidePlaceConfirm();return false;}
@@ -1756,8 +1902,10 @@ cv.onclick=e=>{
   if(p){setSel(p.id,e.shiftKey);return}
   if(x<0||y<0||x>=snap.w||y>=snap.h)return;
   const picked=pickObject(x,y,fx,fy)||{type:'terrain',x,y,kind:(snap.terrain||[])[y*snap.w+x]||0};
-  if(selObj&&selObj.type===picked.type&&selObj.x===picked.x
-     &&selObj.y===picked.y&&selObj.kind===picked.kind){
+  if(selObj&&selObj.type===picked.type
+     &&((picked.type==='animal'&&selObj.id===picked.id)
+       ||(selObj.x===picked.x&&selObj.y===picked.y
+          &&selObj.kind===picked.kind))){
     closeObjPopup();return;} // click same target / blank again closes
   selObj=picked;selHostile=null;selObjs=[];
   showObjPopup(x,y,sx,sy);renderObjActs();renderObjInfo();
@@ -1983,8 +2131,14 @@ const TERRAIN_INFO={
  7:{name:'雪地',desc:'雪原地表積雪：移動較慢，肥力低。',move:'移動成本 ×1.35'},
  6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'}};
 const ZONE_INFO={
- 5:{name:'儲物區',desc:'集中存放資源；小人搬運物資到此入庫。區域與地形／物件分層，可疊在地板上。'},
- 7:{name:'種植區',desc:'種植區：選作物後小人自動播種、照季節生長、成熟收穫並搬運入庫。'}};
+ 5:{name:'儲物區',desc:'集中存放資源；點選可設定儲存優先級與物品分類，搬運依優先級入庫。'},
+ 7:{name:'種植區',desc:'種植區：選作物後小人自動播種、照季節生長、成熟收穫並搬運入庫。'},
+ 9:{name:'傾倒區',desc:'低優先傾倒區：預設只收材料（廢金屬／石材／煤）；點選可改優先級與分類。'},
+ 10:{name:'家園區',desc:'家園範圍：自動滅火／維修只處理家園內（未劃家園時全圖處理）。可疊在建築與其他區域上。'},
+ 11:{name:'屋頂',desc:'已建屋頂：室內保溫、擋雨雪。'},
+ 12:{name:'建屋頂指定',desc:'已指定建造屋頂（需 6 格內有牆等支撐），小人會來施工。'},
+ 13:{name:'拆屋頂指定',desc:'已指定拆除屋頂，拆後該格露天（溫度／雨雪直接作用）。'},
+ 14:{name:'清雪指定',desc:'已指定清除積雪，小人會來清成泥地。'}};
 const DECOR_INFO={
  iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
@@ -2174,17 +2328,31 @@ function renderObjActs(){
   if((snap.items||[]).some(i=>i.x===selObj.x&&i.y===selObj.y))
    h+=desBtn('搬運','haul');}
  if(selObj.type==='zone'){
+   if(selObj.kind===5||selObj.kind===9){
+    const z=(snap.zones||[]).find(z=>z.x===selObj.x&&z.y===selObj.y)||{};
+    const cats=[['food','食物'],['materials','材料'],
+      ['textiles','紡織'],['medicine','醫療'],['other','其他']];
+    const allowed=(z.allowed&&z.allowed.length)?z.allowed
+      :cats.map(c=>c[0]);
+    h='<div style="font-size:12px;opacity:.85">儲存優先級（整片相連區一併套用）：</div>'
+     +['低','正常','優先','最高'].map((lb,i)=>
+       `<button class="${(z.priority??1)===i?'sel':''}" onclick="setStockpilePrio(${selObj.x},${selObj.y},${i})">${lb}</button>`).join('')
+     +'<div style="font-size:12px;opacity:.85">接受物品分類：</div>'
+     +cats.map(([c,lb])=>`<button class="${allowed.includes(c)?'sel':''}" onclick="toggleStockpileCat(${selObj.x},${selObj.y},'${c}')">${lb}</button>`).join('');
+   }
    if(selObj.kind===7){
     const z=(snap.zones||[]).find(z=>z.x===selObj.x&&z.y===selObj.y);
     h='<div style="font-size:12px;opacity:.85">作物（整片相連種植區一併更換）：</div>'
      +(snap.crop_defs||[]).map(c=>`<button class="${z&&z.crop===c.id?'sel':''}" onclick="setCrop('${c.id}',${selObj.x},${selObj.y})">${I18N.crop[c.id]||c.id}（${c.grow_days}天・產${ITEM_ZH[c.yield_item]||c.yield_item}×${c.yield_count}）</button>`).join('')
      +(z&&z.mature?desBtn('收穫','harvest'):z&&!z.plant_crop?desBtn('播種','sow'):'');
    }
-   h+=`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
+   h+=selObj.kind>=10
+     ?`<button onclick="post('/shrink_area',{x:${selObj.x},y:${selObj.y},x2:${selObj.x},y2:${selObj.y}});closeObjPopup()">移除此格區域／指定</button>`
+     :`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
  el.innerHTML=h;
 }
 const YIELD_ZH={raw_water:' 生水',food:' 食物',wood:' 木材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:' 零件',stone:' 石材',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草'};
-function durBar(dur,max){if(dur==null||!max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
+function durBar(dur,max){if(dur==null||!max||dur>=max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
  return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion-ink)':'var(--moss-ink)'}"></span></span></div>`;}
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
@@ -2196,15 +2364,20 @@ function objEnvHtml(o){
  const wtxt=(typeof weatherText==='function'&&snap.weather)?weatherText(snap.weather):'';
  const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
  return '<div class="objenv"><h4>地形／環境</h4>'
-  +(showTerrain?'<div>地形：'+ti.name+'（'+ti.move+'）　肥力：'+fert.toFixed(2)+'</div>':'')
+  +(showTerrain?'<div>地形：'+ti.name+(fert>0?'　肥力：'+Math.round(fert*100)+'%':'')+'</div>':'')
   +(ob?'<div>'+(ob.indoor?' 室內'+(room?'（'+(ROOM_ZH[room.label_key]||room.purpose)+'）':''):' 室外')+'</div>':'')
   +(snap.outdoor_temp!=null?'<div>室外溫度：'+snap.outdoor_temp.toFixed(0)+'°C</div>':'')
   +'</div>';}
 function renderObjInfo(){
  if(!selObj||!snap)return;
+ // T-WEB-71 sync moving selection coords before popup placement
+ if(selObj.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===selObj.id);
+  if(a){selObj.x=a.x;selObj.y=a.y;}}
+ if(selObj.type==='caravan'){const c=caravanNow();
+  if(c){selObj.x=c.x;selObj.y=c.y;}}
  showObjPopup(selObj.x,selObj.y);
  const o=selObj;let extra='';
- if(o.type==='zone'&&o.kind===5){
+ if(o.type==='zone'&&(o.kind===5||o.kind===9)){
   const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   extra='<div>此格物品：'+(here.length?here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'無')+'</div>';
  }else if(o.type==='zone'&&o.kind===7){
@@ -2213,7 +2386,7 @@ function renderObjInfo(){
    const def=(snap.crop_defs||[]).find(c=>c.id===z.crop);
    const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'—';
    extra=`<div>作物：${I18N.crop[z.crop]||z.crop||'馬鈴薯'}${def?'（生長 '+def.grow_days+' 天，適季 '+def.seasons.map(sn=>I18N.season[sn]).join('／')+'，最低肥力 '+def.min_fertility+'）':''}<br>`
-    +`肥力：${(z.fertility??0).toFixed(2)}<br>`
+    +`肥力：${Math.round((z.fertility??0)*100)}%<br>`
     +((z.moisture??cr.moisture)!=null||z.irrigated!=null
       ?`土壤濕度：${(z.moisture??cr.moisture)!=null?Math.round((z.moisture??cr.moisture)*100)+'%':'—'}${cr.moisture!=null&&z.moisture!=null?'（作物 '+Math.round(cr.moisture*100)+'%）':''}　灌溉狀態：${z.irrigated?' 已灌溉':'未灌溉'}<br>`:'')
     +(z.plant_crop?`生長進度：${Math.round((z.growth||0)*100)}%${z.mature?'（已成熟）':''}`:'尚未播種')
@@ -2236,7 +2409,7 @@ function renderObjInfo(){
   const items=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
    const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15}[o.kind]??0;
-   extra='<div>肥力：'+fert.toFixed(2)
+   extra='<div>'+(fert>0?'肥力：'+Math.round(fert*100)+'%':'')
    +(items.length?'<br>地面物品：'+items.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'')
    +((o.kind===5||o.kind===6)?'<br> 取水：生水 ×'+((snap.water&&snap.water.fetch_yield)||4)+'／次':'')
    +(()=>{const w=(snap.wires||[]).find(w=>w.x===o.x&&w.y===o.y);
@@ -2274,11 +2447,10 @@ function renderObjInfo(){
      +(o.kind===22?'燃料（木材）：'+(ob.fuel||0).toFixed(2)+'<br>':'')
      +(o.kind===23?'儲電容量：'+(ob.battery_capacity||200)+'／顆<br>':'')
      +'</div>';}
-   if(([4,6,11,12,13,14,15,16,20,21,22,23,24,25,33].includes(o.kind)&&ob.fault_risk>0)||ob.burning||ob.broken)
-    extra+=`<div>${ob.burning?' <b style="color:var(--vermillion-ink)">起火中</b><br>':''}`
-     +(ob.broken?(o.kind===13?' <b style="color:var(--warn-ink)">水缸破損漏水</b><br>':' <b style="color:var(--warn-ink)">設備故障</b><br>'):'')
-     +`使用次數：${ob.uses||0}（維修後 ${ob.uses_since_maintenance||0} 次）<br>`
-     +`故障風險：${(100*(ob.fault_risk||0)).toFixed(2)}%／次</div>`;
+   if(ob.burning||ob.broken||(ob.fault_risk||0)>=0.01)
+    extra+=`<div>${ob.burning?' <b style="color:var(--vermillion-ink)">起火中</b>':''}`
+     +(ob.broken?(o.kind===13?' <b style="color:var(--warn-ink)">水缸破損漏水</b>':' <b style="color:var(--warn-ink)">設備故障，需維修</b>')
+       :(!ob.burning?' <b style="color:var(--warn-ink)">故障風險高，建議維修保養</b>':''))+'</div>';
     +(o.kind===2?`<div>材質：${{wood:'木牆（成本木材×2）',stone:'石牆（成本石磚×2）',metal:'金屬牆（成本鋼材×2）'}[ob.material||'wood']}</div>`:'');
   }
  }else if(o.type==='decor'){
@@ -2292,13 +2464,15 @@ function renderObjInfo(){
   const st={arriving:'前往營地中',trading:'停留交易中',leaving:'離開中'}[c.state]||c.state||'停留中';
   const goods=Object.keys(c.stock||{}).filter(k=>(c.stock[k]||0)>0).sort()
    .map(k=>(STOCK_ZH[k]||itemZh(k))+' ×'+c.stock[k]
-     +((c.prices||{})[k]?'（買價 '+c.prices[k].buy+'）':'')).join('、');
+     +((c.prices||{})[k]?'（買價 '+fmtPrice(c.prices[k].buy)+'）':'')).join('、');
   extra=`<div>狀態：${st}<br>停留至 ${fmtDayTime(c.leaves_tick)}`
    +`<br>持有標準電池：${(snap.trade&&snap.trade.batteries)??0}`
    +(goods?`<br>貨物：${goods}`:'')+'</div>';}
  if(o.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===o.id);
   if(r)extra=`<div>領域：${r.domain}<br>剩餘拾荒次數：${r.charges}<br>${r.discovered?'已發現':'未探索'}</div>`;}
  if(o.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===o.id);
+  if(!a){closeObjPopup();return;} // animal gone (dead/left): close cleanly
+  o.x=a.x;o.y=a.y; // T-WEB-71 selection tracks the animal, popup follows
   if(a)extra=`<div>健康：${Math.round(a.health)}　飢餓：${Math.round(a.hunger)}<br>${a.tamed?'已馴養':'野生'}${a.pet?'（寵物）':''}<br>產出：${a.product||'—'}　肉 ×${a.meat_yield}／皮 ×${a.leather_yield}</div>`;}
  if(o.type==='item'){const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   extra='<div>此格物品：'+here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count+(i.freshness!=null?'（新鮮度 '+Math.round(i.freshness*100)+'%）':'')).join('、')+'</div>';}
@@ -2308,26 +2482,25 @@ function renderObjInfo(){
   const prog=bp.work_total>0?Math.round((1-bp.work_left/bp.work_total)*100):0;
   const mats=Object.entries(bp.needs||{}).map(([k,v])=>{
    const d=bp.delivered?.[k]||0;
-   return `<div>材料 ${STOCK_ZH[k]||k}：已交付 ${d}／需求 ${v}${d<v?'，缺 '+(v-d):' '}</div>`}).join('')
+   return `<div${d<v?' style="color:#B42318;font-weight:700"':''}>材料 ${STOCK_ZH[k]||k}：已交付 ${d}／需求 ${v}${d<v?'，缺 '+(v-d):' '}</div>`}).join('')
    ||'<div>材料：無（搬移／免費區域）</div>';
   const worker=snap.pawns.find(p=>p.job_target&&p.job_target.x===o.x&&p.job_target.y===o.y
    &&(p.job==='core:build_blueprint'||p.job==='core:deliver'||p.job==='core:move_object'));
   document.getElementById('objinfo').innerHTML=
-   `<b>藍圖：${BP_ZH[bp.structure]||bp.structure}</b> <span style="opacity:.7">座標 ${o.x},${o.y}</span>`
+   `<b>藍圖：${BP_ZH[bp.structure]||bp.structure}</b>`
    +mats
    +`<div>施工進度：${prog}%（剩 ${bp.work_left}/${bp.work_total}）</div>`
    +`<div>${worker?'施工者：'+worker.name+'（'+jobZh(worker.job)+'）':'目前無人施工'}</div>`
-   +objEnvHtml(o);
+   ;
   return;
  }
  // T-WEB-43: popup = data only; explanations live in the
  // tutorial/help tab (renderHelpList), not in every popup.
- const move=o.type==='object'?`<div>${(OBJ_INFO[o.kind]||{move:'—'}).move}</div>`
-  :o.type==='terrain'?`<div>${TERRAIN_INFO[o.kind].move}</div>`:'';
+ const move=''; // T-WEB-72 popup: no move-cost/coordinate filler
  document.getElementById('objinfo').innerHTML=
   '<div class="objsel">'
-  +`<b>${objTitle(o)}</b> <span style="opacity:.7">座標 ${o.x},${o.y}</span>${move}${extra}`
-  +'</div>'+objEnvHtml(o);
+  +`<b>${objTitle(o)}</b>${move}${extra}`
+  +'</div>';
 }
 function pickObject(x,y,fx,fy){
  // pending blueprint on the exact cell wins (施工/取消 from its card)
@@ -2637,19 +2810,101 @@ function drawWaterField(){ // continuous river, drawn once under terrain tiles
   ctx.moveTo((x+dx)*T,(y+dy)*T);
   ctx.quadraticCurveTo((x+dx+0.16)*T,(y+dy-0.07)*T,(x+dx+0.34)*T,(y+dy)*T);}
  ctx.stroke();}
-function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
+function terrainAt(x,y){if(!snap||!snap.terrain)return 0;
+ return (x>=0&&y>=0&&x<snap.w&&y<snap.h)?snap.terrain[y*snap.w+x]:0;}
+function wallDoorAt(x,y){const set=window._wallDoorSet;
+ return !!(set&&set.has(x+','+y));}
+// T-WEB-69 (Hu: floor/door/outdoor paving junctions auto-complete):
+// paved surfaces (floor 2 / road 3, dirt 1 soft) autotile against
+// every neighbour -- same material: pattern is global (plank rows /
+// stone slabs keyed by world row, not per cell) so seams continue
+// across cells; different paving: blend strip + joint line at the
+// boundary; grass/sand/snow: edge trim board / curb + corner posts;
+// wall/door neighbour: no trim, paving meets the wall base /
+// threshold flush; diagonal-only contact: corner filler completes
+// the join; concave corner: inner notch trim.
+const PAVE_COL={1:'#6a5638',2:'#b08c5c',3:'#7d7668'};
+function paveJunction(x,y,tc){
+ const px=x*T,py=y*T;
+ const dirs=[[0,-1],[0,1],[-1,0],[1,0]]; // N S W E
+ const trim=tc===2?'#7a5c38':tc===3?'#5d574c':'rgba(84,66,42,0.8)';
+ const trimW=Math.max(1.5,T*0.07);
+ for(const [dx,dy] of dirs){
+  const nx=x+dx,ny=y+dy,nt=terrainAt(nx,ny);
+  if(nt===tc)continue;                 // same paving: seamless
+  if(wallDoorAt(nx,ny))continue;       // meets wall base/threshold
+  const horiz=dy!==0;                  // edge runs horizontally
+  const ex=horiz?px:(dx<0?px:px+T), ey=horiz?(dy<0?py:py+T):py;
+  if(PAVE_COL[nt]!==undefined){        // different paving: blend+jont
+   const bw=T*0.16;
+   const g=ctx.createLinearGradient(
+     horiz?px:ex-(dx>0?bw:0), horiz?ey-(dy>0?bw:0):py,
+     horiz?px:ex+(dx>0?0:bw), horiz?ey+(dy>0?0:bw):py);
+   const c=PAVE_COL[nt];
+   g.addColorStop(0,'rgba(0,0,0,0)');
+   g.addColorStop(1,c+'cc');
+   ctx.fillStyle=g;
+   if(horiz)ctx.fillRect(px,dy>0?ey-bw:ey,T,bw);
+   else ctx.fillRect(dx>0?ex-bw:ex,py,bw,T);
+   ctx.strokeStyle='rgba(46,38,26,0.65)';ctx.lineWidth=Math.max(1,T*0.045);
+   ctx.beginPath();
+   if(horiz){ctx.moveTo(px,ey);ctx.lineTo(px+T,ey);}
+   else{ctx.moveTo(ex,py);ctx.lineTo(ex,py+T);}
+   ctx.stroke();
+  }else if(tc===1){                    // dirt feathers into nature
+   const bw=T*0.3;
+   const g=ctx.createLinearGradient(
+     horiz?px:ex-(dx>0?bw:0), horiz?ey-(dy>0?bw:0):py,
+     horiz?px:ex+(dx>0?0:bw), horiz?ey+(dy>0?0:bw):py);
+   g.addColorStop(0,'rgba(106,86,56,0)');
+   g.addColorStop(1,'rgba(106,86,56,0.55)');
+   ctx.fillStyle=g;
+   if(horiz)ctx.fillRect(px,dy>0?ey-bw:ey,T,bw);
+   else ctx.fillRect(dx>0?ex-bw:ex,py,bw,T);
+  }else{                               // exposed edge: trim/curb
+   ctx.fillStyle=trim;
+   if(horiz)ctx.fillRect(px,dy>0?ey-trimW:ey,T,trimW);
+   else ctx.fillRect(dx>0?ex-trimW:ex,py,trimW,T);
+   ctx.fillStyle='rgba(255,244,220,0.28)'; // worn top highlight
+   if(horiz)ctx.fillRect(px,dy>0?ey-trimW:ey+trimW-1,T,1);
+   else ctx.fillRect(dx>0?ex-trimW:ex+trimW-1,py,1,T);
+  }}
+ // corners: diagonal completion + concave notch + trim corner post
+ for(const [dx,dy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){
+  const diag=terrainAt(x+dx,y+dy)===tc;
+  const sideA=terrainAt(x+dx,y)===tc||wallDoorAt(x+dx,y);
+  const sideB=terrainAt(x,y+dy)===tc||wallDoorAt(x,y+dy);
+  const cx=dx<0?px:px+T, cy=dy<0?py:py+T, r=T*0.5;
+  if(diag&&!sideA&&!sideB){ // diagonal touch: filler wedge joins them
+   ctx.fillStyle=PAVE_COL[tc];
+   ctx.beginPath();ctx.moveTo(cx,cy);
+   ctx.lineTo(cx-dx*r,cy);ctx.lineTo(cx,cy-dy*r);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='rgba(46,38,26,0.5)';ctx.lineWidth=1;ctx.stroke();
+  }else if(!diag&&sideA&&sideB&&tc!==1){ // concave inner corner notch
+   ctx.fillStyle=trim;
+   ctx.fillRect(dx<0?px:px+T-trimW,dy<0?py:py+T-trimW,trimW,trimW);
+  }else if(!sideA&&!sideB&&tc!==1){ // exposed convex corner post
+   ctx.fillStyle=trim;
+   ctx.fillRect(dx<0?px:px+T-trimW,dy<0?py:py+T-trimW,trimW,trimW);
+  }}}
+function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  // codes: 1 dirt, 2 floor, 3 road, 4 sand, 5 shallow water (core Terrain)
- // NOTE: this function was called but never defined until 2026-12-29;
- // the first non-grass cell threw and froze the whole render loop.
  const px=x*T,py=y*T;
  const hsh=((x*31+y*17)%97)/97; // deterministic per-cell variation
  if(tc===1){ctx.fillStyle='rgba(106,86,56,0.55)';ctx.fillRect(px,py,T,T);
   ctx.fillStyle='rgba(84,66,42,0.5)';
   ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7);ctx.fill();}
- else if(tc===2){ctx.fillStyle='#9a7a52';ctx.fillRect(px,py,T,T);
-  ctx.strokeStyle='rgba(70,50,30,0.55)';ctx.lineWidth=1;
-  for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(px,py+T*i/4);ctx.lineTo(px+T,py+T*i/4);ctx.stroke();}
-  ctx.strokeStyle='rgba(60,42,24,0.8)';ctx.strokeRect(px+0.5,py+0.5,T-1,T-1);}
+ else if(tc===2){ // T-WEB-69 planks: global rows, joints staggered
+  // by world row so the floor reads as one surface across cells
+  for(let r=0;r<4;r++){const row=y*4+r;
+   const rh=((row*37)%89)/89;
+   ctx.fillStyle=rh<0.33?'#b28e5e':rh<0.66?'#ae8a5b':'#b59368';
+   ctx.fillRect(px,py+T*r/4,T,T/4+0.5);
+   ctx.strokeStyle='rgba(90,64,36,0.35)';ctx.lineWidth=1;
+   ctx.beginPath();ctx.moveTo(px,py+T*r/4);ctx.lineTo(px+T,py+T*r/4);ctx.stroke();
+   const jx=((row*53)%10)/10; // joint position within the row span
+   ctx.beginPath();ctx.moveTo(px+T*jx,py+T*r/4);
+   ctx.lineTo(px+T*jx,py+T*(r+1)/4);ctx.stroke();}}
  else if(tc===7){ // T-CORE-15 snow surface: white-blue drift,
   // soft shadow hollow + sparkle, no grid seam (neighbours same)
   ctx.fillStyle=hsh<0.5?'#eef3f8':'#e6edf5';ctx.fillRect(px,py,T,T);
@@ -2657,11 +2912,22 @@ function drawTerrainTile(x,y,tc){ // layer 1 terrain over grass base
   ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.72,T*0.42,T*0.16,0,0,7);ctx.fill();
   ctx.fillStyle='rgba(255,255,255,0.9)';
   ctx.beginPath();ctx.arc(px+T*(0.2+hsh*0.6),py+T*(0.25+hsh*0.4),Math.max(1,T*0.035),0,7);ctx.fill();}
- else if(tc===3){ctx.fillStyle='#7d7668';ctx.fillRect(px,py,T,T);
-  ctx.fillStyle='rgba(90,84,74,0.6)';
-  ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.22,T*0.16);
-  ctx.fillRect(px+T*0.15,py+T*(0.55+hsh*0.3),T*0.2,T*0.15);}
+ else if(tc===3){ // T-WEB-69 road slabs: global staggered courses
+  for(let r=0;r<3;r++){const row=y*3+r;
+   const rh=((row*41)%83)/83;
+   ctx.fillStyle=rh<0.5?'#7d7668':'#797165';
+   ctx.fillRect(px,py+T*r/3,T,T/3+0.5);
+   ctx.strokeStyle='rgba(66,60,50,0.55)';ctx.lineWidth=1;
+   ctx.beginPath();ctx.moveTo(px,py+T*r/3);ctx.lineTo(px+T,py+T*r/3);ctx.stroke();
+   const off=(row%2)?0.25:0.75; // staggered slab joints
+   for(const jx of [off-0.5,off,off+0.5]){
+    if(jx<0||jx>1)continue;
+    ctx.beginPath();ctx.moveTo(px+T*jx,py+T*r/3);
+    ctx.lineTo(px+T*jx,py+T*(r+1)/3);ctx.stroke();}}
+  ctx.fillStyle='rgba(90,84,74,0.5)';
+  ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.18,T*0.12);}
  // tc 4/5/6 sand+water: drawn by drawWaterField (continuous field)
+ if(!raw&&(tc===1||tc===2||tc===3))paveJunction(x,y,tc);
 }
 function drawStockpile(x,y,set){ // ground zone, not an object sprite (RimWorld stockpile zone)
  const px=x*T,py=y*T;
@@ -2865,64 +3131,92 @@ function drawCraftingBench(x,y,active){drawWorkbench(x,y,false);const px=x*T,py=
  ctx.moveTo(px+T*0.16+saw,py+T*0.68);ctx.lineTo(px+T*0.62+saw,py+T*0.3);ctx.stroke();
  ctx.fillStyle='#8a5a34';rr(px+T*0.6+saw,py+T*0.2,T*0.2,T*0.14,T*0.03);ctx.fill(); // saw handle
  if(active)drawSparks(px+T*0.4,py+T*0.5,animHash(x,y));}
-function floorUnderlay(x,y){ // T-WEB-52: wall/door cell sits on the
- // building floor when any neighbour is floor (tc2), so the wall base
- // aligns with the interior floor edge instead of a grass strip.
- if(!snap||!snap.terrain)return;
- const tc=(xx,yy)=>(xx>=0&&yy>=0&&xx<snap.w&&yy<snap.h)?snap.terrain[yy*snap.w+xx]:0;
- if(tc(x,y)===2||tc(x-1,y)===2||tc(x+1,y)===2||tc(x,y-1)===2||tc(x,y+1)===2)
-  drawTerrainTile(x,y,2);}
-function drawWall(x,y,set,material){ // autotile by neighbour mask:
- // horizontal / vertical / corner / T / cross / end / pillar, with
- // wood / stone / metal material appearance (Hu 2026-12-29)
+function fmtPrice(v){return (Math.round((+v||0)*10)/10).toFixed(1);}
+function floorAt(x,y){if(!snap||!snap.terrain)return false;
+ return x>=0&&y>=0&&x<snap.w&&y<snap.h&&snap.terrain[y*snap.w+x]===2;}
+function floorUnderlay(x,y,th){ // T-WEB-68/69: floor completes up
+ // to the wall base on EVERY side that has floor (interior, outdoor
+ // paving against the exterior wall, partition wall with floor both
+ // sides, corner diagonal) -- union of side rects, never spilling
+ // past the wall band on a side without floor.
  const px=x*T,py=y*T;
- floorUnderlay(x,y);
+ th=th||0.34;
+ const fE=floorAt(x+1,y),fW=floorAt(x-1,y),
+       fS=floorAt(x,y+1),fN=floorAt(x,y-1);
+ const rects=[];
+ if(fE)rects.push([th,0,1-th,1]);
+ if(fW)rects.push([0,0,1-th,1]);
+ if(fS)rects.push([0,th,1,1-th]);
+ if(fN)rects.push([0,0,1,1-th]);
+ if(!rects.length){ // corner cell: diagonal floor quadrant only
+  for(const [dx,dy] of [[1,1],[1,-1],[-1,1],[-1,-1]])
+   if(floorAt(x+dx,y+dy))
+    rects.push([dx>0?th:0,dy>0?th:0,1-th,1-th]);
+  if(!rects.length&&floorAt(x,y))rects.push([0,0,1,1]);
+  if(!rects.length)return;}
+ ctx.save();ctx.beginPath();
+ for(const r of rects)ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);
+ ctx.clip();drawTerrainTile(x,y,2,true);ctx.restore();
+ // skirting line where floor meets the inner wall face
+ ctx.strokeStyle='rgba(70,48,24,0.55)';ctx.lineWidth=Math.max(1,T*0.04);
+ ctx.beginPath();
+ if(fE&&!fW){ctx.moveTo(px+th*T,py);ctx.lineTo(px+th*T,py+T);}
+ if(fW&&!fE){ctx.moveTo(px+(1-th)*T,py);ctx.lineTo(px+(1-th)*T,py+T);}
+ if(fS&&!fN){ctx.moveTo(px,py+th*T);ctx.lineTo(px+T,py+th*T);}
+ if(fN&&!fS){ctx.moveTo(px,py+(1-th)*T);ctx.lineTo(px+T,py+(1-th)*T);}
+ ctx.stroke();}
+function drawWall(x,y,set,material){ // autotile by neighbour mask
+ // T-WEB-68 (Hu screenshot「牆壁還是不行」): the band was centred
+ // in its tile with floor underlay full-tile, so walls looked like
+ // inner trim floating on spilled floor and corners notched.
+ // Now the band sits flush toward the exterior (interior = floor
+ // side), floor shows only inside, and the L corner is one piece.
+ const px=x*T,py=y*T;
  const N=set.has(x+','+(y-1)),S=set.has(x+','+(y+1)),
        W=set.has((x-1)+','+y),E=set.has((x+1)+','+y);
  const mat=material||'wood';
- const pal={wood:{base:'#7d5f3a',top:'#9a7a52',line:'rgba(52,36,18,0.85)',tex:'rgba(70,48,24,0.55)'},
-   stone:{base:'#76767e',top:'#9a9aa2',line:'rgba(38,38,44,0.85)',tex:'rgba(52,52,60,0.55)'},
+ const pal={wood:{base:'#7d5f3a',top:'#a37f52',line:'rgba(52,36,18,0.9)',tex:'rgba(70,48,24,0.55)'},
+   stone:{base:'#76767e',top:'#9a9aa2',line:'rgba(38,38,44,0.9)',tex:'rgba(52,52,60,0.55)'},
    metal:{base:'#5c6878',top:'#8292a6',line:'rgba(26,32,42,0.9)',tex:'rgba(210,225,240,0.5)'}}[mat]
-   ||{base:'#7d5f3a',top:'#9a7a52',line:'rgba(52,36,18,0.85)',tex:'rgba(70,48,24,0.55)'};
- // wall thickness by material (Hu: wood thinner, stone thicker,
- // never a full tile): wood 0.30 / metal 0.40 / stone 0.50 tile
- const th={wood:0.30,metal:0.40,stone:0.50}[mat]||0.30;
- const a=(1-th)/2,b=(1+th)/2;
- // T-WEB-66 (Hu: 轉角木板還是沒做好): draw the wall as two
- // continuous runs (horizontal + vertical), not centre+arm
- // rects. Plank grain follows its run and the two runs meet at
- // a 45-degree mitre across the corner block -- grain never
- // crosses into the other run (old code drew both grain sets
- // full-tile, so corners showed a # grid).
- const hRun=(E||W||(!N&&!S))?[W?0:a,a,(E?1:b)-(W?0:a),th]:null;
- const vRun=(N||S)?[a,N?0:a,th,(S?1:b)-(N?0:a)]:null;
+   ||{base:'#7d5f3a',top:'#a37f52',line:'rgba(52,36,18,0.9)',tex:'rgba(70,48,24,0.55)'};
+ const th={wood:0.34,metal:0.42,stone:0.52}[mat]||0.34;
+ const a=(1-th)/2;
+ // interior direction from floor neighbours (incl. diagonals so
+ // corners know their inside); band flush to the opposite edge
+ let ix=(floorAt(x+1,y)?1:0)-(floorAt(x-1,y)?1:0);
+ let iy=(floorAt(x,y+1)?1:0)-(floorAt(x,y-1)?1:0);
+ if(!ix&&!iy){ // corner cell: interior is the diagonal floor
+  ix=(floorAt(x+1,y-1)||floorAt(x+1,y+1)?1:0)-(floorAt(x-1,y-1)||floorAt(x-1,y+1)?1:0);
+  iy=(floorAt(x-1,y+1)||floorAt(x+1,y+1)?1:0)-(floorAt(x-1,y-1)||floorAt(x+1,y-1)?1:0);}
+ const vx=ix>0?0:ix<0?1-th:a;   // vertical band x offset
+ const hy=iy>0?0:iy<0?1-th:a;   // horizontal band y offset
+ floorUnderlay(x,y,th);
+ const hRun=(E||W||(!N&&!S))?[W?0:vx,hy,(E?1:vx+th)-(W?0:vx),th]:null;
+ const vRun=(N||S)?[vx,N?0:hy,th,(S?1:hy+th)-(N?0:hy)]:null;
  const runs=[hRun,vRun].filter(Boolean);
  const corner=(E&&S&&!N&&!W)||(W&&S&&!N&&!E)
    ||(E&&N&&!S&&!W)||(W&&N&&!S&&!E);
- // mitre diagonal: convex corner -> concave corner of centre block
+ // mitre across the corner block [vx,hy]-[vx+th,hy+th]
  const mitre=!corner?null
-   :(E&&S)?[[a,a],[b,b],[1,a]]      // horiz grain NE of diagonal
-   :(W&&N)?[[a,a],[b,b],[0,b]]      // horiz grain SW
-   :(W&&S)?[[b,a],[a,b],[0,a]]      // horiz grain NW
-   :[[b,a],[a,b],[1,b]];            // E&&N horiz grain SE
+   :(E&&S)?[[vx,hy],[vx+th,hy+th],[1,hy]]
+   :(W&&N)?[[vx,hy],[vx+th,hy+th],[0,hy+th]]
+   :(W&&S)?[[vx+th,hy],[vx,hy+th],[0,hy]]
+   :[[vx+th,hy],[vx,hy+th],[1,hy+th]];
  const fillRuns=(style,rects,dy)=>{ctx.fillStyle=style;
    for(const r of rects)ctx.fillRect(px+r[0]*T,py+(r[1]+dy)*T,r[2]*T,r[3]*T);};
- fillRuns('rgba(0,0,0,0.30)',runs,0.07); // ground shadow
+ fillRuns('rgba(0,0,0,0.28)',runs,0.06);
  fillRuns(pal.base,runs,0);
- // top face: same runs inset only on exposed perpendicular
- // sides, so the top is one continuous L with no step/seam.
+ // top face inset on exposed sides only, continuous through corner
  const topRuns=[];
- if(hRun)topRuns.push([hRun[0],a+(N?0:0.04),hRun[2],
-   th-(N?0:0.04)-(S?0:0.04)]);
- if(vRun)topRuns.push([a+(W?0:0.04),vRun[1],
-   th-(W?0:0.04)-(E?0:0.04),vRun[3]]);
+ if(hRun)topRuns.push([hRun[0],hy+(hy>0?0.035:0),hRun[2],
+   th-(hy>0?0.035:0)-(hy+th<1?0.035:0)]);
+ if(vRun)topRuns.push([vx+(vx>0?0.035:0),vRun[1],
+   th-(vx>0?0.035:0)-(vx+th<1?0.035:0),vRun[3]]);
  fillRuns(pal.top,topRuns,0);
- // texture per run, clipped to that run and to its mitre side
  const clipRun=(r,horiz)=>{ctx.beginPath();
    ctx.rect(px+r[0]*T,py+r[1]*T,r[2]*T,r[3]*T);ctx.clip();
    if(mitre){ctx.beginPath();const [p1,p2,test]=mitre;
      const tp=horiz?test:[test[0]===0?1:0,test[1]===0?1:0];
-     // half-plane through p1-p2 containing tp (opposite for vert)
      const dx=p2[0]-p1[0],dy=p2[1]-p1[1];
      let nx=-dy,ny=dx;
      if((tp[0]-p1[0])*nx+(tp[1]-p1[1])*ny<0){nx=-nx;ny=-ny;}
@@ -2934,68 +3228,97 @@ function drawWall(x,y,set,material){ // autotile by neighbour mask:
  ctx.strokeStyle=pal.tex;ctx.lineWidth=1;
  if(mat==='wood'){
   if(hRun){ctx.save();clipRun(hRun,true);ctx.beginPath();
-   for(const f of [a+th*0.3,b-th*0.3]){
+   for(const f of [hy+th*0.33,hy+th*0.67]){
      ctx.moveTo(px+hRun[0]*T,py+f*T);
      ctx.lineTo(px+(hRun[0]+hRun[2])*T,py+f*T);}
-   // butt joint seam mid-cell on straight runs (not at corner)
-   if(!corner){ctx.moveTo(px+0.5*T,py+a*T);ctx.lineTo(px+0.5*T,py+b*T);}
+   if(!corner){ctx.moveTo(px+0.5*T,py+hy*T);ctx.lineTo(px+0.5*T,py+(hy+th)*T);}
    ctx.stroke();ctx.restore();}
   if(vRun){ctx.save();clipRun(vRun,false);ctx.beginPath();
-   for(const f of [a+th*0.3,b-th*0.3]){
+   for(const f of [vx+th*0.33,vx+th*0.67]){
      ctx.moveTo(px+f*T,py+vRun[1]*T);
      ctx.lineTo(px+f*T,py+(vRun[1]+vRun[3])*T);}
-   if(!corner){ctx.moveTo(px+a*T,py+0.5*T);ctx.lineTo(px+b*T,py+0.5*T);}
+   if(!corner){ctx.moveTo(px+vx*T,py+0.5*T);ctx.lineTo(px+(vx+th)*T,py+0.5*T);}
    ctx.stroke();ctx.restore();}
  }else if(mat==='stone'){
   if(hRun){ctx.save();clipRun(hRun,true);ctx.beginPath();
-   ctx.moveTo(px+hRun[0]*T,py+0.5*T);
-   ctx.lineTo(px+(hRun[0]+hRun[2])*T,py+0.5*T);
-   ctx.moveTo(px+0.25*T,py+a*T);ctx.lineTo(px+0.25*T,py+b*T);
-   ctx.moveTo(px+0.75*T,py+a*T);ctx.lineTo(px+0.75*T,py+b*T);
+   ctx.moveTo(px+hRun[0]*T,py+(hy+th/2)*T);
+   ctx.lineTo(px+(hRun[0]+hRun[2])*T,py+(hy+th/2)*T);
+   for(const f of [0.25,0.75]){ctx.moveTo(px+f*T,py+hy*T);ctx.lineTo(px+f*T,py+(hy+th)*T);}
    ctx.stroke();ctx.restore();}
   if(vRun){ctx.save();clipRun(vRun,false);ctx.beginPath();
-   ctx.moveTo(px+0.5*T,py+vRun[1]*T);
-   ctx.lineTo(px+0.5*T,py+(vRun[1]+vRun[3])*T);
-   ctx.moveTo(px+a*T,py+0.25*T);ctx.lineTo(px+b*T,py+0.25*T);
-   ctx.moveTo(px+a*T,py+0.75*T);ctx.lineTo(px+b*T,py+0.75*T);
+   ctx.moveTo(px+(vx+th/2)*T,py+vRun[1]*T);
+   ctx.lineTo(px+(vx+th/2)*T,py+(vRun[1]+vRun[3])*T);
+   for(const f of [0.25,0.75]){ctx.moveTo(px+vx*T,py+f*T);ctx.lineTo(px+(vx+th)*T,py+f*T);}
    ctx.stroke();ctx.restore();}
- }else{ // metal panel seam per run + rivets
+ }else{
   ctx.beginPath();
-  if(hRun){ctx.moveTo(px+0.5*T,py+a*T);ctx.lineTo(px+0.5*T,py+b*T);}
-  if(vRun){ctx.moveTo(px+a*T,py+0.5*T);ctx.lineTo(px+b*T,py+0.5*T);}
+  if(hRun){ctx.moveTo(px+0.5*T,py+hy*T);ctx.lineTo(px+0.5*T,py+(hy+th)*T);}
+  if(vRun){ctx.moveTo(px+vx*T,py+0.5*T);ctx.lineTo(px+(vx+th)*T,py+0.5*T);}
   ctx.stroke();
   ctx.fillStyle=pal.tex;
-  for(const [fx,fy] of [[a+0.1,a+0.1],[b-0.1,a+0.1],[a+0.1,b-0.1],[b-0.1,b-0.1]]){
+  for(const [fx,fy] of [[vx+0.08,hy+0.08],[vx+th-0.08,hy+0.08],[vx+0.08,hy+th-0.08],[vx+th-0.08,hy+th-0.08]]){
     ctx.beginPath();ctx.arc(px+fx*T,py+fy*T,Math.max(1,T*0.035),0,7);
     ctx.fill();}}
- if(mitre){ // mitre joint line + corner nails
-  ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1,T*0.045);
+ if(mitre){
+  ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1,T*0.04);
   ctx.beginPath();
   ctx.moveTo(px+mitre[0][0]*T,py+mitre[0][1]*T);
-  ctx.lineTo(px+mitre[1][0]*T,py+mitre[1][1]*T);ctx.stroke();
-  ctx.fillStyle=pal.line;
-  for(const t of [0.3,0.7]){ctx.beginPath();
-    ctx.arc(px+(mitre[0][0]+(mitre[1][0]-mitre[0][0])*t)*T,
-      py+(mitre[0][1]+(mitre[1][1]-mitre[0][1])*t)*T,
-      Math.max(1,T*0.04),0,7);ctx.fill();}}
- // exposed edges from the 3x3 zone grid (no internal seams)
- ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1.5,T*0.07);
+  ctx.lineTo(px+mitre[1][0]*T,py+mitre[1][1]*T);ctx.stroke();}
+ // outline: edges between filled band and empty sub-rects of the
+ // 3x3 subdivision -- exact L/T/cross outline, no internal seams,
+ // continuation edges at tile borders suppressed by neighbour runs
+ const xs=[0,vx,vx+th,1],ys=[0,hy,hy+th,1];
+ const filled=(i,j)=>{const cx=(xs[i]+xs[i+1])/2,cy=(ys[j]+ys[j+1])/2;
+   return runs.some(r=>cx>=r[0]&&cx<=r[0]+r[2]&&cy>=r[1]&&cy<=r[1]+r[3]);};
+ ctx.strokeStyle=pal.line;ctx.lineWidth=Math.max(1.5,T*0.06);
  ctx.beginPath();
- const seg=(x1,y1,x2,y2)=>{ctx.moveTo(px+x1*T,py+y1*T);
-   ctx.lineTo(px+x2*T,py+y2*T);};
- // centre-block exposed edges (incl. corner inner notch)
- if(!N)seg(a,a,b,a); if(!S)seg(a,b,b,b);
- if(!W)seg(a,a,a,b); if(!E)seg(b,a,b,b);
- if(E&&!N)seg(b,a,1,a); if(E&&!S)seg(b,b,1,b);
- if(W&&!N)seg(0,a,a,a); if(W&&!S)seg(0,b,a,b);
- if(N&&!W)seg(a,0,a,a); if(N&&!E)seg(b,0,b,a);
- if(S&&!W)seg(a,b,a,1); if(S&&!E)seg(b,b,b,1);
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++){if(!filled(i,j))continue;
+   const x0=xs[i],x1=xs[i+1],y0=ys[j],y1=ys[j+1];
+   if(j===0? !N : !filled(i,j-1)){ctx.moveTo(px+x0*T,py+y0*T);ctx.lineTo(px+x1*T,py+y0*T);}
+   if(j===2? !S : !filled(i,j+1)){ctx.moveTo(px+x0*T,py+y1*T);ctx.lineTo(px+x1*T,py+y1*T);}
+   if(i===0? !W : !filled(i-1,j)){ctx.moveTo(px+x0*T,py+y0*T);ctx.lineTo(px+x0*T,py+y1*T);}
+   if(i===2? !E : !filled(i+1,j)){ctx.moveTo(px+x1*T,py+y0*T);ctx.lineTo(px+x1*T,py+y1*T);}}
  ctx.stroke();}
 
 // ---- cabin furniture / living devices (top-down canvas) ----
+function drawThreshold(x,y,wallSet){ // T-WEB-69 (Hu: door too):
+ // doorway floor completes across the whole cell -- apron strip in
+ // the opening width from interior floor to the exterior ground
+ // (grass/road/floor), threshold board under the panel, frame posts
+ // capped where they meet the wall band. No grass gap in the doorway.
+ const px=x*T,py=y*T;
+ const horiz=!wallSet||wallSet.has((x-1)+','+y)||wallSet.has((x+1)+','+y)
+  ||!(wallSet.has(x+','+(y-1))||wallSet.has(x+','+(y+1)));
+ const fIn=horiz?(floorAt(x,y+1)||floorAt(x,y-1))
+                :(floorAt(x+1,y)||floorAt(x-1,y));
+ const paved=horiz?(terrainAt(x,y+1)===3||terrainAt(x,y-1)===3)
+                  :(terrainAt(x+1,y)===3||terrainAt(x-1,y)===3);
+ if(fIn||paved){ // apron: paving continues through the opening
+  ctx.save();ctx.beginPath();
+  if(horiz)ctx.rect(px+T*0.09,py,T-T*0.18,T);
+  else ctx.rect(px,py+T*0.09,T,T-T*0.18);
+  ctx.clip();drawTerrainTile(x,y,paved&&!fIn?3:2,true);ctx.restore();}
+ // threshold board across the opening, plank grain + edge lines
+ const diy=(floorAt(x,y+1)?1:0)-(floorAt(x,y-1)?1:0);
+ const dix=(floorAt(x+1,y)?1:0)-(floorAt(x-1,y)?1:0);
+ const dcx=horiz?T/2:(dix>0?T*0.17:dix<0?T*0.83:T/2);
+ const dcy=horiz?(diy>0?T*0.17:diy<0?T*0.83:T/2):T/2;
+ ctx.fillStyle='#8a6a44';
+ if(horiz)ctx.fillRect(px+T*0.06,py+dcy-T*0.11,T-T*0.12,T*0.22);
+ else ctx.fillRect(px+dcx-T*0.11,py+T*0.06,T*0.22,T-T*0.12);
+ ctx.strokeStyle='rgba(52,36,18,0.8)';ctx.lineWidth=Math.max(1,T*0.04);
+ ctx.beginPath();
+ if(horiz){ctx.moveTo(px+T*0.06,py+dcy-T*0.11);ctx.lineTo(px+T-T*0.06,py+dcy-T*0.11);
+  ctx.moveTo(px+T*0.06,py+dcy+T*0.11);ctx.lineTo(px+T-T*0.06,py+dcy+T*0.11);
+  ctx.moveTo(px+T*0.5,py+dcy-T*0.11);ctx.lineTo(px+T*0.5,py+dcy+T*0.11);}
+ else{ctx.moveTo(px+dcx-T*0.11,py+T*0.06);ctx.lineTo(px+dcx-T*0.11,py+T-T*0.06);
+  ctx.moveTo(px+dcx+T*0.11,py+T*0.06);ctx.lineTo(px+dcx+T*0.11,py+T-T*0.06);
+  ctx.moveTo(px+dcx-T*0.11,py+T*0.5);ctx.lineTo(px+dcx+T*0.11,py+T*0.5);}
+ ctx.stroke();}
 function drawDoor(x,y,wallSet){ // T-WEB-43: thin panel in the wall band, hinge swing
  const px=x*T,py=y*T;
- floorUnderlay(x,y);
+ floorUnderlay(x,y,0.34);
+ drawThreshold(x,y,wallSet); // T-WEB-69 door junction completion
  const near=snap&&snap.pawns.some(p=>Math.abs(p.x-x)+Math.abs(p.y-y)<=1);
  const key=x+','+y;
  let open=DOOR_OPEN[key]||0;
@@ -3007,25 +3330,29 @@ function drawDoor(x,y,wallSet){ // T-WEB-43: thin panel in the wall band, hinge 
  const horiz=!wallSet||wallSet.has((x-1)+','+y)||wallSet.has((x+1)+','+y)
   ||!(wallSet.has(x+','+(y-1))||wallSet.has(x+','+(y+1)));
  const th=T*0.14, len=T*0.82; // panel thickness / length
+ const dix=(floorAt(x+1,y)?1:0)-(floorAt(x-1,y)?1:0);
+ const diy=(floorAt(x,y+1)?1:0)-(floorAt(x,y-1)?1:0);
+ const dcx=horiz?T/2:(dix>0?T*0.17:dix<0?T*0.83:T/2);
+ const dcy=horiz?(diy>0?T*0.17:diy<0?T*0.83:T/2):T/2;
  // door frame posts at both ends of the opening
  ctx.fillStyle='#5a4630';
- if(horiz){ctx.fillRect(px,py+T/2-th, T*0.09,th*2);
-  ctx.fillRect(px+T-T*0.09,py+T/2-th,T*0.09,th*2);}
- else{ctx.fillRect(px+T/2-th,py,th*2,T*0.09);
-  ctx.fillRect(px+T/2-th,py+T-T*0.09,th*2,T*0.09);}
+ if(horiz){ctx.fillRect(px,py+dcy-th, T*0.09,th*2);
+  ctx.fillRect(px+T-T*0.09,py+dcy-th,T*0.09,th*2);}
+ else{ctx.fillRect(px+dcx-th,py,th*2,T*0.09);
+  ctx.fillRect(px+dcx-th,py+T-T*0.09,th*2,T*0.09);}
  // opening shadow in the wall band
  ctx.fillStyle='rgba(0,0,0,0.16)';
- if(horiz)ctx.fillRect(px+T*0.09,py+T/2-th/2,T-T*0.18,th);
- else ctx.fillRect(px+T/2-th/2,py+T*0.09,th,T-T*0.18);
+ if(horiz)ctx.fillRect(px+T*0.09,py+dcy-th/2,T-T*0.18,th);
+ else ctx.fillRect(px+dcx-th/2,py+T*0.09,th,T-T*0.18);
  // panel: hinged at one end, swings ~80 degrees into the room
  ctx.save();
- if(horiz){ctx.translate(px+T*0.09,py+T/2);ctx.rotate(-1.4*open);
+ if(horiz){ctx.translate(px+T*0.09,py+dcy);ctx.rotate(-1.4*open);
   ctx.fillStyle='#8a6a44';ctx.fillRect(0,-th/2,len,th);
   ctx.strokeStyle='rgba(40,28,16,0.8)';ctx.lineWidth=1;
   ctx.strokeRect(0,-th/2,len,th);
   ctx.fillStyle='#d8c690';ctx.beginPath();
   ctx.arc(len-T*0.09,0,Math.max(1.5,T*0.045),0,7);ctx.fill();}
- else{ctx.translate(px+T/2,py+T*0.09);ctx.rotate(1.4*open);
+ else{ctx.translate(px+dcx,py+T*0.09);ctx.rotate(1.4*open);
   ctx.fillStyle='#8a6a44';ctx.fillRect(-th/2,0,th,len);
   ctx.strokeStyle='rgba(40,28,16,0.8)';ctx.lineWidth=1;
   ctx.strokeRect(-th/2,0,th,len);
@@ -3192,10 +3519,10 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
 // ---- prefab preview + production queue UI ----
 const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣','mood.expectation':'期望值','mood.nutrient_paste':'吃了營養膏','mood.fine_meal':'吃了精緻餐','mood.lavish_meal':'吃了豪華餐'};
-const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌',cooler:'冷氣機',passive_cooler:'被動冷卻器',vent:'通風口',drying_rack:'晾曬架',hydroponics:'水耕槽',tent:'帳篷',auto_door:'自動門',machining_bench:'加工台'};
-const BP_ICON={wall:'牆',wall_wood:'牆',wall_stone:'牆',wall_metal:'牆',floor:'▦',road:'═',door:'門',wire:'電',stockpile:'儲',growing:'種',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖',water_tank:'缸',stove:'爐',workbench:'台',research_bench:'研',crafting_bench:'加',terminal:'端',well:'井',solar_panel:'陽',battery:'電',relay:'繼',sprinkler:'灑',sandbag:'沙',trap:'陷',turret:'砲',campfire:'火',chess_table:'棋',sleeping_bag:'袋',wash_basin:'洗',shower:'淋',toilet:'廁',wind_turbine:'風',wood_generator:'發',cooler:'冷',passive_cooler:'涼',vent:'風',drying_rack:'曬',hydroponics:'耕',tent:'帳',auto_door:'門',machining_bench:'機'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',dumping:'傾倒區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌',cooler:'冷氣機',passive_cooler:'被動冷卻器',vent:'通風口',drying_rack:'晾曬架',hydroponics:'水耕槽',tent:'帳篷',auto_door:'自動門',machining_bench:'加工台'};
+const BP_ICON={wall:'牆',wall_wood:'牆',wall_stone:'牆',wall_metal:'牆',floor:'▦',road:'═',door:'門',wire:'電',stockpile:'儲',growing:'種',dumping:'傾',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖',water_tank:'缸',stove:'爐',workbench:'台',research_bench:'研',crafting_bench:'加',terminal:'端',well:'井',solar_panel:'陽',battery:'電',relay:'繼',sprinkler:'灑',sandbag:'沙',trap:'陷',turret:'砲',campfire:'火',chess_table:'棋',sleeping_bag:'袋',wash_basin:'洗',shower:'淋',toilet:'廁',wind_turbine:'風',wood_generator:'發',cooler:'冷',passive_cooler:'涼',vent:'風',drying_rack:'曬',hydroponics:'耕',tent:'帳',auto_door:'門',machining_bench:'機'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
-function bpLayer(st){return st==='floor'||st==='road'?'terrain':st==='stockpile'?'zone':'object'}
+function bpLayer(st){return st==='floor'||st==='road'?'terrain':['stockpile','growing','dumping'].includes(st)?'zone':'object'}
 function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
  if(rot===1)return[h-1-dy,dx]; if(rot===2)return[w-1-dx,h-1-dy];
  if(rot===3)return[dy,w-1-dx]; return[dx,dy];}
@@ -3221,8 +3548,8 @@ function drawCabinPreview(){
   if(!good)ok=false;
   ctx.fillStyle=!good?'rgba(230,70,70,0.45)':skip?'rgba(150,150,150,0.35)':'rgba(110,220,120,0.35)';
   ctx.fillRect(x*T,y*T,T,T);
-  ctx.fillStyle='rgba(10,14,10,0.85)';ctx.font='bold '+Math.max(9,T*0.42)+'px sans-serif';
-  ctx.textAlign='center';ctx.fillText(BP_ICON[c.structure]||'建',x*T+T/2,y*T+T*0.65);}
+  ctx.strokeStyle='rgba(255,255,255,0.5)';ctx.lineWidth=1;
+  ctx.strokeRect(x*T+1.5,y*T+1.5,T-3,T-3);}
  ctx.strokeStyle=ok?'#7fe07f':'#e5484d';ctx.lineWidth=2;
  ctx.strokeRect(ox*T,oy*T,w*T,h*T);
  const cost=Object.entries(d.total_needs||{})
@@ -3231,7 +3558,7 @@ function drawCabinPreview(){
  ctx.fillStyle='#0A0C10';ctx.fillRect(ox*T,oy*T-24,tw,20);
  ctx.fillStyle=ok?'#bff0bf':'#ffb0b0';ctx.textAlign='left';
  ctx.fillText(({cabin2:'小木屋（2人）',workshop:'工作間'}[d.id]||d.id)+' '+cost+'　R 旋轉（重疊格跳過不收費）',ox*T+8,oy*T-10);}
-const RECIPE_ZH={make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
+const RECIPE_ZH={make_standard_battery:'製作標準電池',cook_meal:'烹煮餐點',make_cheese:'製作起司',weave_cloth:'織布',tailor_clothing:'裁縫衣物',make_leather_clothing:'製作皮衣',make_club:'製作木棒',make_bow:'製作弓',make_arrows:'製作箭矢',dry_food:'晾曬食物',make_nutrient_paste:'製作營養膏',cook_fine_meal:'烹煮精緻餐',cook_lavish_meal:'烹煮豪華餐',make_parka:'製作派克大衣',make_parts:'加工零件',make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
 const RECIPE_EN={cook_potato_meal:'Cook potato meal',cook_rice_meal:'Cook rice meal',make_prosthetic_arm:'Make prosthetic arm',make_prosthetic_leg:'Make prosthetic leg',make_neural_implant:'Make neural implant',make_plank:'Saw planks',purify_water:'Purify water',preserve_food:'Preserve food',make_medicine:'Make medicine',make_advanced_medicine:'Make advanced medicine'};
 function recipeZh(id){return (RECIPE_ZH[id]||id)+(RECIPE_EN[id]?' · '+RECIPE_EN[id]:'')}
 function blockedZh(b){if(!b)return'';
@@ -3244,33 +3571,181 @@ function blockedZh(b){if(!b)return'';
  if(b.startsWith('missing_tool:'))return'缺工具：'+(ITEM_ZH[b.slice(13)]||b.slice(13));
  if(b.startsWith('missing_input:'))return'缺材料：'+(ITEM_ZH[b.slice(14)]||b.slice(14));
  return b;}
-function openProd(){closePanels('prodwin');document.getElementById('prodwin').style.display='block';renderBills();}
+// T-WEB-72 rendered picker (Hu: UI components are rendered, no
+// native dropdown): segmented buttons, value in dataset.
+function segPick(id,options,cur,onpick){
+ return `<span class="segpick" id="${id}" data-value="${cur}">`
+ +options.map(([v,lb])=>`<button class="${String(v)===String(cur)?'on':''}" onclick="segPickSet('${id}','${v}');${onpick||''}">${lb}</button>`).join('')
+ +'</span>';}
+function segPickSet(id,v){const el=document.getElementById(id);if(!el)return;
+ el.dataset.value=v;
+ [...el.children].forEach(b=>b.classList.toggle('on',b.textContent===b.textContent&&false));
+ renderSegPick(el);}
+function renderSegPick(el){const opts=JSON.parse(el.dataset.options||'[]');
+ el.innerHTML=opts.map(([v,lb])=>`<button class="${String(v)===String(el.dataset.value)?'on':''}" onclick="segPickSet('${el.id}','${v}')">${lb}</button>`).join('');}
+function segVal(id){const el=document.getElementById(id);return el?el.dataset.value:'';}
+function segSet(id,v,options){const el=document.getElementById(id);if(!el)return;
+ if(options)el.dataset.options=JSON.stringify(options);
+ el.dataset.value=v;renderSegPick(el);}
+// T-WEB-72 production bills page (RW bills style): station/category
+// filters, bill cards (priority/materials->output+stock/progress/
+// status), editable repeat mode+amount (core bill op "set"),
+// recipe rows with per-recipe mode+amount draft.
+let prodStation='all',prodCat='all';
+const billDraft={};
+function recipeCat(r){const id=r.id;
+ if(['purify_water','preserve_food','cook_meal','make_cheese','cook_potato_meal','cook_rice_meal','dry_food','make_nutrient_paste','cook_fine_meal','cook_lavish_meal'].includes(id))return'food';
+ if(['weave_cloth','tailor_clothing','make_leather_clothing','make_parka'].includes(id))return'textile';
+ if(['make_medicine','make_advanced_medicine','make_prosthetic_arm','make_prosthetic_leg','make_neural_implant'].includes(id))return'medical';
+ if(['make_club','make_bow','make_arrows'].includes(id))return'combat';
+ return'material';}
+function billShortName(id){return recipeZh(id).replace(/（[^）]*）/g,'').split(' · ')[0];}
+function billIoHtml(r){ // T-WEB-74 stock once as (n), legend in header
+ const stock=snap.stock||{};
+ const part=(m,need)=>Object.entries(m||{}).map(([k,v])=>{
+  const have=Math.floor(stock[k]||0);
+  const seg=`${ITEM_ZH[k]||STOCK_ZH[k]||k}×${v}(${have})`; // T-WEB-75 missing material whole segment red incl stock
+  return need&&have<v?`<span class="miss">${seg}</span>`:`${ITEM_ZH[k]||STOCK_ZH[k]||k}×${v}<span class="stk">(${have})</span>`;}).join('＋');
+ const tool=r.tool?`　工具：<span class="${(stock[r.tool]||0)>0?'':'miss'}">${ITEM_ZH[r.tool]||r.tool}</span>`:'';
+ return (part(r.consumes,true)||'無材料')+' → '+(part(r.produces,false)||'—')+tool;}
+function billModeSeg(cur,fn){return '<span class="seg">'
+ +[['forever','無限'],['count','做 N 個'],['until','指定庫存']] /* T-WEB-81 forever leftmost */.map(([m,lb])=>
+  `<button class="${cur===m?'on':''}" onclick="${fn}('${m}')">${lb}</button>`).join('')+'</span>';}
+function openProd(station){closePanels('prodwin');
+ if(station)prodStation=station;
+ document.getElementById('prodwin').style.display='block';renderBills();}
 function billOp(op,id){post('/bill',{op,id});}
-function addBill(){post('/bill',{op:'add',
- recipe_id:document.getElementById('billrecipe').value,
- mode:document.getElementById('billmode').value,
- amount:parseInt(document.getElementById('billamount').value)||1});}
+// T-WEB-76 drag reorder: vertical handle at card front replaces up/down
+// buttons. Pointer drag (mouse+touch via pointer events, touch-action
+// none on handle); drop indicator line; posts {op:'move',id,to} with
+// final global index (filter-aware via data-bill-i).
+let billDrag=null;
+function billDragStart(ev,id,i){
+ ev.preventDefault();
+ const card=ev.currentTarget.closest('.billcard');if(!card)return;
+ billDrag={id,i,card,y0:ev.clientY,insert:null};
+ card.classList.add('dragging');
+ ev.currentTarget.setPointerCapture(ev.pointerId);}
+function billDragMove(ev){
+ if(!billDrag)return;
+ const dy=ev.clientY-billDrag.y0;
+ billDrag.card.style.transform=`translateY(${dy}px)`;
+ const cards=[...document.querySelectorAll('#billlist .billcard')];
+ let insert=cards.length;
+ for(let k=0;k<cards.length;k++){const r=cards[k].getBoundingClientRect();
+  const mid=r.top+r.height/2-(cards[k]===billDrag.card?dy:0);
+  if(ev.clientY<mid){insert=k;break;}}
+ billDrag.insert=insert;
+ cards.forEach((c,k)=>{c.classList.toggle('drop-before',k===insert&&c!==billDrag.card);
+  c.classList.toggle('drop-after',insert===cards.length&&k===cards.length-1&&c!==billDrag.card);});}
+function billDragEnd(ev){
+ if(!billDrag)return;
+ const d=billDrag;billDrag=null;
+ d.card.classList.remove('dragging');d.card.style.transform='';
+ document.querySelectorAll('#billlist .billcard').forEach(c=>c.classList.remove('drop-before','drop-after'));
+ if(d.insert===null)return;
+ const cards=[...document.querySelectorAll('#billlist .billcard')];
+ const total=(snap&&snap.bills||[]).length;
+ let g=d.insert<cards.length?parseInt(cards[d.insert].dataset.billI):total;
+ if(d.i<g)g-=1;
+ if(g!==d.i)post('/bill',{op:'move',id:d.id,to:g});
+ renderBills();}
+function billSet(id,mode,amount){post('/bill',{op:'set',id,mode,amount:Math.max(1,amount|0)});}
+function billDraftOf(rid){return billDraft[rid]||(billDraft[rid]={mode:'count',amount:5});}
+function addBill(rid){const d=billDraftOf(rid);
+ post('/bill',{op:'add',recipe_id:rid,mode:d.mode,amount:d.amount});}
+let stockOverviewExpanded=false; // T-WEB-80 whole overview collapsed by default
+function fmtStockNum(n){ // T-WEB-79 abbreviate so chips stay narrow
+ if(n>=100000)return Math.floor(n/10000)+'萬';
+ if(n>=10000)return (n/10000).toFixed(1).replace(/\.0$/,'')+'萬';
+ return ''+n;}
+function stockOverviewHtml(recipes,stock){ // T-WEB-77 direct stock, no made-count
+ const keys=new Set();
+ recipes.filter(r=>(prodStation==='all'||r.station===prodStation)
+  &&(prodCat==='all'||recipeCat(r)===prodCat))
+  .forEach(r=>{Object.keys(r.consumes||{}).forEach(k=>keys.add(k));
+   Object.keys(r.produces||{}).forEach(k=>keys.add(k));
+   if(r.tool)keys.add(r.tool);});
+ if(!keys.size)return '';
+ // T-WEB-79: zero stock first (缺料先看見), cap visible chips,
+ // rest behind 展開 toggle; box itself wraps+scrolls, never wider
+ const all=[...keys].sort((a,b)=>((stock[a]||0)<=0?0:1)-((stock[b]||0)<=0?0:1));
+ const zeroN=all.filter(k=>(stock[k]||0)<=0).length;
+ const head=`<button class="stockhead" onclick="stockOverviewExpanded=!stockOverviewExpanded;renderBills()" aria-expanded="${stockOverviewExpanded}">庫存 ${all.length} 項`
+  +(zeroN?`・<span class="zero-n">缺 ${zeroN}</span>`:'')
+  +` ${stockOverviewExpanded?'▾ 收合':'▸ 展開'}</button>`;
+ if(!stockOverviewExpanded) // T-WEB-80 default: whole thing folded, header only
+  return `<div class="stockoverview collapsed">${head}</div>`;
+ const chip=k=>{const n=Math.floor(stock[k]||0);
+  return `<span class="stockchip${n<=0?' zero':''}" title="${ITEM_ZH[k]||STOCK_ZH[k]||k} ${n}">${ITEM_ZH[k]||STOCK_ZH[k]||k} <b>${fmtStockNum(n)}</b></span>`;};
+ return `<div class="stockoverview expanded">${head}`
+  +all.map(chip).join('')
+  +'</div>';}
 function renderBills(){
- if(!snap)return;
- const sel=document.getElementById('billrecipe');
- const sig=snap.recipes?snap.recipes.map(r=>r.id+':'+(r.unlocked?1:0)).join('|'):'';
- if(sel&&snap.recipes&&sel.dataset.sig!==sig){sel.dataset.sig=sig;
-  const cur=sel.value;
-  sel.innerHTML=snap.recipes.filter(r=>r.unlocked!==false).map(r=>`<option value="${r.id}" ${r.unlocked===false?'disabled':''}>${recipeZh(r.id)}［${BP_ZH[r.station]||r.station||''}］${r.tool?'（需'+(ITEM_ZH[r.tool]||r.tool)+'）':''}${r.unlocked===false?'（ 需研究 '+techZh(r.required_tech)+'）':''}</option>`).join('');
-  if(cur&&[...sel.options].some(o=>o.value===cur&&!o.disabled))sel.value=cur;}
- const el=document.getElementById('billlist'); if(!el)return;
- const bills=snap.bills||[];
- el.innerHTML=bills.length?bills.map((b,i)=>{
-  const mode=b.mode==='count'?`剩 ${b.remaining}/${b.amount}`
-   :b.mode==='until'?`做到庫存 ${b.amount}`:'無限';
-  const st=b.active?'▶ 執行中':blockedZh(b.blocked)||'等待';
-  return `<div style="display:flex;gap:4px;align-items:center;margin:3px 0">
-   <span style="flex:1">${i+1}. ${recipeZh(b.recipe_id)}（${mode}，已做 ${b.done_count}）<br><small style="opacity:.8">${st}</small></span>
-   <button onclick="billOp('up',${b.id})">↑</button>
-   <button onclick="billOp('down',${b.id})">↓</button>
+ if(!snap||billDrag)return; // T-WEB-76 don't rebuild mid-drag
+ const recipes=snap.recipes||[],bills=snap.bills||[],stock=snap.stock||{};
+ const byId={};recipes.forEach(r=>byId[r.id]=r);
+ const stations=[...new Set(recipes.map(r=>r.station).filter(Boolean))];
+ if(prodStation!=='all'&&!stations.includes(prodStation))prodStation='all';
+ const cats=[['all','全部'],['food','食物'],['material','材料'],['textile','紡織'],['medical','醫療'],['combat','戰鬥']];
+ const fEl=document.getElementById('prodfilters');
+ if(fEl)fEl.innerHTML=
+  '<div class="prodfilters"><span class="flab">工作站</span>'
+  +`<button class="${prodStation==='all'?'on':''}" onclick="prodStation='all';renderBills()">全部（${recipes.length}）</button>`
+  +stations.map(st=>`<button class="${prodStation===st?'on':''}" onclick="prodStation='${st}';renderBills()">${BP_ZH[st]||st}（${recipes.filter(r=>r.station===st).length}）</button>`).join('')
+  +'</div><div class="prodfilters"><span class="flab">分類</span>'
+  +cats.map(([c,lb])=>`<button class="${prodCat===c?'on':''}" onclick="prodCat='${c}';renderBills()">${lb}</button>`).join('')
+  +'</div>'+stockOverviewHtml(recipes,stock);
+ const cnt=document.getElementById('billcount');
+ if(cnt)cnt.textContent=bills.length?bills.length+' 筆訂單':'佇列空';
+ const shown=bills.map((b,i)=>({b,i})).filter(({b})=>{
+  const r=byId[b.recipe_id]||{};
+  return (prodStation==='all'||r.station===prodStation)
+   &&(prodCat==='all'||recipeCat(r)===prodCat);});
+ const el=document.getElementById('billlist');if(!el)return;
+ el.innerHTML=shown.length?shown.map(({b,i})=>{
+  const r=byId[b.recipe_id]||{id:b.recipe_id,consumes:{},produces:{}};
+  let pct=0,meta='',warn=false;
+  if(b.mode==='count'){const tot=Math.max(1,b.done_count+b.remaining);
+   pct=b.done_count/tot*100;meta=`做 ${b.amount} 個・剩 ${b.remaining}`;}
+  else if(b.mode==='until'){const out=Object.keys(r.produces||{})[0];
+   const have=Math.floor(stock[out]||0);pct=Math.min(100,have/Math.max(1,b.amount)*100);
+   warn=have<b.amount;meta=`目標庫存 ${b.amount}`;}
+  else{pct=100;meta='無限重複';}
+  const blk=blockedZh(b.blocked);
+  const st=b.active?'<span class="billbadge act">執行中</span>'
+   :b.suspended?'<span class="billbadge wait">已暫停</span>'
+   :blk?`<span class="billbadge blk">${blk}</span>`
+   :'<span class="billbadge wait">等待派工</span>';
+  return `<div class="billcard${b.suspended?' susp':''}" data-bill-i="${i}">
+   <div class="billdrag" title="拖曳調整優先級" aria-label="拖曳調整優先級" onpointerdown="billDragStart(event,${b.id},${i})" onpointermove="billDragMove(event)" onpointerup="billDragEnd(event)" onpointercancel="billDragEnd(event)"></div>
+   <div class="billmain">
+   <div class="billtop"><span class="billpri">${i+1}</span>
+   <span class="billname">${billShortName(b.recipe_id)}</span>
+   <span class="billbadge">${BP_ZH[r.station]||r.station||''}</span>
+   ${b.auto?'<span class="billbadge auto">自動訂單</span>':''}${st}<span class="billio">${billIoHtml(r)}</span></div>
+   <div class="billctl"><span class="billmeta">${meta}</span><span class="sp"></span>${billModeSeg(b.mode,`m=>billSet(${b.id},m,${b.amount})`)}
+   ${b.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billSet(${b.id},'${b.mode}',${b.amount-1})">−</button><input type="number" min="1" value="${b.amount}" aria-label="數量" onchange="billSet(${b.id},'${b.mode}',parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billSet(${b.id},'${b.mode}',${b.amount+1})">＋</button></span>`:''}
+   <span class="sp"></span>
    <button onclick="billOp('${b.suspended?'resume':'suspend'}',${b.id})">${b.suspended?'繼續':'暫停'}</button>
-   <button onclick="billOp('delete',${b.id})">刪除</button></div>`;}).join('')
-  :'<div style="opacity:.8">（佇列空：新增訂單後小人會到對應工作站生產）</div>';}
+   <button onclick="billOp('delete',${b.id})">刪除</button></div></div><div class="billprog"><i class="${warn?'warn':''}" style="width:${pct}%"></i></div></div>`;}).join('')
+  :'<div style="opacity:.8;padding:6px 2px">（此篩選下無訂單——從下方配方新增）</div>';
+ const rEl=document.getElementById('recipelist');if(!rEl)return;
+ const rshown=recipes.filter(r=>(prodStation==='all'||r.station===prodStation)
+  &&(prodCat==='all'||recipeCat(r)===prodCat));
+ rEl.innerHTML=rshown.length?rshown.map(r=>{
+  const d=billDraftOf(r.id),locked=r.unlocked===false;
+  return `<div class="reciperow${locked?' locked':''}">
+   <div><span class="rname">${billShortName(r.id)}</span><br>
+   <span class="billbadge">${BP_ZH[r.station]||r.station||''}</span>
+   ${locked?`<span class="billbadge blk">需研究 ${techZh(r.required_tech)}</span>`:''}</div>
+   <div class="rio">${billIoHtml(r)}</div>
+   <div class="billctl" style="border:0;margin:0;padding:0">
+   ${billModeSeg(d.mode,`m=>{billDraftOf('${r.id}').mode=m;renderBills()}`)}
+   ${d.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billDraftOf('${r.id}').amount=Math.max(1,billDraftOf('${r.id}').amount-1);renderBills()">−</button><input type="number" min="1" value="${d.amount}" aria-label="數量" onchange="billDraftOf('${r.id}').amount=Math.max(1,parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billDraftOf('${r.id}').amount++;renderBills()">＋</button></span>`:''}
+   <button ${locked?'disabled':''} onclick="addBill('${r.id}')">新增訂單</button></div></div>`;}).join('')
+  :'<div style="opacity:.8;padding:6px 2px">（此篩選下無配方）</div>';
+}
 
 // ---- day/night + rest animation (docs/ui-spec.md) ----
 // core snapshot time is the single source; fall back to tick math for old saves
@@ -3405,11 +3880,19 @@ function spriteAspect(img){
  if(img.naturalWidth&&img.naturalHeight)
   return img._ar=img.naturalWidth/img.naturalHeight;
  return 0.45;}
-const FRAME_FALLBACK={blink:'idle',happy:'talk',angry:'tired',sad:'tired',eat:'idle',attack:'work',downed:'sleep',sit:'happy'};
+const FRAME_FALLBACK={blink:'idle',happy:'talk',angry:'tired',sad:'tired',eat:'idle',attack:'work',downed:'sleep',sit:'happy',work_back:'work'};
+// T-ART-07: station jobs face a facility (workbench/crafting/stove/
+// research/machining benches, repair): back-to-player frame, unless
+// the facility is south of the pawn (then the pawn faces the player).
+const STATION_JOBS=new Set(['core:bill','core:research','core:repair_object',
+ 'example.survival_workshop:purify_water',
+ 'example.survival_workshop:preserve_food',
+ 'example.survival_workshop:repair_machine']);
 const WORK_JOBS=new Set(['core:chop','core:mine','core:build_blueprint',
  'core:build_wall','core:bill','core:research','core:sow','core:harvest',
  'core:tame','core:hunt','core:slaughter','core:treat','core:demolish',
- 'core:fetch_water','example.survival_workshop:purify_water',
+ 'core:fetch_water','core:repair_object',
+ 'example.survival_workshop:purify_water',
  'example.survival_workshop:preserve_food',
  'example.survival_workshop:repair_machine']);
 function pawnFrameName(p,moving,now){
@@ -3425,6 +3908,7 @@ function pawnFrameName(p,moving,now){
  if(p.carrying||job==='core:haul'||job==='core:deliver'
    ||job==='core:move_object')return 'carry';
  if(moving)return ((now/260+p.id)%2<1)?'walk1':'walk2';
+ if(STATION_JOBS.has(job)&&arrived)return (jt&&jt.y>p.y)?'work':'work_back'; // T-ART-07
  if(WORK_JOBS.has(job)&&arrived)return 'work';
  if(job==='core:socialize'||(p.speech&&p.speech.text))return 'talk';
  if((p.defiance||0)>40)return 'angry';
@@ -3559,54 +4043,105 @@ function drawRestAnim(p,px,py,face,img,ph,ar,now){
  const cellX=jt?jt.x:px, cellY=jt?jt.y:py;
  const obj=(snap&&snap.objects||[]).find(o=>o.x===cellX&&o.y===cellY);
  const bag=obj&&obj.kind===19;
- // T-WEB-42: align to the bed/bag rectangle (drawBed: 0.85x1.5
- // tile, bottom at cell bottom; bag 0.7x1.25), head on pillow.
- // T-WEB-65: sleeper lies IN the bag/bed rect actually drawn
- // (bag 1.18x1.85 pillow north foot 0.97T; bed 1.15x1.55):
- // head on the pillow, feet at the foot, blanket over legs.
+ const bed=obj&&obj.kind===3;
+ // T-WEB-70 (Hu: sleeping bag and bed are separate sleep poses):
+ // BED = full body on the bed, blanket sheet over the lower body,
+ // head/arms visible. BAG = body INSIDE the bag: only head and
+ // shoulders out of the hood opening, quilted bag shell (zipper,
+ // bands, tapered foot) covers torso/legs -- no blanket, no arms.
+ // Ground (neither) = plain supine, no cover.
  const bedW=T*(bag?1.18:1.15), bedH=T*(bag?1.85:1.55);
  const bedY=cellY*T+T*0.97-bedH;
  const cx=cellX*T+T/2;
  const maxLen=bedH*0.91, maxWid=T*0.85;
- let len=maxLen, wid=len*ar; if(wid>maxWid){wid=maxWid;len=wid/ar;} // T-WEB-40 keep aspect
+ let len=maxLen, wid=len*ar; if(wid>maxWid){wid=maxWid;len=wid/ar;}
  const sx=cx-wid/2, sy=bedY+T*0.10; // head inset on pillow
- ctx.drawImage(img,sx,sy,wid,len); // sleep frame: closed eyes, supine
- // T-WEB-57 blanket as a sheet, not a blue block (Hu screenshot):
- // only the lower body, narrower than the bed, curved fold edge,
- // tapered drape, woven stripes, soft shadow; head/arms visible.
- const blY=sy+len*0.52, blBot=bedY+bedH-T*0.03;
- const blW=bedW*0.94, blX=cx-blW/2;
- ctx.save();
- ctx.fillStyle='rgba(30,22,14,0.28)'; // contact shadow under sheet
- ctx.beginPath();ctx.ellipse(cx,blBot+T*0.02,blW*0.52,T*0.07,0,0,7);ctx.fill();
- const sheet=()=>{ctx.beginPath();
-  ctx.moveTo(blX,blY+T*0.10);
-  ctx.quadraticCurveTo(cx,blY-T*0.10,blX+blW,blY+T*0.10); // curved fold
-  ctx.quadraticCurveTo(blX+blW+T*0.03,(blY+blBot)/2,blX+blW-T*0.05,blBot-T*0.06);
-  ctx.quadraticCurveTo(cx,blBot+T*0.05,blX+T*0.05,blBot-T*0.06); // rounded hem
-  ctx.quadraticCurveTo(blX-T*0.03,(blY+blBot)/2,blX,blY+T*0.10);
-  ctx.closePath();};
- const grad=ctx.createLinearGradient(blX,blY,blX+blW,blBot);
- if(bag){grad.addColorStop(0,'#a08a5e');grad.addColorStop(0.5,'#8f7d58');grad.addColorStop(1,'#77643f');}
- else{grad.addColorStop(0,'#7d97ad');grad.addColorStop(0.5,'#5d7d99');grad.addColorStop(1,'#4a6782');}
- sheet();ctx.fillStyle=grad;ctx.fill();
- ctx.clip(); // woven stripes + fold shading inside the sheet only
- ctx.strokeStyle='rgba(255,255,255,0.16)';ctx.lineWidth=Math.max(1,T*0.035);
- for(let i=1;i<4;i++){ctx.beginPath();
-  ctx.moveTo(blX,blY+(blBot-blY)*i/4);
-  ctx.quadraticCurveTo(cx,blY+(blBot-blY)*i/4+T*0.05,blX+blW,blY+(blBot-blY)*i/4);
-  ctx.stroke();}
- ctx.strokeStyle='rgba(20,30,45,0.20)';
- for(const fx of [0.3,0.7]){ctx.beginPath();
-  ctx.moveTo(blX+blW*fx,blY+T*0.04);
-  ctx.quadraticCurveTo(blX+blW*fx+T*0.03,(blY+blBot)/2,blX+blW*fx,blBot);
-  ctx.stroke();}
- ctx.fillStyle='rgba(255,255,255,0.22)'; // folded-over top band
- ctx.beginPath();ctx.moveTo(blX,blY+T*0.10);
- ctx.quadraticCurveTo(cx,blY-T*0.10,blX+blW,blY+T*0.10);
- ctx.quadraticCurveTo(cx,blY+T*0.16,blX,blY+T*0.22);ctx.closePath();ctx.fill();
- ctx.restore();
- ctx.strokeStyle='rgba(25,35,50,0.35)';ctx.lineWidth=1;sheet();ctx.stroke();
+ if(bag){
+  // hood rim behind the head
+  ctx.fillStyle='#6e5c3e';ctx.beginPath();
+  ctx.ellipse(cx,sy+len*0.16,bedW*0.46,len*0.20,0,0,7);ctx.fill();
+  ctx.fillStyle='#857050';ctx.beginPath();
+  ctx.ellipse(cx,sy+len*0.16,bedW*0.40,len*0.17,0,0,7);ctx.fill();
+  // head + shoulders only: clip sprite above the bag opening
+  const openY=sy+len*0.34;
+  ctx.save();ctx.beginPath();
+  ctx.rect(cx-bedW*0.55,sy-T*0.1,bedW*1.1,openY-sy+T*0.1);ctx.clip();
+  ctx.drawImage(img,sx,sy,wid,len);
+  ctx.restore();
+  // quilted bag shell over torso/legs, tapered to the foot
+  const topY=openY-T*0.04, botY=bedY+bedH-T*0.02;
+  const shell=()=>{ctx.beginPath();
+   ctx.moveTo(cx-bedW*0.44,topY+T*0.08);
+   ctx.quadraticCurveTo(cx,topY-T*0.10,cx+bedW*0.44,topY+T*0.08);
+   ctx.quadraticCurveTo(cx+bedW*0.50,(topY+botY)/2,cx+bedW*0.30,botY-T*0.10);
+   ctx.quadraticCurveTo(cx,botY+T*0.04,cx-bedW*0.30,botY-T*0.10);
+   ctx.quadraticCurveTo(cx-bedW*0.50,(topY+botY)/2,cx-bedW*0.44,topY+T*0.08);
+   ctx.closePath();};
+  ctx.fillStyle='rgba(30,22,14,0.28)';
+  ctx.beginPath();ctx.ellipse(cx,botY+T*0.02,bedW*0.52,T*0.07,0,0,7);ctx.fill();
+  const grad=ctx.createLinearGradient(cx-bedW/2,topY,cx+bedW/2,botY);
+  grad.addColorStop(0,'#a08a5e');grad.addColorStop(0.5,'#8f7d58');
+  grad.addColorStop(1,'#77643f');
+  shell();ctx.fillStyle=grad;ctx.fill();
+  ctx.save();shell();ctx.clip();
+  ctx.strokeStyle='rgba(60,46,26,0.45)';ctx.lineWidth=Math.max(1,T*0.035);
+  for(let i=1;i<5;i++){const qy=topY+(botY-topY)*i/5; // quilt bands
+   ctx.beginPath();ctx.moveTo(cx-bedW*0.55,qy);
+   ctx.quadraticCurveTo(cx,qy+T*0.06,cx+bedW*0.55,qy);ctx.stroke();}
+  ctx.strokeStyle='rgba(255,255,255,0.14)';
+  for(let i=1;i<5;i++){const qy=topY+(botY-topY)*i/5-T*0.03;
+   ctx.beginPath();ctx.moveTo(cx-bedW*0.55,qy);
+   ctx.quadraticCurveTo(cx,qy+T*0.06,cx+bedW*0.55,qy);ctx.stroke();}
+  ctx.restore();
+  // centre zipper + pull
+  ctx.strokeStyle='rgba(46,36,20,0.85)';ctx.lineWidth=Math.max(1.2,T*0.045);
+  ctx.beginPath();ctx.moveTo(cx,topY+T*0.02);ctx.lineTo(cx,botY-T*0.08);ctx.stroke();
+  ctx.fillStyle='#d8c690';ctx.beginPath();
+  ctx.arc(cx,topY+T*0.10,Math.max(1.5,T*0.05),0,7);ctx.fill();
+  // opening rim over the shoulders
+  ctx.strokeStyle='#5f4e33';ctx.lineWidth=Math.max(2,T*0.09);
+  ctx.beginPath();
+  ctx.moveTo(cx-bedW*0.44,topY+T*0.08);
+  ctx.quadraticCurveTo(cx,topY-T*0.10,cx+bedW*0.44,topY+T*0.08);
+  ctx.stroke();
+  ctx.strokeStyle='rgba(46,36,20,0.5)';ctx.lineWidth=1;shell();ctx.stroke();
+ }else{
+  ctx.drawImage(img,sx,sy,wid,len); // bed/ground: full supine body
+  if(bed){ // blanket sheet over lower body (T-WEB-57), bed only
+   const blY=sy+len*0.52, blBot=bedY+bedH-T*0.03;
+   const blW=bedW*0.94, blX=cx-blW/2;
+   ctx.save();
+   ctx.fillStyle='rgba(30,22,14,0.28)';
+   ctx.beginPath();ctx.ellipse(cx,blBot+T*0.02,blW*0.52,T*0.07,0,0,7);ctx.fill();
+   const sheet=()=>{ctx.beginPath();
+    ctx.moveTo(blX,blY+T*0.10);
+    ctx.quadraticCurveTo(cx,blY-T*0.10,blX+blW,blY+T*0.10);
+    ctx.quadraticCurveTo(blX+blW+T*0.03,(blY+blBot)/2,blX+blW-T*0.05,blBot-T*0.06);
+    ctx.quadraticCurveTo(cx,blBot+T*0.05,blX+T*0.05,blBot-T*0.06);
+    ctx.quadraticCurveTo(blX-T*0.03,(blY+blBot)/2,blX,blY+T*0.10);
+    ctx.closePath();};
+   const grad=ctx.createLinearGradient(blX,blY,blX+blW,blBot);
+   grad.addColorStop(0,'#7d97ad');grad.addColorStop(0.5,'#5d7d99');
+   grad.addColorStop(1,'#4a6782');
+   sheet();ctx.fillStyle=grad;ctx.fill();
+   ctx.clip();
+   ctx.strokeStyle='rgba(255,255,255,0.16)';ctx.lineWidth=Math.max(1,T*0.035);
+   for(let i=1;i<4;i++){ctx.beginPath();
+    ctx.moveTo(blX,blY+(blBot-blY)*i/4);
+    ctx.quadraticCurveTo(cx,blY+(blBot-blY)*i/4+T*0.05,blX+blW,blY+(blBot-blY)*i/4);
+    ctx.stroke();}
+   ctx.strokeStyle='rgba(20,30,45,0.20)';
+   for(const fx of [0.3,0.7]){ctx.beginPath();
+    ctx.moveTo(blX+blW*fx,blY+T*0.04);
+    ctx.quadraticCurveTo(blX+blW*fx+T*0.03,(blY+blBot)/2,blX+blW*fx,blBot);
+    ctx.stroke();}
+   ctx.fillStyle='rgba(255,255,255,0.22)';
+   ctx.beginPath();ctx.moveTo(blX,blY+T*0.10);
+   ctx.quadraticCurveTo(cx,blY-T*0.10,blX+blW,blY+T*0.10);
+   ctx.quadraticCurveTo(cx,blY+T*0.16,blX,blY+T*0.22);ctx.closePath();ctx.fill();
+   ctx.restore();
+   ctx.strokeStyle='rgba(25,35,50,0.35)';ctx.lineWidth=1;sheet();ctx.stroke();
+  }}
  // Zzz rising from the head (animated, per-pawn phase)
  ctx.save();ctx.textAlign='left';
  for(let k=0;k<3;k++){
@@ -3673,6 +4208,7 @@ async function loopOnce(){
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++)
     if(snap.terrain[y*snap.w+x]===7)drawTerrainTile(x,y,7); // snow under shoreline
   drawWaterField(); // continuous river/sand under terrain tiles
+  window._wallDoorSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8||o.kind===40).map(o=>o.x+','+o.y)); // T-WEB-69 junction lookup
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
@@ -3682,6 +4218,26 @@ async function loopOnce(){
   for(const z of (snap.zones||[]))if(z.kind===5&&inView(z.x,z.y))drawStockpile(z.x,z.y,stockSet);
   const growSet=new Set((snap.zones||[]).filter(z=>z.kind===7).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===7&&inView(z.x,z.y))drawGrowing(z.x,z.y,growSet);
+  // T-WEB-67 dumping + overlay areas (home/roof/designations)
+  const dumpSet=new Set((snap.zones||[]).filter(z=>z.kind===9).map(z=>z.x+','+z.y));
+  for(const z of (snap.zones||[]))if(z.kind===9&&inView(z.x,z.y)){
+    ctx.fillStyle='rgba(150,130,110,0.22)';ctx.fillRect(z.x*T,z.y*T,T,T);
+    ctx.strokeStyle='rgba(170,150,125,0.95)';ctx.lineWidth=Math.max(1.5,T*0.06);
+    ctx.strokeRect(z.x*T+1,z.y*T+1,T-2,T-2);}
+  for(const z of (snap.zones||[]))if(z.kind>=10&&inView(z.x,z.y)){
+    const st={10:['rgba(255,210,90,0.16)','#ffd75e','家'],
+      11:['rgba(140,110,90,0.30)','#a8845e','頂'],
+      12:['rgba(140,110,90,0.18)','#c9a86a','建頂'],
+      13:['rgba(230,70,70,0.18)','#e5484d','拆頂'],
+      14:['rgba(160,210,255,0.25)','#7fd4ff','雪']}[z.kind];
+    if(!st)continue;
+    ctx.fillStyle=st[0];ctx.fillRect(z.x*T,z.y*T,T,T);
+    ctx.strokeStyle=st[1];ctx.lineWidth=1.2;
+    ctx.setLineDash(z.kind===10?[4,3]:[]);
+    ctx.strokeRect(z.x*T+1.5,z.y*T+1.5,T-3,T-3);ctx.setLineDash([]);
+    if(T>=20){ctx.fillStyle=st[1];ctx.textAlign='center';
+      ctx.font='bold '+Math.max(9,T*0.34)+'px sans-serif';
+      ctx.fillText(st[2],z.x*T+T/2,z.y*T+T*0.62);}}
   for(const c of (snap.crops||[])){if(!inView(c.x,c.y))continue; // T-WEB-56 crop stage sprites
     const g=Math.max(0,Math.min(1,c.growth));
     const stage=g<0.25?0:g<0.55?1:g<0.9?2:3;
@@ -3718,6 +4274,7 @@ async function loopOnce(){
     // (pawn on/over them), berry=mid, wall/tree/stations=tall
     drawables.push({y:y+((o.footprint||1)>=2?2:0)+(t===8?0.2:[3,19,9,10,11].includes(t)?0.45
       :t===25?0.45:t===17?0.65:1),fn:()=>{
+      if(t===40){floorUnderlay(x,y,0.34);drawThreshold(x,y,wallSet);} // T-WEB-69 auto-door junction under sprite
       if(OBJ_KIND[t]&&drawObjSprite(x,y,t)){objOverlay(x,y,t,o,stationActive(x,y));return;}
       if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
@@ -3767,26 +4324,29 @@ async function loopOnce(){
   ctx.fillStyle='#ffd75e';
   for(const it of snap.items){if(!inView(it.x,it.y))continue;ctx.beginPath();ctx.arc(it.x*T+3,it.y*T+3,2,0,7);ctx.fill()}
   // T-WEB-39: blueprint cells use colour+icon, text only on hover/select
-  const BP_STYLE={wall:['rgba(160,110,70,0.45)','牆'],wall_wood:['rgba(160,110,70,0.45)','牆'],wall_stone:['rgba(130,130,140,0.5)','牆'],wall_metal:['rgba(110,140,170,0.5)','牆'],floor:['rgba(154,122,82,0.45)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.5)','門'],wire:['rgba(240,200,80,0.45)','電'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種']};
+  const BP_STYLE={wall:['rgba(160,110,70,0.45)','牆'],wall_wood:['rgba(160,110,70,0.45)','牆'],wall_stone:['rgba(130,130,140,0.5)','牆'],wall_metal:['rgba(110,140,170,0.5)','牆'],floor:['rgba(154,122,82,0.45)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.5)','門'],wire:['rgba(240,200,80,0.45)','電'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種'],dumping:['rgba(150,130,110,0.4)','傾']};
   for(const b of snap.blueprints)if(!b.done&&inView(b.x,b.y,1)){
     const st=BP_STYLE[b.structure]||['rgba(90,160,220,0.40)','建'];
     ctx.fillStyle=st[0];
-    ctx.fillRect(b.x*T+1,b.y*T+1,T-2,T-2);
-    ctx.strokeStyle='#7fd4ff';ctx.lineWidth=1.5;
-    ctx.strokeRect(b.x*T+2,b.y*T+2,T-5,T-5);
+    const inset=Math.max(2,T*0.09);
+    ctx.fillRect(b.x*T+inset,b.y*T+inset,T-inset*2,T-inset*2);
+    ctx.strokeStyle='rgba(160,220,255,0.85)';ctx.lineWidth=1.5;
+    ctx.setLineDash([4,3]);
+    ctx.strokeRect(b.x*T+inset,b.y*T+inset,T-inset*2,T-inset*2);
+    ctx.setLineDash([]);
     const showLabel=(hoverCell&&hoverCell.x===b.x&&hoverCell.y===b.y)
      ||(typeof selObj!=='undefined'&&selObj&&selObj.type==='blueprint'&&selObj.x===b.x&&selObj.y===b.y);
     ctx.textAlign='center';
     if(showLabel){ctx.fillStyle='rgba(230,245,255,0.95)';
      ctx.font='bold '+Math.max(9,Math.min(T*0.36,14))+'px sans-serif';
      ctx.fillText(BP_ZH[b.structure]||b.structure,b.x*T+T/2,b.y*T+T*0.62);}
-    else if(T>=18){ctx.font=Math.max(10,T*0.44)+'px sans-serif';
-     ctx.fillText(st[1],b.x*T+T/2,b.y*T+T*0.64);}
+    else if(b.structure==='wire'){ctx.fillStyle='rgba(255,215,94,0.9)';
+     ctx.beginPath();ctx.arc(b.x*T+T/2,b.y*T+T/2,Math.max(2,T*0.09),0,7);ctx.fill();}
     // construction progress bar (work done / work_total)
     if(b.work_total>0){const prog=Math.max(0,Math.min(1,1-(b.work_left??b.work_total)/b.work_total));
      ctx.fillStyle='rgba(10,14,18,0.75)';ctx.fillRect(b.x*T+1,b.y*T+T-6,T-2,5);
      ctx.fillStyle=prog>=1?THEME.moss:THEME.warn;ctx.fillRect(b.x*T+1,b.y*T+T-6,(T-2)*prog,5);
-     if(prog>0&&T>=16){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.36)+'px sans-serif';
+     if(prog>0&&showLabel){ctx.fillStyle='#fff';ctx.font='bold '+Math.max(8,T*0.36)+'px sans-serif';
       ctx.textAlign='center';ctx.fillText(Math.round(prog*100)+'%',b.x*T+T/2,b.y*T+T-8);}}
     } // T-WEB-31: no per-cell material warning; aggregated tracker line only
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
@@ -3914,7 +4474,7 @@ async function loopOnce(){
    ctx.fillStyle='#ffb0b0';ctx.font='bold 12px sans-serif';ctx.textAlign='left';
    ctx.fillText('刪除工具：區域／取消藍圖／拆除物件',xa*T+4,ya*T-6);}
   const _pc=previewCell();
-  if(_pc&&((bpMode&&bpMode!=='cabin'&&bpMode!=='erase')||moveMode)){
+  if(_pc&&((bpMode&&bpMode!=='cabin'&&bpMode!=='erase'&&!isBoxMode())||moveMode)){
    const hx=_pc.x,hy=_pc.y;
    const occupied=(snap.objects||[]).some(o=>o.x===hx&&o.y===hy&&o.kind!==1&&o.kind!==17);
    ctx.fillStyle=moveMode&&occupied?'rgba(230,70,70,0.4)':'rgba(110,220,120,0.35)';
@@ -3932,10 +4492,26 @@ async function loopOnce(){
   if(designateDrag){const a=designateDrag;
    const xa=Math.min(a.x1,a.x2),xb=Math.max(a.x1,a.x2),
          ya=Math.min(a.y1,a.y2),yb=Math.max(a.y1,a.y2);
+   if(ZONE_MODES.includes(bpMode)){
+     // RW box preview: green = deploy, red = blocked/skipped
+     let okN=0,skipN=0;
+     for(let y=ya;y<=yb;y++)for(let x=xa;x<=xb;x++){
+       const ok=zoneCellOk(bpMode,x,y);
+       if(ok)okN++;else skipN++;
+       ctx.fillStyle=ok?'rgba(110,220,120,0.38)'
+         :'rgba(230,70,70,0.42)';
+       ctx.fillRect(x*T+1,y*T+1,T-2,T-2);}
+     ctx.strokeStyle='#7fe07f';ctx.lineWidth=2;
+     ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);
+     ctx.fillStyle='#eaffea';ctx.font='bold 12px sans-serif';
+     ctx.textAlign='left';
+     ctx.fillText('部署 '+okN+' 格'+(skipN?'・跳過 '+skipN+' 格（紅）':''),
+       xa*T+4,ya*T-6);
+   }else{
    ctx.fillStyle='rgba(255,180,60,0.25)';
    ctx.fillRect(xa*T,ya*T,(xb-xa+1)*T,(yb-ya+1)*T);
    ctx.strokeStyle='#ffb43c';ctx.lineWidth=2;
-   ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);}
+   ctx.strokeRect(xa*T+1,ya*T+1,(xb-xa+1)*T-2,(yb-ya+1)*T-2);}}
   if(dbgCollision||dbgAnchor){ // Debug menu overlays (Hu 2026-12-29)
    for(const p of snap.pawns){const cur=p; // core cell, not visual
     if(dbgCollision){ctx.strokeStyle='#ff4d6d';ctx.lineWidth=1.5;
@@ -4296,6 +4872,26 @@ function buildArchMenu(){
      mkBtn(items,label,e=>setBpMode('designate:'+kind,e.target),
        bpMode==='designate:'+kind);
    return;}
+ if(archCat==='zone'){ // RW Architect > Zone (T-WEB-67)
+   const zoneBtns=[['zone:stockpile','儲存區（框選）'],
+     ['zone:dumping','傾倒區（框選）'],
+     ['zone:growing','種植區（框選）'],
+     ['area:home','家園區（框選）'],
+     ['area:build_roof','建屋頂（框選）'],
+     ['area:remove_roof','拆屋頂（框選）'],
+     ['area:clear_snow','清雪區（框選）'],
+     ['shrink','縮小區域（框選）']];
+   for(const [mode,label] of zoneBtns)
+     mkBtn(items,label,e=>setBpMode(mode,e.target),bpMode===mode);
+   const selP=selectedPawns()[0]||(snap.pawns||[]).find(p=>p.alive);
+   if(selP)mkBtn(items,'允許區：'+selP.name.split('（')[0]+'（框選）',
+     e=>{bpMode='allowed:'+selP.id;closePanels();follow=null;},
+     typeof bpMode==='string'&&bpMode.startsWith('allowed:'));
+   const note=row('');note.innerHTML='<span style="opacity:.75;font-size:12px">'
+     +'拖曳框選部署；紅格（物件／他區／水）自動跳過不覆蓋。'
+     +'儲存區點選可設優先級與物品分類；種植區點選換作物；'
+     +'允許區在指派面板逐人設定。</span>';
+   return;}
  if(archCat==='erase'){
    mkBtn(items,'刪除工具（框選）',e=>setBpMode('erase',e.target),
      bpMode==='erase');
@@ -4521,6 +5117,9 @@ function setCrop(crop,x,y){
    if(cells.has(k)&&!seen.has(k)){seen.add(k);q.push([cx+dx,cy+dy]);}}}
  post('/crop',{crop,x:x1,y:y1,x2,y2});
  setTimeout(()=>{renderObjInfo();renderObjActs();},350);}
+function cycleBedUI(pid,cur){const beds=(snap.objects||[]).filter(o=>o.kind===3||o.kind===19);
+ const vals=['',...beds.map(b=>b.x+','+b.y)];
+ assignBedUI(pid,vals[(vals.indexOf(cur)+1)%vals.length]);}
 function renderAssign(){
  const el=document.getElementById('assigngrid'); if(!el||!snap)return;
  const beds=(snap.objects||[]).filter(o=>o.kind===3||o.kind===19);
@@ -4532,21 +5131,9 @@ function renderAssign(){
  for(const p of snap.pawns){
   const bedVal=p.bed?p.bed.x+','+p.bed.y:'';
   h+=`<tr><td style="padding:4px 8px">${p.name.split('（')[0]}</td>`
-   +`<td><select onchange="assignBedUI(${p.id},this.value)">`
-   +`<option value="" ${!bedVal?'selected':''}>未指派</option>`
-   +beds.map(b=>{const v=b.x+','+b.y;
-      const owner=b.bed_owner!=null&&b.bed_owner!==p.id
-        ?'（'+(snap.pawns.find(q=>q.id===b.bed_owner)?.name.split('（')[0]||'')+'）':'';
-      return `<option value="${v}" ${v===bedVal?'selected':''}>${b.kind===19?'睡袋':'床'} (${b.x},${b.y})${owner}</option>`}).join('')
-   +'</select></td>'
-   +`<td><select onchange="setPolicyUI(${p.id},'outfit',this.value)">`
-   +Object.entries(outfit).map(([k,v])=>
-      `<option value="${k}" ${p.outfit_policy===k?'selected':''}>${v}</option>`).join('')
-   +'</select></td>'
-   +`<td><select onchange="setPolicyUI(${p.id},'diet',this.value)">`
-   +Object.entries(diet).map(([k,v])=>
-      `<option value="${k}" ${p.diet_policy===k?'selected':''}>${v}</option>`).join('')
-   +'</select></td>'
+   +`<td><button onclick="cycleBedUI(${p.id},'${bedVal}')">${bedVal?(beds.find(b=>b.x+','+b.y===bedVal)?.kind===19?'睡袋':'床'):'未指派'} ▸</button></td>`
+   +`<td><span class="segpick">${Object.entries(outfit).map(([k,v])=>`<button class="${p.outfit_policy===k?'on':''}" onclick="setPolicyUI(${p.id},'outfit','${k}')">${v}</button>`).join('')}</span></td>`
+   +`<td><span class="segpick">${Object.entries(diet).map(([k,v])=>`<button class="${p.diet_policy===k?'on':''}" onclick="setPolicyUI(${p.id},'diet','${k}')">${v}</button>`).join('')}</span></td>`
    +`<td>${p.allowed_area?'('+p.allowed_area.x1+','+p.allowed_area.y1+')-('+p.allowed_area.x2+','+p.allowed_area.y2+')':'全圖'} `
    +`<button onclick="startAllowed(${p.id})">框選</button>`
    +(p.allowed_area?`<button onclick="clearAllowed(${p.id})">清除</button>`:'')
@@ -4723,7 +5310,7 @@ const PANEL_IDS=['research','prodwin','dialoguewin','missionwin','syswin',
  'historywin'];
 function panelOpen(id){const el=document.getElementById(id);
  return el&&el.style.display==='block'&&!el.classList.contains('embedded');}
-function setInspCollapsed(c){window._inspCollapsed=c;const el=document.getElementById('inspector');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('collapsed',c);const b=document.getElementById('insptoggle');if(b)b.textContent=c?'▸ 展開':'收合 ✕';}
+function setInspCollapsed(c){window._inspCollapsed=c;const el=document.getElementById('inspector');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('collapsed',c);const b=document.getElementById('insptoggle');if(b)b.textContent=c?'▸ 展開':'收合';}
 function toggleInsp(){setInspCollapsed(!window._inspCollapsed);}
 function openInspector(){closePanels('inspector');setInspCollapsed(false);}
 function closePanels(except){closeSubmenus();closeObjPopup();if(except!=='inspector')setInspCollapsed(true);for(const id of PANEL_IDS){
@@ -4745,7 +5332,7 @@ for(const ev of ['pointerdown','mousedown','touchstart']){
 for(const id of PANEL_IDS){const el=document.getElementById(id);
  if(!el||!el.insertBefore||el.querySelector('.panelx'))continue;
  const x=document.createElement('button');x.className='panelx';
- x.textContent='';x.title='關閉';
+ x.textContent='';x.title='關閉';x.setAttribute('aria-label','關閉');
  x.onclick=()=>{el.style.display='none';closePanels();};
  el.insertBefore(x,el.firstChild);}
 // Bottom-bar selected state.
@@ -4854,7 +5441,7 @@ function dbgRawBullets(raw){
    +(k==='focus_action'?jobZh(v):String(v)));}catch(e){}
  return [' • 原始回應：'+raw];}
 function renderDebug(){
- const pf=document.getElementById('dbgpawn').value, sf=document.getElementById('dbgsrc').value;
+ const pf=segVal('dbgpawn'), sf=segVal('dbgsrc');
  const lines=dbgLog.filter(d=>(!pf||String(d.pawn_id)===pf)&&(!sf||d.decided_by.startsWith(sf)))
   .flatMap(d=>{
    const head=`t${String(d.tick).padStart(6)}  ${dbgNames[d.pawn_id]||('#'+d.pawn_id)}  `;
@@ -4874,10 +5461,13 @@ function renderDebug(){
 function feedDebug(snap){
  for(const p of snap.pawns)dbgNames[p.id]=p.name;
  const sel=document.getElementById('dbgpawn');
- if(sel.options&&sel.options.length!==snap.pawns.length+1){
-  const cur=sel.value;
-  sel.innerHTML='<option value="">全部角色</option>'+snap.pawns.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
-  sel.value=cur;
+ if(sel&&sel.dataset.n!==String(snap.pawns.length+1)){
+  sel.dataset.n=String(snap.pawns.length+1);
+  segSet('dbgpawn',segVal('dbgpawn')||'',[['','全部角色'],...snap.pawns.map(p=>[String(p.id),p.name.split('（')[0]])]);
+  segSet('dbgsrc',segVal('dbgsrc')||'',[['','全部來源'],['l2','L2 模擬'],['l3','L3 AI 方向'],['player','玩家']]);
+  // re-render on pick
+  sel.onclick=()=>renderDebug();
+  const ss=document.getElementById('dbgsrc');if(ss)ss.onclick=()=>renderDebug();
  }
  let added=false;
  for(const a of [...((snap.ai&&snap.ai.audit)||[])].reverse()){
@@ -5062,8 +5652,7 @@ function renderSystems(){if(!snap)return;
      :'馴養進度 '+Math.round((a.tame_progress||0)*100)+'%'
        +(a.tame_designated?'（已指定）':'')}${(a.meat_yield!=null||a.leather_yield!=null)?` 產量：肉 ${a.meat_yield??0}／皮革 ${a.leather_yield??0}`:''}${a.hunt_designated?' 已指定狩獵':''}${a.slaughter_designated?' 已指定屠宰':''}</span>
    ${a.tamed
-     ?`<select onchange="sysCmd('/animal',{op:'set_owner',animal_id:${a.id},pawn_id:+this.value})">
-        ${(snap.pawns||[]).filter(p=>p.alive).map(p=>`<option value="${p.id}" ${p.id===a.owner_id?'selected':''}>${esc(p.name.split('（')[0])}</option>`).join('')}</select>
+     ?`<span class="segpick">${(snap.pawns||[]).filter(p=>p.alive).map(p=>`<button class="${p.id===a.owner_id?'on':''}" onclick="sysCmd('/animal',{op:'set_owner',animal_id:${a.id},pawn_id:${p.id}})">${esc(p.name.split('（')[0])}</button>`).join('')}</span>
        <button onclick="sysCmd('/animal',{op:'release',animal_id:${a.id}})">放生</button>`
        +(a.slaughter_designated
          ?`<button onclick="sysCmd('/animal',{op:'cancel_slaughter',animal_id:${a.id}})">取消屠宰</button>`
@@ -5124,7 +5713,7 @@ function renderSystems(){if(!snap)return;
    +`<table style="width:100%;font-size:13px"><tr><th style="text-align:left">物品</th><th>商隊庫存</th><th>買價</th><th>賣價</th><th>我方庫存</th><th></th></tr>`
    +Object.keys(c.prices||{}).sort().map(item=>{const pr=c.prices[item];
      return `<tr><td>${itemZh(item)}</td><td style="text-align:center">${c.stock[item]??0}</td>
-      <td style="text-align:center">${pr.buy}</td><td style="text-align:center">${pr.sell}</td>
+      <td style="text-align:center">${fmtPrice(pr.buy)}</td><td style="text-align:center">${fmtPrice(pr.sell)}</td>
       <td style="text-align:center">${(snap.stock||{})[item]??0}</td>
       <td style="white-space:nowrap"><button onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:1})">買1</button>
       <button onclick="sysCmd('/trade',{op:'buy',item:'${item}',amount:5})">買5</button>
@@ -5287,9 +5876,8 @@ async function renderSave(){
  try{const r=await saveApi('list',{});
   saveSlotsCache=(r&&r.slots)||[];
   const st=(r&&r.settings)||(snap&&snap.save)||{};
-  const m=document.getElementById('savemode'),a=document.getElementById('saveautosave');
-  if(m&&st.mode)m.value=st.mode;
-  if(a&&st.autosave)a.value=st.autosave;
+  segSet('savemode',st.mode||'free',[['free','自由（多槽位）'],['ironman','鐵人（單槽）']]);
+  segSet('saveautosave',st.autosave||'off',[['off','關閉'],['daily','每日'],['half_daily','半日'],['event','事件']]);
  }catch(e){el.innerHTML='讀取存檔清單失敗：'+e;return;}
  const mode=(snap&&snap.save&&snap.save.mode)||'free';
  const slots=mode==='ironman'
@@ -5345,8 +5933,8 @@ async function importSaveFile(input){
  saveMsg(r&&r.ok!==false?'已匯入並讀取':('匯入失敗：'+((r&&r.error)||'')));
  input.value='';renderSave();}
 async function applySaveSettings(){
- const mode=document.getElementById('savemode').value;
- const autosave=document.getElementById('saveautosave').value;
+ const mode=segVal('savemode')||'free';
+ const autosave=segVal('saveautosave')||'off';
  const r=await saveApi('settings',{mode,autosave});
  saveMsg(r&&r.ok!==false
   ?('存檔設定：'+saveModeZh(mode)+'／自動存檔 '+autosave)
