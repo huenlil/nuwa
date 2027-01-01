@@ -178,11 +178,25 @@ void fragment() {
 	// Zones overlay (R=stockpile, G=farm, B=moisture).
 	vec4 z = texture(zone_map, (tc + 0.5) / map_size);
 	bool border = (f.x < 0.06 || f.x > 0.94 || f.y < 0.06 || f.y > 0.94);
-	if (z.r > 0.5) {
+	if (z.r > 0.75) {
 		col = mix(col, vec3(0.88, 0.74, 0.28), border ? 0.58 : 0.20);
+	} else if (z.r > 0.25) {
+		col = mix(col, vec3(0.59, 0.51, 0.43), border ? 0.58 : 0.24);
 	} else if (z.g > 0.05) {
 		vec3 fcol = mix(vec3(0.30, 0.72, 0.34), vec3(0.20, 0.54, 0.68), z.b);
 		col = mix(col, fcol, border ? 0.55 : (0.20 + z.b * 0.16));
+	}
+	// Overlay areas in alpha (kind/16): 10 home, 11 roof,
+	// 12 build-roof, 13 remove-roof, 14 clear-snow (T-WEB-67)
+	float okind = z.a * 16.0;
+	if (okind > 9.5 && okind < 10.5) {
+		col = mix(col, vec3(1.0, 0.84, 0.37), border ? 0.55 : 0.14);
+	} else if (okind > 10.5 && okind < 12.5) {
+		col = mix(col, vec3(0.55, 0.43, 0.35), border ? 0.55 : 0.26);
+	} else if (okind > 12.5 && okind < 13.5) {
+		col = mix(col, vec3(0.90, 0.28, 0.30), border ? 0.55 : 0.18);
+	} else if (okind > 13.5) {
+		col = mix(col, vec3(0.50, 0.81, 1.0), border ? 0.55 : 0.22);
 	}
 
 	ALBEDO = srgb_to_linear(col * day_tint);

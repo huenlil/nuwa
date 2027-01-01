@@ -278,7 +278,7 @@ var tool_move_from := Vector2i(-1, -1)
 var tool_move_name := ""
 const MOVABLE_OBJ_KINDS := [3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27]
 const POWER_OBJ_KINDS := [6, 11, 12, 20, 21, 22, 23, 24, 25, 33, 34, 38, 40, 41]
-const DRAG_BLUEPRINT_STRUCTURES := ["wall", "floor", "wire", "stockpile", "growing"]
+const DRAG_BLUEPRINT_STRUCTURES := ["wall", "floor", "wire", "stockpile", "growing", "dumping"]
 var tool_drag_active := false
 var tool_drag_start := Vector2i(-1, -1)
 var tool_drag_end := Vector2i(-1, -1)
@@ -393,6 +393,7 @@ var debug_cleared_before_tick := -1
 var obj_map: Dictionary = {}       # Vector2i -> Dictionary
 var zone_map: Dictionary = {}      # Vector2i -> int
 var zone_info_map: Dictionary = {} # Vector2i -> Dictionary (moisture/irrigated)
+var zone_overlay_map: Dictionary = {} # Vector2i -> Array[int] overlay kinds 10-14 (T-WEB-67)
 var bp_map: Dictionary = {}        # Vector2i -> Dictionary (pending)
 
 # Toast
@@ -677,8 +678,16 @@ var smoke_pool: Dictionary = {}
 var particle_texture: GradientTexture2D
 var pawn_textures: Dictionary = {}  # pawn id 0..7 -> idle Texture2D (legacy)
 var pawn_frames: Dictionary = {}    # pawn id -> {frame_name: Texture2D}
-const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit"]
-const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired", "eat": "idle", "attack": "work", "downed": "sleep", "sit": "happy"}
+const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back"]
+const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired", "eat": "idle", "attack": "work", "downed": "sleep", "sit": "happy", "work_back": "work"}
+# T-ART-07: station jobs face a facility; back-to-player frame unless
+# the facility is south of the pawn (pawn then faces the player).
+# char{N}_work_back.png pending Hu upload to client/assets/; until then
+# FRAME_FALLBACK work_back->work keeps the front work frame.
+const STATION_JOBS: Array[String] = ["core:bill", "core:research", "core:repair_object",
+	"example.survival_workshop:purify_water",
+	"example.survival_workshop:preserve_food",
+	"example.survival_workshop:repair_machine"]
 var pawn_facing: Dictionary = {}    # pawn id -> 1.0 / -1.0
 var cam_tween: Tween
 var redraw_timer := 0.0
@@ -2041,7 +2050,11 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 		return "carry"
 	if moving:
 		return "walk1" if fmod(elapsed_total / 0.26 + float(pid), 2.0) < 1.0 else "walk2"
-	if arrived and job_raw in ["core:chop", "core:mine", "core:build_blueprint", "core:build_wall", "core:bill", "core:research", "core:sow", "core:harvest", "core:tame", "core:hunt", "core:slaughter", "core:treat", "core:demolish", "core:fetch_water"] or job_raw.contains("purify_water") or job_raw.contains("preserve_food") or job_raw.contains("repair_machine"):
+	if arrived and job_raw in STATION_JOBS:
+		if jt is Dictionary and float(jt.get("y", 0)) > float(p.get("y", 0)):
+			return "work"
+		return "work_back"
+	if arrived and job_raw in ["core:chop", "core:mine", "core:build_blueprint", "core:build_wall", "core:sow", "core:harvest", "core:tame", "core:hunt", "core:slaughter", "core:treat", "core:demolish", "core:fetch_water"]:
 		return "work"
 	var speech = p.get("speech", null)
 	if job_raw == "core:socialize" or (speech is Dictionary and str(speech.get("text", "")) != ""):
@@ -3446,7 +3459,7 @@ func _rebuild_build_bar() -> void:
 					b.add_theme_color_override("font_color", COL_VERMILION)
 					b.add_theme_stylebox_override("normal",
 						_make_panel_style(Color(0.98, 0.90, 0.80, 0.97), COL_VERMILION, 3))
-				var cap_cat := cat
+				var cap_cat: String = cat
 				b.pressed.connect(func() -> void:
 					build_category = cap_cat
 					build_built_sig = ""
@@ -3461,6 +3474,15 @@ func _rebuild_build_bar() -> void:
 				bag_btn.pressed.connect(func() -> void:
 					_enter_tool_mode("deploy_sleeping_bag", "", "", ""))
 				build_item_row.add_child(bag_btn)
+			if build_category == "zone":
+				# RW Architect > Zone extras (T-WEB-67)
+				for pair in [["area", "home"], ["area", "build_roof"], ["area", "remove_roof"], ["area", "clear_snow"], ["shrink", ""], ["allowed", ""]]:
+					var cap_mode := str(pair[0])
+					var cap_kind := str(pair[1])
+					var lbl := tr_key("area." + cap_kind) if cap_mode == "area" else (tr_key("area.shrink") if cap_mode == "shrink" else tr_key("area.allowed"))
+					add_item.call(lbl, "", func() -> void:
+						_enter_tool_mode(cap_mode, "", "", cap_kind), false,
+						tool_mode == cap_mode and tool_designate_kind == cap_kind)
 			for d in defs:
 				if not (d is Dictionary):
 					continue
@@ -5000,7 +5022,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			{"text": tr_key("ui.s0191"), "min_w": 70, "center": true},
 			{"text": tr_key("ui.s0192"), "min_w": 165, "expand": true, "ratio": 1.0},
 			{"text": tr_key("ui.s0016"), "min_w": 108, "center": true},
-			{"text": tr_key("ui.s0022"), "min_w": 176, "center": true},
+			{"text": tr_key("ui.s0022"), "min_w": 310, "center": true},
 		], true, 0)
 		if filtered_bills.is_empty():
 			_add_grid_row(bill_vbox, [
@@ -5055,7 +5077,13 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"badge": {"text": st_text, "bg": Color(0.937, 0.902, 0.847), "fg": COL_INK, "border": Color(0.835, 0.784, 0.710)}, "min_w": 76, "center": true},
 					{"progress": prog_spec, "min_w": 165, "expand": true, "ratio": 1.0},
 					{"badge": st_badge, "min_w": 108, "center": true},
-					{"min_w": 176, "buttons": [
+					{"min_w": 310, "buttons": [
+						[{"count": "做N", "until": "做到庫存", "forever": "無限"}.get(mode_raw, mode_raw),
+							{"type": "bill", "op": "set", "id": bid,
+								"mode": {"count": "until", "until": "forever", "forever": "count"}.get(mode_raw, "count"),
+								"amount": maxi(amt_n, 1)}],
+						["−", {"type": "bill", "op": "set", "id": bid, "mode": mode_raw, "amount": maxi(amt_n - 1, 1)}],
+						["＋", {"type": "bill", "op": "set", "id": bid, "mode": mode_raw, "amount": amt_n + 1}],
 						["↑", {"type": "bill", "op": "up", "id": bid}],
 						["↓", {"type": "bill", "op": "down", "id": bid}],
 						[tr_key("ui.s0201") if suspended else tr_key("ui.s0200"),
@@ -5129,9 +5157,10 @@ func _rebuild_systems_window(force: bool = false) -> void:
 					{"badge": {"text": I18n.structure_name(str(r.get("station", ""))), "bg": Color(0.937, 0.902, 0.847), "fg": COL_INK, "border": Color(0.835, 0.784, 0.710)}, "min_w": 76, "center": true},
 					{"io_maps": {"in": r.get("consumes", {}), "out": r.get("produces", {})}, "min_w": 210, "expand": true, "ratio": 1.45},
 					{"text": cond_txt, "min_w": 145, "expand": true, "ratio": 0.95, "color": cond_col, "lock_icon": not unlocked},
-					{"min_w": 154, "buttons": [
+					{"min_w": 230, "buttons": [
 						[tr_key("ui.s0211"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 1}, not unlocked, tr_key("ui.s0212")],
 						[tr_key("ui.s0213"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "count", "amount": 5}, not unlocked, tr_key("ui.s0212")],
+						["做到庫存10", {"type": "bill", "op": "add", "recipe_id": rid, "mode": "until", "amount": 10}, not unlocked, tr_key("ui.s0212")],
 						[tr_key("ui.s0214"), {"type": "bill", "op": "add", "recipe_id": rid, "mode": "forever", "amount": 0}, not unlocked, tr_key("ui.s0212")],
 					]},
 				], false, ri, not unlocked)
@@ -8628,7 +8657,7 @@ func _handle_save_reply(v: Dictionary) -> void:
 
 # ---- Tool Modes ----
 func _tool_supports_drag() -> bool:
-	if tool_mode in ["designate", "cancel_designation", "erase"]:
+	if tool_mode in ["designate", "cancel_designation", "erase", "area", "shrink", "allowed"]:
 		return true
 	return tool_mode == "blueprint" and DRAG_BLUEPRINT_STRUCTURES.has(tool_structure)
 
@@ -8737,6 +8766,56 @@ func _count_regrowing_berries(rect: Rect2i) -> int:
 				n += 1
 	return n
 
+# T-WEB-67 RW zone box preview: green deploy / red blocked-skip
+func _set_crop_connected(x: int, y: int, crop: String) -> void:
+	# whole connected growing zone (RW), core applies rect
+	var seen := {}
+	var stack := [Vector2i(x, y)]
+	var x1 := x
+	var x2 := x
+	var y1 := y
+	var y2 := y
+	while not stack.is_empty():
+		var c: Vector2i = stack.pop_back()
+		if seen.has(c) or int(zone_map.get(c, -1)) != 7:
+			continue
+		seen[c] = true
+		x1 = mini(x1, c.x); x2 = maxi(x2, c.x)
+		y1 = mini(y1, c.y); y2 = maxi(y2, c.y)
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			stack.append(c + d)
+	_send_json_line({"type": "crop", "crop": crop, "x": x1, "y": y1, "x2": x2, "y2": y2})
+
+func _zone_cell_ok(cell: Vector2i) -> bool:
+	var w := int(snap.get("w", 0))
+	var terrain_arr = snap.get("terrain", [])
+	var tc := 0
+	if terrain_arr is Array and cell.y * w + cell.x >= 0 and cell.y * w + cell.x < terrain_arr.size():
+		tc = int(terrain_arr[cell.y * w + cell.x])
+	var overlays: Array = zone_overlay_map.get(cell, [])
+	if tool_mode == "blueprint" and tool_structure in ["stockpile", "growing", "dumping"]:
+		var want := 5 if tool_structure == "stockpile" else (7 if tool_structure == "growing" else 9)
+		return not obj_map.has(cell) and tc != 5 and tc != 6 and (not zone_map.has(cell) or int(zone_map[cell]) == want)
+	if tool_mode == "area":
+		match tool_designate_kind:
+			"home":
+				return tc != 6 and not overlays.has(10)
+			"build_roof":
+				if tc == 6 or overlays.has(11) or overlays.has(12):
+					return false
+				for oc in obj_map.keys():
+					var o: Dictionary = obj_map[oc]
+					if absi(oc.x - cell.x) <= 6 and absi(oc.y - cell.y) <= 6 and int(o.get("kind", 0)) in [2, 8, 34, 36, 39, 40]:
+						return true
+				return false
+			"remove_roof":
+				return overlays.has(11)
+			"clear_snow":
+				return tc == 7 and not obj_map.has(cell) and not overlays.has(14)
+	if tool_mode == "shrink":
+		return zone_map.has(cell) or not overlays.is_empty()
+	return true
+
 func _finish_tool_drag() -> void:
 	if not tool_drag_active:
 		return
@@ -8773,6 +8852,13 @@ func _finish_tool_drag() -> void:
 			_show_toast(tr_key("ui.s0488") % [drect.size.x, drect.size.y])
 		"blueprint":
 			_send_json_line({"type": "blueprint", "structure": tool_structure, "x": x1, "y": y1, "x2": x2, "y2": y2})
+		"area":
+			_send_json_line({"type": "area", "kind": tool_designate_kind, "x": x1, "y": y1, "x2": x2, "y2": y2})
+		"shrink":
+			_send_json_line({"type": "shrink_area", "x": x1, "y": y1, "x2": x2, "y2": y2})
+		"allowed":
+			if selected >= 0:
+				_send_json_line({"type": "assign", "op": "allowed", "pawn_id": selected, "x": x1, "y": y1, "x2": x2, "y2": y2})
 	hud_dirty = true
 	queue_redraw()
 
@@ -8838,6 +8924,8 @@ func _update_tool_banner() -> void:
 			tool_banner_label.text = tr_key("ui.s0489") % tool_move_name
 		"deploy_sleeping_bag":
 			tool_banner_label.text = tr_key("ui.s0490")
+		"area", "shrink", "allowed":
+			tool_banner_label.text = tr_key("area." + tool_designate_kind) if tool_mode == "area" else (tr_key("area.shrink") if tool_mode == "shrink" else tr_key("area.allowed"))
 
 func _is_typing_focus() -> bool:
 	if _any_modal_visible():
@@ -8865,6 +8953,7 @@ func _rebuild_lookup_maps() -> void:
 	net_objs.clear()
 	zone_map.clear()
 	zone_info_map.clear()
+	zone_overlay_map.clear()
 	bp_map.clear()
 	bp_id_cell.clear()
 	var objs = snap.get("objects", [])
@@ -8885,8 +8974,14 @@ func _rebuild_lookup_maps() -> void:
 		for z in zones:
 			if z is Dictionary:
 				var zcell := Vector2i(int(z.get("x", 0)), int(z.get("y", 0)))
-				zone_map[zcell] = int(z.get("kind", 5))
-				zone_info_map[zcell] = z
+				var zkind := int(z.get("kind", 5))
+				if zkind >= 10:
+					if not zone_overlay_map.has(zcell):
+						zone_overlay_map[zcell] = []
+					(zone_overlay_map[zcell] as Array).append(zkind)
+				else:
+					zone_map[zcell] = zkind
+					zone_info_map[zcell] = z
 	var bps = snap.get("blueprints", [])
 	if bps is Array:
 		for b in bps:
@@ -8928,7 +9023,9 @@ func _mark_obj_chunk_dirty(x: int, y: int, with_neighbors: bool = false) -> void
 # Identity mirrors core diff_identity: cell fields key by x,y,
 # entity lists key by id.
 func _diff_identity(field: String, e: Dictionary) -> String:
-	if field in ["objects", "zones", "resources", "crops"]:
+	if field == "zones":
+		return "%d,%d,%d" % [int(e.get("x", 0)), int(e.get("y", 0)), int(e.get("kind", 0))]
+	if field in ["objects", "resources", "crops"]:
 		return "%d,%d" % [int(e.get("x", 0)), int(e.get("y", 0))]
 	if e.has("id"):
 		return str(int(e["id"]))
@@ -8995,8 +9092,12 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 				_mark_obj_chunk_dirty(int(removed_e.get("x", 0)), int(removed_e.get("y", 0)))
 			elif k == "zones" and removed_e is Dictionary:
 				var zcell := Vector2i(int(removed_e.get("x", 0)), int(removed_e.get("y", 0)))
-				zone_map.erase(zcell)
-				zone_info_map.erase(zcell)
+				if int(removed_e.get("kind", 5)) >= 10:
+					if zone_overlay_map.has(zcell):
+						(zone_overlay_map[zcell] as Array).erase(int(removed_e.get("kind", 5)))
+				else:
+					zone_map.erase(zcell)
+					zone_info_map.erase(zcell)
 			elif k == "blueprints" and removed_e is Dictionary and removed_e.has("id"):
 				var bid := int(removed_e["id"])
 				if bp_id_cell.has(bid):
@@ -9052,8 +9153,15 @@ func _merge_snapshot_diff(d: Dictionary) -> bool:
 				_mark_obj_chunk_dirty(int(e.get("x", 0)), int(e.get("y", 0)))
 			elif k == "zones":
 				var zcell := Vector2i(int(e.get("x", 0)), int(e.get("y", 0)))
-				zone_map[zcell] = int(e.get("kind", 5))
-				zone_info_map[zcell] = e
+				var zkind := int(e.get("kind", 5))
+				if zkind >= 10:
+					if not zone_overlay_map.has(zcell):
+						zone_overlay_map[zcell] = []
+					if not (zone_overlay_map[zcell] as Array).has(zkind):
+						(zone_overlay_map[zcell] as Array).append(zkind)
+				else:
+					zone_map[zcell] = zkind
+					zone_info_map[zcell] = e
 			elif k == "blueprints":
 				var bid := int(e.get("id", -1))
 				if bool(e.get("done", false)) or bool(e.get("cancelled", false)):
@@ -11706,7 +11814,41 @@ func _refresh_cell_inspector() -> void:
 				sparts.append("%s×%d" % [I18n.item_name(k), _stock_val(stock, k)])
 			lines.append(tr_key("ui.s0678") + " ".join(sparts))
 		var z_cx := inspect_cell.x; var z_cy := inspect_cell.y
+		if zk == 5 or zk == 9:
+			var zinfo: Dictionary = zone_info_map.get(inspect_cell, {})
+			var cur_prio := int(zinfo.get("priority", 1))
+			var prio_labels := [tr_key("stockpile.priority.0"), tr_key("stockpile.priority.1"), tr_key("stockpile.priority.2"), tr_key("stockpile.priority.3")]
+			for pi in range(4):
+				var cap_pi := pi
+				add_cbtn.call(("● " if cur_prio == pi else "") + tr_key("stockpile.priority") + "：" + prio_labels[pi], func() -> void:
+					_send_json_line({"type": "stockpile_settings", "x": z_cx, "y": z_cy, "priority": cap_pi}))
+			var allowed_arr: Array = zinfo.get("allowed", []) if zinfo.get("allowed", []) is Array else []
+			for cat in ["food", "materials", "textiles", "medicine", "other"]:
+				var cap_cat: String = cat
+				var on := allowed_arr.is_empty() or allowed_arr.has(cat)
+				add_cbtn.call(("● " if on else "○ ") + tr_key("stockpile.cat." + cat), func() -> void:
+					var all_cats := ["food", "materials", "textiles", "medicine", "other"]
+					var cur: Array = allowed_arr.duplicate() if not allowed_arr.is_empty() else all_cats.duplicate()
+					if cur.has(cap_cat):
+						cur.erase(cap_cat)
+					else:
+						cur.append(cap_cat)
+					_send_json_line({"type": "stockpile_settings", "x": z_cx, "y": z_cy, "allowed": [] if cur.size() == all_cats.size() else cur}))
+		if zk == 7:
+			var crop_defs_v = snap.get("crop_defs", [])
+			if crop_defs_v is Array:
+				for cd in crop_defs_v:
+					if cd is Dictionary:
+						var cap_crop := str(cd.get("id", "potato"))
+						add_cbtn.call(cap_crop, func() -> void:
+							_set_crop_connected(z_cx, z_cy, cap_crop))
 		add_cbtn.call(tr_key("ui.s0679"), func() -> void: _send_json_line({"type": "delete_zone", "x": z_cx, "y": z_cy}))
+	if zone_overlay_map.has(inspect_cell):
+		for okind in zone_overlay_map[inspect_cell]:
+			lines.append(I18n.zone_name(int(okind)))
+		var o_cx := inspect_cell.x; var o_cy := inspect_cell.y
+		add_cbtn.call(tr_key("area.shrink"), func() -> void:
+			_send_json_line({"type": "shrink_area", "x": o_cx, "y": o_cy, "x2": o_cx, "y2": o_cy}))
 
 	# Resource nodes at cell
 	var res_arr = snap.get("resources", [])
@@ -12626,6 +12768,16 @@ func _draw() -> void:
 			if zkind == 5:
 				draw_rect(r, Color(0.85, 0.72, 0.25, 0.22))
 				draw_rect(r, Color(0.92, 0.78, 0.30, 0.68), false, 1.0)
+			elif zkind == 9:
+				draw_rect(r, Color(0.59, 0.51, 0.43, 0.24))
+				draw_rect(r, Color(0.67, 0.59, 0.49, 0.80), false, 1.0)
+			elif zkind >= 10:
+				var ocols := {10: Color(1.0, 0.84, 0.37, 0.20), 11: Color(0.55, 0.43, 0.35, 0.32), 12: Color(0.79, 0.66, 0.42, 0.22), 13: Color(0.90, 0.28, 0.30, 0.22), 14: Color(0.50, 0.81, 1.0, 0.28)}
+				var oc: Color = ocols.get(zkind, Color(1, 1, 1, 0.2))
+				draw_rect(r, oc)
+				var bc := oc
+				bc.a = 0.9
+				draw_rect(r, bc, false, 1.2)
 			elif zkind == 7:
 				var moist := _pct(z.get("moisture", null))
 				var wet := clampf(moist / 100.0, 0.0, 1.0) \
@@ -12848,6 +13000,11 @@ func _draw() -> void:
 		var box_px := Rect2(drect.position.x * TILE, drect.position.y * TILE, drect.size.x * TILE, drect.size.y * TILE)
 		draw_rect(box_px, pcol)
 		draw_rect(box_px, border_col, false, 2.2)
+		if tool_mode == "area" or tool_mode == "shrink" or (tool_mode == "blueprint" and tool_structure in ["stockpile", "growing", "dumping"]):
+			for dy in range(drect.position.y, drect.position.y + drect.size.y):
+				for dx in range(drect.position.x, drect.position.x + drect.size.x):
+					var ok := _zone_cell_ok(Vector2i(dx, dy))
+					draw_rect(Rect2(dx * TILE + 1, dy * TILE + 1, TILE - 2, TILE - 2), Color(0.43, 0.86, 0.47, 0.40) if ok else Color(0.90, 0.27, 0.27, 0.45))
 		if tool_mode == "designate":
 			for dy in range(drect.position.y, drect.position.y + drect.size.y):
 				for dx in range(drect.position.x, drect.position.x + drect.size.x):

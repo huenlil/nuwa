@@ -625,15 +625,23 @@ func _upload_zones(snap: Dictionary, w: int, h: int) -> void:
 			var zx := clampi(int(z.get("x", 0)), 0, w - 1)
 			var zy := clampi(int(z.get("y", 0)), 0, h - 1)
 			var zk := int(z.get("kind", 5))
-			if zk == 5:
-				zone_img.set_pixel(zx, zy, Color(1.0, 0.0, 0.0, 1.0))
+			if zk >= 10:
+				# overlay areas ride alpha channel (kind/16),
+				# preserving ground-zone channels (T-WEB-67)
+				var cur := zone_img.get_pixel(zx, zy)
+				cur.a = float(zk) / 16.0
+				zone_img.set_pixel(zx, zy, cur)
+			elif zk == 9:
+				zone_img.set_pixel(zx, zy, Color(0.5, 0.0, 0.0, zone_img.get_pixel(zx, zy).a))
+			elif zk == 5:
+				zone_img.set_pixel(zx, zy, Color(1.0, 0.0, 0.0, zone_img.get_pixel(zx, zy).a))
 			elif zk == 7:
 				var moist := 0.0
 				var mv = z.get("moisture", null)
 				if mv != null:
 					var mf := float(mv)
 					moist = clampf(mf if mf <= 1.0 else mf / 100.0, 0.0, 1.0)
-				zone_img.set_pixel(zx, zy, Color(0.0, 1.0, moist, 1.0))
+				zone_img.set_pixel(zx, zy, Color(0.0, 1.0, moist, zone_img.get_pixel(zx, zy).a))
 	zone_tex.update(zone_img)
 
 
@@ -1487,6 +1495,8 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		var moving := (cur_elapsed - float(pawn_last_move.get(pid, -99.0))) < 0.32
 		var frame_name: String = host._pawn_frame_name(p, job_raw, moving) if alive else "downed"
 		var sp_pid: int = host._pawn_sprite_id(pid, sp_name, int(p.get("char_index", -1)) if p.get("char_index", null) != null else -1)
+		# T-ART-07: work_back rides host._pawn_frame_name + pawn_frames
+		# atlas keys; missing PNG falls back work_back->work below.
 		var key := "p%d_%s" % [sp_pid, frame_name]
 		if not rects.has(key) and host.FRAME_FALLBACK.has(frame_name):
 			key = "p%d_%s" % [sp_pid, str(host.FRAME_FALLBACK[frame_name])]
