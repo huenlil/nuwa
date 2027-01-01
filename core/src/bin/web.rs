@@ -425,6 +425,25 @@ fn main() {
                     let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
                                   v["y"].as_i64().unwrap_or(0) as i32);
                     let mut g = sim.lock().unwrap();
+                    // RW box-select deployment (T-WEB-67): x2/y2
+                    // drag rect; blocked cells skipped, never
+                    // overwritten
+                    if v["prefab"].as_str().is_none()
+                        && v["x2"].as_i64().is_some() {
+                        let r = g.place_blueprint_rect(
+                            v["structure"].as_str().unwrap_or("wall"),
+                            x, y,
+                            v["x2"].as_i64().unwrap_or(x as i64) as i32,
+                            v["y2"].as_i64().unwrap_or(y as i64) as i32);
+                        ("application/json", match r {
+                            Ok((placed, skipped)) =>
+                                serde_json::json!({"ok": true,
+                                    "placed": placed,
+                                    "skipped": skipped}).to_string(),
+                            Err(e) => serde_json::json!({"ok": false,
+                                "error": e}).to_string(),
+                        })
+                    } else {
                     let r = if let Some(prefab) = v["prefab"].as_str() {
                         g.place_prefab(prefab, x, y,
                             v["rotation"].as_u64().unwrap_or(0) as u32)
@@ -433,6 +452,7 @@ fn main() {
                     };
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
+                    }
                 }
                 ("POST", "/move") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -550,6 +570,20 @@ fn main() {
                         path.trim_start_matches('/'));
                     let r = sim.lock().unwrap()
                         .apply_designation_cmd(&v);
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/area") | ("POST", "/shrink_area")
+                | ("POST", "/stockpile_settings") => {
+                    let mut v: serde_json::Value =
+                        serde_json::from_str(body).unwrap_or_default();
+                    v["type"] = serde_json::json!(
+                        path.trim_start_matches('/'));
+                    let r = sim.lock().unwrap().apply_zone_cmd(&v);
                     ("application/json", match r {
                         Ok(extra) => serde_json::json!({"ok": true,
                             "result": extra}).to_string(),

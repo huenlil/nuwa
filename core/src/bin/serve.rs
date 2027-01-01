@@ -427,6 +427,12 @@ fn main() {
                             notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "work", r);
                         }
+                        "area" | "shrink_area"
+                        | "stockpile_settings" => {
+                            let r = sim_r.lock().unwrap()
+                                .apply_zone_cmd(&v).map(|_| ());
+                            reply_cmd(&writer_r, "area", r);
+                        }
                         "assign" | "schedule" | "crop" => {
                             let r = sim_r.lock().unwrap()
                                 .apply_assign_cmd(&v).map(|_| ());

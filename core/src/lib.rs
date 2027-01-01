@@ -174,13 +174,58 @@ pub fn is_station_kind(kind: ObjKind) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum ZoneKind { Stockpile, Growing }
+pub enum ZoneKind { Stockpile, Growing, Dumping }
 impl ZoneKind {
-    pub fn code(self) -> u8 { match self { ZoneKind::Stockpile=>5, ZoneKind::Growing=>7 } }
+    pub fn code(self) -> u8 { match self {
+        ZoneKind::Stockpile=>5, ZoneKind::Growing=>7,
+        ZoneKind::Dumping=>9 } }
     pub fn from_code(c: u64) -> Option<ZoneKind> { match c {
-        5=>Some(ZoneKind::Stockpile), 7=>Some(ZoneKind::Growing), _=>None } }
+        5=>Some(ZoneKind::Stockpile), 7=>Some(ZoneKind::Growing),
+        9=>Some(ZoneKind::Dumping), _=>None } }
     pub fn id(self) -> &'static str { match self {
-        ZoneKind::Stockpile => "stockpile", ZoneKind::Growing => "growing" } }
+        ZoneKind::Stockpile => "stockpile",
+        ZoneKind::Growing => "growing",
+        ZoneKind::Dumping => "dumping" } }
+    pub fn from_id(id: &str) -> Option<ZoneKind> { match id {
+        "stockpile" => Some(ZoneKind::Stockpile),
+        "growing" => Some(ZoneKind::Growing),
+        "dumping" => Some(ZoneKind::Dumping), _ => None } }
+}
+
+/// RW stockpile settings (T-WEB-67): storage priority plus an
+/// item-category filter, shared by every cell of a connected
+/// stockpile/dumping zone. Categories: food / materials /
+/// textiles / medicine / other. Empty allowed = accept all
+/// (stockpile default); dumping zones default to materials.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StockpileSettings {
+    /// 0 low .. 3 critical (RW storage priority)
+    pub priority: u8,
+    pub allowed: std::collections::BTreeSet<String>,
+}
+impl Default for StockpileSettings {
+    fn default() -> Self { Self { priority: 1, allowed: Default::default() } }
+}
+pub const STOCKPILE_CATEGORIES: &[&str] =
+    &["food", "materials", "textiles", "medicine", "other"];
+pub fn item_category(item: &str) -> &'static str {
+    match item {
+        "food" | "meal" | "fine_meal" | "lavish_meal"
+        | "nutrient_paste" | "preserved_food" | "meat" | "egg"
+        | "milk" | "cheese" | "potato" | "rice" | "raw_water"
+        | "clean_water" => "food",
+        "wood" | "plank" | "stone" | "stone_block" | "steel"
+        | "scrap_metal" | "parts" | "iron_ore" | "gold_ore"
+        | "coal" | "bamboo" => "materials",
+        "cloth" | "leather" | "wool" | "clothing" => "textiles",
+        "herb" | "medicine" | "bandage" => "medicine",
+        _ => "other",
+    }
+}
+/// Waste items a dumping zone accepts by default (RW dumping
+/// stockpile preset: corpses/chunks; here scrap/stone/coal).
+pub fn is_dump_item(item: &str) -> bool {
+    matches!(item, "scrap_metal" | "stone" | "coal")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1108,6 +1153,9 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:rescue", "Carry a downed settler to a bed for treatment and rest.", 20, "any", &[], &[]),
         mk("core:install_prosthetic", "Install a prosthetic or implant on a settler; medical work.", 90, "any", &[], &[]),
         mk("core:irrigate", "Irrigate dry crops with clean water to speed growth.", 30, "any", &[("clean_water", 1)], &[]),
+        mk("core:build_roof", "Build a roof over a designated cell (needs wall support nearby).", 40, "any", &[], &[]),
+        mk("core:remove_roof", "Remove the roof over a designated cell.", 30, "any", &[], &[]),
+        mk("core:clear_snow", "Clear snow from a designated cell.", 25, "any", &[], &[]),
     ]
 }
 
@@ -1304,6 +1352,19 @@ pub struct Sim {
     pub terrain: Vec<Terrain>,
     pub objects: Vec<Option<ObjKind>>,
     pub zones: Vec<Option<ZoneKind>>,
+    /// RW overlay areas (T-WEB-67): home area, built roofs and
+    /// explicitly unroofed cells. These layer OVER ground zones
+    /// and objects (home covers the stockpile, a roof covers the
+    /// bedroom), unlike ground zones which are mutually
+    /// exclusive and never cover objects. Build/remove roof and
+    /// clear-snow areas are designations (work orders).
+    pub home_cells: std::collections::BTreeSet<(i32, i32)>,
+    pub roof_cells: std::collections::BTreeSet<(i32, i32)>,
+    pub no_roof_cells: std::collections::BTreeSet<(i32, i32)>,
+    /// Per-cell stockpile settings (connected zone shares one
+    /// setting, written to every cell of the component).
+    pub stockpile_settings:
+        BTreeMap<(i32, i32), StockpileSettings>,
     pub pawns: Vec<Pawn>,
     /// Selectable character roster (all CharacterDefs from the
     /// last load_characters* call), kept for the selection UI
@@ -1649,7 +1710,11 @@ impl Sim {
                          &Params::default().weather, 1050)
         };
         let mut sim = Sim {
-            w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
+            w, h, terrain, objects, zones,
+            home_cells: Default::default(),
+            roof_cells: Default::default(),
+            no_roof_cells: Default::default(),
+            stockpile_settings: Default::default(), pawns: vec![], stock: BTreeMap::new(),
             registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, research_progress: BTreeMap::new(), current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0, couriers: vec![], ruins: vec![], next_ruin_id: 0, map_type: map_type.into(),
             expeditions: vec![], next_expedition_id: 0,
             maps: vec![MapSite { id: 0, name: "home".into(), seed,
@@ -2116,6 +2181,7 @@ impl Sim {
                 .or_insert_with(|| "potato".into());
         }
         if !self.in_bounds(x, y) { return; }
+        if z.is_none() { self.stockpile_settings.remove(&(x, y)); }
         let i = self.idx(x, y);
         if self.zones[i] != z {
             self.zones[i] = z;
@@ -2130,14 +2196,190 @@ impl Sim {
     /// Nearest stockpile cell (Manhattan, scan order breaks ties --
     /// deterministic). Hauling targets this, never a hardcoded cell.
     pub fn nearest_stockpile(&self, from: (i32, i32)) -> Option<(i32, i32)> {
-        let mut best: Option<(i32, i32, i32)> = None;
+        self.nearest_storage(from, None)
+    }
+    pub fn stockpile_settings_at(&self, x: i32, y: i32)
+        -> StockpileSettings {
+        if let Some(st) = self.stockpile_settings.get(&(x, y)) {
+            return st.clone();
+        }
+        if self.zone_at(x, y) == Some(ZoneKind::Dumping) {
+            // RW dumping preset: low priority, waste only
+            return StockpileSettings { priority: 0,
+                allowed: ["materials".to_string()].into_iter().collect() };
+        }
+        StockpileSettings::default()
+    }
+    pub fn storage_accepts(&self, x: i32, y: i32, item: &str) -> bool {
+        let st = self.stockpile_settings_at(x, y);
+        st.allowed.is_empty()
+            || st.allowed.contains(item_category(item))
+    }
+    /// Haul destination (RW storage priority): highest priority
+    /// accepting stockpile/dumping cell wins, then nearest.
+    /// Dump items prefer a dumping zone when one accepts them.
+    pub fn nearest_storage(&self, from: (i32, i32),
+                           item: Option<&str>) -> Option<(i32, i32)> {
+        let mut best: Option<(i32, i32, i32, u8, bool)> = None;
         for &(y, x) in &self.zone_cells {
-            if self.zone_at(x, y) == Some(ZoneKind::Stockpile) {
-                let d = (x - from.0).abs() + (y - from.1).abs();
-                if best.map_or(true, |(_, _, bd)| d < bd) { best = Some((x, y, d)); }
+            let kind = self.zone_at(x, y);
+            if !matches!(kind, Some(ZoneKind::Stockpile)
+                         | Some(ZoneKind::Dumping)) { continue; }
+            if let Some(it) = item {
+                if !self.storage_accepts(x, y, it) { continue; }
+            }
+            let dump = kind == Some(ZoneKind::Dumping);
+            let dump_pref = item.map_or(false, is_dump_item) && dump;
+            let prio = self.stockpile_settings_at(x, y).priority;
+            let d = (x - from.0).abs() + (y - from.1).abs();
+            let better = match best {
+                None => true,
+                Some((_, _, bd, bp, bdp)) =>
+                    (dump_pref, prio) > (bdp, bp)
+                    || ((dump_pref, prio) == (bdp, bp) && d < bd),
+            };
+            if better { best = Some((x, y, d, prio, dump_pref)); }
+        }
+        best.map(|(x, y, _, _, _)| (x, y))
+    }
+    pub fn has_storage_for(&self, item: &str) -> bool {
+        self.nearest_storage((0, 0), Some(item)).is_some()
+    }
+    /// Apply stockpile settings to the whole connected zone
+    /// containing (x, y) (RW: settings are per stockpile).
+    pub fn set_stockpile_settings(&mut self, x: i32, y: i32,
+        priority: Option<u8>, allowed: Option<Vec<String>>)
+        -> Result<usize, String> {
+        let kind = self.zone_at(x, y)
+            .filter(|k| matches!(k, ZoneKind::Stockpile
+                                 | ZoneKind::Dumping))
+            .ok_or_else(|| format!("no stockpile at {x},{y}"))?;
+        if let Some(a) = &allowed {
+            for c in a {
+                if !STOCKPILE_CATEGORIES.contains(&c.as_str()) {
+                    return Err(format!("unknown category {c}"));
+                }
             }
         }
-        best.map(|(x, y, _)| (x, y))
+        let mut cur = self.stockpile_settings_at(x, y);
+        if let Some(pr) = priority { cur.priority = pr.min(3); }
+        if let Some(a) = allowed {
+            cur.allowed = a.into_iter().collect();
+        }
+        let cells = self.connected_zone_cells(x, y, kind);
+        for &(cx, cy) in &cells {
+            self.stockpile_settings.insert((cx, cy), cur.clone());
+        }
+        Ok(cells.len())
+    }
+    pub fn connected_zone_cells(&self, x: i32, y: i32,
+                                kind: ZoneKind) -> Vec<(i32, i32)> {
+        let mut cells = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        let mut stack = vec![(x, y)];
+        while let Some((cx, cy)) = stack.pop() {
+            if !seen.insert((cx, cy))
+                || self.zone_at(cx, cy) != Some(kind) { continue; }
+            cells.push((cx, cy));
+            for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                stack.push((cx + dx, cy + dy));
+            }
+        }
+        cells
+    }
+    // ---- RW overlay areas: home / roof / snow (T-WEB-67) ----
+    pub fn is_home(&self, x: i32, y: i32) -> bool {
+        self.home_cells.contains(&(x, y))
+    }
+    /// Roofed: explicit roof, or an enclosed room cell that was
+    /// not explicitly unroofed (legacy rooms are roofed).
+    pub fn is_roofed(&self, x: i32, y: i32) -> bool {
+        if self.no_roof_cells.contains(&(x, y)) { return false; }
+        self.roof_cells.contains(&(x, y))
+            || self.room_id_at(x, y) >= 0
+    }
+    fn roof_supported(&self, x: i32, y: i32) -> bool {
+        // RW: roof needs support within 6 cells (wall/door/etc)
+        (-6..=6).any(|dy| (-6..=6).any(|dx|
+            matches!(self.object_at(x + dx, y + dy),
+                Some(ObjKind::Wall) | Some(ObjKind::Door)
+                | Some(ObjKind::AutoDoor) | Some(ObjKind::Cooler)
+                | Some(ObjKind::Vent) | Some(ObjKind::Tent))))
+    }
+    /// Can this overlay-area cell be designated? (client paints
+    /// the rest red and they are skipped, never overwritten)
+    pub fn area_cell_ok(&self, kind: &str, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) { return false; }
+        match kind {
+            // home overlays buildings/zones by design; only
+            // deep water is excluded
+            "home" => self.terrain_at(x, y) != Terrain::DeepWater
+                && !self.is_home(x, y),
+            "build_roof" => !self.is_roofed(x, y)
+                && self.terrain_at(x, y) != Terrain::DeepWater
+                && self.roof_supported(x, y)
+                && !self.designations.iter().any(|d|
+                    d.kind == "build_roof" && d.x == x && d.y == y),
+            "remove_roof" => self.is_roofed(x, y)
+                && !self.designations.iter().any(|d|
+                    d.kind == "remove_roof" && d.x == x && d.y == y),
+            // snow under an object is not cleared (no covering
+            // objects); only snow terrain cells qualify
+            "clear_snow" => self.terrain_at(x, y) == Terrain::Snow
+                && self.object_at(x, y).is_none()
+                && !self.designations.iter().any(|d|
+                    d.kind == "clear_snow" && d.x == x && d.y == y),
+            _ => false,
+        }
+    }
+    /// Box-select overlay area deployment. Returns
+    /// (placed, skipped); blocked cells are skipped.
+    pub fn set_area_rect(&mut self, kind: &str,
+        x1: i32, y1: i32, x2: i32, y2: i32)
+        -> Result<(usize, usize), String> {
+        if !matches!(kind, "home" | "build_roof" | "remove_roof"
+                     | "clear_snow") {
+            return Err(format!("unknown area {kind}"));
+        }
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        let (mut placed, mut skipped) = (0usize, 0usize);
+        for y in ya..=yb { for x in xa..=xb {
+            if !self.area_cell_ok(kind, x, y) { skipped += 1; continue; }
+            if kind == "home" {
+                self.home_cells.insert((x, y));
+            } else {
+                let id = self.next_designation_id;
+                self.next_designation_id += 1;
+                self.designations.push(Designation {
+                    id, kind: kind.into(), x, y, stack_id: None });
+            }
+            placed += 1;
+        }}
+        if placed > 0 {
+            self.emit("area_designated", None,
+                      &[("structure", kind.into()),
+                        ("count", placed.to_string())]);
+        }
+        Ok((placed, skipped))
+    }
+    /// Shrink-area tool (RW): drag removes ground-zone cells,
+    /// home cells and roof/snow designations in the rect.
+    /// Objects and blueprints are untouched (that is erase).
+    pub fn shrink_area_rect(&mut self, x1: i32, y1: i32,
+                            x2: i32, y2: i32) -> usize {
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        let mut n = self.delete_zone_rect(xa, ya, xb, yb);
+        for y in ya..=yb { for x in xa..=xb {
+            if self.home_cells.remove(&(x, y)) { n += 1; }
+        }}
+        let before = self.designations.len();
+        self.designations.retain(|d| !(d.x >= xa && d.x <= xb
+            && d.y >= ya && d.y <= yb
+            && matches!(d.kind.as_str(), "build_roof"
+                        | "remove_roof" | "clear_snow")));
+        n + (before - self.designations.len())
     }
     /// Alert shown when hauling has nowhere to go.
     pub fn zone_alerts(&self) -> serde_json::Value {
@@ -5525,7 +5767,12 @@ impl Sim {
         // dispatch: extinguish first, then repair broken, then
         // auto-maintenance for high-use objects
         let mut tasks: Vec<(&str, i32, i32, u32)> = vec![];
+        // RW home area: auto firefighting/repair only inside
+        // home (no home defined = everywhere, legacy behaviour)
+        let in_home = |sim: &Self, x: i32, y: i32|
+            sim.home_cells.is_empty() || sim.is_home(x, y);
         for &(x, y) in &burning {
+            if !in_home(self, x, y) { continue; }
             if self.object_state_at(x, y)
                 .map_or(false, |st| st.burning) {
                 tasks.push(("core:extinguish", x, y,
@@ -5538,6 +5785,7 @@ impl Sim {
                 .map_or(false, |st| st.broken && !st.burning))
             .collect();
         for (x, y) in broken_cells {
+            if !in_home(self, x, y) { continue; }
             tasks.push(("core:repair_object", x, y,
                 self.params.events.repair_work));
         }
@@ -6571,8 +6819,9 @@ impl Sim {
                             .or_else(|| self.nearest_stockpile(
                                 (self.items[pos].x, self.items[pos].y)))
                         } else {
-                            self.nearest_stockpile(
-                                (self.items[pos].x, self.items[pos].y))
+                            self.nearest_storage(
+                                (self.items[pos].x, self.items[pos].y),
+                                Some(&self.items[pos].item.clone()))
                         };
                         let Some((tx, ty)) = dest else {
                             self.items[pos].reserved_by = None;
@@ -6623,11 +6872,15 @@ impl Sim {
                         // (delete_zone retargets; this is the safety net):
                         // nearest remaining stockpile, else drop in place
                         let (dx, dy) =
-                            if self.zone_at(job.tx, job.ty)
-                                == Some(ZoneKind::Stockpile) {
+                            if matches!(self.zone_at(job.tx, job.ty),
+                                Some(ZoneKind::Stockpile)
+                                | Some(ZoneKind::Dumping))
+                                && self.storage_accepts(
+                                    job.tx, job.ty, item) {
                                 (job.tx, job.ty)
-                            } else if let Some(d) = self.nearest_stockpile(
-                                (self.pawns[pi].x, self.pawns[pi].y)) { d }
+                            } else if let Some(d) = self.nearest_storage(
+                                (self.pawns[pi].x, self.pawns[pi].y),
+                                Some(item)) { d }
                             else { (self.pawns[pi].x, self.pawns[pi].y) };
                         self.spawn_item(item, *count, dx, dy);
                         self.emit("item_hauled", Some(self.pawns[pi].id),
@@ -6656,9 +6909,20 @@ impl Sim {
             match self.blueprints[bid].structure.as_str() {
                 "floor" => self.set_terrain(bx, by, Terrain::Floor),
                 "road" => self.set_terrain(bx, by, Terrain::Road),
-                // zone structures designate an area (no object)
-                "stockpile" => self.set_zone(bx, by, Some(ZoneKind::Stockpile)),
-                "growing" => self.set_zone(bx, by, Some(ZoneKind::Growing)),
+                // zone structures designate an area (no object);
+                // T-WEB-67 completion recheck: if an object or a
+                // different zone took the cell while building,
+                // skip -- never overwrite what is there now.
+                "stockpile" | "growing" | "dumping" => {
+                    let want = ZoneKind::from_id(
+                        &self.blueprints[bid].structure.clone())
+                        .unwrap_or(ZoneKind::Stockpile);
+                    if self.object_at(bx, by).is_none()
+                        && (self.zone_at(bx, by).is_none()
+                            || self.zone_at(bx, by) == Some(want)) {
+                        self.set_zone(bx, by, Some(want));
+                    }
+                }
                 // object structures sit on whatever terrain is below;
                 // a tree on a prefab cell is cleared by construction
                 "terminal" => { self.set_object(bx, by, Some(ObjKind::Terminal));
@@ -7209,6 +7473,25 @@ impl Sim {
                       ("y", job.ty.to_string())]);
             }
             "core:build_wall" => self.set_wall(job.tx, job.ty, "wood"),
+            "core:build_roof" => {
+                self.roof_cells.insert((job.tx, job.ty));
+                self.no_roof_cells.remove(&(job.tx, job.ty));
+                self.designations.retain(|d| !(d.kind == "build_roof"
+                    && d.x == job.tx && d.y == job.ty));
+            }
+            "core:remove_roof" => {
+                self.roof_cells.remove(&(job.tx, job.ty));
+                self.no_roof_cells.insert((job.tx, job.ty));
+                self.designations.retain(|d| !(d.kind == "remove_roof"
+                    && d.x == job.tx && d.y == job.ty));
+            }
+            "core:clear_snow" => {
+                if self.terrain_at(job.tx, job.ty) == Terrain::Snow {
+                    self.set_terrain(job.tx, job.ty, Terrain::Dirt);
+                }
+                self.designations.retain(|d| !(d.kind == "clear_snow"
+                    && d.x == job.tx && d.y == job.ty));
+            }
             "core:treat" => self.complete_treat(pi, job),
             "core:tame" => self.complete_tame(pi, job),
             "core:hunt" => self.complete_hunt(pi, job),
@@ -7750,6 +8033,21 @@ impl Sim {
         for t in &self.terrain { mix(t.code()); }
         for o in &self.objects { mix(o.map(|k| k.code()).unwrap_or(0)); }
         for z in &self.zones { mix(z.map(|k| k.code()).unwrap_or(0)); }
+        for &(x, y) in &self.home_cells {
+            mix(10); for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); } }
+        for &(x, y) in &self.roof_cells {
+            mix(11); for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); } }
+        for &(x, y) in &self.no_roof_cells {
+            mix(12); for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); } }
+        for ((x, y), st) in &self.stockpile_settings {
+            for b in x.to_le_bytes() { mix(b); }
+            for b in y.to_le_bytes() { mix(b); }
+            mix(st.priority);
+            for c in &st.allowed { for b in c.bytes() { mix(b); } }
+        }
         for it in &self.items { for b in it.item.bytes() { mix(b); } for b in it.count.to_le_bytes() { mix(b); } for b in it.x.to_le_bytes() { mix(b); } for b in it.y.to_le_bytes() { mix(b); } }
         for p in &self.pawns {
             for b in p.x.to_le_bytes() { mix(b); }
@@ -8159,8 +8457,13 @@ impl Sim {
         for &(y, x) in &self.zone_cells {
             let Some(z) = self.zone_at(x, y) else { continue };
             let plant = self.crop_at(x, y);
+            let st = self.stockpile_settings_at(x, y);
             out.push(serde_json::json!({
                 "x": x, "y": y, "kind": z.code(),
+                "zone": z.id(),
+                "priority": st.priority,
+                "allowed": st.allowed.iter().collect::<Vec<_>>(),
+                "categories": STOCKPILE_CATEGORIES,
                 "crop": self.growing_crop.get(&(x, y)),
                 "fertility": self.fertility_at(x, y),
                 "growth": plant.map(|c| c.growth),
@@ -8169,6 +8472,27 @@ impl Sim {
                 "moisture": plant.map(|c| c.moisture),
                 "irrigated": plant.map(|c| c.moisture >= 0.6),
             }));
+        }
+        // overlay areas layer over ground zones/objects:
+        // 10 home, 11 roof, 12 build-roof, 13 remove-roof,
+        // 14 clear-snow (designations)
+        for &(x, y) in &self.home_cells {
+            out.push(serde_json::json!({"x": x, "y": y,
+                "kind": 10, "zone": "home"}));
+        }
+        for &(x, y) in &self.roof_cells {
+            out.push(serde_json::json!({"x": x, "y": y,
+                "kind": 11, "zone": "roof"}));
+        }
+        for d in &self.designations {
+            let (code, zone) = match d.kind.as_str() {
+                "build_roof" => (12, "build_roof"),
+                "remove_roof" => (13, "remove_roof"),
+                "clear_snow" => (14, "clear_snow"),
+                _ => continue,
+            };
+            out.push(serde_json::json!({"x": d.x, "y": d.y,
+                "kind": code, "zone": zone}));
         }
         out
     }
@@ -18597,7 +18921,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
         "wire" => m(&[("scrap_metal", 1)]),
-        "stockpile" | "growing" => m(&[]),
+        "stockpile" | "growing" | "dumping" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
         "wall_metal" => m(&[("steel", 2)]),
@@ -18606,7 +18930,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
 }
 pub fn blueprint_work(structure: &str) -> u32 {
     match structure {
-        "stockpile" | "growing" => 10, "floor" | "road" => 30, "chair" => 40,
+        "stockpile" | "growing" | "dumping" => 10, "floor" | "road" => 30, "chair" => 40,
         "lamp" => 40, "table" => 60, "door" => 60,
         "campfire" => 40, "chess_table" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
@@ -18627,7 +18951,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
 fn blueprint_layer(structure: &str) -> &'static str {
     match structure {
         "floor" | "road" => "terrain",
-        "stockpile" | "growing" => "zone",
+        "stockpile" | "growing" | "dumping" => "zone",
         "wire" => "wire",
         _ => "object",
     }
@@ -18642,7 +18966,7 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "sandbag", "trap", "turret",
     "cooler", "passive_cooler", "vent", "drying_rack",
     "hydroponics", "tent", "auto_door", "machining_bench",
-    "stockpile", "growing"];
+    "stockpile", "growing", "dumping"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
         "wall" | "wall_wood" | "wall_stone" | "wall_metal" => Some(ObjKind::Wall),
@@ -18750,7 +19074,7 @@ pub fn blueprint_category(structure: &str) -> &'static str {
         | "relay" | "wire" | "turret" | "cooler"
         | "passive_cooler" | "vent" | "auto_door" => "power",
         "sandbag" | "trap" => "defense",
-        "stockpile" | "growing" => "zone",
+        "stockpile" | "growing" | "dumping" => "zone",
         _ => "structure",
     }
 }
@@ -18928,9 +19252,24 @@ impl Sim {
                 }
             }
             "zone" => {
-                let want = if structure == "growing" {
-                    ZoneKind::Growing } else { ZoneKind::Stockpile };
+                // T-WEB-67 (Hu): a zone never covers an existing
+                // object or another zone, and never sits on water.
+                // Rect placement skips these cells (clients paint
+                // them red); single placement errors instead of
+                // overwriting what is already there.
+                let want = ZoneKind::from_id(structure)
+                    .unwrap_or(ZoneKind::Stockpile);
                 if self.zone_at(x, y) == Some(want) { return Ok(false); }
+                if self.zone_at(x, y).is_some() {
+                    return Err("zone cell already has a zone".into());
+                }
+                if self.object_at(x, y).is_some() {
+                    return Err("zone cell has an object".into());
+                }
+                if matches!(self.terrain_at(x, y),
+                    Terrain::ShallowWater | Terrain::DeepWater) {
+                    return Err("zone cannot be placed on water".into());
+                }
                 Ok(true)
             }
             _ => match self.object_at(x, y) {
@@ -19043,6 +19382,52 @@ impl Sim {
         }
         self.emit("blueprint_placed", None, &[("structure", structure.into())]);
         Ok(id)
+    }
+    /// Box-select deployment (T-WEB-67, Hu: deploying an area
+    /// must support drag-select, and must not cover existing
+    /// objects). Places one blueprint per free cell in the
+    /// rectangle; occupied / already-zoned / water / duplicate
+    /// cells are skipped, never overwritten. Returns
+    /// (placed, skipped). Works for any structure (zones,
+    /// floor/road/wire/walls), matching Godot drag structures.
+    pub fn place_blueprint_rect(&mut self, structure: &str,
+        x1: i32, y1: i32, x2: i32, y2: i32)
+        -> Result<(usize, usize), String> {
+        if !BUILDABLE.contains(&structure) && structure != "wall" {
+            return Err(format!("unknown structure {structure}"));
+        }
+        if let Some(tech) = self.required_tech_for_structure(structure) {
+            if !self.unlocked_tech.contains(tech) {
+                return Err(format!("locked:{tech}"));
+            }
+        }
+        let (xa, xb) = (x1.min(x2).max(0), x1.max(x2).min(self.w - 1));
+        let (ya, yb) = (y1.min(y2).max(0), y1.max(y2).min(self.h - 1));
+        if xa > xb || ya > yb {
+            return Err("blueprint rect out of bounds".into());
+        }
+        let (mut placed, mut skipped) = (0usize, 0usize);
+        for y in ya..=yb { for x in xa..=xb {
+            // Ok(false) = already satisfied/duplicate: count as
+            // skipped, do not double-place. Err = blocked cell
+            // (object/other zone/water): skip, never overwrite.
+            match self.blueprint_cell_free(structure, x, y, true) {
+                Ok(true) => {
+                    self.push_blueprint(structure, x, y, None, None);
+                    if structure != "wire" {
+                        self.designate_clearing(x, y);
+                    }
+                    placed += 1;
+                }
+                _ => skipped += 1,
+            }
+        }}
+        if placed > 0 {
+            self.emit("blueprint_placed", None,
+                      &[("structure", structure.into()),
+                        ("count", placed.to_string())]);
+        }
+        Ok((placed, skipped))
     }
     /// Order furniture relocation: creates a no-material blueprint at
     /// the destination; an idle pawn picks the object up at (fx,fy)
@@ -19239,6 +19624,40 @@ impl Sim {
     }
     /// Shared JSON command for Schedule / Assign / crop choice
     /// (HTTP endpoints + WASM cmd both delegate here).
+    /// Shared JSON command for RW areas (HTTP + WASM + serve):
+    /// {type:"area",kind:"home|build_roof|remove_roof|clear_snow",
+    ///  x,y,x2,y2} box-select deploy (blocked cells skipped);
+    /// {type:"shrink_area",x,y,x2,y2} shrink tool;
+    /// {type:"stockpile_settings",x,y,priority,allowed:[cats]}.
+    pub fn apply_zone_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let gi = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+        match v["type"].as_str().unwrap_or("") {
+            "area" => {
+                let (placed, skipped) = self.set_area_rect(
+                    v["kind"].as_str().unwrap_or(""),
+                    gi("x"), gi("y"),
+                    v["x2"].as_i64().unwrap_or(gi("x") as i64) as i32,
+                    v["y2"].as_i64().unwrap_or(gi("y") as i64) as i32)?;
+                Ok(serde_json::json!({"placed": placed,
+                    "skipped": skipped}))
+            }
+            "shrink_area" => Ok(serde_json::json!({"removed":
+                self.shrink_area_rect(gi("x"), gi("y"),
+                    v["x2"].as_i64().unwrap_or(gi("x") as i64) as i32,
+                    v["y2"].as_i64().unwrap_or(gi("y") as i64) as i32)})),
+            "stockpile_settings" => {
+                let allowed = v["allowed"].as_array().map(|a|
+                    a.iter().filter_map(|c| c.as_str()
+                        .map(|s| s.to_string())).collect());
+                let n = self.set_stockpile_settings(gi("x"), gi("y"),
+                    v["priority"].as_u64().map(|p| p as u8),
+                    allowed)?;
+                Ok(serde_json::json!({"cells": n}))
+            }
+            t => Err(format!("unknown zone cmd {t}")),
+        }
+    }
     pub fn apply_assign_cmd(&mut self, v: &serde_json::Value)
         -> Result<serde_json::Value, String> {
         let pawn_id = v["pawn_id"].as_u64().unwrap_or(0) as u32;
@@ -19750,7 +20169,10 @@ impl Sim {
                 .map_or(false, |c| c.growth >= 1.0),
             "haul" => self.items.iter().any(|st| st.x == x && st.y == y
                 && st.count > 0
-                && self.zone_at(x, y) != Some(ZoneKind::Stockpile)),
+                && !(matches!(self.zone_at(x, y),
+                        Some(ZoneKind::Stockpile)
+                        | Some(ZoneKind::Dumping))
+                     && self.storage_accepts(x, y, &st.item))),
             "demolish" => self.demolishable_at(x, y),
             "pack" => self.object_at(x, y) == Some(ObjKind::SleepingBag),
             "build" => self.blueprints.iter()
@@ -19763,6 +20185,10 @@ impl Sim {
                 .map_or(false, |st| st.burning),
             "scavenge" => self.ruin_at(x, y)
                 .map_or(false, |r| r.charges > 0),
+            "build_roof" | "remove_roof" | "clear_snow" =>
+                self.area_cell_ok(kind, x, y)
+                || self.designations.iter().any(|d|
+                    d.kind == kind && d.x == x && d.y == y),
             _ => false,
         }
     }
@@ -19773,7 +20199,8 @@ impl Sim {
         if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
                      | "demolish" | "build" | "fetch_water" | "pack"
                      | "maintain" | "repair" | "extinguish"
-                     | "scavenge") {
+                     | "scavenge" | "build_roof" | "remove_roof"
+                     | "clear_snow") {
             return Err(format!("unknown designation {kind}"));
         }
         if !self.designation_target_ok(kind, x, y) {
@@ -19883,6 +20310,12 @@ impl Sim {
                 d.x, d.y, self.params.events.repair_work)),
             "extinguish" => Some(base("core:extinguish", d.x, d.y,
                 self.params.events.extinguish_work)),
+            "build_roof" => Some(base("core:build_roof", d.x, d.y,
+                work("core:build_roof"))),
+            "remove_roof" => Some(base("core:remove_roof", d.x, d.y,
+                work("core:remove_roof"))),
+            "clear_snow" => Some(base("core:clear_snow", d.x, d.y,
+                work("core:clear_snow"))),
             "sow" => Some(base("core:sow", d.x, d.y,
                 self.params.agriculture.sow_work)),
             "harvest" => Some(base("core:harvest", d.x, d.y,
@@ -19935,7 +20368,9 @@ impl Sim {
             if self.target_claimed(d.x, d.y, u32::MAX) { continue; }
             let group = match d.kind.as_str() {
                 "haul" | "pack" => "hauling",
-                "maintain" | "repair" | "extinguish" => "construction",
+                "maintain" | "repair" | "extinguish"
+                | "build_roof" | "remove_roof" => "construction",
+                "clear_snow" => "hauling",
                 _ => "gathering",
             };
             let Some(pi) = self.idle_worker_for_target(Some(group), Some((d.x, d.y)), None) else {
@@ -20201,7 +20636,7 @@ impl Sim {
     pub fn erase_rect(&mut self, x1: i32, y1: i32, x2: i32, y2: i32)
         -> serde_json::Value {
         let blueprints = self.cancel_blueprints_rect(x1, y1, x2, y2);
-        let zones = self.delete_zone_rect(x1, y1, x2, y2);
+        let zones = self.shrink_area_rect(x1, y1, x2, y2);
         let demolish = self.order_demolish_rect(x1, y1, x2, y2);
         serde_json::json!({ "zones_deleted": zones,
             "blueprints_cancelled": blueprints,
@@ -20530,6 +20965,9 @@ impl Sim {
         let p = &self.params.indoor;
         let f = &self.params.first_month;
         let comfort = (p.comfort_min + p.comfort_max) / 2.0;
+        if self.no_roof_cells.contains(&(x, y)) {
+            return out; // explicitly unroofed: no indoor buffer
+        }
         let Some(room) = self.room_at(x, y) else {
             if self.is_indoor(x, y) {
                 // tent shelter
@@ -20651,13 +21089,14 @@ impl Sim {
         // stockpile. Tools in the stockpile stay put.
         self.items.iter().find(|s| {
             if s.reserved_by.is_some() || s.count <= 0 { return false; }
-            let in_stockpile =
-                self.zone_at(s.x, s.y) == Some(ZoneKind::Stockpile);
+            let in_stockpile = matches!(self.zone_at(s.x, s.y),
+                Some(ZoneKind::Stockpile) | Some(ZoneKind::Dumping))
+                && self.storage_accepts(s.x, s.y, &s.item);
             if (s.item == "raw_water" || s.item == "clean_water")
                 && self.tank_space_for(&s.item) > 0 {
                 return true; // into the tank, wherever it sits now
             }
-            !in_stockpile && self.has_stockpile()
+            !in_stockpile && self.has_storage_for(&s.item)
         })
     }
 }
@@ -21289,6 +21728,23 @@ impl Sim {
             done_count: 0, suspended: false, auto: false });
         Ok(id)
     }
+    /// Edit a bill's repeat mode / amount in place (RW bills are
+    /// editable after creation). Switching to count re-arms
+    /// remaining from amount minus what is already done.
+    pub fn set_bill(&mut self, id: u32, mode: &str, amount: i64)
+        -> Result<(), String> {
+        if !matches!(mode, "count" | "until" | "forever") {
+            return Err(format!("unknown bill mode {mode}"));
+        }
+        let b = self.bills.iter_mut().find(|b| b.id == id)
+            .ok_or_else(|| format!("no bill {id}"))?;
+        b.mode = mode.into();
+        b.amount = amount.max(1);
+        b.remaining = if mode == "count" {
+            (b.amount - b.done_count).max(0)
+        } else { 0 };
+        Ok(())
+    }
     pub fn set_bill_suspended(&mut self, id: u32, suspended: bool) -> Result<(), String> {
         let b = self.bills.iter_mut().find(|b| b.id == id)
             .ok_or_else(|| format!("no bill {id}"))?;
@@ -21319,6 +21775,15 @@ impl Sim {
         let j = (i as i32 + dir).clamp(0, self.bills.len() as i32 - 1) as usize;
         self.bills.swap(i, j); Ok(())
     }
+    /// Drag reorder (T-WEB-76): move bill to final index `to`
+    /// (clamped), shifting the bills in between.
+    pub fn move_bill_to(&mut self, id: u32, to: i64) -> Result<(), String> {
+        let i = self.bills.iter().position(|b| b.id == id)
+            .ok_or_else(|| format!("no bill {id}"))?;
+        let b = self.bills.remove(i);
+        let j = to.clamp(0, self.bills.len() as i64) as usize;
+        self.bills.insert(j, b); Ok(())
+    }
     /// Why a bill cannot start right now (None = ready).
     pub fn bill_blocked(&self, b: &Bill) -> Option<String> {
         if b.suspended { return Some("suspended".into()); }
@@ -21348,19 +21813,23 @@ impl Sim {
         }
         None
     }
-    /// Bill queue command from clients: {op:add|suspend|resume|delete|up|down, ...}
+    /// Bill queue command from clients: {op:add|set|suspend|resume|delete|up|down|move(to), ...}
     pub fn apply_bill_cmd(&mut self, v: &serde_json::Value) -> Result<u32, String> {
         let id = v["id"].as_u64().unwrap_or(0) as u32;
         match v["op"].as_str().unwrap_or("add") {
             "add" => self.add_bill(v["recipe_id"].as_str().unwrap_or(""),
                 v["mode"].as_str().unwrap_or("count"),
                 v["amount"].as_i64().unwrap_or(1)),
+            "set" => self.set_bill(id,
+                v["mode"].as_str().unwrap_or("count"),
+                v["amount"].as_i64().unwrap_or(1)).map(|_| id),
             "suspend" => self.set_bill_suspended(id, true).map(|_| id),
             "resume" => self.set_bill_suspended(id, false).map(|_| id),
             "delete" => self.delete_bill(id).map(|_| id),
             "clear" => Ok(self.clear_bills() as u32),
             "up" => self.move_bill(id, -1).map(|_| id),
             "down" => self.move_bill(id, 1).map(|_| id),
+            "move" => self.move_bill_to(id, v["to"].as_i64().unwrap_or(0)).map(|_| id),
             op => Err(format!("unknown bill op {op}")),
         }
     }
@@ -24974,6 +25443,13 @@ impl Sim {
             "raid_seq": self.raid_seq,
             "tutorial": tutorial_save,
             "wires": self.wires,
+            "areas": {"home": self.home_cells,
+                "roof": self.roof_cells,
+                "no_roof": self.no_roof_cells,
+                "stockpile_settings": self.stockpile_settings
+                    .iter().map(|((x, y), st)|
+                        (format!("{x},{y}"), st))
+                    .collect::<BTreeMap<_, _>>()},
         })).unwrap()
     }
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
@@ -25520,6 +25996,18 @@ impl Sim {
             }
             self.recompute_power(false);
         }
+        self.home_cells = serde_json::from_value(
+            v["areas"]["home"].clone()).unwrap_or_default();
+        self.roof_cells = serde_json::from_value(
+            v["areas"]["roof"].clone()).unwrap_or_default();
+        self.no_roof_cells = serde_json::from_value(
+            v["areas"]["no_roof"].clone()).unwrap_or_default();
+        self.stockpile_settings = serde_json::from_value::<
+            BTreeMap<String, StockpileSettings>>(
+            v["areas"]["stockpile_settings"].clone())
+            .unwrap_or_default().into_iter()
+            .filter_map(|(k, st)| parse_cell_key(&k)
+                .map(|c| (c, st))).collect();
         // Expeditions from old saves have no party/nodes:
         // rebuild them (party positioned by phase, nodes
         // regenerated from the seed) so the live map resumes.
@@ -27313,6 +27801,11 @@ mod wasm {
                 if let Some(prefab) = v["prefab"].as_str() {
                     let _ = sim.place_prefab(prefab, x, y,
                         v["rotation"].as_u64().unwrap_or(0) as u32);
+                } else if let (Some(x2), Some(y2)) =
+                    (v["x2"].as_i64(), v["y2"].as_i64()) {
+                    let _ = sim.place_blueprint_rect(
+                        v["structure"].as_str().unwrap_or("wall"),
+                        x, y, x2 as i32, y2 as i32);
                 } else {
                     let _ = sim.place_blueprint(
                         v["structure"].as_str().unwrap_or("wall"), x, y);
@@ -27352,6 +27845,9 @@ mod wasm {
                 v["y"].as_i64().unwrap_or(0) as i32); }
             Some("schedule") | Some("assign") | Some("crop") => {
                 let _ = sim.apply_assign_cmd(&v); }
+            Some("area") | Some("shrink_area")
+            | Some("stockpile_settings") => {
+                let _ = sim.apply_zone_cmd(&v); }
             Some("designate") | Some("cancel_designation")
             | Some("prioritize") | Some("queue") => {
                 let _ = sim.apply_designation_cmd(&v); }
@@ -27526,7 +28022,11 @@ impl Sim {
 // existing entry order, appends new entries, splices removed ones.
 fn diff_identity(field: &str, e: &serde_json::Value) -> Option<String> {
     match field {
-        "objects" | "zones" | "resources" | "crops" => Some(format!(
+        // zones: ground + overlay areas share a cell (T-WEB-67)
+        "zones" => Some(format!("{},{},{}",
+            e.get("x")?.as_i64()?, e.get("y")?.as_i64()?,
+            e.get("kind").and_then(|v| v.as_i64()).unwrap_or(0))),
+        "objects" | "resources" | "crops" => Some(format!(
             "{},{}", e.get("x")?.as_i64()?, e.get("y")?.as_i64()?)),
         "pawns" | "items" | "blueprints" | "animals" | "hostiles"
         | "bills" | "incidents" | "expeditions" | "missions"
@@ -29889,5 +30389,100 @@ mod option_d_tests {
             assert_eq!(normalize_keyed(state.clone()), normalize_keyed(full),
                 "legacy pawns diff mismatch at step {step_i}");
         }
+    }
+
+    #[test]
+    fn rw_zones_box_select_full_set_t_web_67() {
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        // clear a work area: no objects/zones/water surprises
+        for y in 40..=48 { for x in 40..=48 {
+            sim.set_object(x, y, None);
+            sim.set_zone(x, y, None);
+            sim.set_terrain(x, y, Terrain::Grass);
+        }}
+        sim.set_object(42, 42, Some(ObjKind::Tree));
+        sim.set_zone(43, 42, Some(ZoneKind::Growing));
+        sim.set_terrain(44, 42, Terrain::ShallowWater);
+        // box-select stockpile: object/other-zone/water skipped
+        let (placed, skipped) =
+            sim.place_blueprint_rect("stockpile", 41, 41, 45, 43)
+                .unwrap();
+        assert_eq!((placed, skipped), (12, 3), "15 cells - 3 blocked");
+        assert!(sim.blueprints.iter().all(|b|
+            !matches!((b.x, b.y), (42, 42) | (43, 42) | (44, 42))));
+        // dumping zone + waste-only default + settings filter
+        sim.set_zone(41, 46, Some(ZoneKind::Dumping));
+        sim.set_zone(42, 46, Some(ZoneKind::Dumping));
+        assert!(sim.storage_accepts(41, 46, "scrap_metal"));
+        assert!(!sim.storage_accepts(41, 46, "food"));
+        assert_eq!(sim.nearest_storage((41, 45),
+            Some("scrap_metal")), Some((41, 46)),
+            "dump item prefers dumping zone");
+        let n = sim.set_stockpile_settings(41, 46, Some(3),
+            Some(vec!["food".into()])).unwrap();
+        assert_eq!(n, 2, "settings apply to connected zone");
+        assert!(sim.storage_accepts(42, 46, "food"));
+        assert!(!sim.storage_accepts(42, 46, "scrap_metal"));
+        assert_eq!(sim.stockpile_settings_at(42, 46).priority, 3);
+        // home overlays objects; roof needs support; snow only
+        let (hp, _) = sim.set_area_rect("home", 42, 42, 43, 43)
+            .unwrap();
+        assert_eq!(hp, 4, "home overlays tree/growing cells");
+        sim.set_object(46, 46, Some(ObjKind::Wall));
+        let (rp, rs) = sim.set_area_rect("build_roof", 45, 45, 46, 46)
+            .unwrap();
+        assert_eq!((rp, rs), (4, 0), "wall supports roof");
+        sim.set_terrain(47, 47, Terrain::Snow);
+        sim.set_terrain(48, 47, Terrain::Snow);
+        sim.set_object(48, 47, Some(ObjKind::Tree));
+        let (sp, ss) = sim.set_area_rect("clear_snow", 47, 47, 48, 47)
+            .unwrap();
+        assert_eq!((sp, ss), (1, 1), "snow under tree skipped");
+        // pawn work completes roof + snow designations
+        for (kind, x, y) in [("build_roof", 45, 45),
+                             ("clear_snow", 47, 47)] {
+            let d = sim.designations.iter()
+                .find(|d| d.kind == kind && d.x == x && d.y == y)
+                .unwrap().clone();
+            let job = sim.designation_job(0, &d).unwrap();
+            sim.complete_job(0, &job);
+        }
+        assert!(sim.is_roofed(45, 45));
+        assert_eq!(sim.terrain_at(47, 47), Terrain::Dirt);
+        // remove roof designation on the roofed cell
+        let (dp, _) = sim.set_area_rect("remove_roof", 45, 45, 45, 45)
+            .unwrap();
+        assert_eq!(dp, 1);
+        let d = sim.designations.iter()
+            .find(|d| d.kind == "remove_roof").unwrap().clone();
+        let job = sim.designation_job(0, &d).unwrap();
+        sim.complete_job(0, &job);
+        assert!(!sim.is_roofed(45, 45));
+        // shrink tool removes zones/home/designations, not objects
+        let removed = sim.shrink_area_rect(41, 41, 48, 48);
+        assert!(removed > 0);
+        assert_eq!(sim.zone_at(43, 42), None);
+        assert!(!sim.is_home(42, 42));
+        assert_eq!(sim.object_at(42, 42), Some(ObjKind::Tree),
+            "shrink never demolishes objects");
+        assert!(sim.designations.iter().all(|d|
+            !matches!(d.kind.as_str(), "build_roof"
+                      | "remove_roof" | "clear_snow")));
+        // save/load keeps areas + settings + hash
+        sim.set_zone(41, 46, Some(ZoneKind::Dumping));
+        sim.home_cells.insert((41, 46));
+        sim.roof_cells.insert((41, 46));
+        let saved = sim.save_json();
+        let mut loaded = Sim::new_with_size(7, 100, 100);
+        loaded.load_json(&saved).unwrap();
+        assert!(loaded.is_home(41, 46) && loaded.is_roofed(41, 46));
+        assert_eq!(loaded.zone_at(41, 46), Some(ZoneKind::Dumping));
+        assert_eq!(loaded.state_hash(), sim.state_hash());
+        // snapshot carries overlay kinds for clients
+        let snap = sim.snapshot_v2();
+        let kinds: Vec<i64> = snap["zones"].as_array().unwrap()
+            .iter().filter_map(|z| z["kind"].as_i64()).collect();
+        assert!(kinds.contains(&9) && kinds.contains(&10)
+            && kinds.contains(&11), "dumping/home/roof in snapshot");
     }
 }
