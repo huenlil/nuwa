@@ -132,7 +132,8 @@
     "sprinkler_radius": 3,
     "sprinkler_interval_ticks": 300,
     "sprinkler_water_cost": 1,
-    "fertility_snow": 0.15
+    "fertility_snow": 0.15,
+    "fertility_rock": 0.0
   },
   "ai": {
     "direction_target_multiplier": 4,
@@ -278,6 +279,7 @@
       "stone": 3.0,
       "stone_block": 4.0,
       "iron_ore": 3.0,
+      "copper_ore": 3.0,
       "gold_ore": 3.0,
       "coal": 1.5,
       "scrap_metal": 2.5,

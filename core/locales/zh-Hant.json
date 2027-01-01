@@ -670,5 +670,7 @@
  "stockpile.cat.other": "其他",
  "action.core.build_roof": "建造屋頂",
  "action.core.remove_roof": "拆除屋頂",
- "action.core.clear_snow": "清除積雪"
+ "action.core.clear_snow": "清除積雪",
+ "item.copper_ore": "銅礦",
+ "item.wire_metal": "銅/鐵/廢金屬"
 }

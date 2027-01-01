@@ -80,7 +80,7 @@
        └─ 機器維修 repair_machine（扳手 wrench，80 ticks，零件×1 → 機器人恢復）
 開局工具包：鋸子/鍋具/扳手 各×1（儲物區，工具不消耗）
 ⚠ 扳手 wrench 無製作配方（見 §5）
-廢鐵 scrap_metal（12 節點）→ 電線 wire（scrap_metal×1/格）
+銅礦 copper_ore／鐵礦 iron_ore／廢鐵 scrap_metal（各 12 節點）→ 電線 wire（任一×1/格，T-CORE-21）
 箭矢 make_arrows（加工台，wood×1 → arrow×10，弓消耗）
 ```
 
@@ -94,7 +94,7 @@
       灑水器 sprinkler（params.agriculture.sprinkler_power/台）
 停電：所屬電網發電+儲電不足 → 該網終端/中繼覆蓋、燈光、暖爐失效
 故障：運轉累積故障機率，故障停機+自動維修（同火災系統）
-電線 wire（blueprint，電力類，scrap_metal×1/格、work 20）：
+電線 wire（blueprint，電力類，銅礦石/鐵礦石/廢金屬任一×1/格、work 20）：
   鋪於物件下層，連通發電/電池/耗電裝置成同一電網（network），
   每 network 獨立結算 gen/use/stored/cap/outage；未連線裝置未供電。
   ⚠ 同網斷電優先序/輸電損耗未做
@@ -140,7 +140,7 @@
 | saw 鋸子 | 開局×1、製作 | 開局保證 | 鋸木板工具 | ✅ |
 | pot 鍋具 | 開局×1、製作 | 開局保證 | 淨水/保存食物工具 | ✅ |
 | wrench 扳手 | 開局×1 | 開局保證 | 機器維修工具 | ⚠ 無製作配方 |
-| scrap_metal 廢鐵 | 採礦（廢鐵節點） | 12 節點隨機 | 電線 wire | ✅ |
+| copper_ore 銅礦石／iron_ore 鐵礦石／scrap_metal 廢鐵 | 採礦（銅/鐵/廢鐵節點） | 各 12 節點隨機 | 電線 wire（任一） | ✅ |
 | arrow 箭矢 | make_arrows（wood×1→×10） | — | 弓彈藥（箭袋 20） | ✅ |
 | gold_ore 金礦石 | 採礦（金節點） | 6 節點隨機 | — | ⚠ 進階資源，未接 |
 | coal 煤 | 採礦（煤節點） | 10 節點隨機 | — | ⚠ 進階資源，未接 |
@@ -183,7 +183,7 @@
 不再列缺口。）
 
 ### 斷鏈/半成品
-5. 電力已實體化＋電線拓撲（每 network 獨立供電、未連線未供電）；同網斷電優先序/輸電損耗未做。電線成本 scrap_metal×1/格。
+5. 電力已實體化＋電線拓撲（每 network 獨立供電、未連線未供電）；同網斷電優先序/輸電損耗未做。電線成本銅/鐵/廢金屬任一×1/格（T-CORE-21）。
 6. 暖爐 heater — 用電且室內加溫，停電/故障失效；燈停電不發光（需求效果未做）。
 7. 井水/河水不枯竭、無季節乾涸（設計如此，記錄在案）。
 8. 多地圖遠征已逐 tick 行為模擬（40×40 目的地：移動/採集/搬運/需求、節點剩量、loot、log）；非完整殖民地模擬（無建造/房間/社交/AI 方向/戰鬥在目的地），完整多地圖殖民地模擬未做。
@@ -370,7 +370,7 @@
 ## 電線電網／箭矢・LOS・掩體／遠征逐 tick（2026-12-29）
 
 - **電線 wire**：blueprint（category=power）鋪設於物件
-  下層，成本 scrap_metal×1/格、work 20（client 建築
+  下層，成本銅/鐵/廢金屬任一×1/格、work 20（client 建築
   選單自動顯示 label「電線」＋成本）。連通的發電/電池/
   耗電裝置形成同一 network，每網獨立結算
   gen/use/stored/cap/outage（`power.networks[]`、

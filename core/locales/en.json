@@ -670,5 +670,7 @@
  "stockpile.cat.other": "other",
  "action.core.build_roof": "build roof",
  "action.core.remove_roof": "remove roof",
- "action.core.clear_snow": "clear snow"
+ "action.core.clear_snow": "clear snow",
+ "item.copper_ore": "Copper ore",
+ "item.wire_metal": "Copper/Iron/Scrap"
 }
