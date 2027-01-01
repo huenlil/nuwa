@@ -37,19 +37,20 @@ impl Rng {
 // leaves the floor. Movement cost = terrain cost x object factor;
 // blocking objects make the cell impassable regardless of terrain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater }
+pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater, Snow }
 impl Terrain {
     pub fn code(self) -> u8 { match self { Terrain::Grass=>0, Terrain::Dirt=>1,
         Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5,
-        Terrain::DeepWater=>6 } }
+        Terrain::DeepWater=>6, Terrain::Snow=>7 } }
     pub fn from_code(c: u64) -> Terrain { match c { 1=>Terrain::Dirt, 2=>Terrain::Floor,
         3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater,
-        6=>Terrain::DeepWater, _=>Terrain::Grass } }
+        6=>Terrain::DeepWater, 7=>Terrain::Snow, _=>Terrain::Grass } }
     /// Base move-cost multiplier (spec: distance/terrain; tunable via params).
     pub fn base_cost(self, p: &TerrainParams) -> f32 { match self {
         Terrain::Grass => p.grass, Terrain::Dirt => p.dirt, Terrain::Floor => p.floor,
         Terrain::Road => p.road, Terrain::Sand => p.sand,
         Terrain::ShallowWater => p.shallow_water,
+        Terrain::Snow => p.snow,
         // deep water is impassable (move_cost_at returns None);
         // cost is infinite so no path ever prefers it
         Terrain::DeepWater => f32::INFINITY } }
@@ -1594,6 +1595,17 @@ impl Sim {
                 }
             }
         }
+        if map_type == "snow" {
+            // T-CORE-15 (Hu: 雪原根本沒雪): snow is the surface,
+            // not just a temperature delta. Grass/dirt/sand all
+            // become snow terrain (code 7); water stays water.
+            for t in terrain.iter_mut() {
+                if matches!(t, Terrain::Grass | Terrain::Dirt
+                            | Terrain::Sand) {
+                    *t = Terrain::Snow;
+                }
+            }
+        }
         let mut objects = vec![None; area_cells];
         for _ in 0..scaled(880, tree_f) {
             let x = rng.below(w as u64) as i32;
@@ -2894,6 +2906,55 @@ impl Sim {
             .ok_or_else(|| format!("unknown action {}", intent.action_id))?.clone();
         let pi = self.pawns.iter().position(|p| p.id == intent.pawn_id && p.alive)
             .ok_or_else(|| format!("pawn {} not available", intent.pawn_id))?;
+        // T-CORE-17 condition-first gates at the intent door:
+        // away/downed pawns cannot act; prisoners only survival;
+        // major breakdown refuses autonomous work; research needs
+        // a chosen tech; socialize needs an awake partner present.
+        {
+            let p = &self.pawns[pi];
+            if p.away {
+                return Err("pawn is away on an expedition".into());
+            }
+            if self.pawn_downed(p) {
+                return Err("pawn is downed".into());
+            }
+            if intent.source != "player" && p.prisoner
+                && !matches!(intent.action_id.as_str(),
+                    "core:eat" | "core:drink_water" | "core:sleep"
+                    | "core:relax") {
+                return Err("prisoner: survival actions only".into());
+            }
+            if intent.source != "player"
+                && self.pawn_in_breakdown(p)
+                && p.breakdown_kind.as_deref() != Some("minor") {
+                return Err("pawn is in a mental break".into());
+            }
+        }
+        if intent.action_id == "core:research"
+            && self.current_tech.is_none() {
+            return Err("no research target chosen".into());
+        }
+        let social_target: Option<(i32, i32, u32)> =
+            if intent.action_id == "core:socialize" {
+                match self.social_partner(&self.pawns[pi]) {
+                    Some(j) => Some((self.pawns[j].x,
+                        self.pawns[j].y, self.pawns[j].id)),
+                    None => return Err(
+                        "no awake settler to socialize with".into()),
+                }
+            } else { None };
+        // entity-target actions must pin a valid target cell;
+        // untargeted they used to walk to any empty cell
+        if matches!(intent.action_id.as_str(),
+                "core:treat" | "core:rescue"
+                | "core:install_prosthetic" | "core:extinguish"
+                | "core:repair_object" | "core:pack_sleeping_bag"
+                | "core:scavenge" | "core:mine" | "core:sow"
+                | "core:harvest")
+            && intent.params["x"].as_i64().is_none() {
+            return Err(format!(
+                "{} needs a target cell", intent.action_id));
+        }
         // eat consumes one diet-policy edible, not fixed "food"
         if intent.action_id == "core:charge" {
             if Self::pawn_species(&self.pawns[pi]) == Species::Human {
@@ -3039,6 +3100,27 @@ impl Sim {
                     && self.crop_at(x, y).is_none(),
                 "core:harvest" => self.crop_at(x, y)
                     .map_or(false, |c| c.growth >= 1.0),
+                "core:extinguish" => self.object_state_at(x, y)
+                    .map_or(false, |st| st.burning),
+                "core:repair_object" => self.object_at(x, y).is_some(),
+                "core:pack_sleeping_bag" =>
+                    self.object_at(x, y) == Some(ObjKind::SleepingBag),
+                "core:scavenge" => self.ruin_at(x, y)
+                    .map_or(false, |r| r.charges > 0),
+                "core:mine" => self.resources.iter().any(|r|
+                    r.quantity > 0 && r.x.floor() as i32 == x
+                    && r.y.floor() as i32 == y),
+                "core:treat" => self.pawns.iter().any(|q|
+                    q.alive && q.x == x && q.y == y
+                    && !q.conditions.is_empty()),
+                "core:rescue" => self.pawns.iter().any(|q|
+                    q.alive && q.x == x && q.y == y
+                    && self.pawn_downed(q)),
+                "core:socialize" => self.pawns.iter().any(|q|
+                    q.alive && q.id != intent.pawn_id
+                    && q.x == x && q.y == y && !q.drafted
+                    && q.job.as_ref().map_or(true,
+                        |j| j.action_id != "core:sleep")),
                 "core:relax" => matches!(
                     self.object_at(x, y),
                     Some(ObjKind::Campfire | ObjKind::ChessTable | ObjKind::Table)
@@ -3076,6 +3158,8 @@ impl Sim {
                 return Err("target already claimed by another pawn".into());
             }
             (x, y)
+        } else if let Some((sx, sy, _)) = social_target {
+            (sx, sy) // walk to the partner, not the stockpile
         } else if intent.action_id == "core:sleep"
             && self.pawns[pi].bed.map_or(false, |(bx, by)|
                 matches!(self.object_at(bx, by),
@@ -3132,7 +3216,7 @@ impl Sim {
         if self.pawns[pi].job.is_some() {
             self.interrupt_pawn(intent.pawn_id)?;
         }
-        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)).or(tame_food), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: animal_target_id });
+        self.pawns[pi].job = Some(Job { action_id: def.id.clone(), tx, ty, work_left: work_ticks, stack_id: None, blueprint_id: None, bill_id: None, carrying: eat_item.map(|i| (i, 1)).or(tame_food), carrying_object: None, carrying_state: None, phase: 0, work_acc: 0.0, target_id: animal_target_id.or(social_target.map(|t| t.2)) });
         let decided_by = match intent.source.as_str() {
             "player" => "player", "l3" => "l3",
             "l2_direction" => "l2_direction",
@@ -3382,6 +3466,7 @@ impl Sim {
             Terrain::Sand => a.fertility_sand,
             Terrain::ShallowWater => a.fertility_shallow_water,
             Terrain::DeepWater => a.fertility_deep_water,
+            Terrain::Snow => a.fertility_snow,
         }
     }
     pub fn crop_at(&self, x: i32, y: i32) -> Option<&CropPlant> {
@@ -4020,6 +4105,18 @@ impl Sim {
     /// failed every tick and the pawn stood idle for the whole
     /// assignment instead of falling through to discretionary
     /// work (T-CORE-13).
+    /// Awake, present social partner (T-CORE-16/17): socialising
+    /// requires another settler who is actually there and awake.
+    fn social_partner(&self, p: &Pawn) -> Option<usize> {
+        self.pawns.iter().enumerate()
+            .filter(|(_, q)| q.id != p.id && q.alive && !q.away
+                && !q.drafted && !q.prisoner && !q.departing()
+                && !self.pawn_downed(q)
+                && q.job.as_ref().map_or(true,
+                    |j| j.action_id != "core:sleep"))
+            .min_by_key(|(_, q)| (q.x - p.x).abs() + (q.y - p.y).abs())
+            .map(|(j, _)| j)
+    }
     fn action_available(&self, p: &Pawn, action: &str,
         target: Option<(i32, i32)>) -> bool {
         if let Some((x, y)) = target {
@@ -4033,6 +4130,22 @@ impl Sim {
             }
         }
         match action {
+            // T-CORE-17 condition-first: need actions check their
+            // prerequisite exists before being offered at all.
+            "core:socialize" =>
+                return self.social_partner(p).is_some(),
+            "core:eat" => return self.edible_stock(p) > 0,
+            "core:drink_water" =>
+                return self.water_litres("clean_water")
+                    >= self.params.water.drink_litres,
+            "core:wash" =>
+                return self.water_litres("clean_water")
+                        >= self.params.water.drink_litres
+                    && self.find_station("hygiene", (p.x, p.y),
+                        p.id, action).is_some(),
+            "core:charge" =>
+                return Self::pawn_species(p) != Species::Human
+                    && self.has_power_for_charge(),
             "core:research" =>
                 return self.current_tech.is_some()
                     && self.free_research_bench(p.id).is_some(),
@@ -4372,7 +4485,9 @@ impl Sim {
             else { self.params.thresholds.belonging_socialize };
         if !crisis && p.belonging < social_floor
             && p.work_priority("social") > 0 {
-            return Some(("core:socialize".into(), false, None)); }
+            return Some((if self.social_partner(p).is_some() {
+                "core:socialize" } else { "core:relax" }
+                .into(), false, None)); }
         if p.hygiene < self.params.thresholds.hygiene_wash {
             if self.find_station("hygiene", (p.x, p.y), p.id, "core:wash").is_some()
                 && self.water_litres("clean_water") >= self.params.water.toilet_litres {
@@ -4395,7 +4510,8 @@ impl Sim {
             return Some(("core:relax".into(), false, None)); }
         if sched == "recreation" && p.work_priority("social") > 0
             && !crisis {
-            return Some((if (p.id as u64 + self.tick / 200) % 2 == 0 {
+            return Some((if (p.id as u64 + self.tick / 200) % 2 == 0
+                || self.social_partner(p).is_none() {
                 "core:relax".into() } else { "core:socialize".into() },
                 false, None));
         }
@@ -4508,8 +4624,9 @@ impl Sim {
             // (social group disabled by the player is the one
             // deliberate exception).
             if p.work_priority("social") > 0 {
-                let a = if crisis
-                    || (p.id as u64 + self.tick / 200) % 2 == 0 {
+                let a = if (crisis
+                    || (p.id as u64 + self.tick / 200) % 2 == 0)
+                    && self.social_partner(p).is_some() {
                     "core:socialize" } else { "core:relax" };
                 return Some((a.into(), false, None));
             }
@@ -4525,7 +4642,10 @@ impl Sim {
         for a in rotation {
             // crisis idle: talk (about the shortage) or research,
             // never relax; survival candidates above already ran
-            if crisis && a == "core:relax" { continue; }
+            if crisis && a == "core:relax"
+                && self.social_partner(p).is_some() { continue; }
+            if a == "core:socialize"
+                && self.social_partner(p).is_none() { continue; }
             if a == "core:research" && !self.research_designated(p) {
                 continue;
             }
@@ -5745,6 +5865,7 @@ impl Sim {
         self.tick_expeditions();
         self.tick_combat();
         self.tick_leader_assignments();
+        self.tick_ambient_social();
         self.tick_medical();
         self.tick_spoilage();
         self.tick_breakdowns();
@@ -6565,6 +6686,21 @@ impl Sim {
             if let Some(bid) = job.bill_id {
                 if let Some(bill) = self.bills.iter().find(|b| b.id == bid).cloned() {
                     if let Some(recipe) = recipe_def(&bill.recipe_id) {
+                        if self.find_station(recipe.station,
+                                (job.tx, job.ty), self.pawns[pi].id,
+                                "core:bill")
+                            .map_or(true, |c| c != (job.tx, job.ty))
+                            && self.object_at(job.tx, job.ty).is_none() {
+                            // station demolished mid-bill: refund
+                            // inputs, produce nothing (T-CORE-17)
+                            let (px, py) = (self.pawns[pi].x,
+                                self.pawns[pi].y);
+                            for (k, v) in &recipe.consumes {
+                                self.spawn_item(k, *v, px, py);
+                            }
+                            self.pawns[pi].job = None;
+                            return;
+                        }
                         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
                         for (k, v) in &recipe.produces { self.spawn_item(k, *v, px, py); }
                         if bill.recipe_id == "repair_machine" {
@@ -6821,6 +6957,10 @@ impl Sim {
                     }
                 } }
             "core:eat" => {
+                if job.carrying.is_none() {
+                    // T-CORE-17: no food in hand, no nutrition
+                    self.pawns[pi].job = None; return;
+                }
                 let carried_item = job.carrying.as_ref()
                     .map(|(i, _)| i.as_str());
                 let gain = match carried_item {
@@ -6937,6 +7077,12 @@ impl Sim {
                 }
                 if !drew && self.power_gen <= 0.0 && self.stock_of("standard_battery") > 0 {
                     self.deduct("standard_battery", 1);
+                    drew = true;
+                }
+                if self.power_gen > 0.0 { drew = true; }
+                if !drew {
+                    // T-CORE-17: power vanished mid-job, no charge
+                    self.pawns[pi].job = None; return;
                 }
                 self.pawns[pi].hunger = (self.pawns[pi].hunger + 65.0).min(100.0);
                 if Self::is_robot(&self.pawns[pi]) {
@@ -6952,6 +7098,12 @@ impl Sim {
             }
             "core:socialize" => { self.socialize_completed(pi); }
             "core:wash" => {
+                if !matches!(self.object_at(job.tx, job.ty),
+                    Some(ObjKind::Shower | ObjKind::Toilet
+                        | ObjKind::WashBasin)) {
+                    // facility gone mid-job: no wash (T-CORE-17)
+                    self.pawns[pi].job = None; return;
+                }
                 let gain = match self.object_at(job.tx, job.ty) {
                     Some(ObjKind::Shower) => self.params.water.shower_hygiene,
                     Some(ObjKind::Toilet) => self.params.water.toilet_hygiene,
@@ -6961,12 +7113,12 @@ impl Sim {
                 self.pawns[pi].hygiene = (self.pawns[pi].hygiene + gain).min(100.0);
                 self.use_object(job.tx, job.ty);
             }
-            "core:wash_river" => {
+            "core:wash_river" if self.is_water_source(job.tx, job.ty) => {
                 let gain = self.params.recovery.wash_hygiene
                     * self.params.water.river_wash_factor;
                 self.pawns[pi].hygiene = (self.pawns[pi].hygiene + gain).min(100.0);
             }
-            "core:drink_raw" => {
+            "core:drink_raw" if self.is_water_source(job.tx, job.ty) => {
                 self.pawns[pi].safety = (self.pawns[pi].safety
                     + self.params.recovery.drink_safety).min(100.0);
                 let pid = self.pawns[pi].id;
@@ -7008,7 +7160,9 @@ impl Sim {
                     }
                 }
             }
-            "core:research" => {
+            "core:research" if self.current_tech.is_some()
+                && matches!(self.object_at(job.tx, job.ty),
+                    Some(ObjKind::ResearchBench | ObjKind::Workbench)) => {
                 let skill = self.pawns[pi].attr.as_ref()
                     .and_then(|a| a.skills.get("research")).map(|v| v.level).unwrap_or(0);
                 // 40-tick job: skill 8 + fragment ~= 6 pt/hour
@@ -7106,6 +7260,68 @@ impl Sim {
     /// (Hu 2026-12-29).
     /// Set a pawn's social focus, respecting the switch cooldown
     /// (same focus always refreshes). Returns true if set.
+    /// Ambient social (T-CORE-16, Hu: 小人旁邊還可以社交):
+    /// pawns beside each other (<= ambient_radius) or sharing a
+    /// room chat while working/eating/relaxing -- social life is
+    /// not only a dedicated job at a stockpile. Conditions first
+    /// (T-CORE-17): both alive, awake, not drafted/prisoner/away/
+    /// downed, neither in combat, per-pawn cooldown, deterministic
+    /// chance scaled by extraversion.
+    fn tick_ambient_social(&mut self) {
+        let sp = self.params.social.clone();
+        for i in 0..self.pawns.len() {
+            if (self.tick + (i as u64) * 7) % 25 != 0 { continue; }
+            let p = &self.pawns[i];
+            if !p.alive || p.away || p.drafted || p.prisoner
+                || p.attack_target.is_some()
+                || self.pawn_downed(p)
+                || p.job.as_ref().map_or(false,
+                    |j| j.action_id == "core:sleep")
+                || (p.last_chat_tick != 0
+                    && self.tick.saturating_sub(p.last_chat_tick)
+                        < sp.ambient_cooldown_ticks) {
+                continue;
+            }
+            let (px, py) = (p.x, p.y);
+            let room = self.room_id_at(px, py);
+            let partner = (0..self.pawns.len())
+                .filter(|&j| {
+                    if j == i { return false; }
+                    let q = &self.pawns[j];
+                    if !q.alive || q.away || q.drafted || q.prisoner
+                        || q.attack_target.is_some()
+                        || self.pawn_downed(q)
+                        || q.job.as_ref().map_or(false,
+                            |jb| jb.action_id == "core:sleep")
+                        || (q.last_chat_tick != 0
+                            && self.tick.saturating_sub(
+                                q.last_chat_tick)
+                                < sp.ambient_cooldown_ticks) {
+                        return false;
+                    }
+                    let d = (q.x - px).abs() + (q.y - py).abs();
+                    d <= sp.ambient_radius
+                        || (room >= 0
+                            && self.room_id_at(q.x, q.y) == room
+                            && d <= sp.ambient_room_radius)
+                })
+                .min_by_key(|&j| (self.pawns[j].x - px).abs()
+                    + (self.pawns[j].y - py).abs());
+            let Some(j) = partner else { continue };
+            let d = (self.pawns[j].x - px).abs()
+                + (self.pawns[j].y - py).abs();
+            let ext = self.pawns[i].attr.as_ref()
+                .map(|a| a.personality.extraversion as f32)
+                .unwrap_or(0.0);
+            let mut chance = sp.ambient_chance
+                * (1.0 + ext / 100.0);
+            if d > sp.ambient_radius { chance *= 0.6; } // same room
+            if Self::det_frac(0x50C1A1, self.pawns[i].id as u64,
+                              self.tick / 25) < chance {
+                self.socialize_completed_ambient(i, j);
+            }
+        }
+    }
     pub fn set_social_focus(&mut self, pi: usize, target: u32) -> bool {
         let p = &self.pawns[pi];
         if p.id == target { return false; }
@@ -7124,6 +7340,21 @@ impl Sim {
         true
     }
     fn socialize_completed(&mut self, pi: usize) {
+        self.socialize_completed_with(pi, None);
+    }
+    fn socialize_completed_ambient(&mut self, pi: usize, j: usize) {
+        // ambient chitchat: talk + reply + relationship, but no
+        // invitation/commitment/job yank (that is dedicated
+        // socialize); ambient must never hijack work.
+        self.socialize_completed_inner(pi, Some(j), false);
+    }
+    fn socialize_completed_with(&mut self, pi: usize,
+                                forced: Option<usize>) {
+        self.socialize_completed_inner(pi, forced, true);
+    }
+    fn socialize_completed_inner(&mut self, pi: usize,
+                                forced: Option<usize>,
+                                allow_invite: bool) {
         if self.pawns[pi].drafted { return; }
         let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
         let radius = self.params.needs.social_radius;
@@ -7140,14 +7371,19 @@ impl Sim {
                 .map_or(true, |job| job.action_id != "core:sleep")
             && (sim.pawns[j].x - px).abs()
                 + (sim.pawns[j].y - py).abs() <= radius;
-        let listener = focus
+        let listener = forced.filter(|&j| j != pi && present(self, j)
+                || forced.map_or(false, |j| j != pi
+                    && self.pawns[j].alive && !self.pawns[j].drafted
+                    && self.pawns[j].job.as_ref().map_or(true,
+                        |job| job.action_id != "core:sleep")))
+            .or_else(|| focus
             .and_then(|fid| (0..self.pawns.len())
                 .find(|&j| j != pi && self.pawns[j].id == fid
                     && present(self, j)))
             .or_else(|| (0..self.pawns.len())
                 .filter(|&j| j != pi && present(self, j))
                 .min_by_key(|&j| (self.pawns[j].x - px).abs()
-                    + (self.pawns[j].y - py).abs()));
+                    + (self.pawns[j].y - py).abs())));
         let Some(j) = listener else {
             self.pawns[pi].belonging = (self.pawns[pi].belonging
                 + self.params.recovery.socialize_belonging * 0.25)
@@ -7178,25 +7414,31 @@ impl Sim {
         // Two-way (Hu: 對話對象要有反應，不是假互動): the listener
         // replies, relationships move both ways, and invitation
         // topics can become a real joint action + commitment.
-        self.social_reply(pi, j, &topic);
+        self.social_reply(pi, j, &topic, allow_invite);
         self.queue_ai_chat(pid, Some(listener_id), &topic);
+        // ambient/dedicated chat cooldown stamps (after AI queue,
+        // whose own cooldown reads last_chat_tick)
+        self.pawns[pi].last_chat_tick = self.tick;
+        self.pawns[j].last_chat_tick = self.tick;
     }
 
     /// Listener reaction: reply line (template; AI may word the
     /// speaker's line), relationship deltas, and -- for shortage
     /// topics -- an invitation the listener can accept, creating
     /// a commitment and actually sending both pawns to work.
-    fn social_reply(&mut self, pi: usize, j: usize, topic: &str) {
+    fn social_reply(&mut self, pi: usize, j: usize, topic: &str,
+                    allow_invite: bool) {
         let speaker_id = self.pawns[pi].id;
         let listener_id = self.pawns[j].id;
         let zh = self.locale.lang.starts_with("zh");
-        let invite_action: Option<&str> = match topic {
+        let invite_action: Option<&str> = if !allow_invite { None }
+            else { match topic {
             "topic.water_shortage" => Some("core:fetch_water"),
             "topic.food_shortage" => Some("core:gather"),
             "topic.wood_shortage" => Some("core:chop"),
             "topic.construction" => Some("core:build_blueprint"),
             _ => None,
-        };
+        } };
         // acceptance: relationship + mood - need strain
         let rel = self.rel(listener_id, speaker_id);
         let lp = &self.pawns[j];
@@ -10866,7 +11108,11 @@ mod tests {
         sim.run(200);
         assert_eq!(sim.commitments[0].status, CommitmentStatus::Fulfilled);
         assert!(sim.rel(1, 0).trust > 0.0, "Jun trusts Mei more");
-        assert_eq!(sim.rel(0, 1).trust, 0.0, "asymmetric: Mei->Jun unchanged");
+        // ambient chitchat moves both ways symmetrically; the
+        // commitment fulfilment is the asymmetric part (+10)
+        assert!(sim.rel(1, 0).trust - sim.rel(0, 1).trust >= 9.0,
+            "asymmetric fulfilment: {} vs {}",
+            sim.rel(1, 0).trust, sim.rel(0, 1).trust);
     }
 
     #[test]
@@ -11190,6 +11436,62 @@ mod tests {
             &sim.registry.ids()).is_err());
         assert!(parse_ai_direction("no json here",
             &sim.registry.ids()).is_err());
+    }
+
+    #[test]
+    fn ambient_social_and_condition_gates() {
+        // T-CORE-16/17 (Hu): pawns beside each other chat;
+        // activities check conditions first.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        sim.auto_l2 = false;
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[1].x = x + 1; sim.pawns[1].y = y;
+        for q in sim.pawns.iter_mut().skip(2) {
+            q.x = 5; q.y = 5; q.alive = false;
+        }
+        sim.params.social.ambient_chance = 1.0;
+        sim.tick = 25 * 40; // stagger hits pawn 0
+        sim.tick_ambient_social();
+        assert!(sim.pawns[0].last_speech.is_some(),
+            "adjacent pawns chat without a socialize job");
+        assert_eq!(sim.pawns[0].last_speech.as_ref()
+            .unwrap().listener_id, Some(sim.pawns[1].id));
+        assert!(sim.pawns[1].last_speech.is_some(),
+            "listener replies");
+        // sleeping partner: no ambient chat
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
+        sim2.auto_l2 = false;
+        let (x, y) = (sim2.pawns[0].x, sim2.pawns[0].y);
+        sim2.pawns[1].x = x + 1; sim2.pawns[1].y = y;
+        for q in sim2.pawns.iter_mut().skip(2) { q.alive = false; }
+        sim2.pawns[1].job = Some(Job {
+            action_id: "core:sleep".into(), tx: x + 1, ty: y,
+            work_left: 100, stack_id: None, blueprint_id: None,
+            bill_id: None, carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None });
+        sim2.params.social.ambient_chance = 1.0;
+        sim2.tick = 25 * 40;
+        sim2.tick_ambient_social();
+        assert!(sim2.pawns[0].last_speech.is_none(),
+            "never chat at a sleeping pawn");
+        // socialize intent with nobody awake: rejected
+        let pid = sim2.pawns[0].id;
+        assert!(sim2.submit_intent(Intent { pawn_id: pid,
+            action_id: "core:socialize".into(),
+            params: serde_json::json!({}),
+            source: "player".into() }).is_err());
+        // research with no target: rejected at the door
+        sim2.current_tech = None;
+        assert!(sim2.submit_intent(Intent { pawn_id: pid,
+            action_id: "core:research".into(),
+            params: serde_json::json!({}),
+            source: "player".into() }).is_err());
+        // entity actions need a pinned target
+        assert!(sim2.submit_intent(Intent { pawn_id: pid,
+            action_id: "core:treat".into(),
+            params: serde_json::json!({}),
+            source: "player".into() }).is_err());
     }
 
     #[test]
@@ -11655,6 +11957,13 @@ mod tests {
         let desert = Sim::new_with_options(7, 200, "desert");
         let snow = Sim::new_with_options(7, 200, "snow");
         assert!(desert.outdoor_temp() > snow.outdoor_temp());
+        // T-CORE-15: snow map surface is actually snow terrain
+        let snow_cells = snow.terrain.iter()
+            .filter(|t| **t == Terrain::Snow).count();
+        assert!(snow_cells > 200 * 200 / 2,
+            "snow covers most of the map: {snow_cells}");
+        assert_eq!(Terrain::Snow.code(), 7);
+        assert_eq!(Terrain::from_code(7), Terrain::Snow);
         let v = serde_json::json!({"map_size": 300,
             "map_type": "forest"});
         assert_eq!(map_options_from_json(&v).unwrap(),
@@ -11981,6 +12290,7 @@ mod tests {
     #[test]
     fn research_bench_and_bed_are_exclusive() {
         let mut sim = Sim::new_with_size(3, 100, 100);
+        sim.current_tech = Some("basic_electricity".into());
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
         // the single research bench is claimed: second researcher rejected
@@ -12486,6 +12796,7 @@ mod tests {
         assert_eq!(sim.object_at(52, 48), Some(ObjKind::ResearchBench));
         assert_eq!(sim.object_at(51, 50), Some(ObjKind::Stove));
         assert_eq!(sim.object_at(52, 50), Some(ObjKind::CraftingBench));
+        sim.current_tech = Some("basic_electricity".into());
         // research targets the research bench, not a workbench
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
@@ -28876,6 +29187,7 @@ pub struct AgricultureParams {
     pub fertility_floor: f32, pub fertility_road: f32,
     pub fertility_sand: f32, pub fertility_shallow_water: f32,
     #[serde(default)] pub fertility_deep_water: f32,
+    #[serde(default = "default_fertility_snow")] pub fertility_snow: f32,
     #[serde(default = "default_irrigation_work")]
     pub irrigation_work: u32,
     #[serde(default = "default_irrigation_cost")]
@@ -28906,11 +29218,13 @@ fn default_moisture_decay() -> f32 { 0.55 }
 fn default_irrigation_bonus() -> f32 { 0.6 }
 fn default_dry_factor() -> f32 { 0.55 }
 fn default_irrigation_reserve() -> i64 { 4 }
+fn default_fertility_snow() -> f32 { 0.15 }
 impl Default for AgricultureParams { fn default() -> Self { AgricultureParams {
     days_per_season: 15, sow_work: 30, harvest_work: 30,
     fertility_grass: 0.7, fertility_dirt: 1.0, fertility_floor: 0.0,
     fertility_road: 0.0, fertility_sand: 0.25,
     fertility_shallow_water: 0.9, fertility_deep_water: 0.0,
+    fertility_snow: 0.15,
     irrigation_work: 30, irrigation_water_cost: 1,
     irrigation_radius: 2, moisture_decay_per_day: 0.55,
     irrigation_growth_bonus: 0.6, dry_growth_factor: 0.55,
@@ -28958,10 +29272,10 @@ impl Default for DayNightParams { fn default() -> Self { DayNightParams {
     night_sleep_threshold: 55.0, night_sleep_decay_multiplier: 1.6 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct TerrainParams { pub grass: f32, pub dirt: f32, pub floor: f32,
-    pub road: f32, pub sand: f32, pub shallow_water: f32 }
+    pub road: f32, pub sand: f32, pub shallow_water: f32, pub snow: f32 }
 impl Default for TerrainParams { fn default() -> Self { TerrainParams {
     grass: 1.0, dirt: 1.0, floor: 0.9, road: 0.75, sand: 1.3,
-    shallow_water: 1.6 } } }
+    shallow_water: 1.6, snow: 1.35 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct NeedParams { pub hunger_decay: f32,
     /// Hunger decays slower asleep (T-CORE-09 audit: full-rate
@@ -29040,8 +29354,22 @@ pub struct SocialParams { pub commitment_fulfill_trust: i16,
     #[serde(default = "default_assign_interval")]
     pub leader_assignment_interval_ticks: u64,
     #[serde(default = "default_assign_duration")]
-    pub leader_assignment_duration_ticks: u64 }
+    pub leader_assignment_duration_ticks: u64,
+    /// Ambient social (T-CORE-16): pawns beside each other or in
+    /// the same room chat without a dedicated socialize job.
+    #[serde(default = "default_ambient_radius")]
+    pub ambient_radius: i32,
+    #[serde(default = "default_ambient_room_radius")]
+    pub ambient_room_radius: i32,
+    #[serde(default = "default_ambient_cooldown")]
+    pub ambient_cooldown_ticks: u64,
+    #[serde(default = "default_ambient_chance")]
+    pub ambient_chance: f32 }
 fn default_assign_interval() -> u64 { 600 }
+fn default_ambient_radius() -> i32 { 3 }
+fn default_ambient_room_radius() -> i32 { 8 }
+fn default_ambient_cooldown() -> u64 { 750 }
+fn default_ambient_chance() -> f32 { 0.35 }
 fn default_assign_duration() -> u64 { 1800 }
 fn default_leader_bonus() -> f32 { 0.08 }
 fn default_leader_radius() -> i32 { 12 }
@@ -29123,7 +29451,9 @@ impl Default for SocialParams { fn default() -> Self { SocialParams {
     focus_expiry_ticks: 1200, leader_work_bonus: 0.08,
     leader_radius: 12, leader_appoint_jealousy: 6.0,
     leader_assignment_interval_ticks: 600,
-    leader_assignment_duration_ticks: 1800 } } }
+    leader_assignment_duration_ticks: 1800, ambient_radius: 3,
+    ambient_room_radius: 8, ambient_cooldown_ticks: 750,
+    ambient_chance: 0.35 } } }
 
 impl Sim {
     /// Load parameter overrides from a mod JSON (partial allowed).
