@@ -979,12 +979,43 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 					_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz), Vector3(0.66, 0.48, 0.66), Color(0.62, 0.56, 0.48))
 
 	# Mineral / resource nodes (batched in same mm_world_sprites!)
+	# T-WEB-92 ore integrated into the mountain (Hu): ore in rock
+	# terrain (code 8) is low nuggets sunk into the rock tile, no
+	# billboard boulder and no ground shadow; flat resources keep both.
+	var vein_cols := {
+		"stone": Color(0.56, 0.56, 0.60), "iron": Color(0.34, 0.36, 0.41),
+		"copper": Color(0.71, 0.35, 0.20), "gold": Color(0.79, 0.59, 0.18),
+		"coal": Color(0.17, 0.17, 0.19)}
+	var terr25: Array = snap.get("terrain", [])
+	var tw25 := int(snap.get("w", 0))
 	var resources = snap.get("resources", [])
 	if resources is Array:
 		for res_node in resources:
 			if not (res_node is Dictionary):
 				continue
 			var rkind := str(res_node.get("kind", "stone"))
+			var vxi := int(floor(float(res_node.get("x", 0.0))))
+			var vyi := int(floor(float(res_node.get("y", 0.0))))
+			if vein_cols.has(rkind) and tw25 > 0 \
+					and vyi * tw25 + vxi >= 0 \
+					and vyi * tw25 + vxi < terr25.size() \
+					and int(terr25[vyi * tw25 + vxi]) == 8:
+				var vcol: Color = vein_cols[rkind]
+				# vein band slab flush with the rock surface
+				_add_box(box_xforms, box_cols,
+					Vector3(float(vxi) + 0.5, 0.03, float(vyi) + 0.5),
+					Vector3(0.92, 0.06, 0.30), vcol.darkened(0.35))
+				for vi in range(7):
+					var vh := _tile_hash(vxi + vi * 23, vyi + vi * 29)
+					var vh2 := _tile_hash(vxi + vi * 31, vyi + vi * 37)
+					var vsz := 0.13 + vh2 * 0.13
+					_add_box(box_xforms, box_cols,
+						Vector3(float(vxi) + 0.18 + vh * 0.64,
+							0.05 + vh2 * 0.05,
+							float(vyi) + 0.34 + vh2 * 0.32),
+						Vector3(vsz, 0.10 + vh * 0.08, vsz * 0.82),
+						vcol.lightened(vh * 0.18))
+				continue
 			var rkey := "res_" + rkind
 			if not uvs.has(rkey):
 				rkey = "res_stone" if uvs.has("res_stone") else ""

@@ -33,6 +33,29 @@ int terrain_code_at(vec2 tc) {
 	return int(round(r * 255.0));
 }
 
+float rock_at(vec2 tc) {
+	return terrain_code_at(tc) == 8 ? 1.0 : 0.0;
+}
+
+// T-CORE-28 organic mountain field: bilinear rock presence over
+// cell centres, domain-warped, so the silhouette curves instead
+// of stepping in squares (same idea as the web contour layers).
+float rock_field(vec2 wxz) {
+	vec2 warp = vec2(
+		vnoise(wxz * 0.38 + vec2(5.2, 1.7)) - 0.5,
+		vnoise(wxz * 0.38 + vec2(13.9, 8.4)) - 0.5) * 0.55;
+	vec2 p = wxz + warp - vec2(0.5);
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = rock_at(i);
+	float b = rock_at(i + vec2(1.0, 0.0));
+	float c = rock_at(i + vec2(0.0, 1.0));
+	float d = rock_at(i + vec2(1.0, 1.0));
+	float v = mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	return v + (vnoise(wxz * 1.7 + 4.1) - 0.5) * 0.09;
+}
+
 vec3 terrain_base_color(int code, vec2 wxz) {
 	float n = vnoise(wxz * 0.22);
 	float n2 = vnoise(wxz * 0.95 + 17.3);
@@ -118,8 +141,23 @@ void fragment() {
 		}
 
 		// Base land color (never borrow square water/sand tiles directly on land edges).
-		int land_code = (c_exact >= 4 && c_exact != 7 && c_exact != 8) ? 0 : c_exact;
+		int land_code = (c_exact >= 4 && c_exact != 7) ? 0 : c_exact;
 		vec3 land_col = terrain_base_color(land_code, world_xz);
+		// T-CORE-28: scree -> cliff -> body -> peak contour bands
+		float rv = rock_field(world_xz);
+		if (rv > 0.10) {
+			vec3 rock_col = vec3(0.62, 0.55, 0.45); // scree apron
+			rock_col = mix(rock_col, vec3(0.34, 0.29, 0.24),
+				smoothstep(0.30, 0.42, rv)); // cliff shadow
+			rock_col = mix(rock_col, vec3(0.47, 0.42, 0.37),
+				smoothstep(0.42, 0.55, rv)); // body
+			rock_col = mix(rock_col, vec3(0.60, 0.55, 0.47),
+				smoothstep(0.68, 0.85, rv)); // peak light
+			float strata = 0.94 + 0.06 * sin(world_xz.y * 7.0
+				+ vnoise(world_xz * 0.9) * 5.0);
+			land_col = mix(land_col, rock_col * strata,
+				smoothstep(0.10, 0.30, rv));
+		}
 		float bank_sand = max(sand_val * 0.85, smoothstep(0.14, 0.38, water_val));
 		vec3 sand_col = (c_exact == 7) ? vec3(0.93, 0.95, 0.98)
 			: terrain_base_color(4, world_xz); // snow bank, not sand
