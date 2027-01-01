@@ -275,3 +275,5 @@
 - T-ART-08 完成（2027-01-02）：評估 push f642eea；check_assets 262/0 errors；密度規格；web 焦散/雨漣漪+Dual-Grid 雪草試點；harness 兩版 ALL OK。實作未 push 待 Hu 批准+iPad 驗。
 
 - T-WEB-89（2027-01-02，Muse，未 push；Hu 截圖雪原）：雪地格紋（逐格橢圓）改無縫、cabin2→小木屋、警示去冗餘+雪地對比底襯、藍圖連續足跡去棋盤/黑條紋、指定圖示字色、小地圖資源點柔化。web 兩版，harness 208x2 ALL OK。待 Hu push 批准+iPad 驗。
+
+- T-WEB-90（2027-01-02，Muse，未 push；Hu 截圖岩層/雪原）：岩層三角格紋改連續岩體、雪地格線接縫外擴消除、警示統一右欄+生產阻塞精簡+藍圖資訊移出、礦標去重角徽章、小地圖噪訊降、泡泡避底欄、小人列閒置矛盾、雪地樹雪塵。web 兩版，harness 209x2 ALL OK（新雪原局快照）。待 Hu push 批准+iPad 驗。

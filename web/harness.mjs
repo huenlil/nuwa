@@ -2516,9 +2516,19 @@ const checks = [
     && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
     && html.includes("replace(/\\bcabin2\\b/g,'小木屋')")
     && html.includes('g.demand!==g.missing')
-    && html.includes('background:rgba(46,41,36,0.62)')
+    && html.includes('background:rgba(46,41,36,0.72)')
     && html.includes('T-WEB-89 contiguous prefab')
     && html.includes('no black stripe on untouched')],
+  ['T-WEB-90 screenshot rock/snow/alert/designation',
+    html.includes('T-WEB-90 continuous')
+    && !html.includes("ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55)")
+    && html.includes('T-WEB-90 overdraw')
+    && html.includes('T-WEB-90 tracker uniform column')
+    && html.includes('function recipeShort')
+    && html.includes('T-WEB-90 dedupe + corner badge')
+    && html.includes('T-WEB-90 minimap speckle down')
+    && html.includes('T-WEB-90 above bottombar')
+    && html.includes('T-WEB-90 snow dusting')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
