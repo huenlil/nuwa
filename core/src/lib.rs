@@ -1711,9 +1711,9 @@ impl Sim {
         // rock face below instead of scattering on flat grass.
         {
             let threshold: f32 = match map_type {
-                "mountain" => 0.60, "snow" => 0.72,
-                "desert" => 0.74, "coast" => 0.76,
-                "forest" => 0.80, _ => 0.78,
+                "mountain" => 0.56, "snow" => 0.68,
+                "desert" => 0.70, "coast" => 0.72,
+                "forest" => 0.76, _ => 0.74,
             };
             let hash = |gx: i32, gy: i32, salt: u64| -> f32 {
                 let mut z = seed ^ salt
@@ -1736,22 +1736,55 @@ impl Sim {
                 a + (b - a) * sx + (c - a) * sy
                     + (a - b - c + d) * sx * sy
             };
+            // T-CORE-28 (Hu: mountains must not be square):
+            // domain-warped ridged noise -- the sample point is
+            // pushed around by two more noise fields so massifs
+            // bend, fork and taper instead of axis-aligned blobs;
+            // camp clearing is a noise-jittered disc, not a
+            // Manhattan diamond with straight cut edges.
             for y in 2..h - 2 { for x in 2..w - 2 {
-                if (x - camp_x).abs() + (y - camp_y).abs() <= 24 {
+                let dxc = (x - camp_x) as f32;
+                let dyc = (y - camp_y) as f32;
+                let clear_r = 17.0
+                    + noise(x, y, 11, 0x434C_4541_5200_0001) * 9.0;
+                if dxc * dxc + dyc * dyc <= clear_r * clear_r {
                     continue;
                 }
                 let i = (y * w + x) as usize;
                 if !matches!(terrain[i], Terrain::Grass
                         | Terrain::Dirt | Terrain::Sand
                         | Terrain::Snow) { continue; }
-                let n = noise(x, y, 22, 0x4D4F_554E_5441_494E) * 0.72
-                    + noise(x, y, 7, 0x5249_4447_4500_0001) * 0.28;
-                if n > threshold { terrain[i] = Terrain::Rock; }
+                let wx = x + ((noise(x, y, 17, 0x5741_5250_5800_0001)
+                    - 0.5) * 34.0) as i32;
+                let wy = y + ((noise(x, y, 17, 0x5741_5250_5900_0002)
+                    - 0.5) * 34.0) as i32;
+                let base = noise(wx, wy, 22, 0x4D4F_554E_5441_494E);
+                let ridge = 1.0
+                    - (2.0 * noise(wx, wy, 13, 0x5249_4447_4500_0001)
+                        - 1.0).abs();
+                let detail = noise(x, y, 4, 0x4445_5441_494C_0001);
+                let n = base * 0.48 + ridge * ridge * 0.30
+                    + detail * 0.22;
+                // taper at map border with jitter so massifs
+                // do not end in a straight cut at x=2
+                let edge = x.min(y).min(w - 1 - x).min(h - 1 - y);
+                let eff = if edge < 8 {
+                    threshold + (8 - edge) as f32 * 0.022
+                        + noise(x, y, 3, 0x4544_4745_0000_0001) * 0.16
+                } else { threshold };
+                if n > eff { terrain[i] = Terrain::Rock; }
             }}
-            // guaranteed stone outcrops near camp (2x2 rock knolls
-            // at the diagonals; nodes placed on them below)
-            for (dx, dy) in [(-15,-15),(14,-15),(-15,14),(14,14)] {
-                for oy in 0..2 { for ox in 0..2 {
+            // guaranteed stone outcrops near camp: irregular knoll
+            // blobs (hash-chosen arms), never a 2x2 square
+            // centred on the guaranteed stone node; south
+            // cardinal always left walkable for mining
+            for (k, (dx, dy)) in [(-14,-14),(14,-14),(-14,14),(14,14)]
+                .iter().enumerate() {
+                let arms = [(0,0),(-1,-1),(0,-1),(1,-1),(-1,0),
+                            (1,0),(2,-1),(-2,0),(2,0),(-1,-2)];
+                for (j, (ox, oy)) in arms.iter().enumerate() {
+                    if j >= 6 && hash(k as i32, j as i32,
+                        0x4B4E_4F4C_4C00_0001) < 0.45 { continue; }
                     let (x, y) = (camp_x + dx + ox, camp_y + dy + oy);
                     if x >= 0 && x < w && y >= 0 && y < h {
                         let i = (y * w + x) as usize;
@@ -1761,7 +1794,7 @@ impl Sim {
                             terrain[i] = Terrain::Rock;
                         }
                     }
-                }}
+                }
             }
             // banks/fords stay passable: no rock within 2 cells
             // of water, so mountains never seal the river crossing
@@ -1769,7 +1802,13 @@ impl Sim {
             for y in 0..h { for x in 0..w {
                 let i = (y * w + x) as usize;
                 if terrain[i] != Terrain::Rock { continue; }
-                let near_water = (-2..=2).any(|dy| (-2..=2).any(|dx| {
+                // irregular bank setback: always clear within 1,
+                // clear at distance 2 only where hash says so --
+                // no straight parallel cut along the river
+                let setback = if hash(x, y, 0x4241_4E4B_0000_0001)
+                    < 0.62 { 2 } else { 1 };
+                let near_water = (-setback..=setback).any(|dy|
+                    (-setback..=setback).any(|dx| {
                     let (nx, ny) = (x + dx, y + dy);
                     nx >= 0 && nx < w && ny >= 0 && ny < h
                         && matches!(terrain[(ny * w + nx) as usize],
@@ -1781,6 +1820,48 @@ impl Sim {
             for i in clear {
                 terrain[i] = if map_type == "snow" {
                     Terrain::Snow } else { Terrain::Grass };
+            }
+            // organic cleanup: drop isolated rock specks (<=1 rock
+            // neighbour) and fill deep notches (>=6 rock
+            // neighbours) so edges read as eroded massif, not
+            // pixel stairs with square teeth
+            for _pass in 0..2 {
+                let mut flip: Vec<(usize, bool)> = Vec::new();
+                for y in 1..h - 1 { for x in 1..w - 1 {
+                    let i = (y * w + x) as usize;
+                    let mut rn = 0;
+                    for ddy in -1..=1 { for ddx in -1..=1 {
+                        if ddx == 0 && ddy == 0 { continue; }
+                        if terrain[((y + ddy) * w + x + ddx) as usize]
+                            == Terrain::Rock { rn += 1; }
+                    }}
+                    if terrain[i] == Terrain::Rock && rn <= 1 {
+                        flip.push((i, false));
+                    } else if matches!(terrain[i], Terrain::Grass
+                            | Terrain::Dirt | Terrain::Sand
+                            | Terrain::Snow) && rn >= 6 {
+                        flip.push((i, true));
+                    } else if _pass == 1
+                        && terrain[i] == Terrain::Rock
+                        && (3..=5).contains(&rn)
+                        && hash(x, y, 0x4552_4F44_4500_0001) < 0.16 {
+                        // erode boundary notches: breaks any
+                        // remaining straight massif edge
+                        flip.push((i, false));
+                    } else if _pass == 1
+                        && matches!(terrain[i], Terrain::Grass
+                            | Terrain::Dirt | Terrain::Sand
+                            | Terrain::Snow)
+                        && (2..=3).contains(&rn)
+                        && hash(x, y, 0x5052_4F54_0000_0001) < 0.13 {
+                        flip.push((i, true)); // rocky protrusion
+                    }
+                }}
+                for (i, to_rock) in flip {
+                    terrain[i] = if to_rock { Terrain::Rock }
+                        else if map_type == "snow" { Terrain::Snow }
+                        else { Terrain::Grass };
+                }
             }
         }
         let mut objects = vec![None; area_cells];
@@ -1933,9 +2014,37 @@ impl Sim {
                 });
             };
             for (dx, dy) in [(-14,-14),(14,-14),(-14,14),(14,14)] {
-                let (x, y) = (camp_x + dx, camp_y + dy);
-                if sim.terrain_at(x, y) != Terrain::Rock {
-                    sim.set_terrain(x, y, Terrain::Rock);
+                // T-CORE-28: never strand the guaranteed stone
+                // as a lone rock tile in the river -- shift to
+                // the nearest dry cell and grow knoll arms
+                let mut spot = (camp_x + dx, camp_y + dy);
+                if matches!(sim.terrain_at(spot.0, spot.1),
+                        Terrain::ShallowWater | Terrain::DeepWater) {
+                    for (ox, oy) in [(0,3),(3,0),(-3,0),(0,-3),
+                            (3,3),(-3,3),(3,-3),(-3,-3),(0,6),
+                            (6,0),(-6,0),(0,-6)] {
+                        let cand = (camp_x + dx + ox,
+                                    camp_y + dy + oy);
+                        if sim.in_bounds(cand.0, cand.1)
+                            && !matches!(sim.terrain_at(cand.0,
+                                    cand.1),
+                                Terrain::ShallowWater
+                                | Terrain::DeepWater) {
+                            spot = cand; break;
+                        }
+                    }
+                }
+                let (x, y) = spot;
+                sim.set_terrain(x, y, Terrain::Rock);
+                for (ox, oy) in [(1,-1),(-1,-1),(0,-1),(-1,0),(1,0)] {
+                    let (nx, ny) = (x + ox, y + oy);
+                    if sim.in_bounds(nx, ny)
+                        && matches!(sim.terrain_at(nx, ny),
+                            Terrain::Grass | Terrain::Dirt
+                            | Terrain::Sand | Terrain::Snow) {
+                        sim.set_terrain(nx, ny, Terrain::Rock);
+                        sim.set_object(nx, ny, None);
+                    }
                 }
                 place(&mut sim, "stone", "stone", 2, x, y, &mut used);
             }
@@ -2003,7 +2112,28 @@ impl Sim {
                             continue;
                         }
                         if used.contains(&(x, y)) { continue; }
+                        // T-CORE-28: raise an irregular knoll,
+                        // never a lone square rock tile; south
+                        // neighbour stays walkable for mining
                         sim.set_terrain(x, y, Terrain::Rock);
+                        let mut arms_placed = 0;
+                        for (ox, oy) in [(1,-1),(-1,-1),(1,0),
+                                (-1,0),(0,-1),(2,-1),(-2,0),(1,1)] {
+                            if arms_placed >= 3 && rr.below(100) < 45 {
+                                continue;
+                            }
+                            let (nx, ny) = (x + ox, y + oy);
+                            if nx > 0 && ny > 0 && nx < w - 1
+                                && ny < h - 1
+                                && matches!(sim.terrain_at(nx, ny),
+                                    Terrain::Grass | Terrain::Dirt
+                                    | Terrain::Sand | Terrain::Snow) {
+                                sim.set_terrain(nx, ny,
+                                    Terrain::Rock);
+                                arms_placed += 1;
+                                sim.set_object(nx, ny, None);
+                            }
+                        }
                         sim.set_object(x, y, None);
                         place(&mut sim, kind, yield_item,
                               yield_count, x, y, &mut used);
@@ -2064,6 +2194,46 @@ impl Sim {
                     }
                     sim.set_object(nx, ny, None);
                     break;
+                }
+            }
+        }
+        // T-CORE-28 final pass: vein-neighbour flattening can
+        // strand a lone rock tile; grow diagonal arms around
+        // any isolated rock instead of leaving a square speck
+        {
+            let mut lone: Vec<(i32, i32)> = Vec::new();
+            for y in 1..h - 1 { for x in 1..w - 1 {
+                if sim.terrain_at(x, y) != Terrain::Rock { continue; }
+                let rn = (-1..=1).flat_map(|dy| (-1..=1)
+                    .map(move |dx| (dx, dy)))
+                    .filter(|&(dx, dy)| (dx, dy) != (0, 0)
+                        && sim.terrain_at(x + dx, y + dy)
+                            == Terrain::Rock).count();
+                if rn == 0 { lone.push((x, y)); }
+            }}
+            for (x, y) in lone {
+                for (ox, oy) in [(1,-1),(-1,-1),(0,-1),(-1,1),(1,1)] {
+                    let (nx, ny) = (x + ox, y + oy);
+                    // never block a vein's last mining neighbour
+                    let blocks_vein = sim.resources.iter().any(|r| {
+                        let (vx, vy) = (r.x.floor() as i32,
+                                        r.y.floor() as i32);
+                        (vx - nx).abs() + (vy - ny).abs() == 1
+                            && [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                                .filter(|&&(dx, dy)|
+                                    sim.walkable_at(vx + dx, vy + dy))
+                                .count() <= 1 });
+                    let on_node = sim.resources.iter().any(|r|
+                        r.x.floor() as i32 == nx
+                        && r.y.floor() as i32 == ny);
+                    if sim.in_bounds(nx, ny) && !blocks_vein
+                        && !on_node
+                        && matches!(sim.terrain_at(nx, ny),
+                            Terrain::Grass | Terrain::Dirt
+                            | Terrain::Sand | Terrain::Snow) {
+                        sim.set_terrain(nx, ny, Terrain::Rock);
+                        sim.set_object(nx, ny, None);
+                    }
                 }
             }
         }
@@ -11740,6 +11910,36 @@ mod tests {
         sim.run(100);
         assert_eq!(sim.commitments[0].status, CommitmentStatus::Breached);
         assert!(sim.rel(1, 0).trust < 0.0);
+        // T-WEB-91: the alert names who promised whom what --
+        // never the bare "承諾 違約" / raw commitment id.
+        sim.locale = Locale::new("zh-Hant");
+        sim.locale.load(include_str!("../locales/zh-Hant.json"))
+            .unwrap();
+        let ev = sim.events.iter()
+            .find(|e| e.kind == "commitment_breached").unwrap();
+        let text = sim.render_event(ev);
+        assert!(text.contains(&sim.pawns[0].name), "{text}");
+        assert!(text.contains(&sim.pawns[1].name), "{text}");
+        assert!(text.contains("砍樹"), "{text}");
+        assert!(!text.contains("承諾 0"), "{text}");
+    }
+
+    #[test]
+    fn material_alert_counts_blueprint_groups() {
+        // T-WEB-91 screenshot: 缺木板x148（小木屋（2人））was
+        // two cabins; the alert must carry the group count.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        for y in 18..27 { for x in 18..50 {
+            sim.set_terrain(x, y, Terrain::Grass);
+            sim.set_object(x, y, None);
+        } }
+        sim.place_prefab("cabin2", 20, 20, 0).unwrap();
+        sim.place_prefab("cabin2", 40, 20, 0).unwrap();
+        let alerts = sim.material_alerts();
+        let plank = alerts.as_array().unwrap().iter()
+            .find(|a| a["item"] == "plank").unwrap();
+        assert_eq!(plank["groups"], 2, "{plank}");
+        assert_eq!(plank["label"], "cabin2");
     }
 
     #[test]
@@ -13076,6 +13276,52 @@ mod tests {
 
 
     #[test]
+    fn mountain_shape_is_organic_not_square() {
+        // T-CORE-28 (Hu: mountains must not be square): warped
+        // ridged generation leaves no long straight boundary
+        // runs and no isolated rock specks on any map type.
+        for ty in ["plains", "mountain", "snow", "desert"] {
+            let sim = Sim::new_with_options(42, 250, ty);
+            let rock = |x: i32, y: i32| x >= 0 && y >= 0
+                && x < sim.w && y < sim.h
+                && sim.terrain_at(x, y) == Terrain::Rock;
+            let (mut max_run, mut isolated) = (0, 0);
+            for y in 0..sim.h {
+                let (mut run_n, mut run_s) = (0, 0);
+                for x in 0..sim.w {
+                    if rock(x, y) && !rock(x, y - 1) {
+                        run_n += 1; max_run = max_run.max(run_n);
+                    } else { run_n = 0; }
+                    if rock(x, y) && !rock(x, y + 1) {
+                        run_s += 1; max_run = max_run.max(run_s);
+                    } else { run_s = 0; }
+                    if rock(x, y) {
+                        let rn = (-1..=1).flat_map(|dy| (-1..=1)
+                            .map(move |dx| (dx, dy)))
+                            .filter(|&(dx, dy)| (dx, dy) != (0, 0)
+                                && rock(x + dx, y + dy)).count();
+                        if rn == 0 { isolated += 1; }
+                    }
+                }
+            }
+            for x in 0..sim.w {
+                let (mut run_w, mut run_e) = (0, 0);
+                for y in 0..sim.h {
+                    if rock(x, y) && !rock(x - 1, y) {
+                        run_w += 1; max_run = max_run.max(run_w);
+                    } else { run_w = 0; }
+                    if rock(x, y) && !rock(x + 1, y) {
+                        run_e += 1; max_run = max_run.max(run_e);
+                    } else { run_e = 0; }
+                }
+            }
+            assert!(max_run <= 20,
+                "{ty} longest straight rock edge {max_run}");
+            assert_eq!(isolated, 0, "{ty} isolated rock specks");
+        }
+    }
+
+    #[test]
     #[test]
     fn mountains_host_minerals_and_block_building() {
         // T-CORE-23 (Hu: minerals had no mountain): every map
@@ -13106,7 +13352,7 @@ mod tests {
                     assert!([(1,0),(-1,0),(0,1),(0,-1)].iter()
                         .any(|&(dx, dy)|
                             sim.walkable_at(x + dx, y + dy)),
-                        "{ty} {} mineable from a neighbour", r.kind);
+                        "{ty} {} mineable from a neighbour at {x},{y}", r.kind);
                 } else {
                     assert_ne!(sim.terrain_at(x, y), Terrain::Rock,
                         "{ty} {} debris stays flat", r.kind);
@@ -18983,17 +19229,17 @@ impl Sim {
                 && c.promiser == pawn_id && c.action_id == action_id
                 && self.tick <= c.deadline_tick {
                 c.status = CommitmentStatus::Fulfilled;
-                fulfilled.push((c.promisee, c.id));
+                fulfilled.push((c.promisee, c.id, c.action_id.clone()));
             }
         }
-        for (promisee, cid) in fulfilled {
+        for (promisee, cid, action) in fulfilled {
             {
                 let r = self.rel_mut(promisee, pawn_id);
                 r.trust = (r.trust + 10.0).min(100.0);
                 r.affection = (r.affection + 5.0).min(100.0);
                 r.debt = (r.debt - 5.0).max(-100.0);
             }
-            self.emit("commitment_fulfilled", Some(pawn_id), &[("commitment", cid.to_string()), ("promisee", promisee.to_string())]);
+            self.emit("commitment_fulfilled", Some(pawn_id), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action)]);
         }
         // commander promises: fulfilment builds trust with the player
         let mut done = vec![];
@@ -19002,10 +19248,10 @@ impl Sim {
                 && c.pawn_id == pawn_id && c.action_id == action_id
                 && self.tick <= c.deadline_tick {
                 c.status = CommitmentStatus::Fulfilled;
-                done.push(c.id);
+                done.push((c.id, c.action_id.clone()));
             }
         }
-        for cid in done {
+        for (cid, action) in done {
             if let Some(p) = self.pawns.iter_mut()
                 .find(|p| p.id == pawn_id) {
                 p.player_trust = (p.player_trust + 10.0).min(100.0);
@@ -19013,7 +19259,8 @@ impl Sim {
                     (p.player_affection + 5.0).min(100.0);
             }
             self.emit("player_commitment_fulfilled", Some(pawn_id),
-                      &[("commitment", cid.to_string())]);
+                      &[("commitment", cid.to_string()),
+                        ("action", action)]);
         }
     }
 
@@ -19023,26 +19270,26 @@ impl Sim {
         for c in &mut self.commitments {
             if c.status == CommitmentStatus::Pending && self.tick > c.deadline_tick {
                 c.status = CommitmentStatus::Breached;
-                breached.push((c.promiser, c.promisee, c.id));
+                breached.push((c.promiser, c.promisee, c.id, c.action_id.clone()));
             }
         }
-        for (promiser, promisee, cid) in breached {
+        for (promiser, promisee, cid, action) in breached {
             {
                 let r = self.rel_mut(promisee, promiser);
                 r.trust = (r.trust - 15.0).max(-100.0);
                 r.affection = (r.affection - 5.0).max(-100.0);
             }
-            self.emit("commitment_breached", Some(promiser), &[("commitment", cid.to_string()), ("promisee", promisee.to_string())]);
+            self.emit("commitment_breached", Some(promiser), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action)]);
         }
         let mut breached = vec![];
         for c in &mut self.player_commitments {
             if c.status == CommitmentStatus::Pending
                 && self.tick > c.deadline_tick {
                 c.status = CommitmentStatus::Breached;
-                breached.push((c.pawn_id, c.id));
+                breached.push((c.pawn_id, c.id, c.action_id.clone()));
             }
         }
-        for (pawn_id, cid) in breached {
+        for (pawn_id, cid, action) in breached {
             if let Some(p) = self.pawns.iter_mut()
                 .find(|p| p.id == pawn_id) {
                 p.player_trust = (p.player_trust - 10.0).max(-100.0);
@@ -19050,7 +19297,8 @@ impl Sim {
                     (p.player_affection - 5.0).max(-100.0);
             }
             self.emit("player_commitment_breached", Some(pawn_id),
-                      &[("commitment", cid.to_string())]);
+                      &[("commitment", cid.to_string()),
+                        ("action", action)]);
         }
     }
 }
@@ -19497,10 +19745,17 @@ impl Sim {
                 "condition" => Some(format!("condition.{v}")),
                 _ => None,
             };
-            let text = key.map(|key| {
+            // T-WEB-91: promisee is a pawn id, never player-visible
+            let text = if k == "promisee" {
+                v.parse::<u32>().ok()
+                    .and_then(|id| self.pawns.iter()
+                        .find(|p| p.id == id))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| v.clone())
+            } else { key.map(|key| {
                 let t = self.locale.tr(&key);
                 if t == key { v.clone() } else { t }
-            }).unwrap_or_else(|| v.clone());
+            }).unwrap_or_else(|| v.clone()) };
             s = s.replace(&format!("{{{k}}}"), &text);
         }
         s
@@ -21717,9 +21972,26 @@ impl Sim {
                     .find(|b| !b.done && b.needs.contains_key(&item))
                     .map(|b| b.prefab.clone().unwrap_or_else(|| b.structure.clone()))
                     .unwrap_or_default();
+                // T-WEB-91: how many blueprint groups want this
+                // item, so "缺木板x148（小木屋）" reads as two
+                // cabins, not one impossible cabin.
+                let mut group_ids: Vec<u32> = vec![];
+                let mut ungrouped = false;
+                for b in self.blueprints.iter().filter(|b| !b.done
+                    && b.move_from.is_none()
+                    && b.needs.contains_key(&item)) {
+                    match b.group_id {
+                        Some(g) => { if !group_ids.contains(&g) {
+                            group_ids.push(g); } }
+                        None => ungrouped = true,
+                    }
+                }
+                let groups = group_ids.len()
+                    + if ungrouped { 1 } else { 0 };
                 out.push(serde_json::json!({"kind": "blueprint",
                     "item": item, "missing": demand - stock,
-                    "demand": demand, "stock": stock, "label": label}));
+                    "demand": demand, "stock": stock, "label": label,
+                    "groups": groups}));
             }
         }
         // Production blockages are material alerts too (Hu
@@ -22448,6 +22720,15 @@ impl Sim {
                 "tent" | "wall" | "wall_wood" | "door"
                 | "bed" | "sleeping_bag")).count();
         if sheltered_beds + tents * 2 + pending >= pop { return; }
+        // T-WEB-91: a cabin prefab already planned (player or
+        // auto) is the shelter plan even while its walls are
+        // done and beds are not indoor yet -- planning a tent
+        // and then a second cabin on top doubled the material
+        // alert (缺木板x148 = two cabins).
+        if self.blueprints.iter().any(|b| !b.done
+            && matches!(b.prefab.as_deref(),
+                Some("cabin2" | "cabin_simple" | "cabin4"
+                     | "tent_camp"))) { return; }
         let Some((sx, sy)) = self.nearest_stockpile(
             (self.w / 2, self.h / 2)) else { return };
         // tent first when cloth/leather exists or can be made;
