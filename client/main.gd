@@ -192,6 +192,7 @@ const TERRAIN_COLORS := {
 	4: Color(0.66, 0.59, 0.42),  # Sand
 	5: Color(0.24, 0.46, 0.62),  # ShallowWater
 	6: Color(0.10, 0.22, 0.38),  # DeepWater
+	7: Color(0.90, 0.93, 0.96),  # Snow (T-CORE-15)
 }
 
 const RESOURCE_COLORS := {
@@ -11517,6 +11518,26 @@ func _refresh_cell_inspector() -> void:
 		)
 		cell_actions_box.add_child(b_cancel)
 
+	# T-WEB-64: caravan selectable (merchant+pack animal visual
+	# bounds) with trade entry, like web popup.
+	var trade_v = snap.get("trade", {})
+	var caravan_v = trade_v.get("caravan", null) if trade_v is Dictionary else null
+	if caravan_v is Dictionary:
+		var cvx := int(caravan_v.get("x", -999))
+		var cvy := int(caravan_v.get("y", -999))
+		if inspect_cell.x >= cvx - 1 and inspect_cell.x <= cvx + 1 \
+				and inspect_cell.y >= cvy - 1 and inspect_cell.y <= cvy:
+			title_txt = str(caravan_v.get("name", "商隊"))
+			var cstate := str(caravan_v.get("state", "trading"))
+			lines.append({"arriving": "前往營地中", "trading": "停留交易中",
+				"leaving": "離開中"}.get(cstate, cstate))
+			if cstate == "trading":
+				var b_trade := Button.new()
+				b_trade.text = "交易"
+				b_trade.focus_mode = Control.FOCUS_NONE
+				b_trade.pressed.connect(func() -> void: _open_systems("trade"))
+				cell_actions_box.add_child(b_trade)
+
 	if obj_map.has(inspect_cell):
 		var o: Dictionary = obj_map[inspect_cell]
 		var ok := int(o.get("kind", 0))
@@ -11947,15 +11968,34 @@ func _draw_pawn(p: Dictionary) -> void:
 			var obj_v = obj_map.get(cell, null)
 			var bag := obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
 			var ar := float(tex.get_width()) / float(maxi(tex.get_height(), 1))
-			var max_len := TILE * (1.18 if bag else 1.42)
-			var max_wid := TILE * (0.88 if bag else 1.10)
+			# T-WEB-65: lie IN the drawn bag/bed rect, head on pillow
+			var max_len := TILE * (1.68 if bag else 1.40)
+			var max_wid := TILE * 0.85
 			var len_px := minf(max_len, max_wid / ar)
 			var wid_px := len_px * ar
+			var bed_h := TILE * (1.85 if bag else 1.55)
+			var bed_top := (float(cell.y) + 0.97) * TILE - bed_h
 			var center := c if frame_name == "downed" else Vector2(
 				(float(cell.x) + 0.5) * TILE,
-				(float(cell.y) + (0.375 if bag else 0.25)) * TILE)
+				bed_top + TILE * 0.10 + len_px * 0.5)
 			draw_texture_rect(tex, Rect2(center - Vector2(wid_px, len_px) * 0.5,
 				Vector2(wid_px, len_px)), false, modulate_col)
+			if frame_name == "sleep":
+				# blanket/flap over lower body, bag-width, tucked
+				var bl_w := TILE * (1.11 if bag else 1.08)
+				var bl_y := center.y - len_px * 0.5 + len_px * 0.52
+				var bl_bot := bed_top + bed_h - TILE * 0.03
+				var bl_col := Color(0.50, 0.45, 0.30) if bag else Color(0.36, 0.49, 0.60)
+				var bl := PackedVector2Array([
+					Vector2(center.x - bl_w * 0.5, bl_y + TILE * 0.08),
+					Vector2(center.x, bl_y - TILE * 0.06),
+					Vector2(center.x + bl_w * 0.5, bl_y + TILE * 0.08),
+					Vector2(center.x + bl_w * 0.46, bl_bot),
+					Vector2(center.x - bl_w * 0.46, bl_bot)])
+				draw_colored_polygon(bl, bl_col)
+				draw_line(Vector2(center.x - bl_w * 0.5, bl_y + TILE * 0.08),
+					Vector2(center.x + bl_w * 0.5, bl_y + TILE * 0.08),
+					Color(1, 1, 1, 0.22), maxf(1.5, TILE * 0.05))
 		else:
 			var base_y := c.y + TILE * 0.42
 			var split := 0.46  # upper slice fraction (head + shoulders)
@@ -12177,7 +12217,7 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 						var ba := TAU * float(bi) / 12.0
 						bpts.append(bp + Vector2(cos(ba), sin(ba)) * brad)
 					d_poly.call(bpts, blob_col)
-			if snow_cover > 0.02 and not _is_water(code) and code != 2:
+			if snow_cover > 0.02 and not _is_water(code) and code != 2 and code != 7:
 				d_rect.call(rect, Color(0.94, 0.96, 1.0, snow_cover * 0.38))
 			var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
 			var dp := rect.position + Vector2(4.0 + dh * (TILE - 8.0),
@@ -12212,6 +12252,10 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 				4:  # Sand speckle
 					if dh > 0.66:
 						d_circle.call(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
+				7:  # Snow drift hollow + sparkle
+					d_circle.call(dp, 2.6, Color(0.72, 0.80, 0.90, 0.35))
+					if dh > 0.5:
+						d_circle.call(dp + Vector2(5, -3), 1.1, Color(1, 1, 1, 0.95))
 				6:  # DeepWater flow: crest segments drift downstream
 					for row_i in range(3):
 						var wy := 7.0 + float(row_i) * 8.0 \
@@ -12276,7 +12320,7 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							d_polyline.call(line_pts,
 								Color(0.92, 0.97, 1.0, foam_a), 1.6, true)
 					elif not _is_water(code) and _is_water(nc) and code != 2:
-						var wet := (TERRAIN_COLORS[4] as Color).darkened(0.18)
+						var wet := (Color(0.78, 0.86, 0.94) if code == 7 else (TERRAIN_COLORS[4] as Color).darkened(0.18))
 						wet.a = 0.45
 						d_poly.call(_edge_strip(x, y, di, 4.5), wet)
 				# Diagonal-only difference: corner fan.
@@ -13161,10 +13205,13 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.36), TILE * (0.46 if kind == 1 else 0.36), 0.30)
 	if obj_textures.has(kind):
 		var otex_2d: Texture2D = obj_textures[kind]
-		var ow_sc := 1.18
-		if kind in [10, 25]: ow_sc = 0.88
-		elif kind == 19: ow_sc = 1.08
-		elif kind in [3, 24]: ow_sc = 1.32
+		# T-ART-06: same proportion table as web OBJ_SCALE
+		var ow_sc: float = {3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,
+			11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,
+			18:1.35,19:2.0,20:1.35,22:1.25,23:1.0,24:1.8,
+			25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,
+			31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,
+			37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}.get(kind, 1.18)
 		var oar := float(otex_2d.get_width()) / maxf(1.0, float(otex_2d.get_height()))
 		var odw := TILE * ow_sc
 		var odh := odw / oar
@@ -13329,17 +13376,79 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				canvas.draw_rect(Rect2(ox * TILE + 1, oy * TILE + 1,
 					TILE * 2 - 2, TILE * 2 - 2),
 					Color(0.35, 0.29, 0.23, 0.35), false, 1.5)
-		2: # Wall (material + simple N/E/S/W autotile)
+		2: # Wall: thin runs by material + plank mitre corner
+			# (T-WEB-66; was a full-tile rect with no plank at all)
 			var mat := str(obj.get("material", "wood"))
 			var wcol := Color(0.52, 0.38, 0.24)
-			if mat == "stone": wcol = Color(0.56, 0.56, 0.58)
-			elif mat == "metal": wcol = Color(0.42, 0.48, 0.54)
-			canvas.draw_rect(r.grow(-0.5), wcol)
+			var top_col := Color(0.60, 0.48, 0.32)
+			var th := 0.30
+			if mat == "stone":
+				wcol = Color(0.56, 0.56, 0.58); top_col = Color(0.64, 0.64, 0.67); th = 0.50
+			elif mat == "metal":
+				wcol = Color(0.42, 0.48, 0.54); top_col = Color(0.55, 0.62, 0.70); th = 0.40
+			var a := (1.0 - th) * 0.5
+			var b := (1.0 + th) * 0.5
+			var n_ := _is_wall_connect(ox, oy - 1)
+			var s_ := _is_wall_connect(ox, oy + 1)
+			var w_ := _is_wall_connect(ox - 1, oy)
+			var e_ := _is_wall_connect(ox + 1, oy)
+			var o := r.position
+			# continuous horizontal / vertical runs
+			var runs: Array[Rect2] = []
+			if e_ or w_ or (not n_ and not s_):
+				runs.append(Rect2(o + Vector2((0.0 if w_ else a) * TILE, a * TILE),
+					Vector2(((1.0 if e_ else b) - (0.0 if w_ else a)) * TILE, th * TILE)))
+			if n_ or s_:
+				runs.append(Rect2(o + Vector2(a * TILE, (0.0 if n_ else a) * TILE),
+					Vector2(th * TILE, ((1.0 if s_ else b) - (0.0 if n_ else a)) * TILE)))
+			for rr in runs:
+				canvas.draw_rect(Rect2(rr.position + Vector2(0, TILE * 0.07), rr.size), Color(0, 0, 0, 0.30))
+			for rr in runs:
+				canvas.draw_rect(rr, wcol)
+			# top face inset on exposed perpendicular sides only
+			if e_ or w_ or (not n_ and not s_):
+				canvas.draw_rect(Rect2(o + Vector2((0.0 if w_ else a) * TILE,
+					(a + (0.0 if n_ else 0.04)) * TILE),
+					Vector2(((1.0 if e_ else b) - (0.0 if w_ else a)) * TILE,
+					(th - (0.0 if n_ else 0.04) - (0.0 if s_ else 0.04)) * TILE)), top_col)
+			if n_ or s_:
+				canvas.draw_rect(Rect2(o + Vector2((a + (0.0 if w_ else 0.04)) * TILE,
+					(0.0 if n_ else a) * TILE),
+					Vector2((th - (0.0 if w_ else 0.04) - (0.0 if e_ else 0.04)) * TILE,
+					((1.0 if s_ else b) - (0.0 if n_ else a)) * TILE)), top_col)
+			# plank grain per run, clipped by mitre diagonal at corners:
+			# grain segments stop where the diagonal crosses their line.
+			var corner := (e_ and s_ and not n_ and not w_) or (w_ and s_ and not n_ and not e_) \
+				or (e_ and n_ and not s_ and not w_) or (w_ and n_ and not s_ and not e_)
+			var grain := Color(0.27, 0.19, 0.09, 0.55) if mat == "wood" else wcol.darkened(0.35)
+			if e_ or w_ or (not n_ and not s_):
+				for f in [a + th * 0.3, b - th * 0.3]:
+					var x0 := 0.0 if w_ else a
+					var x1 := 1.0 if e_ else b
+					if corner:
+						# diagonal x at this grain y (mitre line)
+						var dx_at: float = (a + (f - a)) if ((e_ and s_) or (w_ and n_)) else (b - (f - a))
+						if e_ and not w_: x0 = maxf(x0, dx_at)
+						if w_ and not e_: x1 = minf(x1, dx_at)
+					canvas.draw_line(o + Vector2(x0, f) * TILE, o + Vector2(x1, f) * TILE, grain, 1.0)
+			if n_ or s_:
+				for f in [a + th * 0.3, b - th * 0.3]:
+					var y0 := 0.0 if n_ else a
+					var y1 := 1.0 if s_ else b
+					if corner:
+						var dy_at: float = (a + (f - a)) if ((e_ and s_) or (w_ and n_)) else (b - (f - a))
+						if s_ and not n_: y0 = maxf(y0, dy_at)
+						if n_ and not s_: y1 = minf(y1, dy_at)
+					canvas.draw_line(o + Vector2(f, y0) * TILE, o + Vector2(f, y1) * TILE, grain, 1.0)
+			if corner:
+				var p1 := Vector2(a, a) if ((e_ and s_) or (w_ and n_)) else Vector2(b, a)
+				var p2 := Vector2(b, b) if ((e_ and s_) or (w_ and n_)) else Vector2(a, b)
+				canvas.draw_line(o + p1 * TILE, o + p2 * TILE, wcol.darkened(0.45), maxf(1.0, TILE * 0.045))
 			var bcol := wcol.darkened(0.42)
-			if not _is_wall_connect(ox, oy - 1): canvas.draw_line(r.position, r.position + Vector2(TILE, 0), bcol, 2.0)
-			if not _is_wall_connect(ox, oy + 1): canvas.draw_line(r.position + Vector2(0, TILE), r.position + Vector2(TILE, TILE), bcol, 2.0)
-			if not _is_wall_connect(ox - 1, oy): canvas.draw_line(r.position, r.position + Vector2(0, TILE), bcol, 2.0)
-			if not _is_wall_connect(ox + 1, oy): canvas.draw_line(r.position + Vector2(TILE, 0), r.position + Vector2(TILE, TILE), bcol, 2.0)
+			if not n_: canvas.draw_line(o + Vector2(a, a) * TILE, o + Vector2(b, a) * TILE, bcol, 1.5)
+			if not s_: canvas.draw_line(o + Vector2(a, b) * TILE, o + Vector2(b, b) * TILE, bcol, 1.5)
+			if not w_: canvas.draw_line(o + Vector2(a, a) * TILE, o + Vector2(a, b) * TILE, bcol, 1.5)
+			if not e_: canvas.draw_line(o + Vector2(b, a) * TILE, o + Vector2(b, b) * TILE, bcol, 1.5)
 		3: # Bed: top-down 0.85x1.5 tile, long axis north-south,
 			# pillow at the north end (same geometry as web drawBed;
 			# sleep sprite rotates to align with this axis).
@@ -13468,9 +13577,9 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			canvas.draw_arc(c, TILE * 0.40, 0.0, TAU, 16, Color(0.76, 0.80, 0.84), 1.6)
 		19: # SleepingBag: top-down 0.7x1.25 tile, pillow north
 			# (same geometry as web drawSleepingBag).
-			var gw := TILE * 0.7
+			var gw := TILE * 1.18
 			var gh := TILE * 1.85
-			var gp := Vector2(c.x - gw * 0.5, r.position.y + TILE - gh)
+			var gp := Vector2(c.x - gw * 0.5, r.position.y + TILE * 0.97 - gh)
 			canvas.draw_rect(Rect2(gp + Vector2(1, 1), Vector2(gw, gh)), Color(0, 0, 0, 0.25))
 			canvas.draw_rect(Rect2(gp, Vector2(gw, gh)), Color(0.48, 0.42, 0.29))
 			canvas.draw_rect(Rect2(gp + Vector2(TILE * 0.06, TILE * 0.2),
