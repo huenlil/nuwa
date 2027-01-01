@@ -812,6 +812,7 @@
  "ui.hud.selected_title": "選取角色",
  "ui.hud.skills_toggle": "技能（12）",
  "ui.hud.social_empty": "暫無對話",
+ "ui.hud.commander": "指揮官",
  "ui.hud.social_title": "最近對話",
  "ui.hud.tick": "Tick {tick}",
  "ui.hud.tile_info_title": "格資訊",

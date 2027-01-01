@@ -812,6 +812,7 @@
  "ui.hud.selected_title": "Selected Pawn",
  "ui.hud.skills_toggle": "Skills (12)",
  "ui.hud.social_empty": "No recent chat",
+ "ui.hud.commander": "Commander",
  "ui.hud.social_title": "Recent Chat",
  "ui.hud.tick": "Tick {tick}",
  "ui.hud.tile_info_title": "Cell Info",
