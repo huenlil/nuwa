@@ -681,6 +681,11 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 	var wanted_turbines: Dictionary = {}
 
 	var objs = snap.get("objects", [])
+	var wall_cells: Dictionary = {}
+	if objs is Array:
+		for wo in objs:
+			if wo is Dictionary and int(wo.get("kind", 0)) in [2, 8]:
+				wall_cells[Vector2i(int(wo.get("x", 0)), int(wo.get("y", 0)))] = true
 	if objs is Array:
 		for o in objs:
 			if not (o is Dictionary):
@@ -739,15 +744,35 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						})
 						sh_xforms.append(Transform3D(Basis.from_scale(Vector3(dw * 0.72, 1.0, dw * 0.42)), Vector3(bx, 0.015, bz)))
 						sh_cols.append(Color(1, 1, 1, 0.42))
-				2: # Wall
+				2: # Wall: thin runs by material, corner post joins
+					# the two runs (T-WEB-66; was a full 1x1 cube)
 					var mat_name := str(o.get("material", "wood"))
 					var wcol := Color(0.54, 0.39, 0.25)
+					var wth := 0.30
 					if mat_name == "stone":
-						wcol = Color(0.57, 0.57, 0.59)
+						wcol = Color(0.57, 0.57, 0.59); wth = 0.50
 					elif mat_name == "metal":
-						wcol = Color(0.43, 0.49, 0.55)
-					wall_xforms.append(Transform3D(Basis.IDENTITY, Vector3(cx, 0.425, cz)))
-					wall_cols.append(wcol)
+						wcol = Color(0.43, 0.49, 0.55); wth = 0.40
+					var wn := wall_cells.has(Vector2i(ox, oy - 1))
+					var ws_ := wall_cells.has(Vector2i(ox, oy + 1))
+					var ww := wall_cells.has(Vector2i(ox - 1, oy))
+					var we := wall_cells.has(Vector2i(ox + 1, oy))
+					var wa := (1.0 - wth) * 0.5
+					var wb := (1.0 + wth) * 0.5
+					if we or ww or (not wn and not ws_):
+						var hx0 := 0.0 if ww else wa
+						var hx1 := 1.0 if we else wb
+						wall_xforms.append(Transform3D(
+							Basis.from_scale(Vector3(hx1 - hx0, 1.0, wth)),
+							Vector3(float(ox) + (hx0 + hx1) * 0.5, 0.425, cz)))
+						wall_cols.append(wcol)
+					if wn or ws_:
+						var vz0 := 0.0 if wn else wa
+						var vz1 := 1.0 if ws_ else wb
+						wall_xforms.append(Transform3D(
+							Basis.from_scale(Vector3(wth, 1.0, vz1 - vz0)),
+							Vector3(cx, 0.425, float(oy) + (vz0 + vz1) * 0.5)))
+						wall_cols.append(wcol.darkened(0.06))
 				3: # Bed
 					if _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_bed", cx, float(oy), ox, th, 1.32, 0.72, 1.15, 0.75, 0.30):
 						pass
@@ -850,10 +875,13 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.26, cz), Vector3(0.84, 0.52, 0.84), Color(0.54, 0.56, 0.60))
 						_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.48, cz), Vector3(0.58, 0.14, 0.58), Color(0.16, 0.42, 0.68))
 						_add_shadow(sh_xforms, sh_cols, cx, cz, 1.12, 0.90, 0.32)
-				19: # SleepingBag
-					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_sleeping_bag", cx, float(oy), ox, th, 1.12, 0.62, 0.96, 0.60, 0.20):
-						_add_box(box_xforms, box_cols, Vector3(cx, 0.06, cz - 0.12), Vector3(0.70, 0.12, 1.24), Color(0.52, 0.45, 0.31))
-						_add_box(box_xforms, box_cols, Vector3(cx, 0.11, cz - 0.58), Vector3(0.52, 0.08, 0.22), Color(0.92, 0.89, 0.82))
+				19: # SleepingBag: flat vertical bag the sleeper lies
+					# in (T-WEB-65; billboard sprite was landscape and
+					# never matched the north-south sleep pose)
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.05, cz - 0.455), Vector3(1.10, 0.10, 1.85), Color(0.50, 0.45, 0.30))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.09, cz - 0.30), Vector3(0.94, 0.06, 1.45), Color(0.56, 0.50, 0.35))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.12, cz - 1.22), Vector3(0.80, 0.09, 0.30), Color(0.92, 0.89, 0.82))
+					_add_shadow(sh_xforms, sh_cols, cx, cz - 0.45, 1.25, 1.95, 0.25)
 				20: # SolarPanel
 					if not _try_add_obj_sprite(ws_items, sh_xforms, sh_cols, uvs, sizes, "obj_solar_panel", cx, float(oy), ox, th, 1.22, 0.76, 1.06, 0.64, 0.28):
 						_add_box(box_xforms, box_cols, Vector3(cx, 0.14, cz), Vector3(0.24, 0.28, 0.24), Color(0.38, 0.40, 0.44))
@@ -1483,14 +1511,14 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 			var obj_v = host.obj_map.get(cell, null)
 			var bag: bool = obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
 			var ar := float(sz.x) / maxf(1.0, float(sz.y))
-			var max_len := 1.18 if bag else 1.40
+			var max_len := 1.68 if bag else 1.40
 			var max_wid := 0.85 if bag else 1.10
 			var len_t := minf(max_len, max_wid / ar)
 			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, true, len_t)
 			if frame_name == "downed":
 				sp.position = Vector3(tx, 0.06, tz + 0.22 + z_bias)
 			else:
-				sp.position = Vector3(float(cell.x) + 0.5, 0.38 if not bag else 0.16, float(cell.y) + (0.38 if bag else 0.25) + z_bias)
+				sp.position = Vector3(float(cell.x) + 0.5, 0.38 if not bag else 0.16, float(cell.y) + (0.06 if bag else 0.25) + z_bias)
 		else:
 			var bob := absf(sin(cur_elapsed * 7.5 + float(pid))) * 0.045 if (moving and alive) else 0.0
 			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, false, 0.0)
