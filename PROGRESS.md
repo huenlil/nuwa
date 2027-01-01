@@ -219,3 +219,13 @@
 - T-ART-05（2027-01-01）：物件比例審計（Hu「現在幾乎物件都沒考慮過比例」）：web 兩版 OBJ_SCALE 全物件逐項定尺寸（人物 1.5 格基準；帳篷 2.35 格繪製約 2.1x1.7 內容、床/睡袋 1.85/1.9 長、淋浴/自動門 1.85/1.9 高、椅/廁所 0.95、通風口 0.85 等），帳篷/床/睡袋幾何 fallback 同步放大，Godot 帳篷幾何 2.2x1.55、2.5D 2.1x1.9。比例對照圖 ~/workspace/your_files/nuwa-proportion-audit.png。core footprint 維持 1 格（帳篷遮蔽區本為 3x3）。
 
 - T-WEB-63 所有物件/動物/角色可選取（見 session.md）。
+
+- `[x]` `T-WEB-64` 商隊可選取（Hu「商隊還是不能選取」）：web 兩版商人+運貨動物視覺範圍點選 popup＋交易入口；owner: Muse；檔案 web/index.html, web/pages-index.html, web/harness.mjs
+- `[x]` `T-WEB-65` 睡袋與睡姿搭配（Hu「睡袋跟人物睡覺根本沒搭配」）：web+Godot 人物躺進睡袋對齊、毯子覆蓋、方向一致；owner: Muse；檔案 web 兩版, client/main.gd, client/world_25d.gd, web/harness.mjs
+- `[x]` `T-WEB-66` 牆壁轉角木板接合重修（Hu「轉角木板還是沒做好」）：web 兩版（+Godot 若同問題）截圖驗證；owner: Muse；檔案 web 兩版, web/harness.mjs
+- `[x]` `T-CORE-15` 雪原地表雪覆蓋（Hu「雪原根本沒雪」）：地圖生成雪地形＋web/Godot 繪製；owner: Muse；檔案 core/src/lib.rs, web 兩版, client/main.gd, web/harness.mjs
+- `[x]` `T-CORE-16` 相鄰/同房社交觸發（Hu「小人旁邊還可以社交，這基本原則都沒了嗎」）：檢查社交觸發是否失效並修復；owner: Muse；檔案 core/src/lib.rs
+- `[x]` `T-CORE-17` 活動/反應條件先檢審計（Hu「小人活動反應不是應該都要先檢查條件是否符合」）：社交對象在場清醒、睡覺床位、吃飯食物等全面審計缺漏並修；owner: Muse；檔案 core/src/lib.rs
+- `[x]` `T-ART-06` 設施素材 3/4 俯視角重做（Hu 同意：人物 3/4 俯視角 ONI/RW 風，不用斜視角）：全部設施 PNG 重做、比例對照人物、web 打包、先產對照圖；owner: Muse；檔案 client/assets/obj_*.png, web/assets-js/obj-sprites.js
+
+- 2027-01-01 夜批次完成（本地，未 push）：商隊可選取 popup+交易入口（web 兩版+Godot inspector）；睡袋/睡姿同 rect 對齊（1.18x1.85、頭在枕、毯覆下身，web+Godot 2D/2.5D）；牆轉角連續 run+45° 斜切木紋（web+Godot 2D 薄牆+2.5D 薄臂）；雪原雪地形 code7（生成 97% 雪覆、web/Godot/shader 繪製、移動 1.35、肥力 0.15）；相鄰/同房 ambient 社交（冷卻 750、條件先檢、閒聊不劫持工作）；活動條件三層 gate（utility 選擇/submit_intent 入口/完成重檢：社交需清醒對象、研究需目標、吃飯需食物在手、充電需電力、洗澡需設施、實體動作需釘目標等）；設施 34 張 3/4 俯視角重做（ONI/RW 風、192px、web base64 打包、Godot 比例表同步、對照圖 your_files/nuwa-facility-34topdown-proportion.png；PNG 二進位需 Hu 手動上傳 client/assets/，包在 your_files/nuwa-obj-png/ 共 34 張）。驗證：cargo 150/150、harness 兩版 181 ok 無 FAIL、Godot main/world_25d check 過、雪原 snapshot 60929/62500 雪格。

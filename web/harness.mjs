@@ -1517,7 +1517,7 @@ const checks = [
     && html.includes("ctx.fillText('Z',cx+bedW*0.32")
     && html.includes('core pawn on the bed = lying')
     && html.includes('Zzz replaces icon/bubble')
-    && html.includes('const bedW=T*(bag?0.7:0.85), bedH=T*(bag?1.25:1.5)')],
+    && html.includes('const bedW=T*(bag?1.18:1.15), bedH=T*(bag?1.85:1.55)')],
   ['T-WEB-43 door thin panel wall-aligned; popup data-only, desc in help',
     html.includes('function drawDoor(x,y,wallSet)')
     && html.includes('const th=T*0.14, len=T*0.82')
@@ -1657,15 +1657,15 @@ const checks = [
     && html.includes('T-WEB-56 angular faceted rocks, not round balls')],
   ['T-WEB-57 blanket sheet shape + wall corner L-shape no bulge',
     html.includes('T-WEB-57 blanket as a sheet, not a blue block')
-    && html.includes('const blY=sy+len*0.55')
+    && html.includes('const blY=sy+len*0.52')
     && html.includes('curved fold')
-    && html.includes('T-WEB-57 corner: L-shape arms only')
+    && html.includes('continuous L with no step/seam')
     && !html.includes('arms.push(corner)')],
   ['T-WEB-55 wall top runs + furniture grounding shadow',
-    html.includes('top face') && html.includes('top face as continuous runs')
+    html.includes('top face') && html.includes('two') && html.includes('continuous runs (horizontal + vertical)')
     && html.includes('exposed edges from the 3x3 zone grid')
     && html.includes('T-WEB-55 grounding')
-    && html.includes('const botpad=(t===19)?0.224:0.062, baseY=y*T+T*0.97;')
+    && html.includes('const botpad=0.042, baseY=y*T+T*0.97;')
     && html.includes('ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);')
     && html.includes("ctx.fillStyle='rgba(0,0,0,0.38)';")],
   ['T-WEB-58 resource tab no top strip, sel washi light bold',
@@ -1704,6 +1704,18 @@ const checks = [
   ['T-WEB-63 all objects/animals/ruins selectable',
     html.includes("39:{name:'帳篷'") && html.includes("type:'ruin'")
     && html.includes("type:'animal'") && html.includes('visual bounds: every object selectable')],
+  ['T-WEB-64 caravan selectable popup + trade entry',
+    html.includes('function pickCaravan') && html.includes("type:'caravan'")
+    && html.includes("openSystems(\\'trade\\',true)") && html.includes('商隊前往營地中')],
+  ['T-WEB-65 sleeping bag rotated, sleeper lies in bag rect',
+    html.includes('19:2.0') && html.includes('bag?1.18:1.15')
+    && html.includes('bag?1.85:1.55') && html.includes('head inset on pillow')],
+  ['T-WEB-66 wall corner plank mitre, grain per run',
+    html.includes('mitre diagonal') && html.includes('clipRun(hRun,true)')
+    && html.includes('clipRun(vRun,false)') && html.includes('continuous L')],
+  ['T-CORE-15 snow terrain code 7 surface + shore',
+    html.includes("7:{name:'雪地'") && html.includes('tc===7')
+    && html.includes("snap.map_type==='snow'") && html.includes('7:0.15')],
   ['T-WEB-51 resource panel tab strip + table name/qty/trend',
     html.includes('class="restable"') && html.includes('<th>名稱</th>')
     && html.includes('<th class="num">數量</th>') && html.includes('<th class="num">趨勢</th>')

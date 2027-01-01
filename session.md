@@ -222,3 +222,5 @@
 - T-ART-05（2027-01-01）：物件比例審計（Hu「現在幾乎物件都沒考慮過比例」）：web 兩版 OBJ_SCALE 全物件逐項定尺寸（人物 1.5 格基準；帳篷 2.35 格繪製約 2.1x1.7 內容、床/睡袋 1.85/1.9 長、淋浴/自動門 1.85/1.9 高、椅/廁所 0.95、通風口 0.85 等），帳篷/床/睡袋幾何 fallback 同步放大，Godot 帳篷幾何 2.2x1.55、2.5D 2.1x1.9。比例對照圖 ~/workspace/your_files/nuwa-proportion-audit.png。core footprint 維持 1 格（帳篷遮蔽區本為 3x3）。
 
 - T-WEB-63（2027-01-01）：所有物件可選取（Hu「所有物件都應該要能選取」「包括動物跟角色」）：OBJ_INFO 補 34-41（原缺失致 popup throw）、pickObject 視覺範圍點選（帳篷/床/淋浴等大 sprite）、遺跡/動物/地面物品 popup＋拾荒/狩獵/馴養/搬運按鈕、角色點選範圍加高至 sprite 全高（inspector 本已開啟）。harness T-WEB-63 斷言，兩版 ALL OK。
+
+- 2027-01-01 夜（Muse）：T-WEB-64/65/66、T-CORE-15/16/17、T-ART-06 完成本地未 push。cargo 150/150、harness 181 ok x2、Godot check 過。待 Hu：push 批准、Pages workflow、34 張設施 PNG 上傳 client/assets/、iPad 驗藍圖/商隊/睡袋/牆/雪原。
