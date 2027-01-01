@@ -249,3 +249,4 @@
 - `[x]` `T-WEB-80` 庫存預設整個折疊（Hu「預設整個折疊吧」）：生產佇列庫存總覽預設只顯示一行標題（庫存 N 項・缺 M 紅字・▸ 展開），點擊展開全部 chips（118px 上限捲動、零庫存最前），再點收合；移除 T-WEB-79 的 16 chips 部分收合。web 兩版同步；owner: Muse；檔案 web/index.html, web/pages-index.html, web/harness.mjs；驗證 harness 兩版 195 checks ALL OK（新增 T-WEB-80、T-WEB-79 斷言同步）、最終圖 your_files/nuwa-bills-final.png 離線渲染自檢（折疊狀態）。未 push、未真機。
 
 - `[x]` `T-WEB-81` 生產佇列模式順序＋數量步進恢復（Hu「看起來有東西消失了」「無限放到最左邊才合理」）：模式 無限/做N個/指定庫存，數量步進恢復顯示；owner: Muse；檔案 web/index.html, web/pages-index.html, web/harness.mjs, PROGRESS.md, session.md
+- `[x]` `T-WEB-82` 生產佇列截圖修復（Hu 截圖+「淨水不能選擇無限」）：面板 760→680px+100vw-24/max-height 扣上下條（不再佔滿寬被切）、篩選+庫存 sticky 不捲走、配方列 io nowrap ellipsis+名稱徽章同行不換行、模式選取加粗+內框且觸控裝置停用 hover（iOS 首點只 hover、顏色與選取相同致無限看似不能選）、數量框 44x30（全域 min-height 40 撐高）、billSet 樂觀更新立即顯示選取；owner: Muse；檔案 web/index.html, web/pages-index.html, web/harness.mjs；驗證 harness 兩版 197 checks ALL OK。未 push、未真機

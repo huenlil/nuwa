@@ -251,3 +251,5 @@
 - T-WEB-80（2027-01-02，Muse，未 push；Hu「預設整個折疊吧」）：庫存總覽預設整個折疊只剩標題列（庫存 N 項・缺 M・▸ 展開），點擊展開全部 chips（捲動 capped），移除 16 chips 部分收合。web 兩版同步，harness 兩版 195 checks ALL OK。最終圖 your_files/nuwa-bills-final.png（離線渲染，非真機截圖）。未 push、未真機 iPad 驗證。
 
 - T-WEB-81（2027-01-02，Muse，未 push；Hu「看起來有東西消失了」「無限放到最左邊才合理」）：生產佇列模式順序改 無限/做 N 個/指定庫存（原做到庫存），數量步進以 .billstep 包裝 flex:0 0 auto 明確恢復顯示（訂單卡+配方列，aria-label），web 兩版同步；harness 新增 T-WEB-81、T-WEB-72 標籤斷言同步，兩版 196 checks ALL OK。最終圖 your_files/nuwa-bills-final.png 離線渲染自檢（無限最左、步進 − 數量 ＋ 可見，非真機截圖）。未 push、未真機 iPad 驗證。
+
+- T-WEB-82（2027-01-02，Muse，未 push；Hu 截圖+「淨水不能選擇無限」）：生產佇列面板 680px cap+扣上下條高度、篩選 sticky、配方列不換行、觸控停用 hover+選取加粗內框、數量框 44x30、billSet 樂觀更新。harness 兩版 197 ALL OK。未 push、未真機 iPad 驗證。

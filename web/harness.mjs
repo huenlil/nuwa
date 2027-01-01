@@ -2386,7 +2386,7 @@ const checks = [
     && !html.includes('aria-label="關閉">✕</button>')],
   ['T-WEB-74 bills stock dedup + iPad density',
     html.includes('(數字)=庫存') && !html.includes('庫存 ${have}')
-    && html.includes('width:min(760px,94vw);max-height:88dvh')
+    && html.includes('width:min(680px,calc(100vw - 24px))')
     && html.includes('目標庫存 ${b.amount}')],
   ['T-WEB-75 missing material distinct red whole segment incl stock',
     html.includes('.billio .miss,.reciperow .rio .miss{color:#B42318;background:#FBE3DC')
@@ -2432,6 +2432,15 @@ const checks = [
     && html.includes('class="billstep"')
     && html.includes('.billstep{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}')
     && (html.match(/class="billstep"/g)||[]).length>=2],
+  ['T-WEB-82 bills screenshot: panel capped, filters sticky, recipe no wrap, touch hover, forever optimistic',
+    html.includes('#prodwin{width:min(680px,calc(100vw - 24px));max-height:calc(100dvh - 112px)')
+    && html.includes('#prodfilters{position:sticky;top:39px')
+    && html.includes('.reciperow .rio{font-size:12.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis')
+    && html.includes('class="rhead"')
+    && html.includes('@media (hover:none){#prodwin button:hover')
+    && html.includes('.billctl input[type=number]{width:44px;height:30px;min-height:30px')
+    && html.includes('T-WEB-82 optimistic: selection shows at once')
+    && html.includes("if(b){b.mode=mode;b.amount=amount;")],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
