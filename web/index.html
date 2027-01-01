@@ -749,6 +749,8 @@ function itemLabel(k){return itemZh(k)+(ITEM_EN[k]?' ('+ITEM_EN[k]+')':'')}
 const IS_TOUCH=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)||(typeof navigator!=='undefined'&&(navigator.maxTouchPoints||0)>0);
 function fmtDayTime(t){if(t==null||!isFinite(t))return'—';const d=Math.floor(t/3600)+1,h=Math.floor((t%3600)/150);return'第'+d+'天 '+String(h).padStart(2,'0')+':00';}
 function fmtDur(t){if(t==null||!isFinite(t))return'—';t=Math.max(0,t);if(t>=3600)return'約 '+(t/3600).toFixed(1)+' 天';if(t>=150)return'約 '+Math.round(t/150)+' 小時';return'不到 1 小時';}
+const PREFAB_ZH={cabin_simple:'簡化小屋（無電・2人）',cabin2:'小木屋（2人）',cabin4:'四人宿舍',tent_camp:'帳篷營地',kitchen:'廚房',storage:'倉庫',bathroom:'衛浴間',clinic:'醫療間',recreation:'交誼間',workshop:'工作間',farm_plot:'農田',defense_post:'防禦哨'}; // T-CORE-24 rich prefab catalogue
+function prefabZh(id){return PREFAB_ZH[id]||id;}
 function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
  return String(t||'').replace(/^第 \d+ tick /,'').replace(/^tick \d+ /,'')
   .replace(/（期限 (\d+)）/g,(m,n)=>'（期限 '+fmtDayTime(+n)+'）')
@@ -759,7 +761,7 @@ function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
   .replace(/承諾 \d+ (違約|兌現)/g,'承諾 $1')
   .replace(/wolves:(\d+),raiders:(\d+)/g,(m,w,r)=>'狼×'+w+(+r?'、襲擊者×'+r:''))
   .replace(/ \(\d+,\d+\)/g,'')
-  .replace(/\bcabin2\b/g,'小木屋').replace(/\bworkshop\b/g,'工作間')
+  .replace(/\b(cabin_simple|cabin2|cabin4|tent_camp|kitchen|storage|bathroom|clinic|recreation|workshop|farm_plot|defense_post)\b/g,(m,id)=>prefabZh(id))
   .replace(/(\d+)\.\d{4,}(?=\/)/g,'$1');}
 function pawnNameById(id){const q=snap&&(snap.pawns||[]).find(p=>p.id===id);return q?q.name.split('（')[0]:'#'+id}
 function prostheticLabel(x){const k=typeof x==='string'?x:((x&&(x.item||x.kind||x.id))||'');return itemLabel(k)}
@@ -1382,7 +1384,10 @@ function renderTutorial(){
    const title=s.title||s.text||s.label||s.name
     ||('步驟 '+(i+1));
    const desc=s.desc||s.description||s.hint||'';
-   return `<div style="padding:6px 8px;margin:4px 0;border-radius:var(--radius-sm);${isCur?'background:rgba(200,90,68,.18);border:2px solid var(--vermillion);font-weight:bold':'border:1.5px solid rgba(90,74,58,.35);opacity:'+(done?'.75':'1')}">${done?'':isCur?'▶':'○'} ${esc(title)}${desc?`<div style="font-size:12px;font-weight:normal;opacity:.85">${esc(desc)}</div>`:''}</div>`;}).join('');}
+   const hasGoal=s.goal_kind&&s.target>1;
+   const prog=hasGoal?` <span style="font-weight:normal;opacity:.85">${Math.min(s.progress||0,s.target)}/${s.target}</span>`:'';
+   const bar=hasGoal&&isCur?`<div style="height:6px;margin-top:4px;background:rgba(90,74,58,.25)"><div style="height:100%;width:${Math.round(100*Math.min(1,(s.progress||0)/s.target))}%;background:var(--vermillion)"></div></div>`:'';
+   return `<div style="padding:6px 8px;margin:4px 0;border-radius:var(--radius-sm);${isCur?'background:rgba(200,90,68,.18);border:2px solid var(--vermillion);font-weight:bold':'border:1.5px solid rgba(90,74,58,.35);opacity:'+(done?'.75':'1')}">${done?'':isCur?'▶':'○'} ${esc(title)}${prog}${desc?`<div style="font-size:12px;font-weight:normal;opacity:.85">${esc(desc)}</div>`:''}${bar}</div>`;}).join('');}
 async function tutorialCmd(op){
  if(op==='skip')tutMarkSeen();
  const r=await postJson('/tutorial',{op});
@@ -2070,7 +2075,7 @@ const DECOR_INFO={
  iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  copper:{name:'銅礦',desc:'露天銅礦脈。開採銅礦石，可直接製作電線。'},
  gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
- coal:{name:'煤礦',desc:'露天煤礦。可用「指定→開採」取得煤（燃料系統之後接）。'},
+ coal:{name:'煤礦',desc:'煤礦。可用「指定→開採」取得煤；煤是高效燃料，發電機優先燒煤，1 煤抵 3 木材。'},
  scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。可用「指定→開採」回收。'},
  wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。可用「指定→開採」拆解。'},
  stone:{name:'石材堆',desc:'露天石材。指定開採取得石材，加工台切成石磚蓋石牆。'},
@@ -2204,7 +2209,7 @@ function renderObjActs(){
    ?`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`
    :`<button onclick="post('/cancel_blueprint',{x:${selObj.x},y:${selObj.y}})">取消藍圖（退還材料）</button>`;
   if(bp&&bp.group_id!=null)
-   h+=`<button onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${bp.prefab==='cabin2'?'小木屋':'預製'}，退還材料）</button>`;
+   h+=`<button onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${prefabZh(bp.prefab)}，退還材料）</button>`;
  }
  if(selObj.type==='object'){
   if(selObj.kind===1)h=desBtn('砍樹','chop')
@@ -2373,7 +2378,7 @@ function renderObjInfo(){
      +(snap.power&&snap.power.outage&&[6,11,12,24].includes(o.kind)?' <b style="color:var(--vermillion-ink)">停電中</b><br>':'')
      +((ob.power_output||0)>0?'發電：'+ob.power_output.toFixed(1)+'<br>':'')
      +((ob.power_use||0)>0?'耗電：'+ob.power_use.toFixed(1)+'<br>':'')
-     +(o.kind===22?'燃料（木材）：'+(ob.fuel||0).toFixed(2)+'<br>':'')
+     +(o.kind===22?'燃料：'+(ob.fuel||0).toFixed(1)+'（木材單位'+((ob.fuel_coal||0)>0?'，含煤 '+(ob.fuel_coal).toFixed(1):'')+'；優先燒煤，1 煤抵 3 木材）<br>':'')
      +(o.kind===23?'儲電容量：'+(ob.battery_capacity||200)+'／顆<br>':'')
      +'</div>';}
    if(ob.burning||ob.broken||(ob.fault_risk||0)>=0.01)
@@ -3552,7 +3557,7 @@ function drawCabinPreview(){
  ctx.font='bold 13px sans-serif';const tw=ctx.measureText(cost).width+16;
  ctx.fillStyle='#0A0C10';ctx.fillRect(ox*T,oy*T-24,tw,20);
  ctx.fillStyle=ok?'#bff0bf':'#ffb0b0';ctx.textAlign='left';
- ctx.fillText(({cabin2:'小木屋（2人）',workshop:'工作間'}[d.id]||d.id)+' '+cost+'　R 旋轉（重疊格跳過不收費）',ox*T+8,oy*T-10);}
+ ctx.fillText(prefabZh(d.id)+' '+cost+'　R 旋轉（重疊格跳過不收費）',ox*T+8,oy*T-10);}
 const RECIPE_ZH={make_standard_battery:'製作標準電池',cook_meal:'烹煮餐點',make_cheese:'製作起司',weave_cloth:'織布',tailor_clothing:'裁縫衣物',make_leather_clothing:'製作皮衣',make_club:'製作木棒',make_bow:'製作弓',make_arrows:'製作箭矢',dry_food:'晾曬食物',make_nutrient_paste:'製作營養膏',cook_fine_meal:'烹煮精緻餐',cook_lavish_meal:'烹煮豪華餐',make_parka:'製作派克大衣',make_parts:'加工零件',make_plank:'鋸木板（木材→木板×3）',purify_water:'淨水（生水×2→淨水×2）',preserve_food:'保存食物',cut_stone_block:'切石磚（石材→石磚）',smelt_steel:'冶煉鋼材（鐵礦×2→鋼材）',repair_machine:'維修機器',make_saw:'製作鋸子',make_pot:'製作鍋具',make_medicine:'製作藥品（藥草×2→藥品）',make_advanced_medicine:'製作進階藥品（藥草+淨水+零件）',cook_potato_meal:'煮馬鈴薯餐（馬鈴薯×3→熟食×2）',cook_rice_meal:'煮米飯餐（稻米×2＋淨水×1→熟食×3）',make_prosthetic_arm:'製作義肢手臂（鋼材×1＋零件×2→義肢手臂）',make_prosthetic_leg:'製作義肢腿（鋼材×1＋零件×2→義肢腿）',make_neural_implant:'製作神經植入體（零件×2＋標準電池×1→神經植入體）'};
 const RECIPE_EN={cook_potato_meal:'Cook potato meal',cook_rice_meal:'Cook rice meal',make_prosthetic_arm:'Make prosthetic arm',make_prosthetic_leg:'Make prosthetic leg',make_neural_implant:'Make neural implant',make_plank:'Saw planks',purify_water:'Purify water',preserve_food:'Preserve food',make_medicine:'Make medicine',make_advanced_medicine:'Make advanced medicine'};
 function recipeZh(id){return (RECIPE_ZH[id]||id)+(RECIPE_EN[id]?' · '+RECIPE_EN[id]:'')}
@@ -4792,7 +4797,7 @@ async function loopOnce(){
    if(a.kind&&a.kind.startsWith('bill'))continue;
    const g=matAgg[a.item]||(matAgg[a.item]={missing:0,labels:new Set()});
    g.missing+=a.missing||0;
-   g.labels.add({cabin2:'小木屋',workshop:'工作間'}[a.label]||BP_ZH[a.label]||a.label);g.demand=(g.demand||0)+(a.demand||0);}
+   g.labels.add(PREFAB_ZH[a.label]||BP_ZH[a.label]||a.label);g.demand=(g.demand||0)+(a.demand||0);}
   const matArr=[
    ...(snap.zone_alerts||[]).map(a=>' 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
    ...(snap.material_alerts||[]).filter(a=>a.kind&&a.kind.startsWith('bill')).map(a=>
@@ -4938,7 +4943,7 @@ function setArchCat(c){archCat=c;archBuilt=false;buildArchMenu();}
 let archSig='';
 function buildArchMenu(){
  if(!snap||!snap.blueprint_defs)return;
- const sig=archTab+'/'+archCat+'/'+snap.blueprint_defs.map(d=>d.structure+':'+(d.unlocked?1:0)).join('|')+'/'+Object.values(snap.stock||{}).map(v=>Math.floor(v)).join(',');
+ const sig=archTab+'/'+archCat+'/'+(snap.prefabs||[]).map(d=>d.id).join(',')+'/'+snap.blueprint_defs.map(d=>d.structure+':'+(d.unlocked?1:0)).join('|')+'/'+Object.values(snap.stock||{}).map(v=>Math.floor(v)).join(',');
  if(archBuilt&&archSig===sig)return; archBuilt=true;archSig=sig;
  const el=document.getElementById('archbtns'); if(!el)return;
  el.innerHTML='';
@@ -4957,9 +4962,10 @@ function buildArchMenu(){
  mkBtn(tabs,'藍圖（預製）',()=>{archTab='prefab';archBuilt=false;buildArchMenu();},
    archTab==='prefab');
  if(archTab==='prefab'){
-   const r=row('預製');
-   mkBtn(r,'小木屋（2人）',e=>setBpMode('prefab:cabin2',e.target),bpMode==='prefab:cabin2');
-   mkBtn(r,'工作間（工作站＋儲物＋燈）',e=>setBpMode('prefab:workshop',e.target),bpMode==='prefab:workshop');
+   const r=row('預製'); // T-CORE-24 data-driven: core catalogue order
+   for(const d of (snap.prefabs||[]))
+     mkBtn(r,prefabZh(d.id)+' '+d.w+'×'+d.h,
+       e=>setBpMode('prefab:'+d.id,e.target),bpMode==='prefab:'+d.id);
    return;}
  const cats=row('分類');
  for(const [c,label] of ARCH_CATS)
