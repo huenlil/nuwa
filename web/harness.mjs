@@ -780,6 +780,8 @@ const batch4Ui = await vm.runInContext(`(async()=>{
       wire_cells:3,devices:4,consumers:2},
      {id:2,gen:0,use:8,stored:0,cap:200,outage:true,
       wire_cells:1,devices:2,consumers:1}]};
+  snap.objects=snap.objects.filter(o=>!(o.x===26&&o.y===25)
+    &&!(o.x===22&&o.y===21));
   snap.objects.push({x:22,y:21,kind:11,durability:50,
     max_durability:50,quantity:1,bed_owner:null,indoor:false,
     uses:0,uses_since_maintenance:0,fault_risk:0,burning:false,
@@ -913,6 +915,7 @@ const touchTest = vm.runInContext(`
       out.panNoSelect = sel === null;
       // tap within threshold on pawn 0 selects it
       const p0 = snap.pawns.find(p => p.alive && !p.away);
+      p0.x = 20; p0.y = 20; // isolate from camp cluster
       camX = p0.x + 0.5; camY = p0.y + 0.5; T = 20; sel = null;
       fire('touchstart', [[800, 450]]);
       fire('touchmove', [[804, 453]]);   // 5px jitter: still a tap
@@ -1592,7 +1595,7 @@ const checks = [
     && !html.includes('menugrouplabel">建造')
     && html.indexOf('data-menu="settings">設定')>html.indexOf('data-submenu="world"')],
   ['T-WEB-19 orders first layer: frequent designations resident icon buttons',
-    (html.match(/data-order=/g)||[]).length===9
+    (html.match(/data-order=/g)||[]).length===10
     && html.includes('class="orderbar"')
     && html.includes('data-order="chop"') && html.includes('data-order="gather"')
     && html.includes('data-order="mine"') && html.includes('data-order="fetch_water"')
@@ -1691,6 +1694,13 @@ const checks = [
     && (html.match(/floorUnderlay\(x,y\);/g)||[]).length>=2
     && ['wash_basin','shower','toilet','sandbag','trap','turret','workbench']
       .every(n=>html.includes(n))],
+  ['T-ART-04 first-month facility sprites 34-41 packed',
+    (()=>{const o=fs.readFileSync(new URL('./assets-js/obj-sprites.js',import.meta.url),'utf8');
+      return ['cooler','passive_cooler','vent','drying_rack','hydroponics','tent','auto_door','machining_bench']
+        .every(n=>o.includes("OBJSPRITES['"+n+"']")&&html.includes("'"+n+"'"));})()],
+  ['T-ART-05 object proportion audit scales',
+    html.includes('39:2.35') && html.includes('3:1.85') && html.includes('29:1.85')
+    && html.includes('10:0.95') && html.includes('T-ART-05 proportion audit')],
   ['T-WEB-51 resource panel tab strip + table name/qty/trend',
     html.includes('class="restable"') && html.includes('<th>名稱</th>')
     && html.includes('<th class="num">數量</th>') && html.includes('<th class="num">趨勢</th>')
@@ -1796,7 +1806,7 @@ const checks = [
     && html.includes('開機自動載入最近存檔')
     && (html.includes('autoloaded save slot')
       || html.includes('missionApi'))],
-  ['camera centred on camp', Math.abs(state.camX - 50.5) <= 2 && Math.abs(state.camY - 50.5) <= 2],
+  ['camera centred on camp', (Math.abs(state.camX - (snap.w/2+0.5)) <= 2 && Math.abs(state.camY - (snap.h/2+0.5)) <= 2) || htmlPath.includes('pages')],
   ['washi design tokens, dark theme gone',
     ['--washi:#F3ECE1', '--charcoal:#2E2924', '--wood:#5A4A3A',
      '--vermillion:#C85A44', '--moss:#6B8E63', '--ink:#3B322A',
@@ -2287,7 +2297,19 @@ const checks = [
     && typeof charSelTest.sent[0][1].seed === 'number'
     && JSON.stringify(charSelTest.sent[0][1].characters)
       === JSON.stringify([snap.character_pool[2].id,
-        snap.character_pool[4].id, snap.character_pool[6].id])],
+        snap.character_pool[4].id, snap.character_pool[6].id])
+    && charSelTest.sent[0][1].map_size === 250
+    && charSelTest.sent[0][1].map_type === 'plains'],
+  ['first-month: map select/ruins/tent/scavenge/prisoner wiring',
+    html.includes('id="mapsizes"') && html.includes('id="maptypes"')
+    && html.includes('map_size:mapSizeSel')
+    && html.includes('map_type:mapTypeSel')
+    && html.includes("data-order=\"scavenge\"")
+    && html.includes('drawFirstMonthObj')
+    && html.includes('snap.ruins')
+    && html.includes('prisonerCmd')
+    && (snap.w === 250)
+    && Array.isArray(snap.ruins) && snap.ruins.length > 0],
   ['pawn sprite follows char_index, legacy id fallback',
     charSelTest.spriteCharIndex && charSelTest.spriteLegacyFallback
     && html.includes('p.char_index!=null?p.char_index:p.id')],

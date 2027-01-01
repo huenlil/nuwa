@@ -916,6 +916,27 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.62, cz), Vector3(0.52, 0.3, 0.52), Color(0.37, 0.41, 0.45))
 					_add_box(box_xforms, box_cols, Vector3(cx + 0.3, 0.72, cz), Vector3(0.55, 0.1, 0.12), Color(0.17, 0.18, 0.20))
 					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.95, 0.8, 0.3)
+				34, 35: # Cooler / passive cooler
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.34, cz), Vector3(0.72, 0.68, 0.72), Color(0.49, 0.55, 0.59) if kind == 34 else Color(0.60, 0.54, 0.41))
+					_add_cyl(cyl_xforms, cyl_cols, Vector3(cx, 0.72, cz), Vector3(0.44, 0.08, 0.44), Color(0.24, 0.27, 0.31))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 0.95, 0.8, 0.3)
+				36: # Vent
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.3, cz), Vector3(0.64, 0.6, 0.3), Color(0.42, 0.45, 0.49))
+				37: # Drying rack
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.45, cz), Vector3(0.8, 0.08, 0.12), Color(0.48, 0.36, 0.24))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.28, cz), Vector3(0.6, 0.36, 0.08), Color(0.69, 0.42, 0.29))
+				38: # Hydroponics basin
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.24, cz), Vector3(0.84, 0.48, 0.84), Color(0.36, 0.42, 0.48))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.52, cz), Vector3(0.72, 0.08, 0.72), Color(0.50, 0.72, 0.79))
+				39: # Tent: canvas prism approximated by stacked boxes
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.3, cz), Vector3(2.1, 0.6, 1.9), Color(0.54, 0.48, 0.32))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.85, cz), Vector3(1.2, 0.55, 1.9), Color(0.66, 0.58, 0.37))
+					_add_shadow(sh_xforms, sh_cols, cx, cz, 2.2, 2.0, 0.3)
+				40: # Auto door
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.5, cz), Vector3(0.9, 1.0, 0.18), Color(0.42, 0.50, 0.58))
+				41: # Machining bench
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.3, cz), Vector3(0.9, 0.6, 0.7), Color(0.38, 0.42, 0.46))
+					_add_box(box_xforms, box_cols, Vector3(cx, 0.66, cz), Vector3(0.5, 0.12, 0.3), Color(0.65, 0.68, 0.70))
 				5:
 					pass
 				_:
