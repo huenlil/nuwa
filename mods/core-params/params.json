@@ -75,7 +75,11 @@
     "leader_radius": 12,
     "leader_appoint_jealousy": 6,
     "leader_assignment_interval_ticks": 600,
-    "leader_assignment_duration_ticks": 1800
+    "leader_assignment_duration_ticks": 1800,
+    "ambient_radius": 3,
+    "ambient_room_radius": 8,
+    "ambient_cooldown_ticks": 750,
+    "ambient_chance": 0.35
   },
   "knowledge": {
     "stock_query_requires_terminal": true,
@@ -97,7 +101,8 @@
     "floor": 0.9,
     "road": 0.75,
     "sand": 1.3,
-    "shallow_water": 1.6
+    "shallow_water": 1.6,
+    "snow": 1.35
   },
   "daynight": {
     "ticks_per_day": 3600,
@@ -126,7 +131,8 @@
     "irrigation_reserve_clean_water": 4,
     "sprinkler_radius": 3,
     "sprinkler_interval_ticks": 300,
-    "sprinkler_water_cost": 1
+    "sprinkler_water_cost": 1,
+    "fertility_snow": 0.15
   },
   "ai": {
     "direction_target_multiplier": 4,

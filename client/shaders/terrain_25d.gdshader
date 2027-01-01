@@ -56,6 +56,8 @@ vec3 terrain_base_color(int code, vec2 wxz) {
 		c = vec3(0.24, 0.46, 0.62); // Shallow water
 	} else if (code == 6) {
 		c = vec3(0.10, 0.22, 0.38); // Deep water
+	} else if (code == 7) {
+		c = vec3(0.90, 0.93, 0.96); // Snow surface (T-CORE-15)
 	}
 	return c + vec3(drift * 0.95, drift * 0.85, drift * 0.55);
 }
@@ -112,13 +114,14 @@ void fragment() {
 		}
 
 		// Base land color (never borrow square water/sand tiles directly on land edges).
-		int land_code = (c_exact >= 4) ? 0 : c_exact;
+		int land_code = (c_exact >= 4 && c_exact != 7) ? 0 : c_exact;
 		vec3 land_col = terrain_base_color(land_code, world_xz);
 		float bank_sand = max(sand_val * 0.85, smoothstep(0.14, 0.38, water_val));
-		vec3 sand_col = terrain_base_color(4, world_xz);
+		vec3 sand_col = (c_exact == 7) ? vec3(0.93, 0.95, 0.98)
+			: terrain_base_color(4, world_xz); // snow bank, not sand
 		land_col = mix(land_col, sand_col, clamp(bank_sand * 0.88, 0.0, 0.92));
 		float wet = smoothstep(0.24, 0.39, water_val);
-		land_col = mix(land_col, vec3(0.42, 0.36, 0.25), wet * 0.48);
+		land_col = mix(land_col, (c_exact == 7) ? vec3(0.74, 0.83, 0.92) : vec3(0.42, 0.36, 0.25), wet * 0.48);
 
 		// Smooth shallow -> deep gradient (no blocky blotches or horizontal ford bars).
 		float depth = smoothstep(0.42, 0.84, water_val) * mix(0.25, 1.0, smoothstep(0.08, 0.62, deep_val));
