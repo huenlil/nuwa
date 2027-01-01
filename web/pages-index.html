@@ -565,7 +565,95 @@ function drawMineralSparkle(d){
   ctx.stroke();
   ctx.fillStyle=`rgba(255,255,255,${Math.min(1,g.alpha*1.1).toFixed(3)})`;
   ctx.beginPath();ctx.arc(cx,cy,Math.max(1,T*0.035),0,7);ctx.fill();}}
-function drawResource(d){const img=ASSETS[d.k];
+// T-WEB-92 ore integrated into the mountain (Hu: 礦石應該整合進山體):
+// stone/iron/copper/gold/coal nodes sit in rock terrain (tc 8, core
+// T-CORE-23), so they must read as a mineral vein in the rock face,
+// not a standalone boulder sprite with a drop shadow on flat ground.
+// Drawn flush inside the tile: rock facet planes continuous with the
+// massif, an ore pocket with half-sunk angular nuggets, socket
+// shadow + top facet, cracks radiating into the rock. No sprite, no
+// ground shadow, nothing overflowing the cell. Flat-ground resources
+// (scrap/parts/wreck) keep the sprite path below.
+const ORE_VEIN={stone:['#8f8f98','#bcbcc4','#55555e'],
+ iron:['#565d68','#9aa4b2','#30353d'],copper:['#b45a32','#e08a52','#6e3520'],
+ gold:['#c9972f','#f2cd6b','#7d5c1a'],coal:['#2b2b31','#5a5a64','#131317']};
+function oreHash(x,y,i){const s=Math.sin(x*127.1+y*311.7+i*74.7)*43758.5453;
+ return s-Math.floor(s);}
+function drawOreVein(d){
+ const cfg=ORE_VEIN[d.k];if(!cfg)return false;
+ const px=d.x*T,py=d.y*T;
+ ctx.save();ctx.beginPath();ctx.rect(px,py,T,T);ctx.clip();
+ // rock facet planes spanning the whole tile (same palette family as
+ // the tc-8 massif body #776b5e, so the cell stays one rock surface)
+ const fh=oreHash(d.x,d.y,0);
+ ctx.fillStyle=fh<0.5?'rgba(93,82,71,0.55)':'rgba(125,112,96,0.5)';
+ ctx.beginPath();ctx.moveTo(px,py+T*(0.25+fh*0.3));
+ ctx.lineTo(px+T*(0.45+fh*0.3),py);ctx.lineTo(px+T,py);
+ ctx.lineTo(px+T,py+T*(0.3+fh*0.35));ctx.lineTo(px+T*(0.55-fh*0.25),py+T);
+ ctx.lineTo(px,py+T);ctx.closePath();ctx.fill();
+ ctx.fillStyle='rgba(52,44,36,0.28)';
+ ctx.beginPath();ctx.moveTo(px,py+T);ctx.lineTo(px+T*(0.55-fh*0.25),py+T);
+ ctx.lineTo(px+T*(0.7-fh*0.2),py+T*0.55);ctx.lineTo(px+T*0.3,py+T*0.8);
+ ctx.closePath();ctx.fill();
+ // ore pocket: irregular socket blob sunk into the rock face
+ const cx=px+T/2,cy=py+T/2;
+ for(const [ox,oy,rr,al] of [[0,0,0.44,0.47],[0.16,-0.1,0.3,0.35],[-0.18,0.12,0.28,0.35]]){
+  ctx.fillStyle=cfg[2];ctx.globalAlpha=al;ctx.beginPath();
+  for(let j=0;j<10;j++){const a=j/10*Math.PI*2+fh;
+   const rad=T*rr*(0.8+oreHash(d.x+j,d.y,j)*0.4);
+   const qx=cx+ox*T+Math.cos(a)*rad,qy=cy+oy*T+Math.sin(a)*rad*0.85;
+   j?ctx.lineTo(qx,qy):ctx.moveTo(qx,qy);}
+  ctx.closePath();ctx.fill();ctx.globalAlpha=1;}
+ // cracks radiating from the pocket into the surrounding rock
+ ctx.strokeStyle='rgba(40,32,24,0.45)';ctx.lineWidth=Math.max(1,T*0.03);
+ for(let i=0;i<5;i++){const a=oreHash(d.x,d.y,10+i)*Math.PI*2;
+  const sx=cx+Math.cos(a)*T*0.34,sy=cy+Math.sin(a)*T*0.3;
+  ctx.beginPath();ctx.moveTo(sx,sy);
+  ctx.lineTo(sx+Math.cos(a+0.4)*T*0.2,sy+Math.sin(a+0.4)*T*0.18);
+  ctx.lineTo(sx+Math.cos(a)*T*0.34,sy+Math.sin(a)*T*0.3);ctx.stroke();}
+ // half-sunk nuggets clustered in the pocket (golden-angle spiral,
+ // centre largest); count follows remaining node
+ const frac=(d.max_durability>0&&d.durability!=null)
+  ?Math.max(0.25,Math.min(1,d.durability/d.max_durability)):1;
+ const n=Math.round(5+3*frac);
+ for(let i=0;i<n;i++){
+  const a=i*2.39996+fh*3,dist=i?T*0.30*Math.sqrt(i/n):0;
+  const bx=cx+Math.cos(a)*dist+(oreHash(d.x,d.y,20+i)-0.5)*T*0.08;
+  const by=cy+Math.sin(a)*dist*0.85+(oreHash(d.x,d.y,30+i)-0.5)*T*0.08;
+  const r=T*(0.16-0.06*i/n+oreHash(d.x,d.y,40+i)*0.045);
+  const rot=oreHash(d.x,d.y,50+i)*Math.PI;
+  const pts=[];for(let j=0;j<7;j++){const aa=rot+j/7*Math.PI*2;
+   const rr=r*(0.75+oreHash(d.x*3+j,d.y*3+i,j)*0.45);
+   pts.push([bx+Math.cos(aa)*rr,by+Math.sin(aa)*rr*0.82]);}
+  // socket shadow: nugget sits IN the rock, not on it
+  ctx.fillStyle='rgba(30,24,18,0.55)';ctx.beginPath();
+  pts.forEach(([qx,qy],j)=>j?ctx.lineTo(qx+r*0.16,qy+r*0.3)
+   :ctx.moveTo(qx+r*0.16,qy+r*0.3));ctx.closePath();ctx.fill();
+  ctx.fillStyle=cfg[0];ctx.beginPath();
+  pts.forEach(([qx,qy],j)=>j?ctx.lineTo(qx,qy):ctx.moveTo(qx,qy));
+  ctx.closePath();ctx.fill();
+  ctx.strokeStyle=cfg[2];ctx.lineWidth=Math.max(1,T*0.028);ctx.stroke();
+  ctx.fillStyle=cfg[1];ctx.beginPath(); // top facet highlight
+  ctx.moveTo(bx-r*0.55,by-r*0.1);ctx.lineTo(bx-r*0.1,by-r*0.62);
+  ctx.lineTo(bx+r*0.45,by-r*0.35);ctx.lineTo(bx+r*0.1,by+r*0.05);
+  ctx.lineTo(bx-r*0.3,by+r*0.02);ctx.closePath();ctx.fill();}
+ // mineral speckles trailing into the rock
+ ctx.fillStyle=cfg[1];
+ for(let i=0;i<10;i++){const a=oreHash(d.x,d.y,60+i)*Math.PI*2;
+  const dist=T*(0.3+oreHash(d.x,d.y,70+i)*0.16);
+  ctx.beginPath();ctx.arc(cx+Math.cos(a)*dist,cy+Math.sin(a)*dist*0.85,
+   Math.max(1,T*0.028),0,7);ctx.fill();}
+ // strata highlight so the face catches light like the massif rim
+ ctx.strokeStyle='rgba(226,214,192,0.30)';ctx.lineWidth=Math.max(1,T*0.035);
+ ctx.beginPath();ctx.moveTo(px,py+T*(0.2+fh*0.25));
+ ctx.lineTo(px+T*(0.5+fh*0.2),py+T*(0.12+fh*0.2));
+ ctx.lineTo(px+T,py+T*(0.24+fh*0.25));ctx.stroke();
+ ctx.restore();
+ drawMineralSparkle(d);return true;}
+function drawResource(d){
+  // T-WEB-92: mountain ore = vein in rock face, not boulder sprite
+  if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8){drawOreVein(d);return;}
+  const img=ASSETS[d.k];
   if(!img||!img.complete){ // stone has no sprite asset: draw rocks
    // (previously skipped entirely -> stone nodes were invisible)
    const cx=d.x*T,cy=d.y*T;
@@ -758,7 +846,6 @@ function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
   .replace(/預計 tick (\d+) 返回/g,(m,n)=>'預計 '+fmtDayTime(+n)+' 返回')
   .replace(/tick (\d+) 送達/g,(m,n)=>fmtDayTime(+n)+' 送達')
   .replace(/向 (\d+) 承諾/g,(m,n)=>'向 '+pawnNameById(+n)+' 承諾')
-  .replace(/承諾 \d+ (違約|兌現)/g,'承諾 $1')
   .replace(/wolves:(\d+),raiders:(\d+)/g,(m,w,r)=>'狼×'+w+(+r?'、襲擊者×'+r:''))
   .replace(/ \(\d+,\d+\)/g,'')
   .replace(/\b(cabin_simple|cabin2|cabin4|tent_camp|kitchen|storage|bathroom|clinic|recreation|workshop|farm_plot|defense_post)\b/g,(m,id)=>prefabZh(id))
@@ -2191,13 +2278,13 @@ const ZONE_INFO={
  13:{name:'拆屋頂指定',desc:'已指定拆除屋頂，拆後該格露天（溫度／雨雪直接作用）。'},
  14:{name:'清雪指定',desc:'已指定清除積雪，小人會來清成泥地。'}};
 const DECOR_INFO={
- iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
- copper:{name:'銅礦',desc:'露天銅礦脈。開採銅礦石，可直接製作電線。'},
- gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
+ iron:{name:'鐵礦',desc:'嵌在山體岩壁的鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
+ copper:{name:'銅礦',desc:'嵌在山體岩壁的銅礦脈。開採銅礦石，可直接製作電線。'},
+ gold:{name:'金礦',desc:'嵌在山體岩壁的金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  coal:{name:'煤礦',desc:'煤礦。可用「指定→開採」取得煤；煤是高效燃料，發電機優先燒煤，1 煤抵 3 木材。'},
  scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。可用「指定→開採」回收。'},
  wreck:{name:'機械殘骸',desc:'舊世界機械殘骸，可能拆出零件。可用「指定→開採」拆解。'},
- stone:{name:'石材堆',desc:'露天石材。指定開採取得石材，加工台切成石磚蓋石牆。'},
+ stone:{name:'石材',desc:'山體岩壁的石材礦脈。指定開採取得石材，加工台切成石磚蓋石牆。'},
  parts:{name:'電子零件堆',desc:'散落的電子零件。可用「指定→開採」回收。'}};
 function treeVariant(x,y){return ['pine','cedar','broadleaf','dead'][(x*31+y*17)%4]}
 // Tree species (Hu 2026-12-29): pine 松 / cedar 杉 / bamboo 竹叢 /
@@ -2790,15 +2877,19 @@ function buildRiverField(){
           +0.017*Math.sin(y*2.9+x*0.7+1.7);};
  const snowMap=snap.map_type==='snow';
  const layers=[ // [threshold, colour] outer -> inner = depth gradient
-  [0.165,snowMap?'rgba(238,243,248,0.88)':'rgba(205,182,128,0.88)'], // dry sand / snow bank
-  [0.265,snowMap?'rgba(198,216,235,0.95)':'rgba(178,152,102,0.95)'], // wet sand / ice edge
-  [0.40,'rgba(110,160,188,0.95)'],    // shoreline shallows
-  [0.46,'rgba(94,145,178,0.96)'],
-  [0.52,'rgba(77,130,168,0.97)'],     // shallow
-  [0.59,'rgba(65,115,154,0.97)'],
-  [0.66,'rgba(53,100,140,0.98)'],     // mid depth
-  [0.72,'rgba(44,89,128,0.98)'],
-  [0.78,'rgba(36,78,115,0.99)']];     // deep channel
+  // T-WEB-91: narrower sand + closer depth steps; the old 9
+  // hard bands read as concentric topographic stripes.
+  [0.20,snowMap?'rgba(238,243,248,0.88)':'rgba(205,182,128,0.88)'], // dry sand / snow bank
+  [0.30,snowMap?'rgba(198,216,235,0.95)':'rgba(182,158,110,0.95)'], // wet sand / ice edge
+  [0.40,'rgba(116,164,190,0.95)'],    // shoreline shallows
+  [0.45,'rgba(104,154,184,0.96)'],
+  [0.50,'rgba(92,144,176,0.96)'],
+  [0.55,'rgba(82,134,168,0.97)'],     // shallow
+  [0.60,'rgba(73,125,160,0.97)'],
+  [0.65,'rgba(65,116,152,0.98)'],
+  [0.70,'rgba(57,107,144,0.98)'],     // mid depth
+  [0.75,'rgba(50,99,136,0.98)'],
+  [0.80,'rgba(44,91,128,0.99)']];     // deep channel
  const polys=layers.map(()=>[]),foam=[];
  const clip=(pts,th)=>{ // Sutherland-Hodgman vs field>=th, pts [x,y,v]
   const out=[];
@@ -2879,6 +2970,91 @@ function drawWaterField(){ // continuous river, drawn once under terrain tiles
    ctx.ellipse((x+0.3)*T,(y+0.2)*T,r,r*0.4,0,0,7);ctx.stroke();}
   ctx.globalAlpha=1;}}
 
+// T-CORE-28 mountain silhouette (Hu: mountains must not be
+// square): rock terrain is NOT drawn per tile any more. Same
+// scalar-field contour technique as the river -- rock=1 blurred
+// twice, noise-perturbed, polygonised into scree apron -> cliff
+// shadow -> body -> peak layers, so massif edges curve, taper
+// and fork instead of stepping in axis-aligned squares.
+let _rockCache=null;
+function buildRockField(){
+ const w=snap.w,h=snap.h,ter=snap.terrain||[];
+ let F=new Float32Array(w*h);
+ for(let i=0;i<w*h;i++)F[i]=ter[i]===8?1:0;
+ const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
+    +src[y*w+Math.min(w-1,x+1)])/4;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
+    +tmp[Math.min(h-1,y+1)*w+x])/4;
+  return out;};
+ F=blur(blur(F));
+ const fieldAt=(x,y)=>{
+  const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
+        gy=Math.max(0,Math.min(h-1.001,y-0.5));
+  const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
+  const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
+  const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
+         +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
+  return v+0.045*Math.sin(x*1.9+Math.sin(y*1.4)*2.3)
+          +0.03*Math.sin(y*2.6+x*0.9+1.3)
+          +0.018*Math.sin((x+y)*4.1);};
+ const snowMap=snap.map_type==='snow';
+ const layers=[
+  [0.13,'rgba(172,154,126,0.50)'], // scree apron feather
+  [0.23,'rgba(148,130,106,0.78)'], // scree
+  [0.33,'rgba(76,64,52,0.96)'],    // cliff shadow rim
+  [0.43,'rgba(119,107,94,0.99)'],  // rock body
+  [0.57,snowMap?'rgba(196,200,204,0.99)':'rgba(133,119,104,0.99)'],
+  [0.71,snowMap?'rgba(226,234,242,0.99)':'rgba(151,138,118,0.99)'],
+  [0.84,snowMap?'rgba(242,246,250,0.99)':'rgba(168,154,132,0.99)']];
+ const polys=layers.map(()=>[]),speckles=[];
+ const clip=(pts,th)=>{
+  const out=[];
+  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
+   if(a[2]>=th)out.push(a);
+   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+  return out;};
+ const SUB=3;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  if(F[y*w+x]<0.06)continue;
+  const hs=((x*37+y*19)%97)/97;
+  if(F[y*w+x]<0.38&&hs<0.55)
+   speckles.push([x+0.2+hs*0.6,y+0.25+((hs*7)%1)*0.5,hs]);
+  for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
+   const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
+   const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+    .map(([qx,qy])=>[qx,qy,fieldAt(qx,qy)]);
+   const vmax=Math.max(...quad.map(p=>p[2]));
+   layers.forEach(([th],li)=>{
+    if(vmax<th)return;
+    const p=clip(quad,th);
+    if(p.length>=3)polys[li].push(p);});}}
+ return {layers,polys,speckles};}
+function drawRockField(){
+ if(!snap.terrain)return;
+ let sum=snap.w*100000+snap.h;
+ for(let i=0;i<snap.terrain.length;i++)
+  sum=(sum*31+snap.terrain[i])>>>0;
+ if(!_rockCache||_rockCache.sum!==sum)
+  _rockCache={sum,...buildRockField()};
+ const {layers,polys,speckles}=_rockCache;
+ const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
+ layers.forEach(([,col],li)=>{
+  ctx.fillStyle=col;ctx.beginPath();
+  for(const p of polys[li]){
+   if(!inV(p[0][0],p[0][1]))continue;
+   ctx.moveTo(p[0][0]*T,p[0][1]*T);
+   for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
+   ctx.closePath();}
+  ctx.fill();});
+ ctx.fillStyle='rgba(96,82,66,0.6)'; // scree stones on the apron
+ for(const [x,y,hs] of speckles){if(!inV(x,y))continue;
+  ctx.beginPath();
+  ctx.ellipse(x*T,y*T,Math.max(1,T*(0.05+hs*0.06)),
+   Math.max(0.7,T*0.04),hs*3,0,7);ctx.fill();}}
 function drawSnowDualGrid(){ // T-ART-08 dual-grid pilot (snow/grass):
  // render cell offset (+0.5,+0.5), 16 cases from 4 logic corners;
  // snow blob through edge midpoints smooths the hard tile edge.
@@ -3005,28 +3181,21 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   if(hsh<0.16){ctx.fillStyle='rgba(255,255,255,0.9)';
    ctx.beginPath();ctx.arc(px+T*(0.2+hsh*3),py+T*(0.25+hsh*2),
     Math.max(1,T*0.035),0,7);ctx.fill();}}
- else if(tc===8){ // T-CORE-23 mountain rock; T-WEB-90 continuous
-  // massif (Hu screenshot per-tile triangles): uniform body,
-  // multi-tile tonal blotches, cliff face only at exposed edges
-  ctx.fillStyle='#776b5e';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
-  if(x%4===0&&y%3===0){const bh=((x*17+y*23)%89)/89;
+ else if(tc===8){ // T-CORE-28 silhouette by drawRockField
+  // contour layers; per-tile pass only adds interior texture
+  // (multi-tile blotches + cracks), never a square fill or
+  // straight rim -- edges come from the field, not the grid
+  const interior=terrainAt(x-1,y)===8&&terrainAt(x+1,y)===8
+   &&terrainAt(x,y-1)===8&&terrainAt(x,y+1)===8;
+  if(interior&&x%4===0&&y%3===0){const bh=((x*17+y*23)%89)/89;
    ctx.fillStyle=bh<0.5?'rgba(214,200,178,0.13)':'rgba(52,44,36,0.13)';
    ctx.beginPath();ctx.ellipse(px+T*(0.4+bh*1.6),py+T*(0.3+bh),
     T*(1.5+bh),T*(0.7+bh*0.5),bh*0.6-0.3,0,7);ctx.fill();}
-  if(x%3===0&&y%2===0&&hsh<0.6){ // sparse crack crossing cells
+  if(interior&&x%3===0&&y%2===0&&hsh<0.6){
    ctx.strokeStyle='rgba(46,38,30,0.35)';ctx.lineWidth=Math.max(1,T*0.035);
    ctx.beginPath();ctx.moveTo(px+T*hsh,py-T*0.2);
    ctx.lineTo(px+T*(0.4+hsh*0.8),py+T*0.7);
-   ctx.lineTo(px+T*(0.2+hsh),py+T*1.2);ctx.stroke();}
-  if(terrainAt(x,y-1)!==8){ctx.fillStyle='rgba(226,214,192,0.5)';
-   ctx.fillRect(px,py,T,Math.max(2,T*0.09));} // lit north rim
-  if(terrainAt(x,y+1)!==8){const g=ctx.createLinearGradient(0,py+T*0.55,0,py+T);
-   g.addColorStop(0,'rgba(52,44,36,0)');g.addColorStop(1,'rgba(40,32,24,0.62)');
-   ctx.fillStyle=g;ctx.fillRect(px,py+T*0.55,T,T*0.45);} // south cliff
-  if(terrainAt(x-1,y)!==8){ctx.fillStyle='rgba(226,214,192,0.28)';
-   ctx.fillRect(px,py,Math.max(1.5,T*0.06),T);}
-  if(terrainAt(x+1,y)!==8){ctx.fillStyle='rgba(40,32,24,0.35)';
-   ctx.fillRect(px+T-Math.max(1.5,T*0.06),py,Math.max(1.5,T*0.06),T);}}
+   ctx.lineTo(px+T*(0.2+hsh),py+T*1.2);ctx.stroke();}}
  else if(tc===3){ // T-WEB-69 road slabs: global staggered courses
   for(let r=0;r<3;r++){const row=y*3+r;
    const rh=((row*41)%83)/83;
@@ -4393,6 +4562,7 @@ async function loopOnce(){
     if(snap.terrain[y*snap.w+x]===7)drawTerrainTile(x,y,7); // snow under shoreline
   drawSnowDualGrid(); // T-ART-08 snow/grass dual-grid pilot
   drawWaterField(); // continuous river/sand under terrain tiles
+  drawRockField(); // T-CORE-28 organic mountain silhouette
   window._wallDoorSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8||o.kind===40).map(o=>o.x+','+o.y)); // T-WEB-69 junction lookup
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
@@ -4916,8 +5086,8 @@ async function loopOnce(){
   const matAgg={};
   for(const a of (snap.material_alerts||[])){
    if(a.kind&&a.kind.startsWith('bill'))continue;
-   const g=matAgg[a.item]||(matAgg[a.item]={missing:0,labels:new Set()});
-   g.missing+=a.missing||0;
+   const g=matAgg[a.item]||(matAgg[a.item]={missing:0,labels:new Set(),groups:0,stock:0});
+   g.missing+=a.missing||0;g.groups=Math.max(g.groups,a.groups||1);g.stock=a.stock||0; // T-WEB-91 group count + stock
    g.labels.add(PREFAB_ZH[a.label]||BP_ZH[a.label]||a.label);g.demand=(g.demand||0)+(a.demand||0);}
   const matArr=[
    ...(snap.zone_alerts||[]).map(a=>' 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
@@ -4927,7 +5097,8 @@ async function loopOnce(){
      :a.kind==='bill_station'?'生產阻塞：'+recipeShort(a.label)+' 缺工作站 '+(BP_ZH[a.item]||a.item)
      :'生產阻塞：'+recipeShort(a.label)), // T-WEB-90 short name, no recipe formula/auto tag
    ...Object.entries(matAgg).map(([item,g])=>' 缺'+(STOCK_ZH[item]||item)+'×'+g.missing
-     +'（'+[...g.labels].join('、')+(g.demand&&g.demand!==g.missing?'，共需 '+g.demand:'')+'）')
+     +'（'+[...g.labels].join('、')+(g.groups>1?'×'+g.groups+' 組':'')
+     +(g.stock>0?'，庫存 '+g.stock+'／共需 '+g.demand:'')+'）') // T-WEB-91: two cabins read as x2, stock shown when any
   ];
   const inc=(snap.incidents||[]).filter(i=>i.status!=='resolved').map(i=>{
      const label=INCIDENT_ZH[i.kind]||(' '+i.kind);
@@ -4971,7 +5142,8 @@ async function loopOnce(){
    :(typeof bpMode==='string'&&bpMode.startsWith('prefab:'))?'移動/拖曳定位預覽，點 ✓ 部署於預覽格（✕ 取消確認），點 ⟳ 旋轉鈕（或 R）旋轉，Esc 取消；重疊格跳過不收費，地面資源先清除採集再施工'
    :bpMode==='erase'?'刪除工具：拖曳框選（或點一格）刪除區域、取消藍圖（退材料）、指定拆除物件；Esc／右鍵取消'
    :(typeof bpMode==='string'&&bpMode.startsWith('designate:'))
-     ?'指定工具：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消'
+     ?'指定'+({chop:'砍樹',gather:'採集',mine:'開採礦脈',fetch_water:'取水',haul:'搬運',sow:'播種',harvest:'收穫',scavenge:'拾荒遺跡（科技碎片）',demolish:'拆除',cancel:'取消指定',maintain:'維修',extinguish:'滅火'}[bpMode.slice(10)]||'')
+       +'：拖曳框選發布給全體，依工作優先表自動派工；Esc／右鍵取消' // T-WEB-91 hint names the tool
   :bpMode==='wire'?'電線：拖曳拉線部署，可直接穿過牆與物件下層；Esc／右鍵取消'
   :bpMode?'移動/拖曳/點按定位預覽，點 ✓ 部署「'+(BP_ZH[bpMode]||bpMode)+'」藍圖；Esc 取消':'';
   const ph=document.getElementById('placehint');
