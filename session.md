@@ -265,3 +265,7 @@
 - T-WEB-88（2027-01-02，Muse，未 push；Hu「其它選單照這個基本原則去review」）：web 兩版全選單 review 修復，詳 PROGRESS。原生 confirm/alert/checkbox/number 全除（render 確認框/toast/toggle/步進/分段）、選單設定拖曳條重排、缺料紅擴及建造/研究/貿易/遠征、座標與種子顯示移除（除錯/種子分頁除外）、說明段落與重複精簡、底欄中文化、作息圖例顏色修正、選人熱情星修復。harness 兩版 203 checks ALL OK。未 push、未真機 iPad 驗證。
 
 - T-CORE-20（2027-01-02，Muse，未 push；Hu「電線怎麼穿牆」「我測試沒辦法」）：core 穿牆本可（新端到端測試證明交付/施工/跨牆通電），web 改電線拖曳拉線 L 形穿牆部署＋預覽格數/廢金屬需求＋牆基電線可見，詳 PROGRESS。cargo 155/155、harness 兩版 204 ALL OK。未 push、未真機。
+
+- T-CORE-21（2027-01-02，Muse，未 push；Hu「電線需求有問題」「銅跟鐵應該都能製作電線」）：電線每格需求改銅礦石/鐵礦石/廢金屬任一×1（虛擬鍵 wire_metal、交付偏好廢>銅>鐵、delivered 記實際物品退還精確、缺料/庫存/預覽合計）；新增銅礦節點+銅礦石（web/Godot 標籤礦脈色微光、PNG fallback 程式繪製）；舊存檔電線藍圖遷移。驗證 cargo 156/156、harness 兩版 205 ALL OK、Godot check exit 0。待 Hu push 批准+iPad 驗。
+
+- T-CORE-22/23（2027-01-02，Muse，未 push）：地圖資源一個月評估報告 docs/map-resource-month-evaluation.md（資源過剩、瓶頸在保存/勞動/事件）；礦物無山修復——岩層地形 code8 山脊、礦脈嵌岩壁、web/Godot 繪製。cargo 158/158、harness 206x2 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗山形/採礦。

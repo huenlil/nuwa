@@ -2491,6 +2491,22 @@ const checks = [
     && html.includes("bpMode==='wire' // T-CORE-20")
     && html.includes('電線：拖曳拉線部署，可直接穿過牆')
     && html.includes('T-CORE-20 wire through wall stays visible')],
+  ['T-CORE-21 wire copper/iron/scrap alternatives',
+    html.includes('T-CORE-21 wire metal alternatives')
+    && html.includes("copper_ore:'銅礦石'")
+    && html.includes("wire_metal:'銅/鐵/廢金屬'")
+    && html.includes('銅/鐵/廢金屬×')
+    && html.includes('stockFor(k)<v')
+    && html.includes('deliveredFor(bp,k)')],
+  ['T-CORE-23 mountain rock hosts minerals',
+    (snap.terrain || []).includes(8)
+    && html.includes('T-CORE-23 mountain rock')
+    && html.includes("8:{name:'山岩'")
+    && html.includes('tc===8')
+    && (snap.resources || []).filter(r =>
+        ['stone','iron','copper','gold','coal'].includes(r.kind))
+        .every(r => snap.terrain[Math.floor(r.y) * snap.w
+            + Math.floor(r.x)] === 8)],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
