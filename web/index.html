@@ -1622,7 +1622,7 @@ cv.onclick=e=>{
   if(hostile){if(String(selHostile)===String(hostile.id)){closeObjPopup();return;}
   selHostile=hostile.id;selObj=null;selObjs=[];showObjPopup(hostile.x,hostile.y,sx,sy);renderHostileInfo(hostile);return;}
   // pawn priority: nearest pawn within reach wins over objects
-  const p=snap.pawns.filter(p=>!p.away&&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-0.85&&fy<=p.y+1.05)
+  const p=snap.pawns.filter(p=>!p.away&&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-1.2&&fy<=p.y+1.05)
     .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
   if(p){setSel(p.id,e.shiftKey);return}
   if(x<0||y<0||x>=snap.w||y>=snap.h)return;
@@ -1833,7 +1833,15 @@ const OBJ_INFO={
  30:{name:'廁所',desc:'衛生設施：如廁恢復衛生（耗淨水）。',move:'不可穿越'},
  31:{name:'沙包',desc:'掩體：躲在沙包後方降低被命中率（掩體值高於家具）。成本石材×2。',move:'移動成本 ×1.8（可跨越）'},
  32:{name:'陷阱',desc:'敵對踩上觸發傷害；觸發後需重置時間，小人預設安全。成本鋼材×1＋木板×1。',move:'可穿越'},
- 33:{name:'砲塔',desc:'自動防禦：需接電網供電並消耗箭彈，自動射擊射程內敵對；無電/無彈不射並警告。成本零件×3＋鋼材×3。',move:'不可穿越'}};
+ 33:{name:'砲塔',desc:'自動防禦：需接電網供電並消耗箭彈，自動射擊射程內敵對；無電/無彈不射並警告。成本零件×3＋鋼材×3。',move:'不可穿越'},
+ 34:{name:'冷氣機',desc:'冷卻房間至目標溫度，熱側排熱；可建冷凍庫保鮮。',move:'不可穿越'},
+ 35:{name:'被動冷卻器',desc:'燒木蒸發冷卻，最低 17°C，不能保鮮。',move:'不可穿越'},
+ 36:{name:'通風口',desc:'與相鄰房間／戶外交換空氣溫度。',move:'不可穿越'},
+ 37:{name:'晾曬架',desc:'晾曬保存食物。',move:'不可穿越'},
+ 38:{name:'水耕槽',desc:'水耕種植，肥力加成。',move:'不可穿越'},
+ 39:{name:'帳篷',desc:'早期遮蔽物：帳篷周圍算室內，可睡 2 人過渡到小屋。',move:'移動成本 ×1.1（可穿越）'},
+ 40:{name:'自動門',desc:'供電自動開關，封房保溫。',move:'移動成本 ×1.1（可穿越）'},
+ 41:{name:'加工台',desc:'加工零件的工作站。',move:'不可穿越'}};
 const TREE_ZH={pine:'松樹',cedar:'杉木',bamboo:'竹叢',broadleaf:'闊葉樹',oak:'橡樹',birch:'樺樹',dead:'枯樹'};
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
@@ -1944,6 +1952,9 @@ function drawTree(o){
 }
 
 function objTitle(o){
+ if(o.type==='ruin')return '遺跡：'+({house:'民宅',workshop:'工坊',clinic:'診所',depot:'倉庫',tower:'通訊塔',barracks:'營房',lab:'實驗室'}[o.kind]||o.kind);
+ if(o.type==='animal')return '動物：'+o.kind;
+ if(o.type==='item')return '物品：'+(STOCK_ZH[o.kind]||o.kind);
  if(o.type==='blueprint')return '藍圖：'+(BP_ZH[o.kind]||o.kind);
  if(o.type==='decor')return DECOR_INFO[o.kind].name;
  if(o.type==='terrain')return TERRAIN_INFO[o.kind].name;
@@ -2015,6 +2026,9 @@ function renderObjActs(){
    if(_ob&&_ob.burning)h+=desBtn('滅火','extinguish');
   }
  }
+ if(selObj.type==='ruin')h=desBtn('拾荒','scavenge');
+ if(selObj.type==='animal')h=desBtn('狩獵','hunt')+desBtn('馴養','tame');
+ if(selObj.type==='item')h=desBtn('搬運','haul');
  if(selObj.type==='decor')
   h=desBtn('開採','mine')
    +(((snap.designations||[]).some(d=>d.kind==='mine'&&d.x===selObj.x&&d.y===selObj.y))
@@ -2136,6 +2150,12 @@ function renderObjInfo(){
   if(d&&d.durability!=null)extra+=durBar(d.durability,d.max_durability)
    +`<div>剩餘數量：${d.quantity}<br>預估產量：${YIELD_ZH[d.yield_item]||d.yield_item} ×${d.yield_count}／次</div>`;
  }
+ if(o.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===o.id);
+  if(r)extra=`<div>領域：${r.domain}<br>剩餘拾荒次數：${r.charges}<br>${r.discovered?'已發現':'未探索'}</div>`;}
+ if(o.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===o.id);
+  if(a)extra=`<div>健康：${Math.round(a.health)}　飢餓：${Math.round(a.hunger)}<br>${a.tamed?'已馴養':'野生'}${a.pet?'（寵物）':''}<br>產出：${a.product||'—'}　肉 ×${a.meat_yield}／皮 ×${a.leather_yield}</div>`;}
+ if(o.type==='item'){const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
+  extra='<div>此格物品：'+here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count+(i.freshness!=null?'（新鮮度 '+Math.round(i.freshness*100)+'%）':'')).join('、')+'</div>';}
  if(o.type==='blueprint'){
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
   if(!bp){document.getElementById('objinfo').innerHTML='<b>藍圖已完成或取消</b>';return}
@@ -2156,7 +2176,7 @@ function renderObjInfo(){
  }
  // T-WEB-43: popup = data only; explanations live in the
  // tutorial/help tab (renderHelpList), not in every popup.
- const move=o.type==='object'?`<div>${OBJ_INFO[o.kind].move}</div>`
+ const move=o.type==='object'?`<div>${(OBJ_INFO[o.kind]||{move:'—'}).move}</div>`
   :o.type==='terrain'?`<div>${TERRAIN_INFO[o.kind].move}</div>`:'';
  document.getElementById('objinfo').innerHTML=
   '<div class="objsel">'
@@ -2175,13 +2195,22 @@ function pickObject(x,y,fx,fy){
  const objs=snap.objects||[];
  const exact=objs.find(o=>o.x===x&&o.y===y);
  if(exact)return{type:'object',x:exact.x,y:exact.y,kind:exact.kind};
+ // visual bounds: every object selectable by clicking its sprite
+ // (tent 2.35 tiles wide, bed/shower/door tall -- exact tile missed)
+ for(const o of objs){const s=(typeof OBJ_SCALE!=='undefined'&&OBJ_SCALE[o.kind])||(o.kind===1?2.6:1.14);
+  if(fx>=o.x+0.5-s/2&&fx<=o.x+0.5+s/2&&fy>=o.y+1-s&&fy<=o.y+1){
+   const dist=Math.hypot(o.x+0.5-fx,o.y+0.5-fy);
+   if(dist<bd){bd=dist;best={type:'object',x:o.x,y:o.y,kind:o.kind}}}}
+ if(best)return best;
+ const an=(snap.animals||[]).filter(a=>Math.abs(a.x+0.5-fx)<=0.8&&fy>=a.y-0.6&&fy<=a.y+1)
+  .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
+ if(an)return{type:'animal',x:an.x,y:an.y,kind:an.species,id:an.id};
+ const it=(snap.items||[]).find(i=>i.x===x&&i.y===y);
+ if(it)return{type:'item',x,y,kind:it.item,id:it.id};
+ const ru=(snap.ruins||[]).find(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h);
+ if(ru)return{type:'ruin',x,y,kind:ru.kind,id:ru.id};
  const zone=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
  if(zone)return{type:'zone',x,y,kind:zone.kind};
- for(const o of objs){if(o.kind===3&&fx>=o.x&&fx<=o.x+1&&fy>=o.y-0.5&&fy<=o.y+1)
-  return{type:'object',x:o.x,y:o.y,kind:3}; // bed head extends north of its tile
-  if(o.kind!==1)continue;
-  if(fx>=o.x-0.8&&fx<=o.x+1.8&&fy>=o.y-1.6&&fy<=o.y+1){
-   const dist=Math.hypot(o.x+0.5-fx,o.y+0.5-fy);if(dist<bd){bd=dist;best={type:'object',x:o.x,y:o.y,kind:1}}}}
  return best;
 }
 // WASD / arrow keys pan camera (cancels follow), Q/E or +/- zoom
