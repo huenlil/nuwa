@@ -10907,16 +10907,22 @@ func _refresh_pawn_inspector() -> void:
 	if ai_orders_detail_box:
 		ai_orders_detail_box.visible = true
 
-	# Recent chat inside collapsible AI section
+	# Recent chat inside collapsible AI section (speaker -> listener, Hu)
 	var slog_v = snap.get("social_log", [])
 	var c_lines: Array[String] = []
+	var slog_names := {}
+	for sp in snap.get("pawns", []):
+		if sp is Dictionary:
+			slog_names[int(sp.get("id", -1))] = str(sp.get("name", "")).split("（")[0]
 	if slog_v is Array:
 		for entry in slog_v:
-			if entry is Dictionary and int(entry.get("pawn_id", -1)) == selected:
-				var pfx := ""
-				if bool(settings.get("speech_show_speaker", false)):
-					pfx = str(entry.get("name", "")) + "：" if str(entry.get("name", "")) != "" else ""
-				c_lines.append(pfx + str(entry.get("text", "")))
+			if entry is Dictionary and (int(entry.get("pawn_id", -1)) == selected or int(entry.get("listener_id", -2)) == selected):
+				var pfx := str(slog_names.get(int(entry.get("pawn_id", -1)), ""))
+				if entry.get("listener_id") != null:
+					pfx += " → " + str(slog_names.get(int(entry.get("listener_id", -1)), ""))
+				elif str(entry.get("topic", "")) == "topic.player_dialogue":
+					pfx += " → " + tr_key("ui.hud.commander")
+				c_lines.append(pfx + "：" + str(entry.get("text", "")))
 				if c_lines.size() >= 4: break
 	lbl_social.text = tr_key("ui.hud.social_empty") if c_lines.is_empty() else "\n".join(c_lines)
 
