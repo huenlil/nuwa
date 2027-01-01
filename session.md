@@ -259,3 +259,5 @@
 - T-WEB-83（2027-01-02，Muse，未 push；Hu「社交紀錄應該包含對象」）：根因 core SocialLogEntry 本有 listener_id，但 web/Godot 最近社交只顯示說話者文字、且只列自己說的話。web 兩版 filter 改 pawn_id 或 listener_id 皆入列，格式「說話者 → 對象：文字」（pawnNameById、玩家對話 → 指揮官）；Godot main.gd 同格式（snap pawns 名表、ui.hud.commander 新 locale zh/en）。驗證 harness 兩版 199 checks ALL OK（T-WEB-83 斷言、real snapshot）、Godot check-only main.gd exit 0。未 push、未真機 iPad 驗證。
 
 - T-WEB-85（2027-01-02，Muse，未 push；Hu「人物資訊的技能做成並排顯示」「狀態也是」）：web 兩版 inspector 技能+狀態改 .inspgrid 2 欄並排（原技能 min-width:104px 在 220px 面板只能單欄、狀態全寬 7 列）；熱情星 ''.repeat 空字串順修 ★/☆；Godot 本已 2 欄不動。harness 兩版各 200 checks ALL OK（新增 T-WEB-85）。待 Hu push 批准+iPad 驗。
+
+- T-CORE-19/T-WEB-86/87（2027-01-02，Muse，未 push；Hu「那你要改嗎」「拖曳功能可以拖但不能真的變更」）：生產佇列改每工作台獨立（RW）——Bill bench_x/y、add/clear 帶座標驗台型、重排台內、每台 1 人多台並行、拆台阻塞不遷移、未綁定自動訂單首次執行綁台；web 點台開其佇列（台名編號/篩選列/配方依台/取消此台）、Godot 台篩選+綁台。拖曳根因 keyed diff 純重排無 upsert+merge 保序，bills_snapshot 加 ord、client 依 ord 排序、放開樂觀重排。驗證 cargo 154/154（新 bills_are_per_bench_instance、bill_drag_reorder_reaches_client_diff）、harness 兩版 202 checks ALL OK（T-WEB-86/87）、Godot check-only exit 0、HTTP add/move 綁台與 ord 互換實測。未 push、未真機 iPad 驗證。

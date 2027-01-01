@@ -2399,7 +2399,7 @@ const checks = [
     && html.includes('touch-action:none')
     && html.includes('onpointerdown="billDragStart(event,')
     && html.includes("post('/bill',{op:'move',id:d.id,to:g})")
-    && html.includes('data-bill-i="${i}"')
+    && html.includes('data-bill-i="${localIdx[b.id]}"')
     && !html.includes("billOp('up'") && !html.includes("billOp('down'")],
   ['T-WEB-77 stock overview in filter area, no made-count',
     html.includes('stockoverview') && html.includes('stockOverviewHtml(recipes,stock)')
@@ -2457,6 +2457,20 @@ const checks = [
     && (html.match(/class="inspcell"/g)||[]).length>=2
     && !html.includes('min-width:104px')
     && html.includes("'★'.repeat(v.passion)")],
+  ['T-WEB-86 per-bench production queue (RW): click bench opens its queue',
+    html.includes('function openProdBench(x,y,kind)')
+    && html.includes('openProdBench(selObj.x,selObj.y,selObj.kind)')
+    && html.includes('openProdBench(o.x,o.y,o.kind)')
+    && html.includes('function benchList()')
+    && html.includes("b.x===prodBench.x&&b.y===prodBench.y")
+    && html.includes('...(bench?{x:bench.x,y:bench.y}:{})')
+    && html.includes("op:'clear',x:prodBench.x,y:prodBench.y")
+    && html.includes('先選工作台')
+    && html.includes('每台 1 人依序執行')],
+  ['T-WEB-87 drag reorder really changes (ord sort + optimistic)',
+    html.includes('sort((a,b)=>(a.ord||0)-(b.ord||0))')
+    && html.includes('optimistic local reorder within bench group')
+    && html.includes("post('/bill',{op:'move',id:d.id,to:g})")],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
