@@ -269,3 +269,6 @@
 - T-CORE-21（2027-01-02，Muse，未 push；Hu「電線需求有問題」「銅跟鐵應該都能製作電線」）：電線每格需求改銅礦石/鐵礦石/廢金屬任一×1（虛擬鍵 wire_metal、交付偏好廢>銅>鐵、delivered 記實際物品退還精確、缺料/庫存/預覽合計）；新增銅礦節點+銅礦石（web/Godot 標籤礦脈色微光、PNG fallback 程式繪製）；舊存檔電線藍圖遷移。驗證 cargo 156/156、harness 兩版 205 ALL OK、Godot check exit 0。待 Hu push 批准+iPad 驗。
 
 - T-CORE-22/23（2027-01-02，Muse，未 push）：地圖資源一個月評估報告 docs/map-resource-month-evaluation.md（資源過剩、瓶頸在保存/勞動/事件）；礦物無山修復——岩層地形 code8 山脊、礦脈嵌岩壁、web/Godot 繪製。cargo 158/158、harness 206x2 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗山形/採礦。
+- 2027-01-02 偽3D五步管線評估（Muse，未 push；Hu「都能用上嗎」）：docs/pseudo-3d-pipeline-evaluation.md。結論不能全用：像素規格只取密度原則、資產檢查值得補、Dual-Grid 試點雪/草（河流等高線不換）、精靈堆疊不做（固定鏡頭無旋轉需求、成本最高）、粒子已在用可加水面波紋、法線跳過（雙端不一致）。建議順序等 Hu 拍板，未實作。
+
+- T-ART-08 認領（2027-01-02）：先 push 評估規格，再照建議順序製作。
