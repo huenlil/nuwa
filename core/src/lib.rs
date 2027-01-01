@@ -17904,6 +17904,50 @@ mod tests {
     }
 
     #[test]
+    fn wire_through_wall_end_to_end() {
+        // Hu: 電線怎麼穿牆 / 我測試沒辦法. Wall column separates a
+        // battery (west) from a lamp (east); wire blueprints on the
+        // wall cell itself must be delivered + built from beside
+        // the wall and join both sides into one network.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        for y in 56..=64 { for x in 60..=70 {
+            sim.set_object(x, y, None);
+        } }
+        for y in 58..=62 { sim.set_object(65, y, Some(ObjKind::Wall)); }
+        sim.set_object(63, 60, Some(ObjKind::Battery));
+        if let Some(st) = sim.object_state.get_mut(&(63, 60)) {
+            st.charge = 100.0;
+        }
+        sim.set_object(67, 60, Some(ObjKind::Lamp));
+        sim.wires.insert((64, 60));
+        sim.wires.insert((66, 60));
+        sim.spawn_item("scrap_metal", 5, 62, 58);
+        sim.recompute_power(false);
+        assert!(!sim.object_powered(67, 60),
+            "wall blocks power before the wire is laid");
+        assert!(sim.place_blueprint("wire", 65, 60).is_ok(),
+            "wire blueprint on a wall cell");
+        for _ in 0..4000 {
+            if sim.wires.contains(&(65, 60)) { break; }
+            sim.step();
+        }
+        assert!(sim.wires.contains(&(65, 60)),
+            "wire under wall never built; blueprints: {:?} jobs: {:?}",
+            sim.blueprints.iter().filter(|b| !b.done)
+                .map(|b| (b.structure.clone(), b.x, b.y,
+                    b.delivered.clone())).collect::<Vec<_>>(),
+            sim.pawns.iter().map(|p| (p.x, p.y,
+                p.job.as_ref().map(|j| (j.action_id.clone(),
+                    j.tx, j.ty)))).collect::<Vec<_>>());
+        assert_eq!(sim.object_at(65, 60), Some(ObjKind::Wall),
+            "wall survives wire construction");
+        sim.recompute_power(false);
+        assert!(sim.object_powered(67, 60),
+            "lamp powered through the wall wire");
+    }
+
+    #[test]
     fn power_wire_networks_connect_disconnect_and_blueprint() {
         let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // opening: solar wired to battery, battery charged 50
