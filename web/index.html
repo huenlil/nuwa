@@ -272,7 +272,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:52px;height:52px;border-radius:8px;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
 <div id="ctxmenu"></div>
 <div id="placehint" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:29;pointer-events:none;background:var(--charcoal);color:var(--ink-on-dark);border:1px solid #9A7A52;border-radius:6px;padding:6px 14px;font-size:13px;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis"></div>
-<div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">砍</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">採</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">礦</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">水</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">搬</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">播</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">收</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">拆</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals',true)" data-menu="animals">Animals</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">Wildlife</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">Research</button><button onclick="openMissions(true)" data-menu="mission">Missions</button><button onclick="openSystems('trade',true)" data-menu="world">World</button><button onclick="openExpeditions(true)" data-menu="expedition">Expedition</button><button onclick="openHistory()" data-menu="history">History</button><button onclick="openSystems('factions',true)" data-menu="factions">Factions</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
+<div class="hud" id="bottombar"><div class="orderbar" title="常用指令"><button class="orderbtn" data-order="chop" title="指定砍樹（拖曳框選發布給全體）" onclick="setBpMode('designate:chop',this)">砍</button><button class="orderbtn" data-order="gather" title="指定採集（拖曳框選發布給全體）" onclick="setBpMode('designate:gather',this)">採</button><button class="orderbtn" data-order="mine" title="指定開採（拖曳框選發布給全體）" onclick="setBpMode('designate:mine',this)">礦</button><button class="orderbtn" data-order="fetch_water" title="指定取水（拖曳框選發布給全體）" onclick="setBpMode('designate:fetch_water',this)">水</button><button class="orderbtn" data-order="haul" title="指定搬運（拖曳框選發布給全體）" onclick="setBpMode('designate:haul',this)">搬</button><button class="orderbtn" data-order="sow" title="指定播種（拖曳框選發布給全體）" onclick="setBpMode('designate:sow',this)">播</button><button class="orderbtn" data-order="harvest" title="指定收穫（拖曳框選發布給全體）" onclick="setBpMode('designate:harvest',this)">收</button><button class="orderbtn" data-order="scavenge" title="指定拾荒遺跡（科技碎片）" onclick="setBpMode('designate:scavenge',this)">拾</button><button class="orderbtn" data-order="demolish" title="指定拆除（拖曳框選發布給全體）" onclick="setBpMode('designate:demolish',this)">拆</button><button class="orderbtn" data-order="cancel" title="取消指定（拖曳框選發布給全體）" onclick="setBpMode('designate:cancel',this)">✕</button></div><div class="ordersep"></div><div class="menugroup" data-group="build"><button class="groupbtn" data-groupbtn="build" onclick="toggleSubmenu('build',event)">建造 ▾</button><div class="submenu" data-submenu="build"><button onclick="openArch('build')" data-menu="architect">Architect</button><button onclick="openArch('prefab')" data-menu="prefab">Blueprints</button></div></div><div class="menugroup" data-group="manage"><button class="groupbtn" data-groupbtn="manage" onclick="toggleSubmenu('manage',event)">管理 ▾</button><div class="submenu" data-submenu="manage"><button onclick="toggleWin('workwin',renderWork)" data-menu="work">Work</button><button onclick="toggleWin('schedwin',renderSchedule)" data-menu="schedule">Schedule</button><button onclick="toggleWin('assignwin',renderAssign)" data-menu="assign">Assign</button><button onclick="openSystems('animals',true)" data-menu="animals">Animals</button><button onclick="openSystems('wildlife',true)" data-menu="wildlife">Wildlife</button></div></div><div class="menugroup" data-group="world"><button class="groupbtn" data-groupbtn="world" onclick="toggleSubmenu('world',event)">世界 ▾</button><div class="submenu" data-submenu="world"><button onclick="toggleWin('research',()=>renderResearch(true))" data-menu="research">Research</button><button onclick="openMissions(true)" data-menu="mission">Missions</button><button onclick="openSystems('trade',true)" data-menu="world">World</button><button onclick="openExpeditions(true)" data-menu="expedition">Expedition</button><button onclick="openHistory()" data-menu="history">History</button><button onclick="openSystems('factions',true)" data-menu="factions">Factions</button></div></div><button onclick="openSettings()" data-menu="settings">設定</button></div>
 <div class="hud" id="missionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:560px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">指揮官任務</h3>
 <div style="font-size:12px;opacity:.85;line-height:1.6">發布目標 → 系統解析成藍圖/工作分解 → 小人施工 → 進度追蹤/完成判定。獎勵只有社會面：指揮官信任/好感/心情/地位/影響力，不給實體物資、不無中生有。戰役/劇情任務是分開的系統。</div>
 <div style="display:flex;gap:6px;margin:8px 0"><input id="missioninput" placeholder="例：建造可住4人的房子／建造四個工作間的工作室" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')createMissionUI()"><button onclick="createMissionUI()">發布任務</button></div>
@@ -326,6 +326,7 @@ Timeout ms <input id="aitimeout" type="number" value="30000" style="width:110px"
 </div></div>
 <div class="hud" id="charselwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:1020px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0">選擇開局成員</h3>
 <div id="charselhint" style="font-size:13px;margin-bottom:8px"></div>
+<div id="mapsel" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:13px"><span>地圖尺寸</span><span id="mapsizes"></span><span>地圖類型</span><span id="maptypes"></span></div>
 <div class="charsel-grid" id="charselgrid"></div>
 <div class="charsel-actions" style="display:flex;gap:8px;justify-content:center;margin-top:10px"><button onclick="charSelRandom()">隨機選 3 人</button><button id="charselconfirm" onclick="confirmCharSelect()">確認開始</button><button onclick="closeCharSelect()">取消</button></div>
 <div id="charselmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink);text-align:center"></div></div>
@@ -615,12 +616,12 @@ skill:{gathering:'採集',farming:'農耕',construction:'建造',crafting:'製�
 skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:'種植與收穫作物的速度與產量。',construction:'施工速度：工作量 = 0.5 + 等級×0.075（20 級約 2 倍速）。',crafting:'在工作台生產物品的速度與品質。',cooking:'料理與保存食物的速度與品質。',medical:'治療傷病與手術的成功率。',research:'研究點累積速度（每完成一次研究 +1 + 等級×0.15）。',engineering:'維修機器、終端與電力設備的能力。',shooting:'遠程武器命中率。',melee:'近戰命中與傷害。',social:'說服、調解與建立關係的效果。',art:'創作藝術品的品質與美觀。'},
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
-action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養','core:hunt':'狩獵','core:slaughter':'屠宰','core:rescue':'救援','core:irrigate':'灌溉'},
-item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',knife:'短刀',club:'木棒',spear:'長矛',sword:'劍',bow:'弓',arrow:'箭矢',wire:'電線',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體'},
+action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養','core:hunt':'狩獵','core:slaughter':'屠宰','core:rescue':'救援','core:irrigate':'灌溉','core:scavenge':'拾荒'},
+item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',knife:'短刀',club:'木棒',spear:'長矛',sword:'劍',bow:'弓',arrow:'箭矢',wire:'電線',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體',nutrient_paste:'營養膏',fine_meal:'精緻餐',lavish_meal:'豪華餐',parka:'派克大衣',fragment_food:'碎片（食物）',fragment_power:'碎片（電力）',fragment_medical:'碎片（醫療）',fragment_comms:'碎片（通訊）',fragment_industry:'碎片（工業）',fragment_defense:'碎片（防禦）',fragment_bio:'碎片（生物）'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
-tech:{basic_electricity:'基礎電力',comms_terminal:'通訊終端',basic_medicine:'基礎醫療',basic_agriculture:'基礎農業',batteries:'電池',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療'},
+tech:{basic_electricity:'基礎電力',comms_terminal:'通訊終端',basic_medicine:'基礎醫療',basic_agriculture:'基礎農業',batteries:'電池',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療',food_preservation:'食物保存',passive_cooling:'被動冷卻',stoneworking:'石工',complex_clothing:'複雜衣物',air_conditioning:'空調',electric_heating:'電熱',hydroponics:'水耕',nutrient_processing:'營養加工',defense_systems:'防禦系統',machining:'機械加工',animal_husbandry:'畜牧'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交',medical:'醫療',animals:'動物'},
 crop:{potato:'馬鈴薯',rice:'稻米',herb:'藥草'},sched:{sleep:'睡眠',work:'工作',recreation:'娛樂',anything:'任意'},season:{spring:'春',summer:'夏',autumn:'秋',winter:'冬'},menu:{architect:'建築',prefab:'藍圖',work:'工作',schedule:'作息',assign:'指派',animals:'動物',wildlife:'野生',research:'研究',world:'貿易',history:'歷史',factions:'派系',debug:'除錯',ai:'AI',save:'存檔',mission:'任務',expedition:'遠征',tutorial:'教學',seed:'種子',menu:'選單',settings:'設定'}};
 document.querySelectorAll('[data-menu]').forEach(b=>b.textContent=I18N.menu[b.dataset.menu]||b.textContent);
@@ -1139,6 +1140,14 @@ function openSeed(){closePanels('seedwin');
 // confirm, then POST /new_game {seed, characters:[id...]} in pool
 // order (pages: wasm cmd type new_game via postJson mapping).
 let charSel=new Set();
+let mapSizeSel=250,mapTypeSel='plains';
+const MAP_SIZES=[200,250,300,350,400];
+const MAP_TYPES=[['plains','平原'],['forest','森林'],['mountain','山地'],['desert','沙漠'],['snow','雪原'],['river','河畔'],['coast','海岸']];
+function renderMapSel(){
+ const sz=document.getElementById('mapsizes');
+ if(sz)sz.innerHTML=MAP_SIZES.map(n=>`<button class="mapselbtn${n===mapSizeSel?' sel':''}" onclick="mapSizeSel=${n};renderMapSel()">${n}</button>`).join('');
+ const tp=document.getElementById('maptypes');
+ if(tp)tp.innerHTML=MAP_TYPES.map(([id,label])=>`<button class="mapselbtn${id===mapTypeSel?' sel':''}" onclick="mapTypeSel='${id}';renderMapSel()">${label}</button>`).join('');}
 function charPool(){
  return (snap&&Array.isArray(snap.character_pool))
   ?snap.character_pool:[];}
@@ -1149,7 +1158,7 @@ function confirmNewGame(){
 function openCharSelect(){closePanels('charselwin');
  charSel=new Set(charPool().slice(0,3).map(c=>c.id));
  document.getElementById('charselwin').style.display='block';
- renderCharSelect();}
+ renderMapSel();renderCharSelect();}
 function closeCharSelect(){
  document.getElementById('charselwin').style.display='none';}
 function charSelToggle(id){
@@ -1198,12 +1207,17 @@ async function confirmCharSelect(){
  if(characters.length!==3)
   return {ok:false,error:'pick exactly 3'};
  const seed=Math.floor(Math.random()*100000);
- const r=await postJson('/new_game',{seed,characters});
+ const r=await postJson('/new_game',{seed,characters,map_size:mapSizeSel,map_type:mapTypeSel});
  const msg=document.getElementById('charselmsg');
  if(r&&r.ok===false){
   if(msg)msg.textContent='開始失敗：'+(r.error||'未知錯誤');
   return r;}
+ window._camInit=false;window._terrainKey=null;
  closeCharSelect();
+ return r;}
+async function prisonerCmd(op,pawnId){
+ const r=await postJson('/prisoner',{op,pawn_id:pawnId});
+ if(r&&r.ok===false)alert('俘虜操作失敗：'+(r.error||'未知錯誤'));
  return r;}
 // Tutorial panel: current step highlighted, done steps checked,
 // skip/reset via POST /tutorial. steps may be strings or objects;
@@ -2504,8 +2518,9 @@ const OBJ_KIND={3:'bed',19:'sleeping_bag',9:'table',10:'chair',26:'campfire',
  14:'research_bench',13:'water_tank',18:'well',25:'sprinkler',6:'terminal',
  11:'lamp',12:'heater',20:'solar_panel',22:'wood_generator',23:'battery',
  24:'relay',28:'wash_basin',29:'shower',30:'toilet',31:'sandbag',32:'trap',
- 33:'turret'};
-const OBJ_SCALE={3:1.12,19:1.05,10:0.82,11:0.82,31:1.05,32:1.0,26:1.0,27:1.05}; // T-WEB-56
+ 33:'turret',34:'cooler',35:'passive_cooler',36:'vent',37:'drying_rack',
+ 38:'hydroponics',39:'tent',40:'auto_door',41:'machining_bench'};
+const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:1.9,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
 function drawObjSprite(x,y,t){
  const img=(typeof OBJSPRITES!=='undefined')?OBJSPRITES[OBJ_KIND[t]]:null;
  if(!img||!img.complete||!img.naturalWidth)return false;
@@ -2545,8 +2560,64 @@ function objOverlay(x,y,t,o,active){const px=x*T,py=y*T;
  if(o&&o.broken){ctx.strokeStyle='rgba(200,60,40,0.85)';ctx.lineWidth=2;
   ctx.beginPath();ctx.moveTo(px+T*0.25,py+T*0.25);ctx.lineTo(px+T*0.75,py+T*0.75);
   ctx.moveTo(px+T*0.75,py+T*0.25);ctx.lineTo(px+T*0.25,py+T*0.75);ctx.stroke();}}
+function drawFirstMonthObj(x,y,t,o){const px=x*T,py=y*T;
+ ctx.fillStyle='rgba(0,0,0,0.25)';
+ ctx.beginPath();ctx.ellipse(px+T/2,py+T*0.88,T*0.42,T*0.12,0,0,7);ctx.fill();
+ if(t===39){ // tent: triangular canvas, door flap
+  ctx.fillStyle='#8a7a52';ctx.beginPath();
+  ctx.moveTo(px-T*0.6,py+T*0.95);ctx.lineTo(px+T*0.5,py-T*0.6);
+  ctx.lineTo(px+T*1.6,py+T*0.95);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#a8935f';ctx.beginPath();
+  ctx.moveTo(px+T*0.5,py-T*0.6);ctx.lineTo(px+T*1.6,py+T*0.95);
+  ctx.lineTo(px+T*0.5,py+T*0.95);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#4a3d28';ctx.beginPath();
+  ctx.moveTo(px+T*0.22,py+T*0.95);ctx.lineTo(px+T*0.5,py+T*0.1);
+  ctx.lineTo(px+T*0.78,py+T*0.95);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(60,45,25,0.7)';ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(px+T*0.5,py-T*0.6);
+  ctx.lineTo(px+T*0.5,py+T*0.95);ctx.stroke();return;}
+ if(t===34||t===35){ // cooler / passive cooler box + fan
+  ctx.fillStyle=t===34?'#7d8b96':'#9a8a68';
+  rr(px+T*0.14,py+T*0.2,T*0.72,T*0.68,T*0.06);ctx.fill();
+  ctx.fillStyle='#3c454e';ctx.beginPath();
+  ctx.arc(px+T*0.5,py+T*0.54,T*0.24,0,7);ctx.fill();
+  ctx.strokeStyle='#c8d4dc';ctx.lineWidth=Math.max(1.4,T*0.05);
+  for(let i=0;i<3;i++){const a=i*2.09+performance.now()/300;
+   ctx.beginPath();ctx.moveTo(px+T*0.5,py+T*0.54);
+   ctx.lineTo(px+T*0.5+Math.cos(a)*T*0.2,
+    py+T*0.54+Math.sin(a)*T*0.2);ctx.stroke();}
+  if(t===34&&o&&o.powered!==false){
+   ctx.fillStyle='rgba(150,210,240,0.5)';
+   ctx.beginPath();ctx.arc(px+T*0.5,py+T*0.54,T*0.3,0,7);ctx.fill();}
+  return;}
+ if(t===36){ // vent slats
+  ctx.fillStyle='#6a737c';rr(px+T*0.18,py+T*0.24,T*0.64,T*0.52,T*0.04);ctx.fill();
+  ctx.fillStyle='#394047';
+  for(let i=0;i<3;i++)ctx.fillRect(px+T*0.24,py+T*(0.32+i*0.15),T*0.52,T*0.07);
+  return;}
+ if(t===37){ // drying rack: frame + hanging strips
+  ctx.strokeStyle='#7a5c3e';ctx.lineWidth=Math.max(2,T*0.07);
+  ctx.beginPath();ctx.moveTo(px+T*0.18,py+T*0.9);
+  ctx.lineTo(px+T*0.18,py+T*0.22);ctx.lineTo(px+T*0.82,py+T*0.22);
+  ctx.lineTo(px+T*0.82,py+T*0.9);ctx.stroke();
+  ctx.fillStyle='#b06a4a';
+  for(let i=0;i<3;i++)ctx.fillRect(px+T*(0.28+i*0.18),py+T*0.24,T*0.1,T*0.34);
+  return;}
+ if(t===38){ // hydroponics basin + sprouts
+  ctx.fillStyle='#5d6b7a';rr(px+T*0.1,py+T*0.34,T*0.8,T*0.5,T*0.06);ctx.fill();
+  ctx.fillStyle='#7fb7c9';rr(px+T*0.14,py+T*0.38,T*0.72,T*0.16,T*0.03);ctx.fill();
+  ctx.strokeStyle='#6b8e63';ctx.lineWidth=Math.max(1.6,T*0.06);
+  for(let i=0;i<3;i++){const gx=px+T*(0.3+i*0.2);
+   ctx.beginPath();ctx.moveTo(gx,py+T*0.42);
+   ctx.lineTo(gx,py+T*0.2);ctx.stroke();
+   ctx.fillStyle='#8fbc7a';ctx.beginPath();
+   ctx.ellipse(gx,py+T*0.18,T*0.09,T*0.05,-0.5,0,7);ctx.fill();}
+  return;}
+ if(t===41){drawWorkbench(x,y,stationActive(x,y));
+  ctx.fillStyle='#9aa3a8';ctx.fillRect(px+T*0.3,py+T*0.3,T*0.4,T*0.1);return;}
+ ctx.fillStyle='#8a9aa8';rr(px+T*0.15,py+T*0.2,T*0.7,T*0.65,T*0.08);ctx.fill();}
 function drawBed(x,y){ // top-down: frame + mattress + pillow + blanket, drawn 0.85x1.5 tile (core footprint 1 tile, extends north)
- const w=T*0.85,h=T*1.5,px=x*T+T/2-w/2,py=y*T+T-h;
+ const w=T*0.95,h=T*1.9,px=x*T+T/2-w/2,py=y*T+T-h;
  ctx.fillStyle='rgba(0,0,0,0.25)';rr(px+T*0.04,py+T*0.05,w,h,T*0.08);ctx.fill();
  ctx.fillStyle='#6b4a2f';rr(px,py,w,h,T*0.07);ctx.fill(); // wooden frame
  ctx.fillStyle='#5a3d27';rr(px,py,w,T*0.14,T*0.07);ctx.fill(); // headboard (top)
@@ -2556,7 +2627,7 @@ function drawBed(x,y){ // top-down: frame + mattress + pillow + blanket, drawn 0
  ctx.fillStyle='#5d7d99';rr(mx,my+mh*0.34,mw,mh*0.66,T*0.05);ctx.fill(); // blanket
  ctx.fillStyle='rgba(255,255,255,0.18)';ctx.fillRect(mx,my+mh*0.34,mw,T*0.05); // fold
  ctx.strokeStyle='rgba(0,0,0,0.25)';ctx.lineWidth=1;rr(px,py,w,h,T*0.07);ctx.stroke();}
-function drawSleepingBag(x,y){const w=T*0.7,h=T*1.25,px=x*T+T/2-w/2,py=y*T+T-h;
+function drawSleepingBag(x,y){const w=T*0.75,h=T*1.85,px=x*T+T/2-w/2,py=y*T+T-h;
  ctx.fillStyle='rgba(0,0,0,0.25)';rr(px+T*0.03,py+T*0.04,w,h,T*0.16);ctx.fill();
  ctx.fillStyle='#7a6a4a';rr(px,py,w,h,T*0.16);ctx.fill();
  ctx.fillStyle='#8f7d58';rr(px+T*0.06,py+T*0.2,w-T*0.12,h-T*0.26,T*0.12);ctx.fill();
@@ -2890,9 +2961,9 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.moveTo(px+T*0.5,py+T*0.15);ctx.lineTo(px+T*0.5,py+T*0.44);ctx.stroke();
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
 // ---- prefab preview + production queue UI ----
-const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣'};
-const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌'};
-const BP_ICON={wall:'牆',wall_wood:'牆',wall_stone:'牆',wall_metal:'牆',floor:'▦',road:'═',door:'門',wire:'電',stockpile:'儲',growing:'種',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖',water_tank:'缸',stove:'爐',workbench:'台',research_bench:'研',crafting_bench:'加',terminal:'端',well:'井',solar_panel:'陽',battery:'電',relay:'繼',sprinkler:'灑',sandbag:'沙',trap:'陷',turret:'砲',campfire:'火',chess_table:'棋',sleeping_bag:'袋',wash_basin:'洗',shower:'淋',toilet:'廁',wind_turbine:'風',wood_generator:'發'};
+const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣','mood.expectation':'期望值','mood.nutrient_paste':'吃了營養膏','mood.fine_meal':'吃了精緻餐','mood.lavish_meal':'吃了豪華餐'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌',cooler:'冷氣機',passive_cooler:'被動冷卻器',vent:'通風口',drying_rack:'晾曬架',hydroponics:'水耕槽',tent:'帳篷',auto_door:'自動門',machining_bench:'加工台'};
+const BP_ICON={wall:'牆',wall_wood:'牆',wall_stone:'牆',wall_metal:'牆',floor:'▦',road:'═',door:'門',wire:'電',stockpile:'儲',growing:'種',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖',water_tank:'缸',stove:'爐',workbench:'台',research_bench:'研',crafting_bench:'加',terminal:'端',well:'井',solar_panel:'陽',battery:'電',relay:'繼',sprinkler:'灑',sandbag:'沙',trap:'陷',turret:'砲',campfire:'火',chess_table:'棋',sleeping_bag:'袋',wash_basin:'洗',shower:'淋',toilet:'廁',wind_turbine:'風',wood_generator:'發',cooler:'冷',passive_cooler:'涼',vent:'風',drying_rack:'曬',hydroponics:'耕',tent:'帳',auto_door:'門',machining_bench:'機'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
 function bpLayer(st){return st==='floor'||st==='road'?'terrain':st==='stockpile'?'zone':'object'}
 function rotCell(dx,dy,w,h,rot){rot=((rot%4)+4)%4;
@@ -3338,8 +3409,9 @@ async function loopOnce(){
   renderSurvival();
   updateWeatherFx(snap.weather);
   // ground layer: seamless pre-rendered terrain (no per-tile seams)
-  if(!window._terrain||window._terrainKey!==snap.w){
-    window._terrainKey=snap.w;
+  const _tk=snap.w+'/'+snap.world_seed+'/'+(snap.map_type||'');
+  if(!window._terrain||window._terrainKey!==_tk){
+    window._terrainKey=_tk;
     const tc=document.createElement('canvas');tc.width=snap.w*TILE;tc.height=snap.h*TILE;
     const g=tc.getContext('2d');
     g.fillStyle='#55663f';g.fillRect(0,0,tc.width,tc.height);
@@ -3432,6 +3504,8 @@ async function loopOnce(){
       if(t===31){drawSandbag(x,y);return;}
       if(t===32){drawTrap(x,y,o);return;}
       if(t===33){drawTurret(x,y,o);return;}
+      if(t===40){drawDoor(x,y,wallSet);return;}
+      if(t>=34&&t<=41){drawFirstMonthObj(x,y,t,o);return;}
       if(t===26){drawFlames(x*T+T/2,y*T+T*0.7,animHash(x,y),0.9);return;}
       if(t===28||t===29||t===30){ctx.fillStyle='#8a9aa8';rr(x*T+T*0.15,y*T+T*0.2,T*0.7,T*0.65,T*0.08);ctx.fill();return;}
       if(t===1){drawTree(o);return;}
@@ -3480,7 +3554,20 @@ async function loopOnce(){
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}});
-  postDraws.push(()=>{const icons={chop:'砍',gather:'採',mine:'礦',haul:'儲',fetch_water:'水'};
+  postDraws.push(()=>{ // ruins: dashed outline + label
+   for(const r of (snap.ruins||[])){
+    if(!inView(r.x,r.y,8))continue;
+    ctx.save();ctx.strokeStyle='rgba(120,90,60,0.85)';
+    ctx.lineWidth=1.6;ctx.setLineDash([5,4]);
+    ctx.strokeRect(r.x*T+2,r.y*T+2,r.w*T-4,r.h*T-4);
+    ctx.setLineDash([]);
+    if(T>=14){ctx.fillStyle='rgba(46,41,36,0.88)';
+     ctx.font='bold '+Math.max(10,T*0.42)+'px sans-serif';
+     ctx.textAlign='center';
+     ctx.fillText('遺跡'+(r.charges>0?' ·'+r.charges:''),
+      (r.x+r.w/2)*T,(r.y+r.h)*T-3);}
+    ctx.restore();}});
+  postDraws.push(()=>{const icons={chop:'砍',gather:'採',mine:'礦',haul:'儲',fetch_water:'水',scavenge:'拾'};
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
    for(const d of (snap.designations||[])){
      if(!icons[d.kind]||!inView(d.x,d.y))continue; // build/demolish already drawn
@@ -3758,7 +3845,9 @@ async function loopOnce(){
        bar('歸屬',p.belonging)+bar('娛樂',p.entertainment)+
        bar('衛生',p.hygiene)+bar('安全',p.safety)+
        (p.health&&p.health.conditions&&p.health.conditions.length?
-         `<div style="font-size:12px;color:var(--vermillion-ink)"> ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
+         `<div style="font-size:12px;color:var(--vermillion-ink)"> ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭',infection:'感染',food_poisoning:'食物中毒',hypothermia:'失溫',heatstroke:'中暑'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
+       (p.prisoner?`<div style="font-size:12px"><b>俘虜</b> 抵抗 ${Math.round(p.prisoner_resistance||0)} <button onclick="prisonerCmd('recruit',${p.id})">招募</button> <button onclick="prisonerCmd('release',${p.id})">釋放</button></div>`:'')+
+       (p.breakdown?`<div style="font-size:12px;color:var(--vermillion-ink)"><b>心情崩潰（${{minor:'輕微',major:'嚴重',extreme:'極端'}[p.breakdown]||p.breakdown}）</b></div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b> 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
        `<div style="font-size:12px">${p.indoor?' 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):' 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
        ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:'')))+panel('ai',sec('方向與決策',
