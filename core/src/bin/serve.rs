@@ -30,7 +30,7 @@
 //!   {"type":"ai_reply","op":"config|manual|test","ok":true|false,...}
 //!   {"type":"cmd_reply","cmd":"...","ok":true|false,"error":...}
 //!   {"type":"save_reply","op":"...","ok":true|false,"result":...,"error":...}
-use nuwa_core::{character_selection_from_json, AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
+use nuwa_core::{character_selection_from_json, map_options_from_json, AiConfig, Intent, Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
@@ -165,7 +165,12 @@ fn apply_sim_locale(sim: &mut Sim, lang: &str) {
 /// Err leaves the caller's running sim untouched.
 fn fresh_sim(seed: u64, keep: Option<&Sim>,
              characters: Option<&[String]>) -> Result<Sim, String> {
-    let mut sim = Sim::new(seed);
+    fresh_sim_map(seed, keep, characters, 250, "plains")
+}
+fn fresh_sim_map(seed: u64, keep: Option<&Sim>,
+             characters: Option<&[String]>, map_size: i32,
+             map_type: &str) -> Result<Sim, String> {
+    let mut sim = Sim::new_with_options(seed, map_size, map_type);
     apply_sim_locale(&mut sim, keep.map(|s| s.locale.lang.as_str()).unwrap_or("zh-Hant"));
     sim.load_mod_actions(include_str!("../../../mods/survival-workshop/actions.json")).unwrap();
     sim.load_characters_selected(
@@ -435,6 +440,22 @@ fn main() {
                                 .choose_tech(v["id"].as_str().unwrap_or(""));
                             notify_gen(&tick_gen_r);
                             reply_cmd(&writer_r, "tech", r);
+                        }
+                        "prisoner" => {
+                            let r = sim_r.lock().unwrap()
+                                .apply_prisoner_cmd(&v).map(|_| ());
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "prisoner", r);
+                        }
+                        "cooler_target" => {
+                            let r = sim_r.lock().unwrap()
+                                .set_cooler_target(
+                                    v["x"].as_i64().unwrap_or(0) as i32,
+                                    v["y"].as_i64().unwrap_or(0) as i32,
+                                    v["target_temp"].as_f64()
+                                        .unwrap_or(-5.0) as f32);
+                            notify_gen(&tick_gen_r);
+                            reply_cmd(&writer_r, "cooler_target", r);
                         }
                         "cancel_blueprint" => {
                             let mut g = sim_r.lock().unwrap();
@@ -788,9 +809,12 @@ fn main() {
                             let r = {
                                 let mut g = sim_r.lock().unwrap();
                                 match character_selection_from_json(&v)
-                                    .and_then(|sel| fresh_sim(
-                                        seed, Some(&g),
-                                        sel.as_deref())) {
+                                    .and_then(|sel| map_options_from_json(&v)
+                                        .and_then(|(size, map_type)|
+                                            fresh_sim_map(seed,
+                                                Some(&g),
+                                                sel.as_deref(),
+                                                size, &map_type))) {
                                     Ok(new) => { *g = new; Ok(()) }
                                     Err(e) => Err(e),
                                 }

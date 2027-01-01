@@ -6,7 +6,7 @@
 //! POST /seed {op:export|import|validate,code} (import = new game)
 //! POST /tutorial {op:skip|reset|status},
 //! POST /new_game {seed, characters?:[id...]} (omitted = opening 3)
-use nuwa_core::{character_selection_from_json, AiConfig, Intent,
+use nuwa_core::{character_selection_from_json, map_options_from_json, AiConfig, Intent,
     Locale, MockL3, OpenAiCompatibleProvider, Sim};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -103,7 +103,12 @@ fn list_slots() -> Vec<serde_json::Value> {
 /// Err leaves the caller's running sim untouched.
 fn fresh_sim(seed: u64, keep: Option<&Sim>,
              characters: Option<&[String]>) -> Result<Sim, String> {
-    let mut sim = Sim::new(seed);
+    fresh_sim_map(seed, keep, characters, 250, "plains")
+}
+fn fresh_sim_map(seed: u64, keep: Option<&Sim>,
+             characters: Option<&[String]>, map_size: i32,
+             map_type: &str) -> Result<Sim, String> {
+    let mut sim = Sim::new_with_options(seed, map_size, map_type);
     sim.locale = Locale::new("zh-Hant");
     let _ = sim.locale.load(include_str!("../../locales/zh-Hant.json"));
     let _ = sim.locale.load(include_str!("../../../mods/characters/locales/zh-Hant.json"));
@@ -387,6 +392,26 @@ fn main() {
                 ("POST", "/tech") => {
                     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
                     let r = sim.lock().unwrap().choose_tech(v["id"].as_str().unwrap_or(""));
+                    ("application/json", serde_json::json!({"ok": r.is_ok(),
+                        "error": r.err()}).to_string())
+                }
+                ("POST", "/prisoner") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().apply_prisoner_cmd(&v);
+                    ("application/json", match r {
+                        Ok(extra) => serde_json::json!({"ok": true,
+                            "result": extra}).to_string(),
+                        Err(e) => serde_json::json!({"ok": false,
+                            "error": e}).to_string(),
+                    })
+                }
+                ("POST", "/cooler_target") => {
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let r = sim.lock().unwrap().set_cooler_target(
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32,
+                        v["target_temp"].as_f64().unwrap_or(-5.0)
+                            as f32);
                     ("application/json", serde_json::json!({"ok": r.is_ok(),
                         "error": r.err()}).to_string())
                 }
@@ -753,8 +778,11 @@ fn main() {
                     let seed = v["seed"].as_u64().unwrap_or(42);
                     let mut g = sim.lock().unwrap();
                     let r = character_selection_from_json(&v)
-                        .and_then(|sel| fresh_sim(
-                            seed, Some(&g), sel.as_deref()));
+                        .and_then(|sel| map_options_from_json(&v)
+                            .and_then(|(size, map_type)|
+                                fresh_sim_map(seed, Some(&g),
+                                    sel.as_deref(), size,
+                                    &map_type)));
                     ("application/json", match r {
                         Ok(new) => {
                             *g = new;

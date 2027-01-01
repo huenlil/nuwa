@@ -92,7 +92,7 @@ fn survival(seed: u64, days: u64, pop: Option<&str>) {
                 .filter(|x| !x.is_empty()).collect()),
         },
     };
-    let mut sim = match fresh(seed, 100, selection.as_deref()) {
+    let mut sim = match fresh(seed, 250, selection.as_deref()) {
         Ok(sim) => sim,
         Err(e) => {
             eprintln!("survival: {e}");
@@ -292,7 +292,7 @@ fn main() {
         survival(seed, days, pop.as_deref());
         return;
     }
-    let map_sz: i32 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(100);
+    let map_sz: i32 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(250);
     let all_ids = character_ids();
     let mut sim = fresh(42, map_sz, Some(&all_ids)).unwrap();
     let obj_init = sim.object_state.len();
