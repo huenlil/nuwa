@@ -630,8 +630,8 @@ const batch2Ui = await vm.runInContext(`(async()=>{
   postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
   document.getElementById('expdest').value='北境廢墟';
   document.getElementById('expseed').value='12345';
-  document.getElementById('expfood').value='6';
-  document.getElementById('expwater').value='4';
+  document.getElementById('expfood').textContent='6';
+  document.getElementById('expwater').textContent='4';
   expSelected=new Set([p0.id]);
   await launchExpedition();
   const expMsgAfter=document.getElementById('expmsg').textContent;
@@ -726,7 +726,7 @@ const batch3Ui = await vm.runInContext(`(async()=>{
   await equipWeapon(p0.id,'knife');
   await attackHostile(11);
   document.getElementById('seedimport').value='NUWA-111-XYZ';
-  await importSeed();
+  const _imp=importSeed();uiConfirmDone(true);await _imp;
   await tutorialCmd('skip');
   await tutorialCmd('reset');
   const sent=window._sent;
@@ -1396,7 +1396,7 @@ const checks = [
     && html.includes("['game','遊戲',null,null]")
     && html.includes('id="gametab"')
     && html.includes('onclick="confirmNewGame()">新聚落（選人重新開始）')
-    && html.includes("confirm('開始新聚落？")
+    && html.includes("uiConfirm('開始新聚落？")
     && html.includes('function confirmNewGame()')
     && (html.match(/openCharSelect\(\)/g)||[]).length===2],
   ['T-WEB-09 review: panel exclusivity all openers + Esc closes panels',
@@ -1819,11 +1819,11 @@ const checks = [
   ['commander missions + social capital + autoload UI',
     missionUi.missionHtml.includes('建造可住 4 人的房子')
     && !missionUi.missionHtml.includes('組長（') // leader in factions only
-    && missionUi.missionHtml.includes('不給實體物資')
+    && missionUi.missionHtml.includes('獎勵信任')
     && html.includes('missionwin') && html.includes('openMissions')
     && html.includes('建造四個工作間的工作室')
-    && html.includes('社會資本') && html.includes('factionZh')
-    && html.includes('開機自動載入最近存檔')
+    && html.includes('leaderHtml') && html.includes('factionZh')
+    && html.includes("segSet('saveautosave'")
     && (html.includes('autoloaded save slot')
       || html.includes('missionApi'))],
   ['camera centred on camp', (Math.abs(state.camX - (snap.w/2+0.5)) <= 2 && Math.abs(state.camY - (snap.h/2+0.5)) <= 2) || htmlPath.includes('pages')],
@@ -1848,7 +1848,7 @@ const checks = [
     && ['rabbit','chicken','fox','deer','goat'].every(sp =>
       systemsUi.animals.some(a => a.species === sp))
     && systemsUi.wildHtml.includes('指定馴養')
-    && systemsUi.animalsHtml.includes('雞產蛋')
+    && !systemsUi.animalsHtml.includes('雞產蛋')
     && html.includes('drawAnimal') && html.includes('openSystems')],
   ['animal animation 30 frames + walk/eat/sleep selection + wolf hostile',
     systemsUi.animalFramesOk
@@ -1916,7 +1916,7 @@ const checks = [
   ['remote trade without comms explains terminal/relay',
     batchUi.tradeNoComm.includes('商隊未到')
     && batchUi.tradeNoComm.includes('遠端訂購')
-    && batchUi.tradeNoComm.includes('通訊終端或中繼')],
+    && batchUi.tradeNoComm.includes('尚無通訊覆蓋')],
   ['remote trade catalogue order + pending order cancel/ETA',
     batchUi.tradeRemote.includes('遠端訂購')
     && batchUi.tradeRemote.includes('通訊終端')
@@ -2016,7 +2016,7 @@ const checks = [
   ['expedition panel maps/members/list render',
     batch2Ui.expMaps.includes('本營地')
     && batch2Ui.expMaps.includes('北境廢墟')
-    && batch2Ui.expMaps.includes('種子 12345')
+    && !batch2Ui.expMaps.includes('種子 12345')
     && batch2Ui.expMaps.includes('選為目的地')
     && batch2Ui.expMembers.includes('閒置')
     && batch2Ui.expMembers.includes('遠征中')
@@ -2122,8 +2122,8 @@ const checks = [
   ['expedition minimap canvas + terrain/resources/party draw',
     batch3Ui.expList3.includes('expminimap')
     && batch3Ui.expList3.includes('data-exp="7"')
-    && batch3Ui.expList3.includes('目的地小地圖（4×3）')
-    && batch3Ui.expList3.includes('隊伍位置 (2,2)')
+    && batch3Ui.expList3.includes('目的地小地圖')
+    && !batch3Ui.expList3.includes('隊伍位置 (2,2)')
     && batch3Ui.expList3.includes('鐵礦石')
     && batch3Ui.expList3.includes('金礦石×2')
     && batch3Ui.drawn.cells === 12
@@ -2438,7 +2438,7 @@ const checks = [
     && html.includes('.reciperow .rio{font-size:12.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis')
     && html.includes('class="rhead"')
     && html.includes('@media (hover:none){#prodwin button:hover')
-    && html.includes('.billctl input[type=number]{width:44px;height:30px;min-height:30px')
+    && html.includes('.billctl input[type=text]{width:44px;height:30px;min-height:30px')
     && html.includes('T-WEB-82 optimistic: selection shows at once')
     && html.includes("if(b){b.mode=mode;b.amount=amount;")],
   ['T-WEB-83 social log includes listener target',
@@ -2471,6 +2471,26 @@ const checks = [
     html.includes('sort((a,b)=>(a.ord||0)-(b.ord||0))')
     && html.includes('optimistic local reorder within bench group')
     && html.includes("post('/bill',{op:'move',id:d.id,to:g})")],
+  ['T-WEB-88 all menus basic-principle review: render/no-native, concise, shortage-red, drag, no coords',
+    !html.includes('type="checkbox"') && !html.includes('type="number"')
+    && !/[^.]\bconfirm\('/.test(html) && !/[^.]\balert\('/.test(html)
+    && html.includes('function uiConfirm(msg,fn)') && html.includes('function uiToast(msg)')
+    && html.includes('function menuDragStart(ev,id)') && html.includes('class="grip"')
+    && html.includes("if(short)b.classList.add('miss')")
+    && html.includes('缺前置：') && html.includes('canBuy') && html.includes('afford(1)')
+    && html.includes('function expSupply(id,d)') && html.includes('function dbgToggle(b)')
+    && html.includes('function aiToggleEnabled()')
+    && !html.includes("showCtx(objTitle(o)+' ('")
+    && !html.includes('allowed_area.x1')
+    && !html.includes('>Architect<') && !html.includes('world_seed：')
+    && html.includes("'★'.repeat(sk.passion||0)")
+    && html.includes('紅框＝目前時刻') && !html.includes('黃框＝目前時刻')],
+  ['T-CORE-20 wire drag-line through walls + visible over wall',
+    html.includes('function wireLineCells(a)')
+    && html.includes('function postWireLine(a)')
+    && html.includes("bpMode==='wire' // T-CORE-20")
+    && html.includes('電線：拖曳拉線部署，可直接穿過牆')
+    && html.includes('T-CORE-20 wire through wall stays visible')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')

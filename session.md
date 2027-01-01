@@ -261,3 +261,7 @@
 - T-WEB-85（2027-01-02，Muse，未 push；Hu「人物資訊的技能做成並排顯示」「狀態也是」）：web 兩版 inspector 技能+狀態改 .inspgrid 2 欄並排（原技能 min-width:104px 在 220px 面板只能單欄、狀態全寬 7 列）；熱情星 ''.repeat 空字串順修 ★/☆；Godot 本已 2 欄不動。harness 兩版各 200 checks ALL OK（新增 T-WEB-85）。待 Hu push 批准+iPad 驗。
 
 - T-CORE-19/T-WEB-86/87（2027-01-02，Muse，未 push；Hu「那你要改嗎」「拖曳功能可以拖但不能真的變更」）：生產佇列改每工作台獨立（RW）——Bill bench_x/y、add/clear 帶座標驗台型、重排台內、每台 1 人多台並行、拆台阻塞不遷移、未綁定自動訂單首次執行綁台；web 點台開其佇列（台名編號/篩選列/配方依台/取消此台）、Godot 台篩選+綁台。拖曳根因 keyed diff 純重排無 upsert+merge 保序，bills_snapshot 加 ord、client 依 ord 排序、放開樂觀重排。驗證 cargo 154/154（新 bills_are_per_bench_instance、bill_drag_reorder_reaches_client_diff）、harness 兩版 202 checks ALL OK（T-WEB-86/87）、Godot check-only exit 0、HTTP add/move 綁台與 ord 互換實測。未 push、未真機 iPad 驗證。
+
+- T-WEB-88（2027-01-02，Muse，未 push；Hu「其它選單照這個基本原則去review」）：web 兩版全選單 review 修復，詳 PROGRESS。原生 confirm/alert/checkbox/number 全除（render 確認框/toast/toggle/步進/分段）、選單設定拖曳條重排、缺料紅擴及建造/研究/貿易/遠征、座標與種子顯示移除（除錯/種子分頁除外）、說明段落與重複精簡、底欄中文化、作息圖例顏色修正、選人熱情星修復。harness 兩版 203 checks ALL OK。未 push、未真機 iPad 驗證。
+
+- T-CORE-20（2027-01-02，Muse，未 push；Hu「電線怎麼穿牆」「我測試沒辦法」）：core 穿牆本可（新端到端測試證明交付/施工/跨牆通電），web 改電線拖曳拉線 L 形穿牆部署＋預覽格數/廢金屬需求＋牆基電線可見，詳 PROGRESS。cargo 155/155、harness 兩版 204 ALL OK。未 push、未真機。
