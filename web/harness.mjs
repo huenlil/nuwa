@@ -2500,7 +2500,7 @@ const checks = [
     && html.includes('deliveredFor(bp,k)')],
   ['T-CORE-23 mountain rock hosts minerals',
     (snap.terrain || []).includes(8)
-    && html.includes('T-CORE-23 mountain rock')
+    && html.includes('T-CORE-28 silhouette by drawRockField')
     && html.includes("8:{name:'山岩'")
     && html.includes('tc===8')
     && (snap.resources || []).filter(r =>
@@ -2515,7 +2515,7 @@ const checks = [
     html.includes('T-WEB-89 snow seamless')
     && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
     && html.includes('prefabZh(id)')
-    && html.includes('g.demand!==g.missing')
+    && html.includes('g.stock>0') // T-WEB-91 stock/demand display supersedes demand!==missing
     && html.includes('background:rgba(46,41,36,0.72)')
     && html.includes('T-WEB-89 contiguous prefab')
     && html.includes('no black stripe on untouched')],
@@ -2529,7 +2529,7 @@ const checks = [
     && html.includes('for(const d of (snap.prefabs||[]))')
     && !html.includes("mkBtn(r,'工作間")],
   ['T-WEB-90 screenshot rock/snow/alert/designation',
-    html.includes('T-WEB-90 continuous')
+    html.includes('T-CORE-28 silhouette by drawRockField')
     && !html.includes("ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55)")
     && html.includes('T-WEB-90 overdraw')
     && html.includes('T-WEB-90 tracker uniform column')
@@ -2538,6 +2538,23 @@ const checks = [
     && html.includes('T-WEB-90 minimap speckle down')
     && html.includes('T-WEB-90 above bottombar')
     && html.includes('T-WEB-90 snow dusting')],
+  ['T-WEB-91 screenshot alert/commitment/river/hint',
+    html.includes('T-WEB-91 group count + stock')
+    && html.includes("'×'+g.groups+' 組'")
+    && !html.includes("replace(/承諾 \\d+ (違約|兌現)/g")
+    && html.includes('T-WEB-91: narrower sand')
+    && html.includes('T-WEB-91 hint names the tool')
+    && html.includes("scavenge:'拾荒遺跡（科技碎片）'")],
+  ['T-WEB-92 ore vein integrated into mountain',
+    html.includes('T-WEB-92 ore integrated into the mountain')
+    && html.includes('function drawOreVein(d)')
+    && html.includes('ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8')
+    && html.includes('socket shadow: nugget sits IN the rock')],
+  ['T-CORE-28 mountain silhouette not square',
+    html.includes('function drawRockField()')
+    && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
+    && html.includes('scree apron feather')
+    && !html.includes("ctx.fillStyle='#776b5e';ctx.fillRect(px-0.6,py-0.6")],
   ['T-CORE-25 coal higher-efficiency fuel',
     html.includes('煤是高效燃料，發電機優先燒煤，1 煤抵 3 木材')
     && html.includes('ob.fuel_coal')

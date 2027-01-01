@@ -286,3 +286,9 @@
 - T-CORE-27（2027-01-02，Muse，未 push；Hu「還要根據地圖類型變更，比如雪地應該要先取暖」）：教學 map_types 變體首任務（雪營火取暖/沙漠儲水/森林木板/山地石材/河岸海岸食物，平原基準鏈），ensure_warmth 雪地自主藍圖營火，舊存檔 done remap，locales +6。新測試通過；tutorial_events hash 失敗為平行 T-CORE-26 既有。待 Hu push 批准+iPad 驗雪地開局。
 
 - T-CORE-26（2027-01-02，Muse，未 push）：新手導引任務鏈 12 步（收集木材30/食物15/淨水20、儲存區12/種植區12、床3/營火1、研究1，穿插原砍樹/藍圖/建成/社交事件步）。tutorial.json goal 資料驅動、core 數量判定 latch、snapshot progress/target、web 進度條、Godot x/y、locales +8。cargo 162/162、harness 212x2 ALL OK、Godot check 過。待 Hu push 批准+iPad 驗教學面板。
+- T-WEB-91 認領（2027-01-02）：Hu 截圖河流/岩層/警示自審修復，web 兩版+harness（core 若需）。
+- T-WEB-92 認領（2027-01-02）：Hu「礦石應該整合進山體」，岩層礦脈嵌岩壁繪製（web 兩版+Godot），等 T-WEB-91 完成再改 web 檔。
+- T-CORE-28 認領（2027-01-02）：Hu「山體不能方方正正」，生成+web 輪廓有機化。
+- T-WEB-91（2027-01-02，Muse，未 push；Hu 截圖河流/岩層/警示）：缺料警示加組數（缺木板x148=小木屋x2組）+庫存/共需、ensure_shelter 待建小屋不疊加自動規劃、承諾違約/兌現事件帶人名+動作（core+locales zh/en、web 不再剝 id）、河流沙岸收窄+水深色階柔化、指定提示具名。岩層方正/礦石整合由平行 T-CORE-28/T-WEB-92 處理未重複動。驗證新 core 測試通過、harness 兩版 ALL OK（新局 snapshot）；cargo 全套 3 failed 為 T-CORE-28 WIP。待 Hu push 批准+iPad 驗。
+- T-WEB-92（2027-01-02，Muse，未 push；Hu「礦石應該整合進山體」）：岩層礦石改礦袋嵌岩壁（web 兩版 drawOreVein＋Godot 2D _draw_ore_vein_on＋2.5D 低矮嵌岩礦塊），無獨立巨石 sprite/落影/浮動標籤，平地廢金屬/零件不變。harness 兩版 214 ALL OK、Godot check main/world_25d exit 0。待 Hu push 批准+iPad 驗礦脈外觀。
+- T-CORE-28（2027-01-02，Muse，未 push；Hu「山體不能方方正正」）：生成 domain-warp ridged noise+不規則淨空/河岸/石丘/邊界漸縮+侵蝕打散直邊，保證石點避河移位、礦脈 fallback 小丘、孤岩補臂；web drawRockField 等高線輪廓（碎石裙/崖影/山體/峰光）取代逐格方塊，Godot shader rock_field 同步。cargo 164/164、harness 215x2 no FAIL、Godot check exit 0。待 Hu push 批准+iPad 驗山形。
