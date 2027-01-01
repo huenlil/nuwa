@@ -518,8 +518,8 @@ function screenCell(sx,sy){return {
 // TILES/ASSETS images: web/assets-js/tiles-assets.js (T-WEB-01)
 
 let decor=[];{let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
- const kinds=['iron','gold','coal','scrap','wreck','parts'];
- for(let i=0;i<70;i++)decor.push({k:kinds[i%6],x:4+rnd()*92,y:4+rnd()*92});
+ const kinds=['iron','copper','gold','coal','scrap','wreck','parts'];
+ for(let i=0;i<70;i++)decor.push({k:kinds[i%7],x:4+rnd()*92,y:4+rnd()*92});
 }
 const critters=[];{let seed=13;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
  const kinds=['rabbit','fox','chicken'];
@@ -533,7 +533,7 @@ function decorNow(){
 // node coords, core stays deterministic. 3 four-point stars per
 // node, ~2.8s cycle, brief flash; gold brightest warm, iron/parts
 // cool white, coal/stone faint. Same logic in Godot _draw_resource.
-const MINERAL_GLINT={gold:['255,214,110',1],iron:['210,228,255',0.75],
+const MINERAL_GLINT={gold:['255,214,110',1],iron:['210,228,255',0.75],copper:['255,178,128',0.8],
  parts:['170,240,235',0.8],coal:['200,205,220',0.35],
  scrap:['255,220,180',0.4],wreck:['255,220,180',0.35],
  stone:['255,255,255',0.3]};
@@ -726,7 +726,7 @@ skillDesc:{gathering:'採集野外食物與資源的速度與產量。',farming:
 passion:['無熱情','有興趣（經驗×1.5）','熱愛（經驗×2.5）'],
 trait:{afraid_of_dark:'怕黑',bloodlust:'嗜血',iron_stomach:'鐵胃',nervous:'緊張',night_owl:'夜貓子',optimist:'樂觀',pacifist:'和平主義',robot_friendly:'親近機器人',robot_wary:'提防機器人',workaholic:'工作狂',teetotaler:'禁酒',gourmand:'美食家'},
 action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sleep':'睡覺','core:socialize':'社交','core:relax':'放鬆','core:wash':'清洗','core:drink_water':'喝水','core:fetch_water':'取水','core:research':'研究','core:build_wall':'築牆','core:demolish':'拆除','core:mine':'開採','core:sow':'播種','core:harvest':'收穫','core:haul':'搬運','core:deliver':'交付材料','core:build_blueprint':'施工建造','core:bill':'生產','core:goto':'前往','core:move_object':'搬移物件','core:extinguish':'滅火','core:repair_object':'維修保養','example.survival_workshop:purify_water':'淨水','example.survival_workshop:preserve_food':'保存食物','example.survival_workshop:repair_machine':'維修機器','core:treat':'治療','core:tame':'馴養','core:hunt':'狩獵','core:slaughter':'屠宰','core:rescue':'救援','core:irrigate':'灌溉','core:scavenge':'拾荒'},
-item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',knife:'短刀',club:'木棒',spear:'長矛',sword:'劍',bow:'弓',arrow:'箭矢',wire:'電線',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體',nutrient_paste:'營養膏',fine_meal:'精緻餐',lavish_meal:'豪華餐',parka:'派克大衣',fragment_food:'碎片（食物）',fragment_power:'碎片（電力）',fragment_medical:'碎片（醫療）',fragment_comms:'碎片（通訊）',fragment_industry:'碎片（工業）',fragment_defense:'碎片（防禦）',fragment_bio:'碎片（生物）'},
+item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',knife:'短刀',club:'木棒',spear:'長矛',sword:'劍',bow:'弓',arrow:'箭矢',wire:'電線',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體',nutrient_paste:'營養膏',fine_meal:'精緻餐',lavish_meal:'豪華餐',parka:'派克大衣',fragment_food:'碎片（食物）',fragment_power:'碎片（電力）',fragment_medical:'碎片（醫療）',fragment_comms:'碎片（通訊）',fragment_industry:'碎片（工業）',fragment_defense:'碎片（防禦）',fragment_bio:'碎片（生物）'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
@@ -1493,6 +1493,12 @@ function wireCellOk(x,y){
  return tc!==6&&!(snap.wires||[]).some(w=>w.x===x&&w.y===y)
   &&!(snap.blueprints||[]).some(b=>!b.done&&b.structure==='wire'
     &&b.x===x&&b.y===y);}
+// T-CORE-21 wire metal alternatives: copper/iron/scrap any
+const WIRE_METALS=['scrap_metal','copper_ore','iron_ore'];
+function stockFor(k){const st=(snap&&snap.stock)||{};
+ return k==='wire_metal'?WIRE_METALS.reduce((a,m)=>a+(st[m]||0),0):(st[k]||0);}
+function deliveredFor(bp,k){const d=(bp&&bp.delivered)||{};
+ return k==='wire_metal'?WIRE_METALS.reduce((a,m)=>a+(d[m]||0),0):(d[k]||0);}
 function postWireLine(a){
  post('/blueprint',{structure:'wire',x:a.x1,y:a.y1,x2:a.x2,y2:a.y1});
  if(a.y2!==a.y1)post('/blueprint',
@@ -1505,12 +1511,12 @@ function zoneCellOk(mode,x,y){
  const ground=zones.find(z=>[5,7,9].includes(z.kind));
  if(mode.startsWith('zone:')){
    const want={stockpile:5,growing:7,dumping:9}[mode.slice(5)];
-   return !obj&&tc!==5&&tc!==6&&(!ground||ground.kind===want)
+   return !obj&&tc!==5&&tc!==6&&tc!==8&&(!ground||ground.kind===want)
      &&!(snap.blueprints||[]).some(b=>!b.done&&b.x===x&&b.y===y
        &&['stockpile','growing','dumping'].includes(b.structure));}
- if(mode==='area:home')return tc!==6
+ if(mode==='area:home')return tc!==6&&tc!==8
    &&!zones.some(z=>z.kind===10);
- if(mode==='area:build_roof')return tc!==6
+ if(mode==='area:build_roof')return tc!==6&&tc!==8
    &&!zones.some(z=>z.kind===11||z.kind===12)
    &&(snap.objects||[]).some(o=>Math.abs(o.x-x)<=6
      &&Math.abs(o.y-y)<=6&&[2,8,34,36,39,40].includes(o.kind));
@@ -1970,7 +1976,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
-const STOCK_ZH={clean_water:' 淨水',food:' 食物',wood:' 木材',parts:' 零件',preserved_food:' 保存食物',raw_water:' 生水',plank:' 木板',saw:' 鋸子',pot:' 鍋具',wrench:' 扳手',stone:' 石材',stone_block:' 石磚',steel:' 鋼材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草',medicine:' 藥品',advanced_medicine:' 進階藥品',meal:' 熟食',cheese:' 起司',meat:' 肉',leather:'皮革',cloth:' 布料',clothing:' 衣物',prosthetic_arm:' 義肢手臂',prosthetic_leg:' 義肢腿',neural_implant:' 神經植入體',arrow:' 箭矢',wire:' 電線'};
+const STOCK_ZH={clean_water:' 淨水',food:' 食物',wood:' 木材',parts:' 零件',preserved_food:' 保存食物',raw_water:' 生水',plank:' 木板',saw:' 鋸子',pot:' 鍋具',wrench:' 扳手',stone:' 石材',stone_block:' 石磚',steel:' 鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草',medicine:' 藥品',advanced_medicine:' 進階藥品',meal:' 熟食',cheese:' 起司',meat:' 肉',leather:'皮革',cloth:' 布料',clothing:' 衣物',prosthetic_arm:' 義肢手臂',prosthetic_leg:' 義肢腿',neural_implant:' 神經植入體',arrow:' 箭矢',wire:' 電線'};
 
 // Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
 // including at zero. Root cause of "no drinking water in the table":
@@ -2089,7 +2095,7 @@ function renderSurvival(){
  // T-WEB-34 (Hu): all-resources menu with category tabs; zero hidden.
  const RES_CATS=[['all','全部'],['food','食物'],['material','材料'],['tool','工具'],['medical','醫療'],['other','其他']];
  const RES_CAT_OF={food:'food',preserved_food:'food',meal:'food',meat:'food',cheese:'food',potato:'food',rice:'food',clean_water:'food',raw_water:'food',
-  wood:'material',plank:'material',stone:'material',stone_block:'material',steel:'material',iron_ore:'material',gold_ore:'material',coal:'material',scrap_metal:'material',parts:'material',leather:'material',cloth:'material',wire:'material',
+  wood:'material',plank:'material',stone:'material',stone_block:'material',steel:'material',iron_ore:'material',copper_ore:'material',gold_ore:'material',coal:'material',scrap_metal:'material',parts:'material',leather:'material',cloth:'material',wire:'material',
   saw:'tool',pot:'tool',wrench:'tool',arrow:'tool',
   medicine:'medical',advanced_medicine:'medical',herb:'medical',prosthetic_arm:'medical',prosthetic_leg:'medical',neural_implant:'medical'};
  const prevAll=window._stockTrendAll||{};
@@ -2165,6 +2171,7 @@ const TERRAIN_INFO={
  4:{name:'沙地',desc:'鬆軟沙地，走起來慢。',move:'移動成本 ×1.3'},
  5:{name:'淺水（河岸）',desc:'河流淺水岸／池塘：可涉水通過但很慢。站在水邊可取生水（指定取水，或缺淨水時小人自動取水→爐灶淨化）。',move:'移動成本 ×1.6'},
  7:{name:'雪地',desc:'雪原地表積雪：移動較慢，肥力低。',move:'移動成本 ×1.35'},
+ 8:{name:'山岩',desc:'山脈岩層：不可通行、不可建造（電線可穿岩）。石材與金屬礦脈嵌在岩壁，站在旁邊指定採礦。',move:'不可穿越'},
  6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'}};
 const ZONE_INFO={
  5:{name:'儲物區',desc:'集中存放資源；點選可設定儲存優先級與物品分類，搬運依優先級入庫。'},
@@ -2177,6 +2184,7 @@ const ZONE_INFO={
  14:{name:'清雪指定',desc:'已指定清除積雪，小人會來清成泥地。'}};
 const DECOR_INFO={
  iron:{name:'鐵礦',desc:'露天鐵礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
+ copper:{name:'銅礦',desc:'露天銅礦脈。開採銅礦石，可直接製作電線。'},
  gold:{name:'金礦',desc:'露天金礦脈。可用「指定→開採」或選小人右鍵優先開採。'},
  coal:{name:'煤礦',desc:'露天煤礦。可用「指定→開採」取得煤（燃料系統之後接）。'},
  scrap:{name:'廢金屬',desc:'可回收的廢金屬堆。可用「指定→開採」回收。'},
@@ -2388,13 +2396,13 @@ function renderObjActs(){
      :`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
  el.innerHTML=h;
 }
-const YIELD_ZH={raw_water:' 生水',food:' 食物',wood:' 木材',iron_ore:'鐵礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:' 零件',stone:' 石材',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草'};
+const YIELD_ZH={raw_water:' 生水',food:' 食物',wood:' 木材',iron_ore:'鐵礦石',copper_ore:'銅礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:' 零件',stone:' 石材',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草'};
 function durBar(dur,max){if(dur==null||!max||dur>=max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
  return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion-ink)':'var(--moss-ink)'}"></span></span></div>`;}
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
  const ti=TERRAIN_INFO[tc]||TERRAIN_INFO[0];
- const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15}[tc]??0;
+ const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[tc]??0;
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
  const room=(snap.rooms||[]).find(r=>o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
  const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'';
@@ -2445,14 +2453,14 @@ function renderObjInfo(){
  }else if(o.type==='terrain'){
   const items=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
-   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15}[o.kind]??0;
+   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[o.kind]??0;
    extra='<div>'+(fert>0?'肥力：'+Math.round(fert*100)+'%':'')
    +(items.length?'<br>地面物品：'+items.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'')
    +((o.kind===5||o.kind===6)?'<br> 取水：生水 ×'+((snap.water&&snap.water.fetch_yield)||4)+'／次':'')
    +(()=>{const w=(snap.wires||[]).find(w=>w.x===o.x&&w.y===o.y);
     return w?'<br> 電線：電網 #'+esc(String(w.network_id??'—'))
      +'，'+(w.powered===false?' 未供電':'供電中'):'';})()
-   +(bp?'<br>藍圖：'+(BP_ZH[bp.structure]||bp.structure)+'（建造中）'+Object.entries(bp.needs||{}).map(([k,v])=>'<br>材料 '+(STOCK_ZH[k]||k)+'：已交付 '+(bp.delivered?.[k]||0)+'／需求 '+v+(((bp.delivered?.[k]||0)<v)?'，缺 '+(v-(bp.delivered?.[k]||0)):'')).join(''):'')+'</div>';
+   +(bp?'<br>藍圖：'+(BP_ZH[bp.structure]||bp.structure)+'（建造中）'+Object.entries(bp.needs||{}).map(([k,v])=>{const dv=deliveredFor(bp,k);return '<br>材料 '+(STOCK_ZH[k]||k)+'：已交付 '+dv+'／需求 '+v+(dv<v?'，缺 '+(v-dv):'')}).join(''):'')+'</div>';
  }
  if(o.type==='object'){
   const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
@@ -2518,7 +2526,7 @@ function renderObjInfo(){
   if(!bp){document.getElementById('objinfo').innerHTML='<b>藍圖已完成或取消</b>';return}
   const prog=bp.work_total>0?Math.round((1-bp.work_left/bp.work_total)*100):0;
   const mats=Object.entries(bp.needs||{}).map(([k,v])=>{
-   const d=bp.delivered?.[k]||0;
+   const d=deliveredFor(bp,k);
    return `<div${d<v?' style="color:#B42318;font-weight:700"':''}>材料 ${STOCK_ZH[k]||k}：已交付 ${d}／需求 ${v}${d<v?'，缺 '+(v-d):' '}</div>`}).join('')
    ||'<div>材料：無（搬移／免費區域）</div>';
   const worker=snap.pawns.find(p=>p.job_target&&p.job_target.x===o.x&&p.job_target.y===o.y
@@ -2949,6 +2957,23 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.72,T*0.42,T*0.16,0,0,7);ctx.fill();
   ctx.fillStyle='rgba(255,255,255,0.9)';
   ctx.beginPath();ctx.arc(px+T*(0.2+hsh*0.6),py+T*(0.25+hsh*0.4),Math.max(1,T*0.035),0,7);ctx.fill();}
+ else if(tc===8){ // T-CORE-23 mountain rock: faceted cliff,
+  // lit upper-left facet, shadowed lower-right, strata lines;
+  // south face darker where the cell below is not rock
+  ctx.fillStyle=hsh<0.5?'#7a6f63':'#74685c';ctx.fillRect(px,py,T,T);
+  ctx.fillStyle='rgba(214,200,178,0.55)';
+  ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px+T,py);
+  ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55);ctx.lineTo(px,py+T*0.8);
+  ctx.closePath();ctx.fill();
+  ctx.fillStyle='rgba(52,44,36,0.45)';
+  ctx.beginPath();ctx.moveTo(px+T,py+T*0.25);ctx.lineTo(px+T,py+T);
+  ctx.lineTo(px+T*0.3,py+T);ctx.lineTo(px+T*(0.55+hsh*0.2),py+T*0.5);
+  ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(46,38,30,0.5)';ctx.lineWidth=Math.max(1,T*0.04);
+  for(const f of [0.3,0.58,0.84]){ctx.beginPath();
+   ctx.moveTo(px,py+T*f);ctx.lineTo(px+T,py+T*(f-0.08));ctx.stroke();}
+  if(terrainAt(x,y+1)!==8){ctx.fillStyle='rgba(40,32,24,0.55)';
+   ctx.fillRect(px,py+T*0.86,T,T*0.14);}}
  else if(tc===3){ // T-WEB-69 road slabs: global staggered courses
   for(let r=0;r<3;r++){const row=y*3+r;
    const rh=((row*41)%83)/83;
@@ -4527,7 +4552,7 @@ async function loopOnce(){
             ||(o.kind===1&&(o.footprint||1)>=2))
             .map(o=>o.x+','+o.y));
           (snap.terrain||[]).forEach((tc,i)=>{ // deep water blocks visual path too
-            if(tc===6)blocked.add((i%snap.w)+','+Math.floor(i/snap.w));});
+            if(tc===6||tc===8)blocked.add((i%snap.w)+','+Math.floor(i/snap.w));});
           window._blockedCache={tick:snap.tick,set:blocked};}
         const blocked=window._blockedCache.set;
         const prev=new Map([[curCell.join(','),null]]);
@@ -4622,10 +4647,10 @@ async function loopOnce(){
        ctx.fillStyle=ok?'#ffd75e':'#e5484d';
        ctx.beginPath();ctx.arc(x*T+T/2,y*T+T/2,
          Math.max(2,T*0.12),0,7);ctx.fill();}
-     const scrap=Math.floor((snap.stock||{}).scrap_metal||0);
+     const scrap=Math.floor(stockFor('wire_metal'));
      ctx.font='bold 12px sans-serif';ctx.textAlign='left';
      ctx.fillStyle=scrap>=okN?'#eaffea':'#ffb0b0';
-     ctx.fillText('電線 '+okN+' 格・廢金屬×'+okN+'（庫存 '+scrap+'）'
+     ctx.fillText('電線 '+okN+' 格・銅/鐵/廢金屬×'+okN+'（庫存合計 '+scrap+'）'
        +(skipN?'・跳過 '+skipN+' 格':''),xa*T+4,ya*T-6);
    }else if(ZONE_MODES.includes(bpMode)){
      // RW box preview: green = deploy, red = blocked/skipped
@@ -4715,7 +4740,7 @@ async function loopOnce(){
         g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===7?'#eef3f8':tc===1?'#6a5638':'#55663f';
+          :tc===7?'#eef3f8':tc===8?'#6e6259':tc===1?'#6a5638':'#55663f';
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
         g.fillStyle=r.kind==='stone'?'#e8e8ee':'#ffb84d';
@@ -5030,14 +5055,14 @@ function buildArchMenu(){
   if((d.category||'structure')!==archCat)continue;
   const stock=snap.stock||{};
   const cost=Object.entries(d.needs||{})
-    .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v+'('+Math.floor(stock[k]||0)+')').join(' ');
-  const short=Object.entries(d.needs||{}).some(([k,v])=>(stock[k]||0)<v);
+    .map(([k,v])=>(ITEM_ZH[k]||k)+'×'+v+'('+Math.floor(stockFor(k))+')').join(' ');
+  const short=Object.entries(d.needs||{}).some(([k,v])=>stockFor(k)<v);
   const b=mkBtn(items,(BP_ZH[d.structure]||d.structure)
     +(cost?'（'+cost+'）':'（免費）')
     +(d.unlocked===false?' 需研究'+techZh(d.required_tech):''),
     e=>setBpMode(d.structure,e.target),bpMode===d.structure);
    if(short)b.classList.add('miss'); // T-WEB-88 shortage red like bills
-   if(d.structure==='wire')b.title='電線：拖曳拉線，可穿牆與物件下層，每格廢金屬×1';
+   if(d.structure==='wire')b.title='電線：拖曳拉線，可穿牆與物件下層，每格銅礦石/鐵礦石/廢金屬任一×1';
    if(d.unlocked===false){b.disabled=true;b.title='需先研究：'+techZh(d.required_tech);}}}
 let ctxHandlers=[];
 function hideCtx(){const m=document.getElementById('ctxmenu');
