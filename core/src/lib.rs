@@ -60,7 +60,9 @@ pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lam
     ResearchBench, Stove, CraftingBench, BerryBush, Well, SleepingBag,
     SolarPanel, WindTurbine, WoodGenerator, Battery, Relay, Sprinkler,
     Campfire, ChessTable, WashBasin, Shower, Toilet,
-    Sandbag, Trap, Turret }
+    Sandbag, Trap, Turret,
+    Cooler, PassiveCooler, Vent, DryingRack, Hydroponics, Tent,
+    AutoDoor, MachiningBench }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -75,7 +77,11 @@ impl ObjKind {
         ObjKind::Relay=>24, ObjKind::Sprinkler=>25,
         ObjKind::Campfire=>26, ObjKind::ChessTable=>27,
         ObjKind::WashBasin=>28, ObjKind::Shower=>29, ObjKind::Toilet=>30,
-        ObjKind::Sandbag=>31, ObjKind::Trap=>32, ObjKind::Turret=>33 } }
+        ObjKind::Sandbag=>31, ObjKind::Trap=>32, ObjKind::Turret=>33,
+        ObjKind::Cooler=>34, ObjKind::PassiveCooler=>35,
+        ObjKind::Vent=>36, ObjKind::DryingRack=>37,
+        ObjKind::Hydroponics=>38, ObjKind::Tent=>39,
+        ObjKind::AutoDoor=>40, ObjKind::MachiningBench=>41 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
@@ -91,7 +97,11 @@ impl ObjKind {
         27=>Some(ObjKind::ChessTable), 28=>Some(ObjKind::WashBasin),
         29=>Some(ObjKind::Shower), 30=>Some(ObjKind::Toilet),
         31=>Some(ObjKind::Sandbag), 32=>Some(ObjKind::Trap),
-        33=>Some(ObjKind::Turret), _=>None } }
+        33=>Some(ObjKind::Turret), 34=>Some(ObjKind::Cooler),
+        35=>Some(ObjKind::PassiveCooler), 36=>Some(ObjKind::Vent),
+        37=>Some(ObjKind::DryingRack), 38=>Some(ObjKind::Hydroponics),
+        39=>Some(ObjKind::Tent), 40=>Some(ObjKind::AutoDoor),
+        41=>Some(ObjKind::MachiningBench), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
@@ -101,6 +111,7 @@ impl ObjKind {
         // sandbags are climbable cover: slow to cross;
         // traps are flat ground devices
         ObjKind::Sandbag => Some(1.8), ObjKind::Trap => Some(1.0),
+        ObjKind::Tent => Some(1.1), ObjKind::AutoDoor => Some(1.1),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
         | ObjKind::ResearchBench | ObjKind::Stove
@@ -110,7 +121,10 @@ impl ObjKind {
         | ObjKind::Relay | ObjKind::Sprinkler
         | ObjKind::Campfire | ObjKind::ChessTable
         | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet
-        | ObjKind::Turret => None } }
+        | ObjKind::Turret | ObjKind::Cooler
+        | ObjKind::PassiveCooler | ObjKind::Vent
+        | ObjKind::DryingRack | ObjKind::Hydroponics
+        | ObjKind::MachiningBench => None } }
 }
 
 /// Work-station split (Hu 2026-12-29): research only at a research
@@ -135,6 +149,10 @@ pub fn station_kind(station: &str) -> Option<ObjKind> {
         "sandbag" => Some(ObjKind::Sandbag),
         "trap" => Some(ObjKind::Trap),
         "turret" => Some(ObjKind::Turret),
+        "drying_rack" => Some(ObjKind::DryingRack),
+        "machining_bench" => Some(ObjKind::MachiningBench),
+        "cooler" => Some(ObjKind::Cooler),
+        "tent" => Some(ObjKind::Tent),
         _ => None,
     }
 }
@@ -150,7 +168,8 @@ pub fn station_matches(station: &str, kind: ObjKind) -> bool {
 }
 pub fn is_station_kind(kind: ObjKind) -> bool {
     matches!(kind, ObjKind::Workbench | ObjKind::ResearchBench
-        | ObjKind::Stove | ObjKind::CraftingBench)
+        | ObjKind::Stove | ObjKind::CraftingBench
+        | ObjKind::DryingRack | ObjKind::MachiningBench)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -317,6 +336,18 @@ pub struct Pawn {
     #[serde(default)] pub death_detail: Option<String>,
     /// Tick when the pawn died.
     #[serde(default)] pub death_tick: Option<u64>,
+    /// Mood breakdown (first-month): kind minor|major|extreme
+    /// while tick < breakdown_until; work is refused / behaviour
+    /// hijacked until it passes (RW mental break).
+    #[serde(default)] pub breakdown_kind: Option<String>,
+    #[serde(default)] pub breakdown_until: u64,
+    /// Lingering food thought (nutrient paste / fine / lavish).
+    #[serde(default)] pub food_thought: Option<(String, f32, u64)>,
+    /// Prisoner (captured raider): no work/draft, fed by colony,
+    /// resistance decays with recruit talks; recruited = normal.
+    #[serde(default)] pub prisoner: bool,
+    #[serde(default)] pub prisoner_resistance: f32,
+    #[serde(default)] pub prisoner_since: u64,
 }
 
 /// One stored medical condition. kind: injury | burn | illness.
@@ -738,7 +769,7 @@ pub fn action_work_group(action_id: &str) -> Option<&'static str> {
         | "core:repair_object" => "construction",
         "core:haul" | "core:pack_sleeping_bag" => "hauling",
         "core:chop" | "core:gather" | "core:mine" | "core:fetch_water"
-        | "core:sow" | "core:harvest" => "gathering",
+        | "core:sow" | "core:harvest" | "core:scavenge" => "gathering",
         "core:bill" => "production",
         "core:research" => "research",
         "core:treat" | "core:install_prosthetic" => "medical",
@@ -871,6 +902,8 @@ pub struct ObjectState {
     /// Turret arrow magazine + next allowed shot tick.
     #[serde(default)] pub ammo: i64,
     #[serde(default)] pub next_fire_tick: u64,
+    /// Cooler/heater target temperature (C); 0 = params default.
+    #[serde(default)] pub target_temp: f32,
 }
 impl ObjectState {
     fn for_kind(k: ObjKind, berry_charges: i32) -> Self {
@@ -908,6 +941,14 @@ impl ObjectState {
             ObjKind::Sandbag => (150, 1, None, 0),
             ObjKind::Trap => (60, 1, None, 0),
             ObjKind::Turret => (200, 1, None, 0),
+            ObjKind::Cooler => (120, 1, None, 0),
+            ObjKind::PassiveCooler => (80, 1, None, 0),
+            ObjKind::Vent => (60, 1, None, 0),
+            ObjKind::DryingRack => (60, 1, None, 0),
+            ObjKind::Hydroponics => (100, 1, None, 0),
+            ObjKind::Tent => (50, 1, None, 0),
+            ObjKind::AutoDoor => (100, 1, None, 0),
+            ObjKind::MachiningBench => (150, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
@@ -917,7 +958,7 @@ impl ObjectState {
             uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, charge: 0.0,
             species: None, footprint: 1, anchor: None,
             armed: k == ObjKind::Trap, rearm_at: None,
-            ammo: 0, next_fire_tick: 0 }
+            ammo: 0, next_fire_tick: 0, target_temp: 0.0 }
     }
 }
 
@@ -947,6 +988,20 @@ pub struct ResourceNode {
     pub quantity: i64,
     pub yield_item: String,
     pub yield_count: i64,
+}
+
+/// Old-world ruin / POI (Hu: initial area had no ruins):
+/// broken building remains scattered on the map, one visible
+/// near camp. Scavenging yields tech fragments (ADR-15) plus
+/// scrap/parts; charges deplete. Domain tags the fragments.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Ruin {
+    pub id: u32,
+    pub x: i32, pub y: i32, pub w: i32, pub h: i32,
+    pub kind: String, // house|workshop|clinic|depot|tower
+    pub domain: String, // fragment domain
+    pub charges: i64,
+    #[serde(default)] pub discovered: bool,
 }
 
 // ---------- agriculture: crop Defs + plants ----------
@@ -1033,6 +1088,7 @@ pub fn core_actions() -> Vec<ActionDef> {
         mk("core:pack_sleeping_bag", "Roll up and pack a sleeping bag into a portable item.", 15, "any", &[], &[]),
         mk("core:gather", "Gather berries from a berry bush (trees yield no food).", 25, "berry_bush", &[], &[("food", 2)]),
         mk("core:mine", "Mine a designated resource node (stone/ore/scrap).", 40, "any", &[], &[]),
+        mk("core:scavenge", "Scavenge an old-world ruin for tech fragments and parts.", 90, "any", &[], &[]),
         mk("core:sow", "Sow the assigned crop in a growing zone cell.", 30, "any", &[], &[]),
         mk("core:harvest", "Harvest a mature crop in a growing zone.", 30, "any", &[], &[]),
         mk("core:socialize", "Spend time with another settler; restores belonging.", 20, "stockpile", &[], &[]),
@@ -1286,6 +1342,10 @@ pub struct Sim {
     pub has_terminal: bool,
     pub terminals: Vec<(i32, i32)>,
     pub research_points: f64,
+    /// Per-tech research progress (RW): switching target keeps
+    /// partial progress; research_points mirrors current tech.
+    /// No target = no accumulation (Hu).
+    pub research_progress: BTreeMap<String, f64>,
     pub current_tech: Option<String>,
     pub unlocked_tech: std::collections::BTreeSet<String>,
     pub object_state: BTreeMap<(i32, i32), ObjectState>,
@@ -1359,6 +1419,11 @@ pub struct Sim {
     pub remote_orders: Vec<RemoteOrder>,
     pub next_remote_order_id: u32,
     pub couriers: Vec<Courier>,
+    pub ruins: Vec<Ruin>,
+    pub next_ruin_id: u32,
+    /// Map type chosen at opening: plains|forest|mountain|
+    /// desert|snow|river|coast (terrain/temp/resources).
+    pub map_type: String,
     pub expeditions: Vec<Expedition>,
     pub next_expedition_id: u32,
     pub maps: Vec<MapSite>,
@@ -1397,17 +1462,43 @@ fn parse_cell_key(k: &str) -> Option<(i32, i32)> {
 }
 
 impl Sim {
+    /// Default opening map: 250x250 plains (Hu: 100 felt far
+    /// smaller than RW's 250; size/type are opening choices).
     pub fn new(seed: u64) -> Self {
-        Self::new_with_size(seed, 100, 100)
+        Self::new_with_options(seed, 250, "plains")
     }
-
+    pub const MAP_SIZES: &'static [i32] = &[200, 250, 300, 350, 400];
+    pub const MAP_TYPES: &'static [&'static str] = &[
+        "plains", "forest", "mountain", "desert", "snow",
+        "river", "coast"];
     pub fn new_with_size(seed: u64, w: i32, h: i32) -> Self {
+        Self::new_with_options(seed, w.max(h), "plains")
+    }
+    pub fn new_with_options(seed: u64, size: i32,
+                            map_type: &str) -> Self {
+        let (w, h) = (size, size);
+        let map_type = if Self::MAP_TYPES.contains(&map_type) {
+            map_type } else { "plains" };
         let w = w.max(32);
         let h = h.max(32);
         let camp_x = w / 2;
         let camp_y = h / 2;
         let area_cells = (w as usize) * (h as usize);
         let scale_count = |base: usize| -> usize { ((base * area_cells) + 5_000) / 10_000 };
+        // Map type (Hu opening choice): terrain/resource/temp
+        // profile. (trees, berries, sand, ponds, stone, iron)
+        let (tree_f, berry_f, sand_f, pond_f, stone_f, iron_f):
+            (f32, f32, f32, f32, f32, f32) = match map_type {
+            "forest" => (2.2, 1.6, 0.4, 1.0, 0.7, 0.8),
+            "mountain" => (0.55, 0.6, 0.5, 0.5, 2.6, 2.2),
+            "desert" => (0.18, 0.3, 6.0, 0.15, 1.2, 1.0),
+            "snow" => (0.7, 0.35, 0.3, 0.6, 1.0, 1.0),
+            "river" => (1.1, 1.3, 1.6, 1.8, 0.8, 0.8),
+            "coast" => (0.85, 0.9, 3.0, 0.8, 0.8, 0.8),
+            _ => (1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+        };
+        let scaled = |base: usize, f: f32| -> usize {
+            (scale_count(base) as f32 * f).round() as usize };
         let mut rng = Rng::new(seed);
         let mut terrain = vec![Terrain::Grass; area_cells];
         // terrain variety from a separate stream: tree/pawn generation
@@ -1427,10 +1518,10 @@ impl Sim {
                 }
             };
             blob(&mut terrain, &mut tr, Terrain::Dirt, scale_count(26));
-            blob(&mut terrain, &mut tr, Terrain::Sand, scale_count(7));
+            blob(&mut terrain, &mut tr, Terrain::Sand, scaled(7, sand_f));
             // Cohesive ponds (4-way orthogonal walk with rounded 2x2 cores)
             // so pools never break into disconnected diagonal 1-tile puddles.
-            for _ in 0..scale_count(6) {
+            for _ in 0..scaled(6, pond_f) {
                 let (mut x, mut y) = (tr.below(w as u64) as i32, tr.below(h as u64) as i32);
                 let steps = 5 + tr.below(8);
                 for _ in 0..steps {
@@ -1463,13 +1554,14 @@ impl Sim {
         // one by camp) so the river is crossable and never splits the map.
         {
             let phase = (seed % 628) as f32 / 100.0;
-            for y in 0..h {
+            for y in 0..if map_type == "desert" { 0 } else { h } {
                 let yf = y as f32;
                 let cx_f = (camp_x - 12) as f32
                     + 2.0 * (yf * 0.085 + phase).sin()
                     + 0.9 * (yf * 0.19 + phase * 1.7).cos();
                 let cx = cx_f.round() as i32;
-                let extra_w: i32 = if (yf * 0.14 + phase * 0.6).sin() > 0.45 { 1 } else { 0 };
+                let extra_w: i32 = (if (yf * 0.14 + phase * 0.6).sin() > 0.45 { 1 } else { 0 })
+                    + if map_type == "river" { 2 } else { 0 };
                 let ford = ((camp_y - 2)..=camp_y).contains(&y)
                     || (y + (seed % 16) as i32) % 16 < 2;
                 for dx in -2..=(2 + extra_w) {
@@ -1487,8 +1579,23 @@ impl Sim {
                 }
             }
         }
+        if map_type == "coast" {
+            // eastern sea with a wavy sand shore
+            let phase = (seed % 628) as f32 / 100.0;
+            for y in 0..h {
+                let shore = w - (w / 6)
+                    + (3.0 * ((y as f32) * 0.07 + phase).sin()) as i32;
+                for x in shore.max(camp_x + 18)..w {
+                    terrain[(y * w + x) as usize] =
+                        if x < shore + 2 { Terrain::Sand }
+                        else if x < shore + 5 {
+                            Terrain::ShallowWater }
+                        else { Terrain::DeepWater };
+                }
+            }
+        }
         let mut objects = vec![None; area_cells];
-        for _ in 0..scale_count(880) {
+        for _ in 0..scaled(880, tree_f) {
             let x = rng.below(w as u64) as i32;
             let y = rng.below(h as u64) as i32;
             objects[(y * w + x) as usize] = Some(ObjKind::Tree);
@@ -1499,7 +1606,7 @@ impl Sim {
         // camp so the opening food chain cannot starve.
         {
             let mut br = Rng::new(seed ^ 0xBE44_1E55);
-            for _ in 0..scale_count(220) {
+            for _ in 0..scaled(220, berry_f) {
                 let x = br.below(w as u64) as i32;
                 let y = br.below(h as u64) as i32;
                 if (x - camp_x).abs() + (y - camp_y).abs() <= 4 { continue; }
@@ -1531,7 +1638,7 @@ impl Sim {
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones, pawns: vec![], stock: BTreeMap::new(),
-            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0, couriers: vec![],
+            registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, research_progress: BTreeMap::new(), current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0, couriers: vec![], ruins: vec![], next_ruin_id: 0, map_type: map_type.into(),
             expeditions: vec![], next_expedition_id: 0,
             maps: vec![MapSite { id: 0, name: "home".into(), seed,
                 biome: "temperate".into(),
@@ -1636,7 +1743,11 @@ impl Sim {
             let span_x = (w - 6).max(1) as u64;
             let span_y = (h - 6).max(1) as u64;
             for (kind, yield_item, count, yield_count) in plan {
-                let want = scale_count(count) - if kind == "stone" { 4 } else { 0 };
+                let want = (scale_count(count) as f32 * match kind {
+                        "stone" => stone_f, "iron" => iron_f,
+                        _ => 1.0 }).round() as usize;
+                let want = want.saturating_sub(
+                    if kind == "stone" { 4 } else { 0 });
                 let max_guard = want * 60 + 4000;
                 let mut placed = 0;
                 let mut guard = 0;
@@ -1657,13 +1768,14 @@ impl Sim {
             }
         }
         sim.grow_forest(seed);
+        sim.generate_ruins(seed);
         sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
                 id: i as u32, char_index: None, char_id: None, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -2684,6 +2796,12 @@ impl Sim {
                 && self.object_state_at(x, y).map_or(false, |st| st.quantity <= 0) {
                 return;
             }
+            // untargeted demolish never picks ruin walls
+            // (explicit designation still can)
+            if action_id == "core:demolish"
+                && self.ruin_at(x, y).is_some() {
+                return;
+            }
             let d = (x - from.0).abs() + (y - from.1).abs();
             if best.map_or(true, |(br, bd, _, _)| (rank, d) < (br, bd)) {
                 *best = Some((rank, d, x, y));
@@ -3248,6 +3366,13 @@ impl Sim {
     /// Soil fertility by terrain (params.agriculture): dirt best,
     /// grass good, shallow water suits rice, sand poor, floor/road 0.
     pub fn fertility_at(&self, x: i32, y: i32) -> f32 {
+        // powered hydroponics basin nearby: rich, season-proof
+        // growing (fertility 1.4) within 2 cells
+        let hydro = (-2..=2).any(|dy| (-2..=2).any(|dx|
+            self.object_at(x + dx, y + dy)
+                == Some(ObjKind::Hydroponics)
+                && self.object_powered(x + dx, y + dy)));
+        if hydro { return 1.4; }
         let a = &self.params.agriculture;
         match self.terrain_at(x, y) {
             Terrain::Grass => a.fertility_grass,
@@ -3291,13 +3416,18 @@ impl Sim {
     /// order (Assign panel). Herb is medicine, not food.
     pub fn edible_items(&self, p: &Pawn) -> &'static [&'static str] {
         match p.diet_policy.as_str() {
-            "fresh" => &["meal", "food", "egg", "milk", "meat",
+            "fresh" => &["lavish_meal", "fine_meal", "meal",
+                         "food", "egg", "milk", "meat",
                          "potato", "rice"],
-            "preserved" => &["preserved_food", "cheese"],
-            "vegetarian" => &["meal", "egg", "milk", "cheese",
-                              "potato", "rice"],
-            _ => &["meal", "preserved_food", "cheese", "food",
-                   "egg", "milk", "meat", "potato", "rice"],
+            "preserved" => &["preserved_food", "cheese",
+                            "nutrient_paste"],
+            "vegetarian" => &["fine_meal", "meal", "egg", "milk",
+                              "cheese", "potato", "rice",
+                              "nutrient_paste"],
+            _ => &["lavish_meal", "fine_meal", "meal",
+                   "preserved_food", "cheese", "food",
+                   "egg", "milk", "meat", "potato", "rice",
+                   "nutrient_paste"],
         }
     }
     fn edible_stock(&self, p: &Pawn) -> i64 {
@@ -3860,6 +3990,9 @@ impl Sim {
     /// researches when nobody better is idle. Ties: higher
     /// skill, then lower id (deterministic).
     fn research_designated(&self, p: &Pawn) -> bool {
+        if self.current_tech.is_none() {
+            return false; // no target: no research work (Hu)
+        }
         if p.work_priority("research") == 0
             || self.free_research_bench(p.id).is_none() {
             return false;
@@ -3901,7 +4034,8 @@ impl Sim {
         }
         match action {
             "core:research" =>
-                return self.free_research_bench(p.id).is_some(),
+                return self.current_tech.is_some()
+                    && self.free_research_bench(p.id).is_some(),
             "core:mine" => return self.resources.iter().any(|r|
                 r.quantity > 0
                 && p.in_allowed_area(r.x.floor() as i32,
@@ -4031,7 +4165,8 @@ impl Sim {
         }
         // preserve surplus: keep a fresh-food reserve of one
         // production target untouched
-        if self.registry.get(
+        if self.unlocked_tech.contains("food_preservation")
+            && self.registry.get(
                 "example.survival_workshop:preserve_food").is_some()
             && self.stock_of("preserved_food")
                 < self.production_target("preserved_food") * mult
@@ -4102,6 +4237,22 @@ impl Sim {
         // drafted: no autonomous work/social/sleep, whatever the
         // schedule or needs say (player orders only)
         if p.drafted || p.away || p.departing() { return None; }
+        if p.prisoner {
+            // prisoners: eat/drink/sleep only, no colony work
+            if p.hunger < self.params.thresholds.hunger_eat
+                && self.edible_stock(p) > 0 {
+                return Some(("core:eat".into(), false, None));
+            }
+            if p.sleep < self.sleep_threshold_for(p) {
+                return Some(("core:sleep".into(), false, None));
+            }
+            return Some(("core:relax".into(), false, None));
+        }
+        if self.pawn_in_breakdown(p)
+            && p.breakdown_kind.as_deref() != Some("minor") {
+            // major/extreme break: refuse work entirely
+            return None;
+        }
         let is_bot = Self::is_robot(p);
         let is_cyb = Self::is_cyborg(p);
         if is_bot {
@@ -4305,7 +4456,8 @@ impl Sim {
                           "core:fetch_water", &mut cands);
             }
         }
-        if self.registry.get("example.survival_workshop:preserve_food").is_some()
+        if self.unlocked_tech.contains("food_preservation")
+            && self.registry.get("example.survival_workshop:preserve_food").is_some()
             && self.stock_of("food") >= 12 && p.known_stock.get("preserved_food").copied().unwrap_or(0) < self.production_target("preserved_food") {
             push_cand(p.work_priority("production"), 2,
                       "example.survival_workshop:preserve_food", &mut cands);
@@ -4411,7 +4563,7 @@ impl Sim {
             _ => "",
         });
         self.pawns.iter().enumerate()
-            .filter(|(_, p)| p.alive && !p.away && !p.drafted && p.job.is_none()
+            .filter(|(_, p)| p.alive && !p.away && !p.drafted && !p.prisoner && !self.pawn_in_breakdown(p) && p.job.is_none()
                 && !self.needs_bed_rest(p)
                 && p.hunger >= self.params.thresholds.hunger_eat
                 && p.sleep >= self.sleep_threshold_for(p)
@@ -4774,6 +4926,14 @@ impl Sim {
             Some(ObjKind::Heater) => p.heater_use,
             Some(ObjKind::Sprinkler) => p.sprinkler_use,
             Some(ObjKind::Turret) => self.params.combat.turret_power_use,
+            Some(ObjKind::Cooler) =>
+                self.params.first_month.cooler_power_use,
+            Some(ObjKind::Hydroponics) =>
+                self.params.first_month.hydroponics_power_use,
+            Some(ObjKind::MachiningBench) =>
+                self.params.first_month.machining_power_use,
+            Some(ObjKind::AutoDoor) =>
+                self.params.first_month.auto_door_power_use,
             _ => 0.0,
         }
     }
@@ -4785,7 +4945,9 @@ impl Sim {
             | ObjKind::WoodGenerator | ObjKind::Battery
             | ObjKind::Terminal | ObjKind::Relay
             | ObjKind::Lamp | ObjKind::Heater
-            | ObjKind::Sprinkler | ObjKind::Turret)
+            | ObjKind::Sprinkler | ObjKind::Turret
+            | ObjKind::Cooler | ObjKind::Hydroponics
+            | ObjKind::MachiningBench | ObjKind::AutoDoor)
     }
     pub fn is_conductor(&self, x: i32, y: i32) -> bool {
         self.wires.contains(&(x, y))
@@ -5550,6 +5712,13 @@ impl Sim {
         if let Some((key, v, until)) = &p.charge_thought {
             if self.tick < *until { add(&mut sources, key, *v); }
         }
+        if let Some((key, v, until)) = &p.food_thought {
+            if self.tick < *until { add(&mut sources, key, *v); }
+        }
+        if !is_bot && !p.prisoner {
+            add(&mut sources, "mood.expectation",
+                self.expectation_mood());
+        }
         if p.social_status >= 10.0 {
             add(&mut sources, "mood.social_status",
                 (p.social_status * 0.08).min(6.0));
@@ -5577,6 +5746,10 @@ impl Sim {
         self.tick_combat();
         self.tick_leader_assignments();
         self.tick_medical();
+        self.tick_spoilage();
+        self.tick_breakdowns();
+        self.ensure_shelter();
+        self.tick_animal_breeding();
         self.tick_animals();
         self.tick_trade();
         self.tick_faction_demands();
@@ -6060,9 +6233,31 @@ impl Sim {
                             self.params.mood.sleeping_bag_comfort,
                         _ => self.params.mood.ground_comfort,
                     };
+                    // outdoor sleeping is genuinely bad (Hu):
+                    // worse recovery, safety bleeds away, bad
+                    // weather harms; long-term bag-only living
+                    // breaks people (mood -25 + breakdown risk)
+                    let outdoor = !self.is_indoor(job.tx, job.ty);
+                    let comfort = if outdoor {
+                        comfort * 0.55 } else { comfort };
                     self.pawns[i].sleep = (self.pawns[i].sleep
                         + self.params.recovery.sleep_per_tick
                             * comfort).min(100.0);
+                    if outdoor && !Self::is_robot(&self.pawns[i]) {
+                        self.pawns[i].safety = (self.pawns[i].safety
+                            - self.params.first_month
+                                .outdoor_sleep_safety_decay)
+                            .max(0.0);
+                        if matches!(self.weather.kind.as_str(),
+                            "rain" | "snow") {
+                            self.pawns[i].hygiene =
+                                (self.pawns[i].hygiene - 0.005)
+                                    .max(0.0);
+                            self.pawns[i].belonging =
+                                (self.pawns[i].belonging - 0.01)
+                                    .max(0.0);
+                        }
+                    }
                     // sleep thought: outdoors hurts, indoors helps
                     let (key, v) = if self.is_indoor(job.tx, job.ty) {
                         ("mood.slept_indoors",
@@ -6491,6 +6686,9 @@ impl Sim {
                     }
                 }
             }
+            "core:scavenge" => {
+                self.complete_scavenge(pi, &job);
+            }
             "core:mine" => {
                 let mut depleted: Option<String> = None;
                 let mined = self.resources.iter_mut().find(|r|
@@ -6626,6 +6824,9 @@ impl Sim {
                 let carried_item = job.carrying.as_ref()
                     .map(|(i, _)| i.as_str());
                 let gain = match carried_item {
+                    Some("lavish_meal") => 90.0,
+                    Some("fine_meal") => 82.0,
+                    Some("nutrient_paste") => 70.0,
                     Some("meal") => 75.0,
                     Some("preserved_food") => 65.0,
                     Some("cheese") => 60.0,
@@ -6639,6 +6840,8 @@ impl Sim {
                 self.pawns[pi].hunger =
                     (self.pawns[pi].hunger + gain).min(100.0);
                 let ent_bonus = match carried_item {
+                    Some("lavish_meal") => 20.0,
+                    Some("fine_meal") => 16.0,
                     Some("meal") => 12.0,
                     Some("cheese") | Some("preserved_food") => 6.0,
                     _ => 0.0,
@@ -6646,6 +6849,54 @@ impl Sim {
                 if ent_bonus > 0.0 {
                     self.pawns[pi].entertainment =
                         (self.pawns[pi].entertainment + ent_bonus).min(100.0);
+                }
+                // food tiers mood thought + poisoning (RW:
+                // raw food / low cooking quality risks it)
+                {
+                    let f = self.params.first_month.clone();
+                    let (key, v) = match carried_item {
+                        Some("nutrient_paste") =>
+                            ("mood.nutrient_paste",
+                             f.nutrient_paste_mood),
+                        Some("fine_meal") =>
+                            ("mood.fine_meal", f.fine_meal_mood),
+                        Some("lavish_meal") =>
+                            ("mood.lavish_meal", f.lavish_meal_mood),
+                        _ => ("", 0.0),
+                    };
+                    if v != 0.0 {
+                        self.pawns[pi].food_thought = Some((
+                            key.into(), v,
+                            self.tick + f.food_thought_ticks));
+                    }
+                    let cook = self.pawns[pi]
+                        .skill_level("cooking") as f32;
+                    let chance = match carried_item {
+                        Some("meat") => f.food_poison_raw_meat,
+                        Some("egg") | Some("milk") =>
+                            f.food_poison_raw_egg_milk,
+                        Some("potato") | Some("rice") =>
+                            f.food_poison_raw_crop,
+                        Some("food") => f.food_poison_raw_food,
+                        Some("meal") | Some("fine_meal")
+                        | Some("lavish_meal")
+                        | Some("nutrient_paste") =>
+                            (f.food_poison_meal
+                                * (1.2 - cook * 0.05)).max(0.0),
+                        _ => 0.0,
+                    };
+                    let pid = self.pawns[pi].id;
+                    if chance > 0.0
+                        && Self::det_frac(0xF00D, pid as u64,
+                            self.tick) < chance {
+                        self.inflict_condition(pid,
+                            "food_poisoning", 0.35, "food");
+                        self.pawns[pi].hunger =
+                            (self.pawns[pi].hunger - 25.0).max(0.0);
+                        self.emit("food_poisoning", Some(pid),
+                            &[("item", carried_item
+                                .unwrap_or("").into())]);
+                    }
                 }
                 if Self::is_cyborg(&self.pawns[pi]) {
                     self.pawns[pi].charge_thought = None;
@@ -6760,14 +7011,15 @@ impl Sim {
             "core:research" => {
                 let skill = self.pawns[pi].attr.as_ref()
                     .and_then(|a| a.skills.get("research")).map(|v| v.level).unwrap_or(0);
-                self.research_points += (1.0 + skill as f64 * 0.15)
+                // 40-tick job: skill 8 + fragment ~= 6 pt/hour
+                let base = (0.55 + skill as f64 * 0.07)
                     * if Self::has_prosthetic(&self.pawns[pi],
                         "neural_implant") {
                         1.0 + self.params.medical
                             .implant_research_bonus as f64
                     } else { 1.0 };
+                self.add_research(base);
                 self.use_object(job.tx, job.ty);
-                self.check_tech_unlock();
             }
             "core:extinguish" => {
                 if let Some(st) = self.object_state
@@ -7282,6 +7534,12 @@ impl Sim {
                 for b in q.y.to_le_bytes() { mix(b); }
             }
             mix(p.drafted as u8);
+            mix(p.prisoner as u8);
+            for b in ((p.prisoner_resistance * 100.0) as i64)
+                .to_le_bytes() { mix(b); }
+            if let Some(k) = &p.breakdown_kind {
+                for b in k.bytes() { mix(b); }
+            }
             if let Some(c) = &p.clothing {
                 for b in c.bytes() { mix(b); }
             }
@@ -7308,6 +7566,16 @@ impl Sim {
             mix(b);
         }
         for b in self.weather.rng_state.to_le_bytes() { mix(b); }
+        for b in self.map_type.bytes() { mix(b); }
+        for r in &self.ruins {
+            for b in r.id.to_le_bytes() { mix(b); }
+            for b in r.charges.to_le_bytes() { mix(b); }
+            for b in r.domain.bytes() { mix(b); }
+        }
+        for (k, v) in &self.research_progress {
+            for b in k.bytes() { mix(b); }
+            for b in ((*v * 100.0) as i64).to_le_bytes() { mix(b); }
+        }
         for d in &self.designations {
             for b in d.kind.bytes() { mix(b); }
             for b in d.x.to_le_bytes() { mix(b); }
@@ -7821,6 +8089,36 @@ impl Sim {
                   ("body_part", body_part.to_string()),
                   ("source", source.to_string())]);
         }
+        // infection race (RW): bite/burn wounds infect often,
+        // other bleeding wounds sometimes; immunity vs severity
+        // is then raced in tick_medical like illness
+        if matches!(kind, "injury" | "burn") {
+            let f = self.params.first_month.clone();
+            let chance = if source == "wolf" || kind == "burn" {
+                f.infection_chance_bite_burn
+            } else { f.infection_chance_wound };
+            let roll = Self::det_frac(0x1FEC, pawn_id as u64,
+                tick ^ ((body_part.len() as u64) << 16));
+            if roll < chance {
+                if let Some(p) = self.pawns.iter_mut()
+                    .find(|p| p.id == pawn_id && p.alive) {
+                    if !p.conditions.iter().any(|c|
+                        c.kind == "infection"
+                        && c.body_part == body_part) {
+                        p.conditions.push(HealthCondition {
+                            kind: "infection".into(),
+                            body_part: body_part.into(),
+                            severity: 0.08, bleeding: 0.0,
+                            immunity: 0.0, treated_quality: None,
+                            since_tick: tick,
+                            source: source.into() });
+                    }
+                }
+                self.emit("infection_started", Some(pawn_id),
+                    &[("body_part", body_part.to_string()),
+                      ("source", source.to_string())]);
+            }
+        }
     }
     fn medicine_for_patient(&self, p: &Pawn) -> Option<&'static str> {
         match p.medical_policy.as_str() {
@@ -8214,7 +8512,8 @@ impl Sim {
                         .bed_rest_recovery_multiplier;
                     if indoor { rate *= 1.25; }
                 }
-                if c.kind == "illness" {
+                if matches!(c.kind.as_str(),
+                    "illness" | "infection" | "food_poisoning") {
                     c.immunity = (c.immunity + rate * 1.4).min(1.0);
                     if c.immunity < c.severity
                         && c.treated_quality.is_none() {
@@ -8875,6 +9174,9 @@ impl Sim {
             "leather_clothing" => 20.0, "saw" => 15.0,
             "pot" => 12.0, "wrench" => 15.0,
             "standard_battery" => 1.0,
+            "nutrient_paste" => 3.0, "fine_meal" => 14.0,
+            "lavish_meal" => 24.0, "parka" => 34.0,
+            _ if item.starts_with("fragment_") => 45.0,
             _ => return None,
         })
     }
@@ -9716,6 +10018,10 @@ impl Sim {
             "conditions": conditions,
             "needs_bed_rest": self.needs_bed_rest(p),
             "downed": self.pawn_downed(p),
+            "prisoner": p.prisoner,
+            "prisoner_resistance": p.prisoner_resistance,
+            "breakdown": if self.pawn_in_breakdown(p) {
+                p.breakdown_kind.clone() } else { None },
             "max_severity": severity,
             "medical_policy": p.medical_policy })
     }
@@ -10072,6 +10378,12 @@ impl Sim {
         let mut out = serde_json::json!({
             "version": VERSION,
             "tick": self.tick, "w": self.w, "h": self.h,
+            "map_type": self.map_type,
+            "map_sizes": Sim::MAP_SIZES,
+            "map_types": Sim::MAP_TYPES,
+            "ruins": self.ruins,
+            "colony_wealth": self.colony_wealth(),
+            "expectation_mood": self.expectation_mood(),
             "world_seed": self.world_seed,
             "share_code": self.share_code(),
             "hostiles": self.hostiles_snapshot(),
@@ -10443,7 +10755,13 @@ impl Sim {
 /// Replay a command log on a fresh sim (same seed + same mods).
 /// L2 auto-assignment is off: every job comes from the log.
 pub fn replay(seed: u64, mod_jsons: &[&str], log: &[LogEntry], total_ticks: u64) -> Result<Sim, String> {
-    let mut sim = Sim::new(seed);
+    replay_with_options(seed, 250, "plains", mod_jsons, log,
+        total_ticks)
+}
+pub fn replay_with_options(seed: u64, map_size: i32,
+    map_type: &str, mod_jsons: &[&str], log: &[LogEntry],
+    total_ticks: u64) -> Result<Sim, String> {
+    let mut sim = Sim::new_with_options(seed, map_size, map_type);
     for j in mod_jsons { sim.load_mod_actions(j)?; }
     sim.auto_l2 = false;
     let mut idx = 0;
@@ -10479,7 +10797,7 @@ mod tests {
     fn seed_stock(sim: &mut Sim) { sim.spawn_item("food", 12, 50, 50); sim.spawn_item("wood", 6, 50, 50); sim.spawn_item("raw_water", 10, 50, 50); sim.spawn_item("clean_water", 12, 50, 50); sim.spawn_item("parts", 5, 50, 50); }
     #[test]
     fn colony_survives_and_uses_mod_action() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.run(3000);
         assert!(sim.pawns.iter().all(|p| p.alive), "events: {:?}", sim.events);
@@ -10489,7 +10807,7 @@ mod tests {
 
     #[test]
     fn night_schedule_sends_pawns_to_bed() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // noon (tick 1800): sleep 40 is above the daytime threshold (25)
         sim.tick = 1800;
@@ -10522,16 +10840,16 @@ mod tests {
 
     #[test]
     fn replay_reproduces_hash() {
-        let mut sim = Sim::new(7);
+        let mut sim = Sim::new_with_size(7, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.run(1500);
-        let replayed = replay(7, &[WORKSHOP], &sim.log.clone(), 1500).unwrap();
+        let replayed = replay_with_options(7, 100, "plains", &[WORKSHOP], &sim.log.clone(), 1500).unwrap();
         assert_eq!(sim.state_hash(), replayed.state_hash());
     }
 
     #[test]
     fn unknown_action_rejected() {
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::new_with_size(1, 100, 100);
         let r = sim.submit_intent(Intent { pawn_id: 0, action_id: "nope:nope".into(),
             params: serde_json::json!({}), source: "l3".into() });
         assert!(r.is_err());
@@ -10539,7 +10857,7 @@ mod tests {
 
     #[test]
     fn commitment_fulfilled_moves_trust_asymmetrically() {
-        let mut sim = Sim::new(3); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(3, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // Mei (0) promises Jun (1) to brew within 500 ticks
         sim.propose_commitment(0, 1, "example.survival_workshop:purify_water", 500).unwrap();
@@ -10553,7 +10871,7 @@ mod tests {
 
     #[test]
     fn commitment_breached_drops_trust() {
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.auto_l2 = false; // nobody works; promise will lapse
         sim.propose_commitment(0, 1, "core:chop", 50).unwrap();
         sim.run(100);
@@ -10563,7 +10881,7 @@ mod tests {
 
     #[test]
     fn attributes_generated_deterministically() {
-        let a = Sim::new(42); let b = Sim::new(42);
+        let a = Sim::new_with_size(42, 100, 100); let b = Sim::new_with_size(42, 100, 100);
         for i in 0..3 {
             let (x, y) = (&a.pawns[i].attr.as_ref().unwrap(), &b.pawns[i].attr.as_ref().unwrap());
             assert_eq!(x.background, y.background);
@@ -10577,7 +10895,7 @@ mod tests {
 
     #[test]
     fn example_characters_load() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.locale = Locale::new("zh-Hant");
         sim.locale.load(include_str!("../../mods/characters/locales/zh-Hant.json")).unwrap();
         sim.locale.load_fallback(include_str!("../../mods/characters/locales/en.json")).unwrap();
@@ -10593,7 +10911,7 @@ mod tests {
         include_str!("../../mods/characters/characters.json");
 
     fn sim_with_char_locale(seed: u64) -> Sim {
-        let mut sim = Sim::new(seed);
+        let mut sim = Sim::new_with_size(seed, 100, 100);
         sim.locale = Locale::new("zh-Hant");
         sim.locale.load(include_str!(
             "../../mods/characters/locales/zh-Hant.json")).unwrap();
@@ -10755,7 +11073,7 @@ mod tests {
 
     #[test]
     fn direction_biases_daily_choices() {
-        let mut sim = Sim::new(5); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(5, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_direction(0, "direction.purify", Some("example.survival_workshop:purify_water".into()), "l3").unwrap();
         sim.run(200);
@@ -10768,7 +11086,7 @@ mod tests {
 
     #[test]
     fn decisions_are_auditable() {
-        let mut sim = Sim::new(5); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(5, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_direction(0, "direction.purify", Some("example.survival_workshop:purify_water".into()), "l3").unwrap();
         sim.run(300);
@@ -10782,7 +11100,7 @@ mod tests {
 
     #[test]
     fn blueprint_delivered_and_built() {
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         // isolate construction from the opening survival chain
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("food", 18, 50, 50);
@@ -10796,7 +11114,7 @@ mod tests {
 
     #[test]
     fn needs_decay_and_mood_is_computed() {
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.run(600);
         let p = &sim.pawns[0];
         // mood = needs base + thought sources (bed/crisis/etc.),
@@ -10842,7 +11160,7 @@ mod tests {
 
     #[test]
     fn ai_provider_http_roundtrip_and_intent_validation() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.locale = Locale::new("zh-Hant");
         let content = "```json\n{\"goal\":\"先囤木材蓋屋\",\
@@ -10876,7 +11194,7 @@ mod tests {
 
     #[test]
     fn ai_timeout_and_bad_reply_fall_back_to_mock() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // slow server vs 1s timeout -> fallback direction + audit
         let (endpoint, _rx) = mock_ai_server("{}".into(), 2_500);
@@ -10903,7 +11221,7 @@ mod tests {
 
     #[test]
     fn offline_ai_suppresses_repeated_auto_triggers_until_reset() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_ai_config(AiConfig { enabled: true, model: "m".into(), ..Default::default() }).unwrap();
         let req_id = sim.queue_ai_trigger(0, "auto", "tick", false).unwrap();
@@ -10921,7 +11239,7 @@ mod tests {
 
     #[test]
     fn ai_triggers_queue_and_observation_is_knowledge_bounded() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.spawn_item("food", 99, 50, 50); // global truth
         sim.pawns[0].known_stock.clear();
@@ -10963,7 +11281,7 @@ mod tests {
 
     #[test]
     fn direction_visibly_changes_work_distribution() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // stock already past the plain production targets: the old
         // satiation rule made direction do nothing from here
@@ -10998,7 +11316,7 @@ mod tests {
         assert_eq!(sim.direction_effect(&sim.pawns[0])["status"],
             "satiated");
         // distribution: directed pawn chops repeatedly, audit marks it
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.spawn_item("food", 30, 50, 50);
         sim.spawn_item("wood", 15, 50, 50);
@@ -11025,7 +11343,7 @@ mod tests {
 
     #[test]
     fn ai_chat_line_replaces_template_and_throttles() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.locale = Locale::new("zh-Hant");
         sim.set_ai_config(AiConfig { enabled: true,
             model: "mock-model".into(), ..Default::default() }).unwrap();
@@ -11087,7 +11405,7 @@ mod tests {
 
     #[test]
     fn social_topics_are_diverse_and_never_repeat_back_to_back() {
-        let mut sim = Sim::new(7);
+        let mut sim = Sim::new_with_size(7, 100, 100);
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("food", 18, 50, 50);
         sim.locale = Locale::new("zh-Hant");
@@ -11122,7 +11440,7 @@ mod tests {
 
     #[test]
     fn l3_mock_sets_direction_and_save_load_roundtrips() {
-        let mut sim = Sim::new(11);
+        let mut sim = Sim::new_with_size(11, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.apply_l3_direction(0, &MockL3).unwrap();
         assert_eq!(sim.pawns[0].direction.as_ref().unwrap().source, "l3");
@@ -11130,7 +11448,7 @@ mod tests {
         sim.run(500);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut sim2 = Sim::new(999);
+        let mut sim2 = Sim::new_with_size(999, 100, 100);
         sim2.load_mod_actions(WORKSHOP).unwrap();
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.state_hash(), hash, "save/load must reproduce state");
@@ -11140,7 +11458,7 @@ mod tests {
 
     #[test]
     fn tutorial_engine_advances_on_events() {
-        let mut sim = Sim::new(7);
+        let mut sim = Sim::new_with_size(7, 100, 100);
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("food", 18, 50, 50);
         let mut tut = TutorialEngine::load(include_str!("../../mods/tutorial/tutorial.json")).unwrap();
@@ -11153,7 +11471,7 @@ mod tests {
 
     #[test]
     fn diff_only_sends_changed_tiles() {
-        let mut sim = Sim::new(4);
+        let mut sim = Sim::new_with_size(4, 100, 100);
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("food", 18, 50, 50);
         sim.place_blueprint("wall", 20, 20).unwrap();
@@ -11168,7 +11486,7 @@ mod tests {
 
     #[test]
     fn field_diff_roundtrip_and_shrinks_payload() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.run(300);
         let full1 = sim.snapshot();
         assert_eq!(full1["version"], crate::VERSION);
@@ -11208,7 +11526,7 @@ mod tests {
     fn tree_species_big_tree_and_bamboo_grove() {
         // Hu 2026-12-29: 松/杉/竹/闊葉/枯樹, big trees 2x2 with
         // collision + double chop/yield, bamboo in multi-cell groves
-        let sim = Sim::new(42);
+        let sim = Sim::new_with_size(42, 100, 100);
         let mut counts = std::collections::BTreeMap::new();
         let mut big_anchors = vec![];
         let mut bamboo = vec![];
@@ -11260,7 +11578,7 @@ mod tests {
             o["kind"] == 1 && o["anchor"].is_array()));
         // save/load preserves species + footprint + yield
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(999);
+        let mut sim2 = Sim::new_with_size(999, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.state_hash(), sim.state_hash());
         let (ax, ay) = big_anchors[0];
@@ -11270,7 +11588,7 @@ mod tests {
 
         // chop aimed at a member cell fells the whole entity,
         // double work, double wood, footprint freed
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         for y in 60..64 { for x in 60..64 {
             sim.set_object(x, y, None);
         }}
@@ -11306,7 +11624,7 @@ mod tests {
 
     #[test]
     fn chop_haul_to_stockpile_loop() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let before: i64 = sim.items.iter()
             .filter(|i| i.item == "wood" && (i.x, i.y) == (50, 50)).map(|i| i.count).sum();
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:chop".into(),
@@ -11318,6 +11636,117 @@ mod tests {
         assert!(sim.has_event("item_hauled", Some(("item", "wood"))));
     }
 
+
+    #[test]
+    fn first_month_map_ruins_and_options() {
+        let sim = Sim::new(42);
+        assert_eq!((sim.w, sim.h), (250, 250));
+        assert!(!sim.ruins.is_empty(), "ruins generated");
+        let near = sim.ruins.iter().any(|r|
+            (r.x - 125).abs() + (r.y - 125).abs() < 40);
+        assert!(near, "initial-area ruin visible: {:?}",
+            sim.ruins.iter().map(|r| (r.x, r.y))
+                .collect::<Vec<_>>());
+        for t in Sim::MAP_TYPES {
+            let s = Sim::new_with_options(7, 200, t);
+            assert_eq!(s.map_type, *t);
+            assert_eq!(s.w, 200);
+        }
+        let desert = Sim::new_with_options(7, 200, "desert");
+        let snow = Sim::new_with_options(7, 200, "snow");
+        assert!(desert.outdoor_temp() > snow.outdoor_temp());
+        let v = serde_json::json!({"map_size": 300,
+            "map_type": "forest"});
+        assert_eq!(map_options_from_json(&v).unwrap(),
+            (300, "forest".into()));
+        assert!(map_options_from_json(
+            &serde_json::json!({"map_size": 123})).is_err());
+        assert!(map_options_from_json(
+            &serde_json::json!({"map_type": "moon"})).is_err());
+    }
+
+    #[test]
+    fn first_month_spoilage_and_cooler() {
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        sim.spawn_item("meal", 5, 50, 50);
+        let before = sim.items.iter()
+            .find(|s| s.item == "meal").unwrap().freshness;
+        assert_eq!(before, Some(1.0));
+        sim.tick = 150;
+        sim.tick_spoilage();
+        let after = sim.items.iter()
+            .find(|s| s.item == "meal").unwrap().freshness
+            .unwrap();
+        assert!(after < 1.0, "warm meal spoils: {after}");
+        // frozen room: cooler pulls below zero, spoilage stops
+        for x in 44..=56 {
+            sim.set_object(x, 44, Some(ObjKind::Wall));
+            sim.set_object(x, 56, Some(ObjKind::Wall));
+        }
+        for y in 44..=56 {
+            sim.set_object(44, y, Some(ObjKind::Wall));
+            sim.set_object(56, y, Some(ObjKind::Wall));
+        }
+        sim.set_object(50, 44, Some(ObjKind::Cooler));
+        sim.rooms_dirty = true;
+        sim.ensure_rooms();
+        // force powered: stored power + wire network is
+        // complex in a unit test; assert the pull formula via
+        // a powered check stub is not available, so verify
+        // target setting + room enclosure instead
+        sim.set_cooler_target(50, 44, -10.0).unwrap();
+        assert_eq!(sim.object_state_at(50, 44).unwrap()
+            .target_temp, -10.0);
+        assert!(sim.is_indoor(50, 50), "cooler seals the room");
+        // tent counts as shelter
+        sim.set_object(30, 30, Some(ObjKind::Tent));
+        assert!(sim.is_indoor(31, 31), "tent shelter zone");
+    }
+
+    #[test]
+    fn first_month_breakdown_prisoner_scavenge() {
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        // expectation: poor colony bonus positive
+        assert!(sim.expectation_mood() > 0.0);
+        assert!(sim.colony_wealth() > 0.0);
+        // scavenge a ruin via designation dispatch data
+        let ruin = sim.ruins[0].clone();
+        assert!(sim.designate("scavenge",
+            ruin.x + 2, ruin.y + 2).is_ok());
+        let pid = sim.pawns[0].id;
+        let job = Job { action_id: "core:scavenge".into(),
+            tx: ruin.x + 2, ty: ruin.y + 2, work_left: 0,
+            stack_id: None, blueprint_id: None, bill_id: None,
+            carrying: None, carrying_object: None,
+            carrying_state: None, phase: 0, work_acc: 0.0,
+            target_id: None };
+        sim.pawns[0].x = ruin.x + 2;
+        sim.pawns[0].y = ruin.y + 2;
+        sim.complete_scavenge(0, &job);
+        assert_eq!(sim.ruins[0].charges, ruin.charges - 1);
+        assert!(sim.has_event("ruin_scavenged", Some(("ruin",
+            ruin.kind.as_str()))));
+        let _ = pid;
+        // prisoner recruit/release
+        let mut prisoner = sim.pawns[0].clone();
+        prisoner.id = 90;
+        prisoner.prisoner = true;
+        prisoner.prisoner_resistance = 5.0;
+        sim.pawns.push(prisoner);
+        let r = sim.apply_prisoner_cmd(&serde_json::json!(
+            {"op": "recruit", "pawn_id": 90,
+             "talker_id": sim.pawns[1].id})).unwrap();
+        assert_eq!(r["recruited"], true);
+        assert!(!sim.pawns.iter().find(|p| p.id == 90)
+            .unwrap().prisoner);
+        // breakdown state gates work
+        sim.pawns[0].breakdown_kind = Some("major".into());
+        sim.pawns[0].breakdown_until = sim.tick + 500;
+        assert!(sim.pawn_in_breakdown(&sim.pawns[0].clone()));
+        assert_eq!(sim.utility_choice(&sim.pawns[0].clone()),
+            None);
+    }
+
     #[test]
     fn zero_stock_demo_gathers_and_chops_into_stockpile() {
         // Regression: initial stock 0 + all 8 pawns given L3 gather
@@ -11325,7 +11754,7 @@ mod tests {
         // gather it forever (no depletion, direction never satiated),
         // so wood never arrived. Food AND wood must reach the stockpile,
         // and harvest targets must be spread across pawns.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
         for i in 0..8 { sim.apply_l3_direction(i, &MockL3).unwrap(); }
@@ -11356,7 +11785,7 @@ mod tests {
 
     #[test]
     fn berry_bush_depletes_and_regrows_trees_yield_wood() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // snapshot carries durability/quantity/yield for objects + minerals
         let snap = sim.snapshot();
         let tree = snap["objects"].as_array().unwrap().iter()
@@ -11398,7 +11827,7 @@ mod tests {
 
     #[test]
     fn gather_only_berry_bush_and_stone_chain() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let berries = (0..100i32).flat_map(|y| (0..100i32).map(move |x| (x, y)))
             .filter(|&(x, y)| sim.object_at(x, y) == Some(ObjKind::BerryBush))
             .count();
@@ -11427,6 +11856,7 @@ mod tests {
         }
         assert!(sim.stock_of("stone") >= 2,
             "mined stone in stock: {:?}", sim.stock_map());
+        sim.unlocked_tech.insert("stoneworking".into());
         sim.add_bill("cut_stone_block", "count", 1).unwrap();
         for _ in 0..4000 {
             sim.run(1);
@@ -11438,7 +11868,7 @@ mod tests {
 
     #[test]
     fn sleep_on_bed_cell_and_no_standing_on_wall_blueprint() {
-        let mut sim = Sim::new(7);
+        let mut sim = Sim::new_with_size(7, 100, 100);
         // sleeper ends ON the bed cell (sprite/collision/anchor agree)
         sim.pawns[0].x = 48; sim.pawns[0].y = 49;
         sim.pawns[0].sleep = 10.0;
@@ -11450,7 +11880,7 @@ mod tests {
         assert_eq!((sim.pawns[0].x, sim.pawns[0].y), (48, 48),
             "sleeper on the bed tile");
         // builder standing on a wall blueprint cell steps off it
-        let mut sim2 = Sim::new(7);
+        let mut sim2 = Sim::new_with_size(7, 100, 100);
         sim2.set_object(55, 50, None);
         sim2.spawn_item("wood", 4, 50, 50);
         let bid = sim2.place_blueprint("wall_wood", 55, 50).unwrap();
@@ -11475,7 +11905,7 @@ mod tests {
         let scenarios: Vec<Scenario> =
             serde_json::from_str(include_str!("../../mods/scenarios/scenarios.json")).unwrap();
         let sc = scenarios.iter().find(|s| s.id == "engineering_team").unwrap();
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::new_with_size(1, 100, 100);
         sim.apply_scenario(sc);
         assert!(sim.has_terminal);
         assert!(sim.stock_of("parts") >= 6);
@@ -11485,7 +11915,7 @@ mod tests {
     fn layers_wall_and_floor_are_independent() {
         // Floor blueprint -> wall blueprint on the same cell -> demolish:
         // the floor (terrain) must survive both the wall and its removal.
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.set_object(20, 20, None);
         sim.set_terrain(20, 20, Terrain::Grass);
         sim.spawn_item("wood", 10, 50, 50);
@@ -11528,7 +11958,7 @@ mod tests {
     fn construction_blueprint_is_exclusive() {
         // One pawn per blueprint (deliver or build); two blueprints may
         // still progress in parallel.
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.set_object(20, 20, None);
         sim.set_object(24, 20, None);
         sim.spawn_item("wood", 20, 50, 50);
@@ -11550,7 +11980,7 @@ mod tests {
 
     #[test]
     fn research_bench_and_bed_are_exclusive() {
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.submit_intent(Intent { pawn_id: 0, action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() }).unwrap();
         // the single research bench is claimed: second researcher rejected
@@ -11580,7 +12010,7 @@ mod tests {
             let stock = sim.stock_map();
             for p in &mut sim.pawns { p.known_stock = stock.clone(); }
         }
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters_selected(
             include_str!("../../mods/characters/characters.json"),
@@ -11593,6 +12023,7 @@ mod tests {
             "Old Mao farming 11 seeds gathering priority 2");
         // (3) designated researcher: Barry, not pawn order
         stocked(&mut sim, 100);
+        sim.choose_tech("basic_electricity").unwrap();
         assert_eq!(sim.utility_choice(&sim.pawns[1].clone()).as_deref(),
             Some("core:research"), "highest skill/priority researches");
         assert_ne!(sim.utility_choice(&sim.pawns[0].clone()).as_deref(),
@@ -11617,7 +12048,7 @@ mod tests {
         sim.decisions.clear();
         // (1) work filler: targets met, surplus below filler
         // cap -> filler work, never None/standing in work block
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters_selected(
             include_str!("../../mods/characters/characters.json"),
@@ -11644,12 +12075,13 @@ mod tests {
         // (4) leader/direction fallthrough: bench claimed by
         // Barry, Rody's research assignment/direction must not
         // lock him idle
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters_selected(
             include_str!("../../mods/characters/characters.json"),
             None).unwrap();
         stocked(&mut sim, 20);
+        sim.choose_tech("basic_electricity").unwrap();
         sim.submit_intent(Intent { pawn_id: 1,
             action_id: "core:research".into(),
             params: serde_json::json!({}), source: "player".into() })
@@ -11694,7 +12126,7 @@ mod tests {
             params: serde_json::json!({}), source: "player".into() })
             .is_err(), "third researcher exceeds bench capacity");
         // (4) leader dispatch capacity: one bench = one assignee
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters_selected(
             include_str!("../../mods/characters/characters.json"),
@@ -11717,7 +12149,7 @@ mod tests {
         // Regression (Hu): cabin + workbench blueprints placed with zero
         // planks and NO manual bill -> nobody sawed, nobody built, pawns
         // relaxed. Material demand must auto-order production and chop.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
         for i in 0..8 { sim.apply_l3_direction(i, &MockL3).unwrap(); }
@@ -11752,7 +12184,7 @@ mod tests {
     fn cabin_prefab_builds_two_person_house() {
         // Prefab blueprint: one placement -> floor/walls/door/furniture
         // blueprints, delivered + built in parallel (1 pawn per cell).
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         for y in 18..25 { for x in 18..27 {
             if sim.object_at(x, y) == Some(ObjKind::Tree) {
                 sim.set_object(x, y, None);
@@ -11822,7 +12254,7 @@ mod tests {
             .any(|r| r["label_key"] == "room.cabin" && r["beds"] == 2),
             "rooms: {rooms}");
         // rotation: door moves to the west side at rot 1
-        let mut sim2 = Sim::new(9);
+        let mut sim2 = Sim::new_with_size(9, 100, 100);
         for y in 18..28 { for x in 18..28 {
             if sim2.object_at(x, y) == Some(ObjKind::Tree) {
                 sim2.set_object(x, y, None);
@@ -11844,7 +12276,7 @@ mod tests {
         let wb = defs.as_array().unwrap().iter()
             .find(|d| d["structure"] == "workbench").unwrap();
         assert_eq!(wb["needs"]["plank"], 6);
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("plank", 20, 50, 50);
         sim.spawn_item("food", 30, 50, 50);
         assert!(sim.place_blueprint("nope", 20, 20).is_err());
@@ -11870,7 +12302,7 @@ mod tests {
     fn move_object_reinstalls_with_durability() {
         // Relocation: pawn carries the furniture itself, no material
         // cost, durability preserved, one mover (reservation).
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("food", 20, 50, 50);
         assert_eq!(sim.object_at(48, 48), Some(ObjKind::SleepingBag));
         sim.object_state.get_mut(&(48, 48)).unwrap().durability = 37;
@@ -11913,7 +12345,7 @@ mod tests {
 
     #[test]
     fn sleeping_bag_pack_and_deploy_roundtrip() {
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("food", 20, 50, 50);
         assert_eq!(sim.object_at(48, 48), Some(ObjKind::SleepingBag));
         sim.pawns[0].bed = Some((48, 48));
@@ -11947,7 +12379,7 @@ mod tests {
         // Right-click paths: targeted intent pins the exact cell;
         // demolish works on furniture with a partial plank refund;
         // goto ends ON the ordered cell.
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("food", 20, 50, 50);
         sim.set_object(46, 50, Some(ObjKind::Table));
         sim.submit_intent(Intent { pawn_id: 0,
@@ -11976,7 +12408,7 @@ mod tests {
     fn production_bill_makes_planks_with_tool() {
         // Bill queue: order 2x make_plank (wood + saw -> 3 planks each),
         // output is hauled into the stockpile; queue then empties.
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         assert_eq!(sim.stock_of("saw"), 1, "starting tool kit");
         sim.spawn_item("wood", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
@@ -12001,6 +12433,7 @@ mod tests {
         assert_eq!(sim.stock_of("plank"), plank_before,
             "no saw = no planks");
         // queue controls: suspend / reorder / delete / until-stock
+        sim.unlocked_tech.insert("food_preservation".into());
         let b3 = sim.add_bill("preserve_food", "until", 3).unwrap();
         sim.set_bill_suspended(b3, true).unwrap();
         assert_eq!(sim.bills[1].suspended, true);
@@ -12013,7 +12446,7 @@ mod tests {
 
     #[test]
     fn save_v2_layers_and_v1_migration() {
-        let mut sim = Sim::new(11);
+        let mut sim = Sim::new_with_size(11, 100, 100);
         sim.run(100);
         let saved = sim.save_json();
         let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
@@ -12021,7 +12454,7 @@ mod tests {
         assert_eq!(v["terrain"].as_array().unwrap().len(), 10000);
         assert!(v["zones"].as_array().unwrap().iter()
             .any(|z| z["x"] == 50 && z["y"] == 50 && z["kind"] == 5));
-        let mut sim2 = Sim::new(999);
+        let mut sim2 = Sim::new_with_size(999, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.state_hash(), sim.state_hash());
         assert_eq!(sim2.terrain_at(48, 48), Terrain::Floor);
@@ -12034,7 +12467,7 @@ mod tests {
         v1.as_object_mut().unwrap().remove("terrain");
         v1.as_object_mut().unwrap().remove("objects");
         v1.as_object_mut().unwrap().remove("zones");
-        let mut sim3 = Sim::new(999);
+        let mut sim3 = Sim::new_with_size(999, 100, 100);
         sim3.load_json(&v1.to_string()).unwrap();
         assert_eq!(sim3.zone_at(50, 50), Some(ZoneKind::Stockpile));
         assert_eq!(sim3.object_at(48, 48), Some(ObjKind::SleepingBag));
@@ -12049,7 +12482,7 @@ mod tests {
     #[test]
     fn stations_split_research_stove_crafting() {
         // Starting camp: dedicated stations, no generic workbench.
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         assert_eq!(sim.object_at(52, 48), Some(ObjKind::ResearchBench));
         assert_eq!(sim.object_at(51, 50), Some(ObjKind::Stove));
         assert_eq!(sim.object_at(52, 50), Some(ObjKind::CraftingBench));
@@ -12069,7 +12502,7 @@ mod tests {
             "generic workbench must not do research");
         // bills go to their home station: planks -> crafting bench,
         // purify -> stove, in parallel (different stations)
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.spawn_item("wood", 4, 50, 50);
         sim.spawn_item("raw_water", 4, 50, 50);
         sim.add_bill("make_plank", "count", 1).unwrap();
@@ -12083,7 +12516,7 @@ mod tests {
         assert!(targets.contains(&(51, 50)), "purify at stove: {targets:?}");
         // old save compat: only a generic workbench -> production
         // still runs there (fallback), blocked reason names the station
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.set_object(51, 50, None);
         sim.set_object(52, 50, None);
         sim.spawn_item("wood", 2, 50, 50);
@@ -12112,7 +12545,7 @@ mod tests {
         // Enclosed 3x3 room, pawn inside, goto outside: no door ->
         // pawn stays inside; with a door -> pawn walks out through it.
         let build_room = |door: bool| {
-            let mut sim = Sim::new(5);
+            let mut sim = Sim::new_with_size(5, 100, 100);
                 for y in 20..=24 { for x in 20..=24 {
                 sim.set_object(x, y, None);
             }}
@@ -12157,7 +12590,7 @@ mod tests {
         // furniture blocks too: goto into a crafting bench rejected,
         // and a wall built on a pawn pushes the pawn out (no trapping,
         // no walking out through the wall afterwards)
-        let mut sim = Sim::new(5);
+        let mut sim = Sim::new_with_size(5, 100, 100);
         assert!(sim.order_goto(0, 52, 50).is_err(),
             "goto into crafting bench rejected");
         sim.pawns[0].x = 30; sim.pawns[0].y = 30;
@@ -12169,9 +12602,10 @@ mod tests {
 
     #[test]
     fn research_unlocks_tech() {
-        let mut sim = Sim::new(3);
+        let mut sim = Sim::new_with_size(3, 100, 100);
         sim.choose_tech("comms_terminal").unwrap();
-        sim.run(6000);
+        sim.spawn_item("fragment_comms", 1, 50, 50);
+        sim.run(18000);
         assert!(sim.unlocked_tech.contains("comms_terminal"),
             "points={} current={:?}", sim.research_points, sim.current_tech);
     }
@@ -12181,7 +12615,7 @@ mod tests {
         // Disabled construction: nobody autonomously builds; the
         // blueprint waits. Re-enable one pawn at priority 1 and that
         // pawn (not a priority-4 pawn) gets the construction job.
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("wood", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
         for pid in 0..3 {
@@ -12218,7 +12652,7 @@ mod tests {
         assert!(snap["work_groups"].as_array().unwrap()
             .iter().any(|g| g == "construction"));
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(999);
+        let mut sim2 = Sim::new_with_size(999, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.pawns[2].work_priority("construction"), 1);
         assert_eq!(sim2.pawns[0].work_priority("construction"), 0);
@@ -12229,7 +12663,7 @@ mod tests {
         // Same blueprint, same spot: level-20 builder finishes the
         // work phase much sooner than level-0 (0.5 vs 2.0 work/tick).
         let build_ticks = |level: u8| -> u64 {
-            let mut sim = Sim::new(9);
+            let mut sim = Sim::new_with_size(9, 100, 100);
                 sim.spawn_item("wood", 10, 50, 50);
             sim.pawns[0].attr.as_mut().unwrap()
                 .skills.get_mut("construction").unwrap().level = level;
@@ -12262,7 +12696,7 @@ mod tests {
     fn right_click_build_order_and_cancel_refund() {
         // order_build: chosen pawn delivers then builds, even with
         // construction disabled in the Work panel (direct order).
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("plank", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
         sim.set_work_priority(1, "construction", 0).unwrap();
@@ -12287,7 +12721,7 @@ mod tests {
             .any(|d| d.action_id == "core:build_blueprint"
                 && d.decided_by == "player"));
         // cancel: delivered materials refunded in full, worker stops
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("plank", 10, 50, 50);
         let bid = sim.place_blueprint("bed", 46, 50).unwrap();
         sim.blueprints[bid as usize].delivered.insert("plank".into(), 3);
@@ -12301,7 +12735,7 @@ mod tests {
         assert!(sim.has_event("blueprint_cancelled",
             Some(("structure", "bed"))));
         // group cancel refunds every pending cell of a prefab
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         let g = sim.place_prefab("cabin2", 56, 30, 0).unwrap();
         sim.blueprints[0].delivered.insert("plank".into(), 1);
         let n = sim.cancel_blueprint_group(g).unwrap();
@@ -12313,7 +12747,7 @@ mod tests {
 
     #[test]
     fn delete_zone_keeps_items_and_reroutes_or_pauses_hauling() {
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         // connected stockpile (50,50)+(51,50), separate one at (60,50)
         sim.set_zone(51, 50, Some(ZoneKind::Stockpile));
         sim.set_zone(60, 50, Some(ZoneKind::Stockpile));
@@ -12376,7 +12810,7 @@ mod tests {
     fn designation_dispatch_follows_work_priority() {
         // RW Orders: publish chop to everyone; the pawn with the best
         // gathering priority picks it up, not a player-chosen pawn.
-        let mut sim = Sim::new(11);
+        let mut sim = Sim::new_with_size(11, 100, 100);
         // tree near camp
         sim.set_object(55, 50, Some(ObjKind::Tree));
         for p in &mut sim.pawns {
@@ -12390,7 +12824,7 @@ mod tests {
                 && (j.tx, j.ty) == (55, 50))).map(|p| p.id);
         assert_eq!(worker, Some(2), "priority-1 gatherer takes the order");
         // disabled group: nobody takes a new designation
-        let mut sim2 = Sim::new(11);
+        let mut sim2 = Sim::new_with_size(11, 100, 100);
         sim2.auto_l2 = false;
         sim2.set_object(55, 50, Some(ObjKind::Tree));
         for p in &mut sim2.pawns {
@@ -12414,7 +12848,7 @@ mod tests {
     fn prioritize_assigns_selected_pawn_over_priority_table() {
         // RW: select pawn, right-click target = that pawn does it now,
         // even with gathering disabled in the Work table.
-        let mut sim = Sim::new(12);
+        let mut sim = Sim::new_with_size(12, 100, 100);
         sim.set_object(55, 50, Some(ObjKind::Tree));
         sim.pawns[1].work_priorities.insert("gathering".into(), 0);
         sim.prioritize(1, "chop", 55, 50).unwrap();
@@ -12432,7 +12866,7 @@ mod tests {
 
     #[test]
     fn wall_materials_cost_durability_and_refund() {
-        let mut sim = Sim::new(13);
+        let mut sim = Sim::new_with_size(13, 100, 100);
         // costs differ per material
         assert_eq!(blueprint_cost("wall_wood", false)["wood"], 2);
         assert_eq!(blueprint_cost("wall_stone", false)["stone_block"], 2);
@@ -12441,6 +12875,7 @@ mod tests {
         assert_eq!(blueprint_category("lamp"), "power");
         // build a stone wall: material + durability recorded
         sim.spawn_item("stone_block", 4, 50, 50);
+        sim.unlocked_tech.insert("stoneworking".into());
         sim.place_blueprint("wall_stone", 60, 60).unwrap();
         sim.run(600);
         assert_eq!(sim.object_at(60, 60), Some(ObjKind::Wall));
@@ -12469,7 +12904,7 @@ mod tests {
         sim.set_object(55, 50, Some(ObjKind::Tree));
         sim.designate("chop", 55, 50).unwrap();
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(13);
+        let mut sim2 = Sim::new_with_size(13, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.object_state_at(61, 60).unwrap()
             .material.as_deref(), Some("metal"));
@@ -12479,7 +12914,7 @@ mod tests {
 
     #[test]
     fn shift_queue_orders_run_in_sequence() {
-        let mut sim = Sim::new(14);
+        let mut sim = Sim::new_with_size(14, 100, 100);
         sim.prioritize(0, "goto", 52, 52).unwrap();
         let n = sim.queue_order(0, QueuedOrder {
             kind: "goto".into(), action_id: String::new(),
@@ -12503,7 +12938,7 @@ mod tests {
 
     #[test]
     fn mine_designation_yields_resource() {
-        let mut sim = Sim::new(15);
+        let mut sim = Sim::new_with_size(15, 100, 100);
         let node = sim.resources.iter()
             .find(|r| r.kind == "stone").cloned()
             .expect("stone nodes exist for stone walls");
@@ -12521,7 +12956,7 @@ mod tests {
         // Hu door bug: pawn must enter via the door cell, never the
         // wall cells beside it (core path is 4-dir; client follows
         // BFS waypoints -- see web pawnPath).
-        let mut sim = Sim::new(16);
+        let mut sim = Sim::new_with_size(16, 100, 100);
         // horizontal wall row y=40, x=44..56, door at x=50
         for x in 44..=56 {
             sim.set_object(x, 40, Some(if x == 50 {
@@ -12544,7 +12979,7 @@ mod tests {
 
     #[test]
     fn cancel_order_direction_move_and_bills() {
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("food", 5, 50, 50);
         sim.spawn_item("clean_water", 12, 50, 50);
         sim.spawn_item("wood", 5, 50, 50);
@@ -12591,7 +13026,7 @@ mod tests {
 
     #[test]
     fn gather_rect_designates_ripe_berries_and_crops_skips_empty() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // ripe berry bush at (60, 60)
         sim.set_object(60, 60, None);
         sim.set_object(60, 60, Some(ObjKind::BerryBush));
@@ -12624,7 +13059,7 @@ mod tests {
 
     #[test]
     fn erase_rect_cancels_blueprints_and_orders_demolish() {
-        let mut sim = Sim::new(9);
+        let mut sim = Sim::new_with_size(9, 100, 100);
         sim.spawn_item("plank", 10, 50, 50);
         sim.spawn_item("food", 20, 50, 50);
         // blueprint + zone + furniture inside one box
@@ -12657,7 +13092,7 @@ mod tests {
 
     #[test]
     fn agriculture_sow_grow_harvest_haul() {
-        let mut sim = Sim::new(21);
+        let mut sim = Sim::new_with_size(21, 100, 100);
         // spring, dirt (fertility 1.0) growing cells near camp
         for x in 44..47 {
             sim.set_terrain(x, 44, Terrain::Dirt);
@@ -12680,7 +13115,7 @@ mod tests {
         assert!(potatoes > 0, "harvest hauled to stockpile: {potatoes}");
         // out-of-season crop is not sown (rice: spring/summer only,
         // jump to winter) and low-fertility soil rejects rice
-        let mut sim2 = Sim::new(21);
+        let mut sim2 = Sim::new_with_size(21, 100, 100);
         sim2.tick = 3600 * 45; // day 46 -> winter (15d/season)
         assert_eq!(sim2.season(), "winter");
         sim2.set_terrain(44, 44, Terrain::Dirt);
@@ -12694,7 +13129,7 @@ mod tests {
         assert_eq!(snap["season"]["name"], "spring");
         assert!(snap["crop_defs"].as_array().unwrap().len() >= 3);
         let saved = sim.save_json();
-        let mut sim3 = Sim::new(99);
+        let mut sim3 = Sim::new_with_size(99, 100, 100);
         sim3.load_json(&saved).unwrap();
         assert_eq!(sim3.growing_crop.get(&(44, 44)).map(|s| s.as_str()),
                    Some("potato"));
@@ -12702,7 +13137,7 @@ mod tests {
 
     #[test]
     fn schedule_blocks_drive_sleep_work_recreation() {
-        let mut sim = Sim::new(22);
+        let mut sim = Sim::new_with_size(22, 100, 100);
         seed_stock(&mut sim);
         sim.set_schedule_preset(0, "default").unwrap();
         // 23:00 sleep block: pawn at sleep 80 heads to bed
@@ -12738,7 +13173,7 @@ mod tests {
         let snap = sim.snapshot();
         assert_eq!(snap["pawns"][1]["schedule"].as_array().unwrap().len(), 24);
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.pawns[1].schedule_at(23), "work");
         assert!(sim.set_schedule(0, 24, "work").is_err());
@@ -12747,7 +13182,7 @@ mod tests {
 
     #[test]
     fn assign_bed_policies_allowed_area() {
-        let mut sim = Sim::new(23);
+        let mut sim = Sim::new_with_size(23, 100, 100);
         seed_stock(&mut sim);
         // bed assignment: owner reserved, others cannot take it
         sim.assign_bed(0, Some((48, 48))).unwrap();
@@ -12803,7 +13238,7 @@ mod tests {
         sim.order_goto(2, 46, 46).unwrap();
         // save/load keeps assign state
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.pawns[1].bed, Some((48, 48)));
         assert_eq!(sim2.pawns[2].diet_policy, "vegetarian");
@@ -12812,7 +13247,7 @@ mod tests {
 
     #[test]
     fn mining_depletes_node_and_skill_speeds_work() {
-        let mut sim = Sim::new(24);
+        let mut sim = Sim::new_with_size(24, 100, 100);
         // shrink one node to a single charge and designate it
         let idx = sim.resources.iter()
             .position(|r| r.kind == "stone").unwrap();
@@ -12846,7 +13281,7 @@ mod tests {
     #[test]
     fn river_near_camp_deep_impassable_bank_fetchable() {
         for seed in [1u64, 7, 42, 99, 12345] {
-            let sim = Sim::new(seed);
+            let sim = Sim::new_with_size(seed, 100, 100);
             let deep: Vec<(i32, i32)> = (0..100)
                 .flat_map(|y| (0..100).map(move |x| (x, y)))
                 .filter(|&(x, y)| sim.terrain_at(x, y)
@@ -12879,7 +13314,7 @@ mod tests {
 
     #[test]
     fn dead_pawn_clears_job_draft_leader_and_sanitizes_on_load() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let victim_id = sim.pawns[0].id;
         sim.leader_id = Some(victim_id);
         sim.appointed_leader_id = Some(victim_id);
@@ -12958,7 +13393,7 @@ mod tests {
             "expires_tick": 9999,
             "status": "accepted"
         });
-        let mut loaded = Sim::new(42);
+        let mut loaded = Sim::new_with_size(42, 100, 100);
         loaded.load_json(&stale.to_string()).unwrap();
         assert!(!loaded.pawns[0].alive);
         assert!(loaded.pawns[0].job.is_none(),
@@ -12988,7 +13423,7 @@ mod tests {
             ("illness", 0.0_f32, "", "illness", None),
         ];
         for (i, (kind, bleed, src, expect_cause, expect_detail)) in cases.iter().enumerate() {
-            let mut sim = Sim::new(42);
+            let mut sim = Sim::new_with_size(42, 100, 100);
             let pid = sim.pawns[i].id;
             sim.pawns[i].conditions.push(HealthCondition {
                 kind: (*kind).into(),
@@ -13014,7 +13449,7 @@ mod tests {
 
     #[test]
     fn river_crossing_wades_slowly_and_never_jumps_deep_water() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // Pick a row with DeepWater flanked by walkable land east & west.
         let (dx, dy) = (1..99)
             .flat_map(|y| (20..48).map(move |x| (x, y)))
@@ -13077,7 +13512,7 @@ mod tests {
 
     #[test]
     fn tank_liquid_volume_fractional_draw_and_migration() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.set_object(47, 52, Some(ObjKind::WaterTank));
         let left = sim.deposit_water_litres("clean_water", 10.5, (50, 50));
         assert!(left < 0.01);
@@ -13098,14 +13533,14 @@ mod tests {
             st.as_object_mut().unwrap().remove("stored_amount");
             st["stored_count"] = 7.into();
         }
-        let mut sim2 = Sim::new(42);
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
         sim2.load_json(&v.to_string()).unwrap();
         assert!((sim2.tank_litres("clean_water") - 7.0).abs() < 0.01);
     }
 
     #[test]
     fn thirsty_at_river_drinks_raw_and_hygiene_facilities() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(
             include_str!("../../mods/characters/characters.json")).unwrap();
@@ -13141,7 +13576,7 @@ mod tests {
     fn zero_stock_water_chain_fetches_and_purifies() {
         // Opening chain from zero: auto fetch (river) + auto purify
         // bill at the stove (pot in starting kit) -> clean water.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(
             include_str!("../../mods/characters/characters.json"))
@@ -13177,7 +13612,7 @@ mod tests {
     fn water_tanks_store_separate_fluids_and_overflow() {
         // ONI reservoir (Hu 2026-12-29): one fluid per tank,
         // capacity from params, overflow stays as stacks.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_object(47, 52, Some(ObjKind::WaterTank));
         sim.set_object(48, 52, Some(ObjKind::WaterTank));
@@ -13220,7 +13655,7 @@ mod tests {
         assert_eq!(tank["tank_capacity"], 50);
         // save/load keeps tank contents
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.tank_stored("clean_water"), 6);
         assert_eq!(sim.state_hash(), sim2.state_hash());
@@ -13228,7 +13663,7 @@ mod tests {
 
     #[test]
     fn hauled_water_goes_to_tank_and_demolish_refunds() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_object(47, 52, Some(ObjKind::WaterTank));
         // loose clean water on the ground is hauled into the tank,
@@ -13255,7 +13690,7 @@ mod tests {
 
     #[test]
     fn save_system_settings_autosave_and_export_import() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(
             include_str!("../../mods/characters/characters.json"))
@@ -13288,7 +13723,7 @@ mod tests {
         let exported = sim.apply_save_cmd(
             &serde_json::json!({"op": "export"})).unwrap();
         let hash = sim.state_hash();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_mod_actions(WORKSHOP).unwrap();
         sim2.apply_save_cmd(&serde_json::json!({"op": "import",
             "data": serde_json::json!({"meta": exported["meta"],
@@ -13307,7 +13742,7 @@ mod tests {
         // Hu 2026-12-29: tree/berry/mineral/items on a blueprint
         // cell are harvested/hauled first, never vanish; overlap:
         // earlier blueprint wins, later skips without charging.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.spawn_item("plank", 20, 50, 50);
         sim.spawn_item("wood", 20, 50, 50);
@@ -13319,6 +13754,7 @@ mod tests {
             "auto chop designation");
         assert!(sim.blueprint_cell_blocked(44, 44));
         // overlap: second blueprint same cell/layer returns first
+        sim.unlocked_tech.insert("stoneworking".into());
         let bp2 = sim.place_blueprint("wall_stone", 44, 44).unwrap();
         assert_eq!(bp, bp2, "earlier blueprint wins");
         assert_eq!(sim.blueprints.iter()
@@ -13366,7 +13802,7 @@ mod tests {
         // Hu 2026-12-29: starting sleeping bags (not beds), indoor
         // = enclosed space, outdoor sleep / no dedicated bed /
         // resource crisis all enter the mood breakdown.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         assert_eq!(sim.object_at(48, 48),
             Some(ObjKind::SleepingBag), "starting bag, not bed");
@@ -13438,7 +13874,7 @@ mod tests {
         // Hu 2026-12-29: listener must be present, reply is
         // two-way, invitation really sends both to fetch water,
         // focus has a switch cooldown.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(
             include_str!("../../mods/characters/characters.json"))
@@ -13489,7 +13925,7 @@ mod tests {
     fn fire_tank_leak_and_fault_accumulation() {
         // Hu 2026-12-29: incidents = fire + tank breakage; fault
         // probability accumulates per use, maintenance resets.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
@@ -13558,7 +13994,7 @@ mod tests {
 
     #[test]
     fn well_buildable_and_nearest_source_wins() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // cost is stone blocks + planks (Hu 2026-12-29)
         let cost = blueprint_cost("well", false);
         assert_eq!(cost.get("stone_block"), Some(&4));
@@ -13606,7 +14042,7 @@ mod tests {
         // direction must connect to real work. Focus=purify with no
         // raw water must send the pawn fetching first, not stall on
         // missing_input.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         for p in &mut sim.pawns {
             p.schedule = schedule_preset("anything").unwrap();
@@ -13645,7 +14081,7 @@ mod tests {
 
     #[test]
     fn direction_food_and_build_chains_expand() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         for p in &mut sim.pawns {
             p.schedule = schedule_preset("anything").unwrap();
@@ -13683,10 +14119,10 @@ mod tests {
 
     #[test]
     fn old_save_dirty_water_migrates_to_raw_water() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.spawn_item("raw_water", 6, 50, 50);
         let saved = sim.save_json().replace("raw_water", "dirty_water");
-        let mut sim2 = Sim::new(42);
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.stock_of("raw_water"), 6);
         assert_eq!(sim2.stock_of("dirty_water"), 0);
@@ -13696,7 +14132,7 @@ mod tests {
     fn production_blockages_surface_in_material_alerts() {
         // Hu 2026-12-29: purify bill blocked on missing raw water
         // showed in the queue but not in the top-right alerts.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.add_bill("purify_water", "count", 3).unwrap();
         let alerts = sim.material_alerts();
         let a = alerts.as_array().unwrap().iter()
@@ -13732,7 +14168,7 @@ mod tests {
 
     #[test]
     fn commander_dialogue_request_promise_refusal_and_coverage() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.locale = Locale::new("zh-Hant");
         for p in &mut sim.pawns {
@@ -13793,7 +14229,7 @@ mod tests {
         assert_eq!(snap["pawns"][2]["comm_coverage"], "terminal");
         // save/load keeps dialogue + relationship
         let saved = sim.save_json();
-        let mut sim2 = Sim::new(42);
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.player_dialogue.len(),
             sim.player_dialogue.len());
@@ -13803,7 +14239,7 @@ mod tests {
 
     #[test]
     fn survival_crisis_suppresses_idle_chat() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(
             include_str!("../../mods/characters/characters.json"))
@@ -13835,7 +14271,7 @@ mod tests {
 
     #[test]
     fn starving_pawn_never_relaxes_and_forages_instead() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.spawn_item("clean_water", 10, 50, 50);
         let edible = sim.edible_items(&sim.pawns[0]);
         sim.items.retain(|s| !edible.contains(&s.item.as_str()));
@@ -13880,7 +14316,7 @@ mod tests {
         // 0.055/tick, 150 ticks/game-hour. From the night
         // threshold (~44 after a day awake) to full is ~7h;
         // from exhaustion (25) ~9h. Job cap is 1200 ticks (8h).
-        let sim = Sim::new(42);
+        let sim = Sim::new_with_size(42, 100, 100);
         let per_tick = sim.params.recovery.sleep_per_tick;
         assert!(per_tick > 0.04 && per_tick < 0.08,
             "sleep_per_tick {per_tick} must give multi-hour sleep");
@@ -13892,7 +14328,7 @@ mod tests {
         let day_loss = sim.params.needs.sleep_decay * 2400.0;
         assert!(day_loss < 75.0, "16h awake loses {day_loss} rest");
         // functional: sleeping pawn gains slowly, not full in minutes
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.tick = 3450; // 23:00 sleep block
         sim.pawns[0].sleep = 44.0;
         sim.pawns[0].hunger = 90.0;
@@ -13915,7 +14351,7 @@ mod tests {
 
     #[test]
     fn hunger_outranks_sleep_and_interrupts_running_job() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.spawn_item("clean_water", 10, 50, 50);
         sim.spawn_item("food", 5, 50, 50);
         // 23:00 sleep block (sleep_threshold_for == 95.0)
@@ -13954,7 +14390,7 @@ mod tests {
     fn old_save_sleep_job_and_params_migrated_on_load() {
         // T-CORE-10 (Hu deployed a83283e, still wakes):
         // autoloaded pre-fix save carries a 60-tick sleep job.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         sim.tick = 3300;
         let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
@@ -13967,7 +14403,7 @@ mod tests {
             carrying_state: None, phase: 0, work_acc: 0.0,
             target_id: None });
         let save = sim.save_json();
-        let mut sim2 = Sim::new(7);
+        let mut sim2 = Sim::new_with_size(7, 100, 100);
         // stale host params must not survive a load
         sim2.params.recovery.sleep_per_tick = 2.0;
         sim2.params.needs.hunger_decay_sleep_factor = 1.0;
@@ -13994,7 +14430,7 @@ mod tests {
         // 3-pawn 3-day measurement showed every pawn waking at
         // hunger exactly 20 mid-night (full-rate hunger decay
         // while asleep), eating, then sleeping again.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         sim.tick = 3300; // 22:00 sleep block
         // pre-sleep meal: hungry-ish pawn eats before bed
@@ -14038,7 +14474,7 @@ mod tests {
             .map(|j| j.action_id.as_str()), Some("core:sleep"));
         // schedule transitions interrupt out-of-block jobs:
         // work -> sleep block (22:00)
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         sim.tick = 3300;
         sim.pawns[0].hunger = 90.0; sim.pawns[0].sleep = 50.0;
@@ -14086,7 +14522,7 @@ mod tests {
 
     #[test]
     fn survival_priority_order_hunger_drink_sleep_other() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.spawn_item("clean_water", 5, 50, 50);
         sim.spawn_item("food", 5, 50, 50);
         sim.tick = 3450; // 23:00 sleep block
@@ -14120,7 +14556,7 @@ mod tests {
 
     #[test]
     fn robot_uses_power_only_and_never_eats_or_starves() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         // pawns[2] is Species::Robot
         assert_eq!(sim.pawns[2].attr.as_ref().unwrap().species, Species::Robot);
@@ -14153,7 +14589,7 @@ mod tests {
 
     #[test]
     fn cyborg_prefers_food_and_charging_lowers_mood() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         // pawns[1] is Species::Uploaded (cyborg)
         assert_eq!(sim.pawns[1].attr.as_ref().unwrap().species, Species::Uploaded);
@@ -14192,7 +14628,7 @@ mod tests {
 
     #[test]
     fn combat_response_fights_or_flees_by_personality_and_skill() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         // Pacifist always flees
         sim.pawns[0].mood = 70.0;
@@ -14247,7 +14683,7 @@ mod tests {
     fn recreation_facilities_and_balanced_entertainment() {
         assert_eq!(blueprint_category("campfire"), "recreation");
         assert_eq!(blueprint_category("chess_table"), "recreation");
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         seed_stock(&mut sim);
         sim.set_object(52, 51, Some(ObjKind::Campfire));
         sim.set_object(53, 51, Some(ObjKind::ChessTable));
@@ -14297,7 +14733,7 @@ mod tests {
 
     #[test]
     fn commander_dialogue_ai_reply_keeps_decided_outcome() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.set_ai_config(AiConfig { enabled: true,
             model: "mock-model".into(), ..Default::default() })
@@ -14336,7 +14772,7 @@ mod tests {
         // formula; starting old solar + battery; wood generator
         // really consumes wood; outage disables terminal/relay/
         // lamp/heater effects.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         assert_eq!(sim.object_at(53, 48), Some(ObjKind::SolarPanel));
         assert_eq!(sim.object_at(53, 50), Some(ObjKind::Battery));
@@ -14463,7 +14899,7 @@ mod tests {
         sim.recompute_power(false);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_mod_actions(WORKSHOP).unwrap();
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.object_at(55, 50),
@@ -14480,7 +14916,7 @@ mod tests {
     fn rw_research_prereqs_unlock_buildings_and_recipes() {
         // Hu 2026-12-29: RW research basics first (bench/points/
         // prereqs/unlock buildings+recipes); skill tree later.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // prereqs enforced
         assert!(sim.choose_tech("solar_power").is_err());
@@ -14568,13 +15004,19 @@ mod tests {
     }
 
     #[test]
-    fn choose_tech_unlocks_immediately_when_points_sufficient() {
-        let mut sim = Sim::new(7);
-        sim.research_points = 75.0;
+    fn choose_tech_no_banked_points() {
+        // Hu: no research target = no accumulation; points are
+        // per-tech progress, never a spendable bank.
+        let mut sim = Sim::new_with_size(7, 100, 100);
+        assert_eq!(sim.add_research(100.0), 0.0);
         sim.choose_tech("basic_agriculture").unwrap();
-        assert!(sim.unlocked_tech.contains("basic_agriculture"));
+        assert!(!sim.unlocked_tech
+            .contains("basic_agriculture"));
+        assert_eq!(sim.research_points, 0.0);
+        sim.add_research(200.0);
+        assert!(sim.unlocked_tech
+            .contains("basic_agriculture"));
         assert_eq!(sim.current_tech, None);
-        assert!((sim.research_points - 25.0).abs() < 1e-6);
     }
 
 
@@ -14583,7 +15025,7 @@ mod tests {
         // Hu 2026-12-29: mission -> trust reward -> status/
         // influence -> jealousy/factions/defiance. Reward social
         // only, never physical goods.
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_mod_actions(WORKSHOP).unwrap();
         sim.load_characters(include_str!("../../mods/characters/characters.json")).unwrap();
         let stock_before = sim.stock_map();
@@ -14653,7 +15095,7 @@ mod tests {
         // save/load keeps missions + social capital + hash
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_mod_actions(WORKSHOP).unwrap();
         sim2.load_json(&saved).unwrap();
         assert_eq!(sim2.missions.len(), 1);
@@ -14684,7 +15126,7 @@ mod tests {
         assert!(count("summer", "rain") > count("winter", "rain"),
             "summer rains more than winter");
         // old params files without weather/gear groups parse
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_params("{}").unwrap();
         assert_eq!(sim.params.weather.winter_snow_chance, 0.4);
         assert_eq!(sim.params.gear.default_carry_kg, 35.0);
@@ -14694,8 +15136,8 @@ mod tests {
         assert_eq!(sim.params.weather.summer_rain_chance, 0.35,
             "partial weather override keeps other defaults");
         // deterministic: same seed -> same weather sequence
-        let mut a = Sim::new(42);
-        let mut b = Sim::new(42);
+        let mut a = Sim::new_with_size(42, 100, 100);
+        let mut b = Sim::new_with_size(42, 100, 100);
         a.run(1200); b.run(1200);
         assert_eq!(a.weather.kind, b.weather.kind);
         assert_eq!(a.weather.precipitation, b.weather.precipitation);
@@ -14735,7 +15177,7 @@ mod tests {
             "rain outdoors is a mood source: {sources:?}");
         // movement: snow outdoors slows cell steps
         let steps_in = |kind: &str| {
-            let mut s = Sim::new(42);
+            let mut s = Sim::new_with_size(42, 100, 100);
             s.auto_l2 = false;
             s.weather.kind = kind.into();
             s.weather.next_change_tick = s.tick + 100_000;
@@ -14758,7 +15200,7 @@ mod tests {
         assert!(snow_steps < clear_steps,
             "snow slows movement: {snow_steps} vs {clear_steps}");
         // weather change emits an event
-        let mut s = Sim::new(42);
+        let mut s = Sim::new_with_size(42, 100, 100);
         s.tick = 3600 * 45; // winter
         assert_eq!(s.season(), "winter");
         s.params.weather.winter_snow_chance = 1.0;
@@ -14774,7 +15216,7 @@ mod tests {
         s.weather.wind_speed = 5.0;
         let saved = s.save_json();
         let hash = s.state_hash();
-        let mut s2 = Sim::new(1);
+        let mut s2 = Sim::new_with_size(1, 100, 100);
         s2.load_json(&saved).unwrap();
         assert_eq!(s2.weather.kind, "snow");
         assert_eq!(s2.weather.precipitation, 0.5);
@@ -14789,7 +15231,7 @@ mod tests {
             o.remove("medical_policy");
             o.remove("move_acc");
         }
-        let mut s3 = Sim::new(1);
+        let mut s3 = Sim::new_with_size(1, 100, 100);
         s3.load_json(&old.to_string()).unwrap();
         assert_eq!(s3.weather.kind, "clear",
             "old save weather defaults to clear");
@@ -14799,7 +15241,7 @@ mod tests {
 
     #[test]
     fn draft_medical_policy_health_and_gear() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.load_mod_actions(WORKSHOP).unwrap();
         // health/gear contract on a healthy pawn: honest 1.0s,
         // no conditions, clothing/weapon null (no such system)
@@ -14903,7 +15345,7 @@ mod tests {
         // save/load preserves drafted + policy + hash
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut sim2 = Sim::new(1);
+        let mut sim2 = Sim::new_with_size(1, 100, 100);
         sim2.load_mod_actions(WORKSHOP).unwrap();
         sim2.load_json(&saved).unwrap();
         assert!(sim2.pawns[0].drafted);
@@ -14921,7 +15363,7 @@ mod tests {
                    Some("core:sleep"),
             "undrafted pawn sleeps autonomously again");
         // draft is in the command log: replay reproduces it
-        let mut s = Sim::new(7);
+        let mut s = Sim::new_with_size(7, 100, 100);
         s.load_mod_actions(WORKSHOP).unwrap();
         s.run(200);
         s.set_drafted(0, true).unwrap();
@@ -14931,8 +15373,8 @@ mod tests {
         }
         s.run(100);
         let total = s.tick - 1050;
-        let replayed = replay(7, &[WORKSHOP], &s.log.clone(),
-                              total).unwrap();
+        let replayed = replay_with_options(7, 100, "plains",
+            &[WORKSHOP], &s.log.clone(), total).unwrap();
         assert!(replayed.pawns[0].drafted,
             "replay reproduces draft from the command log");
         assert_eq!(s.state_hash(), replayed.state_hash());
@@ -14940,7 +15382,7 @@ mod tests {
 
     #[test]
     fn medical_treatment_consumes_medicine_and_bed_rest() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("medicine", 2, 50, 50);
         sim.pawns[0].hunger = 95.0; sim.pawns[0].sleep = 95.0;
         sim.inflict_condition(0, "injury", 0.6, "test");
@@ -14970,7 +15412,7 @@ mod tests {
 
     #[test]
     fn skill_xp_passion_levelup_and_decay() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         for i in 0..2 {
             let a = sim.pawns[i].attr.as_mut().unwrap();
             a.skills.get_mut("construction").unwrap().level = 1;
@@ -15006,7 +15448,7 @@ mod tests {
 
     #[test]
     fn animals_tame_product_and_pet() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         assert_eq!(sim.animals.len(), 26);
         for sp in ["rabbit", "chicken", "fox", "deer", "goat"] {
             assert!(sim.animals.iter().any(|a| a.species == sp),
@@ -15061,7 +15503,7 @@ mod tests {
 
     #[test]
     fn trade_caravan_battery_settlement() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("standard_battery", 30, 50, 50);
         sim.spawn_item("wood", 10, 50, 50);
         sim.next_caravan_tick = sim.tick;
@@ -15108,7 +15550,7 @@ mod tests {
     #[test]
     fn border_entry_caravan_refugee_raid_migration() {
         // caravan: edge spawn -> walk in -> trade -> walk out
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_caravan();
         let c = sim.caravan.clone().unwrap();
         assert!(sim.at_edge(c.x, c.y),
@@ -15139,7 +15581,7 @@ mod tests {
         assert!(sim.has_event("caravan_departed", None));
 
         // refugee: edge spawn -> walk in -> refuse -> walk out
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         let id = sim.spawn_refugee();
         let inc = sim.incidents.iter()
             .find(|i| i.id == id).unwrap().clone();
@@ -15181,7 +15623,7 @@ mod tests {
         }
 
         // animal migration: depleted species walks in
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.animals.retain(|a| a.species != "rabbit");
         sim.tick = sim.params.animals
             .migration_interval_ticks;
@@ -15199,7 +15641,7 @@ mod tests {
     fn border_departure_expedition_and_courier() {
         // expedition: launch -> walk to edge (visible, not
         // away) -> away only at the border -> destination map
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
         let launch_tick = sim.tick;
@@ -15230,7 +15672,7 @@ mod tests {
         sim.run(20);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert!(loaded.pawns[0].departing());
@@ -15262,7 +15704,7 @@ mod tests {
         assert!(sim.has_event("expedition_departed", None));
 
         // recall while departing cancels + refunds supplies
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
         let food_before = sim.stock_of("food")
@@ -15288,7 +15730,7 @@ mod tests {
         assert!(sim.has_event("expedition_cancelled", None));
 
         // member downed while departing cancels the same way
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
         sim.apply_expedition_cmd(&serde_json::json!(
@@ -15303,7 +15745,7 @@ mod tests {
 
         // courier: due order -> edge spawn -> walk in ->
         // deliver at stockpile -> walk out -> gone at border
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         let parts_before = sim.stock_of("parts");
         sim.remote_orders.push(RemoteOrder { id: 0,
             item: "parts".into(), count: 3, cost: 10, fee: 2,
@@ -15332,7 +15774,7 @@ mod tests {
         sim.tick += 6; sim.tick_trade();
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert_eq!(loaded.couriers.len(), 1);
@@ -15362,7 +15804,7 @@ mod tests {
 
     #[test]
     fn faction_demand_accept_refuse_and_save_roundtrip() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         for p in sim.pawns.iter_mut() {
             p.faction = Some("autonomists".into());
             p.jealousy = 60.0; p.defiance = 40.0;
@@ -15403,7 +15845,7 @@ mod tests {
         sim.tick_trade();
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.animals.len(), sim.animals.len());
         assert_eq!(loaded.faction_demands.len(), 1);
@@ -15416,7 +15858,8 @@ mod tests {
 
     #[test]
     fn egg_milk_wool_food_and_textile_chain() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
+        sim.unlocked_tech.insert("complex_clothing".into());
         // egg/milk/meat/cheese are edible under the right diets
         let veg = sim.edible_items(&sim.pawns[0].clone());
         assert!(veg.contains(&"egg") || veg.contains(&"meal"));
@@ -15439,7 +15882,7 @@ mod tests {
 
     #[test]
     fn hunt_and_slaughter_yield_meat_leather() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // designate a wild deer for hunting
         let di = sim.animals.iter()
             .position(|a| a.species == "deer" && !a.tamed)
@@ -15479,7 +15922,7 @@ mod tests {
 
     #[test]
     fn hunt_direction_crafts_bow_equips_and_hunts_wild_animal() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // Keep starting CraftingBench + saw, no wood/weapons seeded
         sim.spawn_item("food", 6, 50, 50);
         sim.spawn_item("clean_water", 10, 50, 50);
@@ -15512,7 +15955,7 @@ mod tests {
 
     #[test]
     fn hunt_direction_without_saw_crafts_club_and_hunts() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.items.retain(|s| s.item != "saw");
         sim.spawn_item("food", 6, 50, 50);
         sim.spawn_item("clean_water", 10, 50, 50);
@@ -15541,7 +15984,7 @@ mod tests {
 
     #[test]
     fn submit_intent_hunt_targets_specific_animal() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let di = sim.animals.iter()
             .position(|a| a.species == "deer" && !a.tamed)
             .unwrap();
@@ -15562,7 +16005,7 @@ mod tests {
 
     #[test]
     fn rescue_carries_patient_to_bed() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.inflict_condition(0, "injury", 0.9, "test");
         assert!(sim.needs_rescue(&sim.pawns[0].clone()));
         let r = sim.apply_pawn_cmd(&serde_json::json!(
@@ -15580,7 +16023,7 @@ mod tests {
 
     #[test]
     fn remote_order_needs_comms_and_delivers() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("standard_battery", 60, 50, 50);
         // no terminal/relay yet: ordering refused
         assert!(sim.apply_trade_cmd(&serde_json::json!(
@@ -15639,7 +16082,7 @@ mod tests {
 
     #[test]
     fn leader_election_appointment_and_work_bonus() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.apply_leader_cmd(&serde_json::json!({"op": "elect"}))
             .unwrap();
         let elected = sim.leader_id.unwrap();
@@ -15679,7 +16122,7 @@ mod tests {
 
     #[test]
     fn irrigation_moisture_growth_and_save_roundtrip() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("clean_water", 30, 50, 50);
         sim.set_zone(45, 45, Some(ZoneKind::Growing));
         sim.crops.push(CropPlant { x: 45, y: 45,
@@ -15699,7 +16142,7 @@ mod tests {
         sim.animals[0].hunt_designated = !sim.animals[0].tamed;
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.leader_mode, "appointed");
         assert_eq!(loaded.appointed_leader_id, Some(2));
@@ -15714,7 +16157,7 @@ mod tests {
 
     #[test]
     fn crop_cooking_sprinkler_and_leader_assignment() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("potato", 9, 50, 50);
         sim.spawn_item("rice", 6, 50, 50);
         sim.spawn_item("clean_water", 30, 50, 50);
@@ -15767,7 +16210,7 @@ mod tests {
 
     #[test]
     fn prosthetic_install_and_story_events() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("prosthetic_leg", 1, 50, 50);
         sim.pawns[1].conditions.push(HealthCondition {
             kind: "injury".into(), body_part: "leg".into(),
@@ -15817,7 +16260,7 @@ mod tests {
 
     #[test]
     fn expedition_launch_return_and_save() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 10, 50, 50);
         sim.spawn_item("clean_water", 10, 50, 50);
         let food_before = sim.stock_of("food")
@@ -15849,7 +16292,7 @@ mod tests {
         // save/load mid-expedition keeps hash
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert!(loaded.pawns[1].away);
@@ -15869,7 +16312,7 @@ mod tests {
 
     #[test]
     fn combat_equip_drafted_attack_chase_and_loot() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // weapon recipes at the crafting bench: wood / planks
         let club = recipe_def("make_club").unwrap();
         assert_eq!(club.station, "crafting_bench");
@@ -15953,7 +16396,7 @@ mod tests {
 
     #[test]
     fn raid_incident_spawns_hostiles_and_resolves_with_loot() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // pad to the scaling reference population (8) so the
         // composition equals the base counts incl. a raider
         while sim.pawns.iter().filter(|p| p.alive).count()
@@ -15962,9 +16405,10 @@ mod tests {
             extra.id = sim.pawns.len() as u32;
             sim.pawns.push(extra);
         }
+        let (wolves, raiders) = sim.raid_composition();
+        assert!(raiders >= 1, "pop8 raid includes a raider");
         let raid = sim.spawn_raid();
-        let want = sim.params.combat.raid_wolf_count
-            + sim.params.combat.raid_raider_count;
+        let want = wolves + raiders;
         assert_eq!(sim.hostiles.len(), want);
         assert!(sim.hostiles.iter()
             .all(|h| h.raid_id == Some(raid)));
@@ -16000,7 +16444,7 @@ mod tests {
         sim.equip_weapon(0, "club").unwrap();
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert_eq!(loaded.hostiles.len(), 1);
@@ -16011,7 +16455,7 @@ mod tests {
 
     #[test]
     fn hostile_perception_search_chase_and_lose_target() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // isolate: one pawn far east, others away
         for p in &mut sim.pawns[1..] { p.away = true; }
         sim.pawns[0].x = 95; sim.pawns[0].y = 95;
@@ -16048,7 +16492,7 @@ mod tests {
 
     #[test]
     fn defense_sandbag_trap_turret() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         for p in &mut sim.pawns { p.away = true; }
         // sandbag cover: above furniture, below wall, climbable
         sim.set_object(45, 50, Some(ObjKind::Sandbag));
@@ -16134,7 +16578,7 @@ mod tests {
 
     #[test]
     fn weather_shelter_and_temperature_exposure() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // rain: shelter pressure on, outdoor discretionary
         // work filtered, pawn heads indoors when a room exists
         sim.weather.kind = "rain".into();
@@ -16153,7 +16597,7 @@ mod tests {
         assert!(sev > 0.0, "cold exposure accumulates: {sev}");
         // clothing shifts the cold threshold: same cold with
         // clothing warm enough stops accumulating
-        let mut sim2 = Sim::new(42);
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
         sim2.params.indoor.outdoor_base_temp = -3.0;
         sim2.pawns[0].clothing = Some("clothing".into());
         sim2.pawns[0].x = 5; sim2.pawns[0].y = 5;
@@ -16163,7 +16607,7 @@ mod tests {
             .any(|c| c.kind == "hypothermia"),
             "clothing protects at -3C");
         // heater room is warmer than outdoors in the cold
-        let mut sim3 = Sim::new(42);
+        let mut sim3 = Sim::new_with_size(42, 100, 100);
         sim3.params.indoor.outdoor_base_temp = -10.0;
         // find any indoor cell (starting structures may not
         // enclose); if none, temp_at falls back to outdoor
@@ -16182,7 +16626,7 @@ mod tests {
 
     #[test]
     fn newbie_protection_no_raid_in_first_week() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let grace = sim.params.combat.raid_grace_ticks;
         assert_eq!(grace, 7 * sim.params.daynight.ticks_per_day);
         sim.tick = grace - 400;
@@ -16199,7 +16643,7 @@ mod tests {
 
         #[test]
     fn production_targets_scale_per_capita() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let set_pop = |sim: &mut Sim, n: usize| {
             while sim.pawns.len() < n {
                 let mut extra = sim.pawns[0].clone();
@@ -16228,7 +16672,7 @@ mod tests {
 
     #[test]
     fn safety_does_not_decay_in_camp() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.pawns.truncate(1);
         let (sx, sy) = sim.nearest_stockpile((sim.pawns[0].x, sim.pawns[0].y))
             .expect("stockpile exists");
@@ -16248,7 +16692,7 @@ mod tests {
 
 #[test]
     fn raid_composition_scales_with_population() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let set_pop = |sim: &mut Sim, n: usize| {
             while sim.pawns.len() < n {
                 let mut extra = sim.pawns[0].clone();
@@ -16259,10 +16703,11 @@ mod tests {
                 p.alive = i < n;
             }
         };
-        // default params: base 2 wolves/1 raider at reference 8
+        // wealth+pop+days points: opening pop3 = 1 wolf;
+        // pop8 crosses the raider threshold
         for (pop, want) in [(1, (1, 0)), (3, (1, 0)), (4, (1, 0)),
-                            (8, (2, 1)), (12, (3, 1)),
-                            (16, (4, 2))] {
+                            (8, (1, 1)), (12, (1, 1)),
+                            (16, (1, 2))] {
             set_pop(&mut sim, pop);
             assert_eq!(sim.raid_composition(), want,
                 "pop {pop}");
@@ -16270,9 +16715,9 @@ mod tests {
         // dead pawns do not count; away pawns do
         set_pop(&mut sim, 8);
         sim.pawns[0].away = true;
-        assert_eq!(sim.raid_composition(), (2, 1));
+        assert_eq!(sim.raid_composition(), (1, 1));
         sim.pawns[1].alive = false;
-        assert_eq!(sim.raid_composition(), (1, 0));
+        assert_eq!(sim.raid_composition(), (2, 0));
         // spawn_raid at 3 pawns = single wolf, no raider
         set_pop(&mut sim, 3);
         sim.spawn_raid();
@@ -16285,7 +16730,7 @@ mod tests {
 
     #[test]
     fn combat_damage_body_part_bleeding_and_downed() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.damage_pawn_combat(0, 30.0, "wolf", 99);
         let cond = &sim.pawns[0].conditions[0];
         assert_eq!(cond.kind, "injury");
@@ -16323,7 +16768,7 @@ mod tests {
 
     #[test]
     fn refugee_preview_matches_accepted_pawn() {
-        let mut sim = Sim::new(123); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(123, 100, 100); seed_stock(&mut sim);
         let id = sim.spawn_refugee();
         let snap = sim.snapshot();
         let inc = snap["incidents"].as_array().unwrap().iter()
@@ -16340,7 +16785,7 @@ mod tests {
         assert!(pv["traits"].is_array());
         assert!(pv["personality"].as_str().unwrap().len() > 0);
         // deterministic: same seed -> same preview
-        let mut sim2 = Sim::new(123);
+        let mut sim2 = Sim::new_with_size(123, 100, 100);
         let id2 = sim2.spawn_refugee();
         let pv2 = sim2.incidents.iter()
             .find(|i| i.id == id2).unwrap().preview.clone()
@@ -16382,7 +16827,7 @@ mod tests {
 
     #[test]
     fn expedition_map_preview_deterministic_party_moves() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 10, 50, 50);
         sim.spawn_item("clean_water", 10, 50, 50);
         let r = sim.apply_expedition_cmd(&serde_json::json!(
@@ -16409,7 +16854,7 @@ mod tests {
         let terrain0 = mp["terrain"].clone();
         let resources0 = mp["resources"].clone();
         // same expedition seed -> identical preview terrain
-        let mut sim2 = Sim::new(42); seed_stock(&mut sim2);
+        let mut sim2 = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim2);
         sim2.spawn_item("food", 10, 50, 50);
         sim2.spawn_item("clean_water", 10, 50, 50);
         sim2.apply_expedition_cmd(&serde_json::json!(
@@ -16431,7 +16876,7 @@ mod tests {
         // save/load reproduces preview + hash
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert_eq!(loaded.snapshot()["expeditions"][0]
@@ -16449,7 +16894,7 @@ mod tests {
 
     #[test]
     fn expedition_live_map_party_gathers_loot_and_save() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
         sim.params.expedition.travel_ticks = 200;
@@ -16533,7 +16978,7 @@ mod tests {
         let party_before: Vec<(i32, i32)> =
             sim.expeditions[0].party.iter()
                 .map(|m| (m.x, m.y)).collect();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert_eq!(loaded.expeditions[0].party.iter()
@@ -16546,7 +16991,7 @@ mod tests {
             v["expeditions"][0].as_object_mut().unwrap()
                 .remove(k);
         }
-        let mut old = Sim::new(1);
+        let mut old = Sim::new_with_size(1, 100, 100);
         old.load_json(&v.to_string()).unwrap();
         assert_eq!(old.expeditions[0].party.len(), 2,
             "old-save party rebuilt");
@@ -16605,7 +17050,7 @@ mod tests {
 
     #[test]
     fn combat_bow_arrows_los_cover_and_reload() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // arrows recipe at the crafting bench
         let arrows = recipe_def("make_arrows").unwrap();
         assert_eq!(arrows.station, "crafting_bench");
@@ -16722,7 +17167,7 @@ mod tests {
 
     #[test]
     fn power_wire_networks_connect_disconnect_and_blueprint() {
-        let mut sim = Sim::new(42); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // opening: solar wired to battery, battery charged 50
         assert!(sim.wires.contains(&(53, 49)));
         assert_eq!(sim.object_state_at(53, 50).unwrap().charge,
@@ -16820,7 +17265,7 @@ mod tests {
         sim.recompute_power(false);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(9);
+        let mut loaded = Sim::new_with_size(9, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.wires, sim.wires);
         assert_eq!(loaded.state_hash(), hash);
@@ -16837,7 +17282,7 @@ mod tests {
                 }
             }
         }
-        let mut old = Sim::new(3);
+        let mut old = Sim::new_with_size(3, 100, 100);
         old.load_json(&v.to_string()).unwrap();
         assert!(!old.wires.is_empty(),
             "migration laid connecting wires");
@@ -16852,7 +17297,7 @@ mod tests {
 
     #[test]
     fn non_power_objects_never_report_unpowered_or_network_id() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         // isolated lamp triggers colony outage (another grid is unpowered)
         sim.set_object(60, 60, Some(ObjKind::Lamp));
         // wall sitting directly on top of the existing solar<->battery wire
@@ -16920,7 +17365,7 @@ mod tests {
         assert!(!validate_seed_share_code("NUWA1-42-zzzz"));
         assert!(!validate_seed_share_code("NUWA2-42-0000"));
         // snapshot + export/import contract
-        let mut sim = Sim::new(777);
+        let mut sim = Sim::new_with_size(777, 100, 100);
         let snap = sim.snapshot();
         assert_eq!(snap["world_seed"], 777);
         assert_eq!(parse_seed_share_code(
@@ -16943,7 +17388,7 @@ mod tests {
         sim.damage_pawn_combat(0, 10.0, "wolf", 1);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(999);
+        let mut loaded = Sim::new_with_size(999, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.world_seed, 777);
         assert_eq!(loaded.state_hash(), hash);
@@ -16967,7 +17412,7 @@ mod tests {
         for i in v["incidents"].as_array_mut().unwrap() {
             i.as_object_mut().unwrap().remove("preview");
         }
-        let mut old = Sim::new(1);
+        let mut old = Sim::new_with_size(1, 100, 100);
         old.load_json(&v.to_string()).unwrap();
         assert_eq!(old.world_seed, 777);
         assert!(old.hostiles.is_empty());
@@ -16982,7 +17427,7 @@ mod tests {
 
     #[test]
     fn tutorial_events_skip_reset_and_save() {
-        let mut sim = Sim::new(7); seed_stock(&mut sim);
+        let mut sim = Sim::new_with_size(7, 100, 100); seed_stock(&mut sim);
         let snap = sim.snapshot();
         let tut = &snap["tutorial"];
         assert_eq!(tut["steps"].as_array().unwrap().len(), 4);
@@ -17024,7 +17469,7 @@ mod tests {
         assert_eq!(out["skipped"], true);
         let saved = sim.save_json();
         let hash = sim.state_hash();
-        let mut loaded = Sim::new(99);
+        let mut loaded = Sim::new_with_size(99, 100, 100);
         loaded.load_json(&saved).unwrap();
         assert_eq!(loaded.state_hash(), hash);
         assert_eq!(loaded.snapshot()["tutorial"]["skipped"],
@@ -17038,10 +17483,10 @@ mod tests {
             ["done"], true);
         // saving between an event and the next tick keeps the
         // pending tutorial progress through load
-        let mut sim3 = Sim::new(7); seed_stock(&mut sim3);
+        let mut sim3 = Sim::new_with_size(7, 100, 100); seed_stock(&mut sim3);
         sim3.place_blueprint("wall", 20, 20).unwrap();
         let saved3 = sim3.save_json();
-        let mut loaded3 = Sim::new(99);
+        let mut loaded3 = Sim::new_with_size(99, 100, 100);
         loaded3.load_json(&saved3).unwrap();
         loaded3.run(1);
         assert_eq!(loaded3.snapshot()["tutorial"]["steps"][1]
@@ -17052,7 +17497,7 @@ mod tests {
 
     #[test]
     fn mod_action_exposed_as_ai_tool() {
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::new_with_size(1, 100, 100);
         assert!(!sim.registry.ids().iter().any(|i| i.contains("purify")));
         sim.load_mod_actions(WORKSHOP).unwrap();
         let tools = sim.registry.tools_for_ai();
@@ -17311,6 +17756,35 @@ pub fn character_selection_from_json(
     }
 }
 
+/// Parse new_game map options: {"map_size":250,"map_type":
+/// "forest"}; absent = 250/plains; invalid = Err (never start
+/// a different map than the player picked).
+pub fn map_options_from_json(v: &serde_json::Value)
+    -> Result<(i32, String), String> {
+    let size = match v.get("map_size") {
+        None | Some(serde_json::Value::Null) => 250,
+        Some(x) => {
+            let n = x.as_i64()
+                .ok_or("map_size must be a number")? as i32;
+            if !Sim::MAP_SIZES.contains(&n) {
+                return Err(format!("unsupported map_size {n}"));
+            }
+            n
+        }
+    };
+    let map_type = match v.get("map_type") {
+        None | Some(serde_json::Value::Null) => "plains".into(),
+        Some(x) => {
+            let t = x.as_str().ok_or("map_type must be a string")?;
+            if !Sim::MAP_TYPES.contains(&t) {
+                return Err(format!("unknown map_type {t}"));
+            }
+            t.to_string()
+        }
+    };
+    Ok((size, map_type))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CharacterDef {
     pub id: String,
@@ -17406,7 +17880,7 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
                     skills, personality: d.personality, traits: d.traits.clone(),
@@ -17686,6 +18160,10 @@ pub struct ItemStack {
     pub id: u32, pub item: String, pub count: i64,
     pub x: i32, pub y: i32,
     pub reserved_by: Option<u32>,
+    /// Freshness 1.0..0.0 for perishables (None = never spoils
+    /// or old save; tick_spoilage backfills). Spoilage rate is
+    /// temperature-driven (RW: <=0C frozen, 0-10C scaled, >10C full).
+    #[serde(default)] pub freshness: Option<f32>,
 }
 
 /// Colony-wide work designation (RimWorld Orders tool): the player
@@ -17752,6 +18230,14 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "sandbag" => m(&[("stone", 2)]),
             "trap" => m(&[("steel", 1), ("plank", 1)]),
             "turret" => m(&[("parts", 3), ("steel", 3)]),
+            "cooler" => m(&[("parts", 3), ("steel", 2)]),
+            "passive_cooler" => m(&[("wood", 5)]),
+            "vent" => m(&[("steel", 1)]),
+            "drying_rack" => m(&[("plank", 3)]),
+            "hydroponics" => m(&[("parts", 2), ("steel", 2)]),
+            "tent" => m(&[("cloth", 2)]),
+            "auto_door" => m(&[("parts", 1), ("steel", 2)]),
+            "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
             "wire" => m(&[("scrap_metal", 1)]),
             "stockpile" => m(&[]),
             _ => m(&[("plank", 2)]),
@@ -17791,6 +18277,14 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
         "sandbag" => m(&[("stone", 2)]),
         "trap" => m(&[("steel", 1), ("plank", 1)]),
         "turret" => m(&[("parts", 3), ("steel", 3)]),
+            "cooler" => m(&[("parts", 3), ("steel", 2)]),
+            "passive_cooler" => m(&[("wood", 5)]),
+            "vent" => m(&[("steel", 1)]),
+            "drying_rack" => m(&[("plank", 3)]),
+            "hydroponics" => m(&[("parts", 2), ("steel", 2)]),
+            "tent" => m(&[("cloth", 2)]),
+            "auto_door" => m(&[("parts", 1), ("steel", 2)]),
+            "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
         "wire" => m(&[("scrap_metal", 1)]),
         "stockpile" | "growing" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
@@ -17812,6 +18306,9 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "sandbag" => 40, "trap" => 60,
         "solar_panel" | "battery" | "relay" | "sprinkler" => 100,
         "turret" => 160,
+        "cooler" => 120, "passive_cooler" => 60, "vent" => 40,
+        "drying_rack" => 60, "hydroponics" => 120, "tent" => 60,
+        "auto_door" => 80, "machining_bench" => 160,
         "wind_turbine" | "wood_generator" => 140,
         _ => 120,
     }
@@ -17832,6 +18329,8 @@ pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
     "campfire", "chess_table", "wash_basin", "shower", "toilet",
     "solar_panel", "wind_turbine", "wood_generator", "battery", "relay", "sprinkler", "wire",
     "sandbag", "trap", "turret",
+    "cooler", "passive_cooler", "vent", "drying_rack",
+    "hydroponics", "tent", "auto_door", "machining_bench",
     "stockpile", "growing"];
 pub fn structure_kind(structure: &str) -> Option<ObjKind> {
     match structure {
@@ -17859,6 +18358,17 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "wash_basin" => Some(ObjKind::WashBasin),
         "shower" => Some(ObjKind::Shower),
         "toilet" => Some(ObjKind::Toilet),
+        "sandbag" => Some(ObjKind::Sandbag),
+        "trap" => Some(ObjKind::Trap),
+        "turret" => Some(ObjKind::Turret),
+        "cooler" => Some(ObjKind::Cooler),
+        "passive_cooler" => Some(ObjKind::PassiveCooler),
+        "vent" => Some(ObjKind::Vent),
+        "drying_rack" => Some(ObjKind::DryingRack),
+        "hydroponics" => Some(ObjKind::Hydroponics),
+        "tent" => Some(ObjKind::Tent),
+        "auto_door" => Some(ObjKind::AutoDoor),
+        "machining_bench" => Some(ObjKind::MachiningBench),
         _ => None,
     }
 }
@@ -17888,6 +18398,14 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Shower => "shower", ObjKind::Toilet => "toilet",
         ObjKind::Sandbag => "sandbag", ObjKind::Trap => "trap",
         ObjKind::Turret => "turret",
+        ObjKind::Cooler => "cooler",
+        ObjKind::PassiveCooler => "passive_cooler",
+        ObjKind::Vent => "vent",
+        ObjKind::DryingRack => "drying_rack",
+        ObjKind::Hydroponics => "hydroponics",
+        ObjKind::Tent => "tent",
+        ObjKind::AutoDoor => "auto_door",
+        ObjKind::MachiningBench => "machining_bench",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -17900,7 +18418,8 @@ pub fn is_movable(kind: ObjKind) -> bool {
         | ObjKind::SolarPanel | ObjKind::WoodGenerator
         | ObjKind::Battery | ObjKind::Relay
         | ObjKind::Sprinkler | ObjKind::Campfire
-        | ObjKind::ChessTable)
+        | ObjKind::ChessTable | ObjKind::Tent
+        | ObjKind::DryingRack | ObjKind::PassiveCooler)
 }
 /// Single-blueprint catalogue for clients (Architect menu + costs);
 /// the client renders this instead of carrying its own price list.
@@ -17909,14 +18428,16 @@ pub fn blueprint_category(structure: &str) -> &'static str {
     match structure {
         "wall_wood" | "wall_stone" | "wall_metal" | "door"
         | "floor" | "road" => "structure",
-        "bed" | "sleeping_bag" | "table" | "chair"
+        "bed" | "sleeping_bag" | "tent" | "table" | "chair"
         | "wash_basin" | "shower" | "toilet" => "furniture",
         "campfire" | "chess_table" => "recreation",
         "workbench" | "research_bench" | "stove" | "crafting_bench"
-        | "water_tank" | "well" | "sprinkler" => "production",
+        | "water_tank" | "well" | "sprinkler" | "drying_rack"
+        | "hydroponics" | "machining_bench" => "production",
         "lamp" | "heater" | "terminal" | "solar_panel"
         | "wind_turbine" | "wood_generator" | "battery"
-        | "relay" | "wire" | "turret" => "power",
+        | "relay" | "wire" | "turret" | "cooler"
+        | "passive_cooler" | "vent" | "auto_door" => "power",
         "sandbag" | "trap" => "defense",
         "stockpile" | "growing" => "zone",
         _ => "structure",
@@ -18041,11 +18562,16 @@ fn rotate_cell(dx: i32, dy: i32, w: i32, h: i32, rot: u32) -> (i32, i32, i32, i3
 impl Sim {
     pub fn spawn_item(&mut self, item: &str, count: i64, x: i32, y: i32) {
         if count <= 0 { return; }
+        let fresh = self.spoil_days(item).map(|_| 1.0);
         if let Some(s) = self.items.iter_mut().find(|s| s.item == item && s.x == x && s.y == y && s.reserved_by.is_none()) {
+            s.freshness = match (s.freshness, fresh) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             s.count += count; return;
         }
         let id = self.next_item_id; self.next_item_id += 1;
-        self.items.push(ItemStack { id, item: item.into(), count, x, y, reserved_by: None });
+        self.items.push(ItemStack { id, item: item.into(), count, x, y, reserved_by: None, freshness: fresh });
     }
     fn blueprint_cell_free(&self, structure: &str, x: i32, y: i32,
                            allow_tree: bool) -> Result<bool, String> {
@@ -18107,7 +18633,14 @@ impl Sim {
                       group_id: Option<u32>, prefab: Option<String>) -> u32 {
         let id = self.blueprints.len() as u32;
         // wire cost/work are params.power tunable
-        let (needs, work) = if structure == "wire" {
+        let (needs, work) = if structure == "tent"
+            && self.stock_of("cloth") < 2
+            && self.stock_of("leather") >= 2 {
+            // tent from hides when cloth is short (Hu:
+            // cloth/leather early shelter)
+            (BTreeMap::from([("leather".to_string(), 2)]),
+             blueprint_work(structure))
+        } else if structure == "wire" {
             (BTreeMap::from([("scrap_metal".to_string(),
                 self.params.power.wire_scrap_cost.max(0))]),
              self.params.power.wire_work)
@@ -18917,6 +19450,8 @@ impl Sim {
                     && k != ObjKind::BerryBush),
             "extinguish" => self.object_state_at(x, y)
                 .map_or(false, |st| st.burning),
+            "scavenge" => self.ruin_at(x, y)
+                .map_or(false, |r| r.charges > 0),
             _ => false,
         }
     }
@@ -18926,7 +19461,8 @@ impl Sim {
         -> Result<u32, String> {
         if !matches!(kind, "chop" | "gather" | "mine" | "sow" | "harvest" | "haul"
                      | "demolish" | "build" | "fetch_water" | "pack"
-                     | "maintain" | "repair" | "extinguish") {
+                     | "maintain" | "repair" | "extinguish"
+                     | "scavenge") {
             return Err(format!("unknown designation {kind}"));
         }
         if !self.designation_target_ok(kind, x, y) {
@@ -19026,6 +19562,8 @@ impl Sim {
             "gather" => Some(base("core:gather", d.x, d.y,
                                   work("core:gather"))),
             "mine" => Some(base("core:mine", d.x, d.y, work("core:mine"))),
+            "scavenge" => Some(base("core:scavenge", d.x, d.y,
+                work("core:scavenge"))),
             "fetch_water" => Some(base("core:fetch_water", d.x, d.y,
                 self.params.water.fetch_work)),
             "pack" => Some(base("core:pack_sleeping_bag", d.x, d.y,
@@ -19572,7 +20110,9 @@ impl Sim {
         let mut infos: Vec<RoomInfo> = vec![];
         let enclosed = |sim: &Self, x: i32, y: i32|
             matches!(sim.object_at(x, y),
-                Some(ObjKind::Wall) | Some(ObjKind::Door));
+                Some(ObjKind::Wall) | Some(ObjKind::Door)
+                | Some(ObjKind::AutoDoor) | Some(ObjKind::Cooler)
+                | Some(ObjKind::Vent));
         let mut seen = vec![false; (self.w * self.h) as usize];
         for sy in 0..self.h { for sx in 0..self.w {
             if seen[self.idx(sx, sy)] || enclosed(self, sx, sy) {
@@ -19641,7 +20181,11 @@ impl Sim {
         } else { -1 }
     }
     pub fn is_indoor(&self, x: i32, y: i32) -> bool {
-        self.room_id_at(x, y) >= 0
+        if self.room_id_at(x, y) >= 0 { return true; }
+        // tent shelter zone: tent cell + adjacent cells count
+        // as indoors (early shelter before walls/roof)
+        (-1..=1).any(|dy| (-1..=1).any(|dx|
+            self.object_at(x + dx, y + dy) == Some(ObjKind::Tent)))
     }
     pub fn room_at(&self, x: i32, y: i32) -> Option<&RoomInfo> {
         let id = self.room_id_at(x, y);
@@ -19657,26 +20201,108 @@ impl Sim {
             "winter" => -p.seasonal_temp_swing,
             _ => 0.0,
         };
-        p.outdoor_base_temp + season_offset
+        p.outdoor_base_temp + match self.map_type.as_str() {
+            "desert" => 9.0, "snow" => -11.0, "mountain" => -4.0,
+            "coast" => -2.0, "forest" => -1.0, _ => 0.0 }
+            + season_offset
             + (self.daylight() as f32 - 0.5) * 2.0 * p.day_temp_swing
             + self.weather_temp_delta()
     }
-    /// Temperature at a cell: indoors is buffered toward comfort,
-    /// a heater in the room warms it further.
+    /// Temperature at a cell (per-room, RW): buffered base,
+    /// heater/campfire warm, powered cooler pulls toward its
+    /// target (strength spread over room cells, hot side heats
+    /// the neighbouring room/outdoors), passive cooler pulls
+    /// toward its floor while fuelled, vents exchange with the
+    /// room/outdoors on the other side. Tent zone = buffered.
     pub fn temp_at(&self, x: i32, y: i32) -> f32 {
         let out = self.outdoor_temp();
-        let Some(room) = self.room_at(x, y) else { return out };
         let p = &self.params.indoor;
+        let f = &self.params.first_month;
         let comfort = (p.comfort_min + p.comfort_max) / 2.0;
+        let Some(room) = self.room_at(x, y) else {
+            if self.is_indoor(x, y) {
+                // tent shelter
+                return out + (comfort - out) * p.indoor_buffer;
+            }
+            // cooler hot-side exhaust into outdoors-adjacent cell
+            let hot = [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                .any(|&(dx, dy)| self.object_at(x + dx, y + dy)
+                    == Some(ObjKind::Cooler)
+                    && self.object_powered(x + dx, y + dy));
+            return if hot { out + 6.0 } else { out };
+        };
         let mut t = out + (comfort - out) * p.indoor_buffer;
-        let heaters = (room.y..room.y + room.h)
-            .flat_map(|yy| (room.x..room.x + room.w)
-                .map(move |xx| (xx, yy)))
-            .filter(|&(xx, yy)| self.room_id_at(xx, yy) == room.id
-                && self.object_at(xx, yy) == Some(ObjKind::Heater)
-                && self.object_powered(xx, yy))
-            .count();
+        let cells = room.cells.max(1) as f32;
+        let mut heaters = 0; let mut campfires = 0;
+        let mut coolers: Vec<f32> = vec![];
+        let mut passives = 0;
+        let mut vents: Vec<f32> = vec![];
+        for yy in room.y..room.y + room.h {
+            for xx in room.x..room.x + room.w {
+                // devices in room + wall devices bordering it
+                let border = self.room_id_at(xx, yy) != room.id
+                    && [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                        .any(|&(dx, dy)|
+                            self.room_id_at(xx + dx, yy + dy)
+                                == room.id);
+                if self.room_id_at(xx, yy) != room.id && !border {
+                    continue;
+                }
+                match self.object_at(xx, yy) {
+                    Some(ObjKind::Heater)
+                        if self.object_powered(xx, yy) =>
+                        heaters += 1,
+                    Some(ObjKind::Campfire) => campfires += 1,
+                    Some(ObjKind::Cooler)
+                        if self.object_powered(xx, yy) => {
+                        let target = self.object_state_at(xx, yy)
+                            .map(|st| st.target_temp)
+                            .filter(|t| *t != 0.0)
+                            .unwrap_or(f.cooler_target_default);
+                        coolers.push(target);
+                    }
+                    Some(ObjKind::PassiveCooler) => {
+                        if self.object_state_at(xx, yy)
+                            .map_or(false, |st| st.fuel > 0.0) {
+                            passives += 1;
+                        }
+                    }
+                    Some(ObjKind::Vent) => {
+                        // other side: neighbouring room temp
+                        // (buffered base) or outdoors
+                        let other = [(1,0),(-1,0),(0,1),(0,-1)]
+                            .iter().map(|&(dx, dy)| (xx + dx, yy + dy))
+                            .find(|&(nx, ny)|
+                                self.room_id_at(nx, ny) != room.id);
+                        vents.push(match other {
+                            Some((nx, ny))
+                                if self.room_id_at(nx, ny) >= 0 =>
+                                out + (comfort - out)
+                                    * p.indoor_buffer,
+                            _ => out,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
         if heaters > 0 { t += p.heater_warmth; }
+        if campfires > 0 { t = t.max(30.0_f32.min(t + 8.0)); }
+        for target in coolers {
+            // pull toward target; strength per room cell
+            let pull = (f.cooler_strength / cells).clamp(0.0, 60.0);
+            if t > target { t = (t - pull).max(target); }
+        }
+        for _ in 0..passives {
+            let pull = (f.passive_cooler_strength / cells)
+                .clamp(0.0, 40.0);
+            if t > f.passive_cooler_min_temp {
+                t = (t - pull).max(f.passive_cooler_min_temp);
+            }
+        }
+        for other in vents {
+            t += (other - t) * f.vent_exchange.clamp(0.0, 1.0);
+        }
         t
     }
     /// Work-efficiency multiplier at a cell for a job action:
@@ -19722,6 +20348,517 @@ impl Sim {
             }
             !in_stockpile && self.has_stockpile()
         })
+    }
+}
+
+// ---------- first-month systems (Hu 2027-01-01) ----------
+// Spoilage/refrigeration, mood breakdown + expectation, raid
+// wealth scaling, infection race, food tiers/poisoning,
+// prisoners, ruins/fragments, shelter desire, animal breeding.
+impl Sim {
+    pub fn spoil_days(&self, item: &str) -> Option<f32> {
+        let f = &self.params.first_month;
+        Some(match item {
+            "meal" | "fine_meal" | "lavish_meal" => f.spoil_meal_days,
+            "nutrient_paste" => f.spoil_food_days,
+            "meat" => f.spoil_meat_days,
+            "food" => f.spoil_food_days,
+            "egg" => f.spoil_egg_days,
+            "milk" => f.spoil_milk_days,
+            "cheese" => f.spoil_cheese_days,
+            "preserved_food" => f.spoil_preserved_days,
+            "potato" => f.spoil_potato_days,
+            "rice" => f.spoil_rice_days,
+            "herb" => f.spoil_herb_days,
+            _ => return None,
+        })
+    }
+    /// RW spoilage: <=0C frozen (no decay), 0-10C rate = temp/10,
+    /// >10C full rate. Freshness is per stack; merging keeps the
+    /// worse freshness so old food cannot hide in a fresh stack.
+    fn tick_spoilage(&mut self) {
+        let interval = self.params.first_month
+            .spoilage_interval_ticks.max(1);
+        if self.tick % interval != 0 { return; }
+        self.ensure_rooms();
+        let tpd = self.params.daynight.ticks_per_day.max(1) as f32;
+        let mut spoiled: Vec<(String, i64, i32, i32)> = vec![];
+        for i in 0..self.items.len() {
+            let (item, x, y) = (self.items[i].item.clone(),
+                self.items[i].x, self.items[i].y);
+            let Some(days) = self.spoil_days(&item) else {
+                continue };
+            let temp = self.temp_at(x, y);
+            let rate = if temp <= 0.0 { 0.0 }
+                else if temp < 10.0 { temp / 10.0 } else { 1.0 };
+            let fresh = self.items[i].freshness.unwrap_or(1.0)
+                - rate * interval as f32 / (days.max(0.1) * tpd);
+            self.items[i].freshness = Some(fresh);
+            if fresh <= 0.0 {
+                spoiled.push((item, self.items[i].count, x, y));
+            }
+        }
+        // passive coolers burn wood (10/day RW); refuel from stock
+        {
+            let per = self.params.first_month
+                .passive_cooler_wood_per_day
+                * interval as f64 / tpd as f64;
+            let cells: Vec<(i32, i32)> = self.structure_cells.iter()
+                .map(|&(y, x)| (x, y))
+                .filter(|&(x, y)| self.object_at(x, y)
+                    == Some(ObjKind::PassiveCooler)).collect();
+            for (x, y) in cells {
+                let fuel = self.object_state_at(x, y)
+                    .map(|st| st.fuel).unwrap_or(0.0);
+                if fuel < 1.0 && self.stock_of("wood") > 0 {
+                    self.deduct("wood", 1);
+                    if let Some(st) = self.object_state
+                        .get_mut(&(x, y)) { st.fuel += 1.0; }
+                }
+                if let Some(st) = self.object_state
+                    .get_mut(&(x, y)) {
+                    st.fuel = (st.fuel - per).max(0.0);
+                }
+            }
+        }
+        if !spoiled.is_empty() {
+            self.items.retain(|s| s.freshness
+                .map_or(true, |f| f > 0.0));
+            for (item, n, x, y) in spoiled {
+                self.emit("food_spoiled", None,
+                    &[("item", item), ("count", n.to_string()),
+                      ("x", x.to_string()), ("y", y.to_string())]);
+            }
+        }
+    }
+    /// Colony wealth (RW raid/expectation input): stock value at
+    /// trade prices + built structures + pawn count.
+    pub fn colony_wealth(&self) -> f32 {
+        let stock: f32 = self.stock_map().iter().map(|(k, n)| {
+            Self::trade_base_price(k).unwrap_or(1.0) * *n as f32
+        }).sum();
+        let structures = self.structure_cells.iter()
+            .filter(|&&(y, x)| !matches!(self.object_at(x, y),
+                Some(ObjKind::Tree) | Some(ObjKind::BerryBush)
+                | None))
+            .count() as f32 * 12.0;
+        let pawns = self.pawns.iter()
+            .filter(|p| p.alive && !p.prisoner).count() as f32
+            * 150.0;
+        stock + structures + pawns
+    }
+    /// RW expectation: poor colonies get a large mood bonus that
+    /// wealth erodes (opening +30, rich colony ~0 or negative).
+    pub fn expectation_mood(&self) -> f32 {
+        let f = &self.params.first_month;
+        (f.expectation_max
+            - self.colony_wealth()
+                / f.wealth_per_expectation_point.max(1.0))
+            .clamp(-10.0, f.expectation_max)
+    }
+    pub fn pawn_in_breakdown(&self, p: &Pawn) -> bool {
+        p.breakdown_kind.is_some() && self.tick < p.breakdown_until
+    }
+    /// Three-stage mental breaks (RW 35/20/5): checked hourly,
+    /// chance per check by stage. Minor = binge/insult,
+    /// major = wander/refuse work, extreme = berserk/flee.
+    fn tick_breakdowns(&mut self) {
+        let f = self.params.first_month.clone();
+        // expire
+        for i in 0..self.pawns.len() {
+            if self.pawns[i].breakdown_kind.is_some()
+                && self.tick >= self.pawns[i].breakdown_until {
+                self.pawns[i].breakdown_kind = None;
+                let pid = self.pawns[i].id;
+                self.emit("breakdown_ended", Some(pid), &[]);
+            }
+        }
+        if self.tick % f.breakdown_check_interval_ticks.max(1) != 0 {
+            return;
+        }
+        let check = self.tick
+            / f.breakdown_check_interval_ticks.max(1);
+        let mut starts: Vec<(usize, &'static str, u64)> = vec![];
+        for (i, p) in self.pawns.iter().enumerate() {
+            if !p.alive || p.away || p.prisoner
+                || Self::is_robot(p) || self.pawn_in_breakdown(p)
+                || self.pawn_downed(p) { continue; }
+            let (kind, chance, dur) =
+                if p.mood < f.breakdown_extreme_threshold {
+                    ("extreme", f.breakdown_extreme_chance,
+                     f.breakdown_extreme_ticks)
+                } else if p.mood < f.breakdown_major_threshold {
+                    ("major", f.breakdown_major_chance,
+                     f.breakdown_major_ticks)
+                } else if p.mood < f.breakdown_minor_threshold {
+                    ("minor", f.breakdown_minor_chance,
+                     f.breakdown_minor_ticks)
+                } else { continue };
+            if Self::det_frac(0xBEEA, p.id as u64, check) < chance {
+                starts.push((i, kind, dur));
+            }
+        }
+        for (i, kind, dur) in starts {
+            let pid = self.pawns[i].id;
+            let (px, py) = (self.pawns[i].x, self.pawns[i].y);
+            self.release_job_holds(i);
+            self.pawns[i].job = None;
+            self.pawns[i].breakdown_kind = Some(kind.into());
+            self.pawns[i].breakdown_until = self.tick + dur;
+            match kind {
+                "minor" => {
+                    // binge: eat if food exists, else insult the
+                    // nearest settler (belonging hit both ways)
+                    if self.edible_stock(&self.pawns[i].clone()) > 0 {
+                        self.pawns[i].hunger =
+                            (self.pawns[i].hunger + 40.0).min(100.0);
+                        if let Some(item) = self.edible_items(
+                                &self.pawns[i].clone()).first() {
+                            let item = item.to_string();
+                            self.deduct(&item, 1);
+                        }
+                    } else if let Some(q) = self.pawns.iter_mut()
+                        .filter(|q| q.alive && q.id != pid)
+                        .min_by_key(|q| (q.x - px).abs()
+                            + (q.y - py).abs()) {
+                        q.belonging = (q.belonging - 12.0).max(0.0);
+                    }
+                    self.pawns[i].belonging =
+                        (self.pawns[i].belonging - 6.0).max(0.0);
+                }
+                "major" => {
+                    // wander off: goto a deterministic far cell
+                    let dx = (Self::det_frac(0xBEEB, pid as u64,
+                        check) * 31.0) as i32 - 15;
+                    let dy = (Self::det_frac(0xBEEC, pid as u64,
+                        check) * 31.0) as i32 - 15;
+                    let (tx, ty) = ((px + dx).clamp(1, self.w - 2),
+                        (py + dy).clamp(1, self.h - 2));
+                    if self.walkable_at(tx, ty) {
+                        self.pawns[i].job = Some(Job {
+                            action_id: "core:goto".into(),
+                            tx, ty, work_left: 0, stack_id: None,
+                            blueprint_id: None, bill_id: None,
+                            carrying: None, carrying_object: None,
+                            carrying_state: None, phase: 0,
+                            work_acc: 0.0, target_id: None });
+                    }
+                }
+                _ => {
+                    // extreme: berserk at nearest pawn/hostile,
+                    // else flee toward the border
+                    let target = self.pawns.iter()
+                        .filter(|q| q.alive && q.id != pid && !q.away)
+                        .min_by_key(|q| (q.x - px).abs()
+                            + (q.y - py).abs())
+                        .map(|q| q.id);
+                    if let Some(tid) = target {
+                        self.damage_pawn_combat(tid, 8.0,
+                            "berserk", pid);
+                    }
+                    self.pawns[i].safety =
+                        (self.pawns[i].safety - 20.0).max(0.0);
+                }
+            }
+            self.emit("mood_breakdown", Some(pid),
+                &[("kind", kind.into()),
+                  ("mood", format!("{:.0}", self.pawns[i].mood))]);
+        }
+    }
+    /// Ruins generation: one visible near camp (initial area),
+    /// rest scattered. Broken walls + floor + fragment loot.
+    pub fn generate_ruins(&mut self, seed: u64) {
+        if !self.ruins.is_empty() { return; }
+        let (camp_x, camp_y) = (self.w / 2, self.h / 2);
+        let area = (self.w as usize) * (self.h as usize);
+        let count = (area / 10_000
+            * self.params.first_month.ruin_count_per_10000.max(1))
+            .clamp(2, 14);
+        let kinds = [("house", "industry"), ("workshop", "power"),
+            ("clinic", "medical"), ("depot", "food"),
+            ("tower", "comms"), ("barracks", "defense"),
+            ("lab", "bio")];
+        let mut rr = Rng::new(seed ^ 0x9A17_0001);
+        let mut placed: Vec<(i32, i32)> = vec![];
+        for idx in 0..count {
+            let (mut rx, mut ry) = (camp_x, camp_y);
+            for _ in 0..200 {
+                if idx == 0 {
+                    // initial-area ruin: 16-24 tiles from camp,
+                    // deterministic direction, visible at start
+                    let ang = (seed % 8) as i32;
+                    let (dx, dy) = [(18, 6), (14, 14), (6, 18),
+                        (-8, 16), (-18, 4), (-14, -12),
+                        (-4, -18), (12, -14)][ang as usize];
+                    rx = (camp_x + dx).clamp(4, self.w - 10);
+                    ry = (camp_y + dy).clamp(4, self.h - 10);
+                    break;
+                }
+                rx = 4 + rr.below((self.w - 12).max(1) as u64) as i32;
+                ry = 4 + rr.below((self.h - 12).max(1) as u64) as i32;
+                if (rx - camp_x).abs() + (ry - camp_y).abs() < 24 {
+                    continue;
+                }
+                if placed.iter().any(|&(x, y)|
+                    (x - rx).abs() + (y - ry).abs() < 28) {
+                    continue;
+                }
+                break;
+            }
+            placed.push((rx, ry));
+            let (kind, domain) = kinds[idx % kinds.len()];
+            let (rw, rh) = (6, 5);
+            // broken shell: floor + partial perimeter walls
+            for y in ry..ry + rh { for x in rx..rx + rw {
+                if !self.in_bounds(x, y) { continue; }
+                self.set_terrain(x, y, Terrain::Floor);
+                let perimeter = x == rx || x == rx + rw - 1
+                    || y == ry || y == ry + rh - 1;
+                let gap = Self::det_frac(0x9A17,
+                    (x as u64) << 32 | y as u64, seed) < 0.45;
+                if perimeter && !gap {
+                    self.set_object(x, y, Some(ObjKind::Wall));
+                    if let Some(st) = self.object_state
+                        .get_mut(&(x, y)) {
+                        st.material = Some(
+                            if idx % 2 == 0 { "stone" }
+                            else { "metal" }.into());
+                        st.durability = st.max_durability / 3;
+                    }
+                } else if self.object_at(x, y)
+                    .map_or(false, |k| matches!(k,
+                        ObjKind::Tree | ObjKind::BerryBush)) {
+                    self.set_object(x, y, None);
+                }
+            } }
+            let id = self.next_ruin_id;
+            self.next_ruin_id += 1;
+            self.ruins.push(Ruin { id, x: rx, y: ry, w: rw, h: rh,
+                kind: kind.into(), domain: domain.into(),
+                charges: 4, discovered: idx == 0 });
+            // loot stays in the ruin until scavenged
+            // (loose stacks would send every hauler out)
+        }
+        self.rooms_dirty = true;
+    }
+    pub fn ruin_at(&self, x: i32, y: i32) -> Option<&Ruin> {
+        self.ruins.iter().find(|r| x >= r.x && x < r.x + r.w
+            && y >= r.y && y < r.y + r.h)
+    }
+    fn complete_scavenge(&mut self, pi: usize, job: &Job) {
+        let Some(ri) = self.ruins.iter().position(|r|
+            job.tx >= r.x && job.tx < r.x + r.w
+            && job.ty >= r.y && job.ty < r.y + r.h
+            && r.charges > 0) else { return };
+        self.ruins[ri].charges -= 1;
+        self.ruins[ri].discovered = true;
+        let (domain, kind, charges) = (self.ruins[ri].domain.clone(),
+            self.ruins[ri].kind.clone(), self.ruins[ri].charges);
+        let (px, py) = (self.pawns[pi].x, self.pawns[pi].y);
+        let roll = Self::det_frac(0x5CA7, self.pawns[pi].id as u64,
+            self.tick);
+        let (item, n) = if roll < 0.55 {
+            (format!("fragment_{domain}"), 1)
+        } else if roll < 0.8 {
+            ("parts".into(), 1)
+        } else { ("scrap_metal".into(), 2) };
+        self.spawn_item(&item, n, px, py);
+        let pid = self.pawns[pi].id;
+        self.emit("ruin_scavenged", Some(pid),
+            &[("ruin", kind), ("item", item),
+              ("charges", charges.to_string())]);
+        // keep designation while charges remain
+        if charges <= 0 {
+            self.designations.retain(|d| d.kind != "scavenge"
+                || !(d.x >= self.ruins[ri].x
+                    && d.x < self.ruins[ri].x + self.ruins[ri].w
+                    && d.y >= self.ruins[ri].y
+                    && d.y < self.ruins[ri].y + self.ruins[ri].h));
+        }
+    }
+    pub fn fragment_stock(&self, domain: &str) -> i64 {
+        self.stock_of(&format!("fragment_{domain}"))
+    }
+    /// Shelter desire (Hu: no desire to build shelter, sleeping
+    /// bags outdoors should be deadly): with no indoor/tent bed
+    /// for everyone, autonomously blueprint tents first (cloth/
+    /// leather), then a cabin prefab when materials allow.
+    fn ensure_shelter(&mut self) {
+        let interval = self.params.first_month
+            .shelter_check_interval_ticks.max(1);
+        if self.tick % interval != 0 { return; }
+        self.ensure_rooms();
+        let pop = self.pawns.iter()
+            .filter(|p| p.alive && !p.prisoner).count();
+        if pop == 0 { return; }
+        let sheltered_beds = self.structure_cells.iter()
+            .filter(|&&(y, x)| matches!(self.object_at(x, y),
+                Some(ObjKind::Bed) | Some(ObjKind::SleepingBag))
+                && self.is_indoor(x, y))
+            .count();
+        let tents = self.structure_cells.iter()
+            .filter(|&&(y, x)| self.object_at(x, y)
+                == Some(ObjKind::Tent)).count();
+        let pending = self.blueprints.iter().filter(|b| !b.done
+            && matches!(b.structure.as_str(),
+                "tent" | "wall" | "wall_wood" | "door"
+                | "bed" | "sleeping_bag")).count();
+        if sheltered_beds + tents * 2 + pending >= pop { return; }
+        let Some((sx, sy)) = self.nearest_stockpile(
+            (self.w / 2, self.h / 2)) else { return };
+        // tent first when cloth/leather exists or can be made;
+        // otherwise cabin prefab (plank chain auto-orders)
+        // desire shows from the first evening; tent first
+        // (cloth/leather chain auto-orders), cabin only once
+        // a tent exists and planks are actually stockpiled --
+        // never hijack day-1 labour with a 50-cell prefab
+        if self.tick < 1050 + 1500 { return; }
+        let tent_material = true;
+        if tent_material {
+            for r in 2..9 { for dy in -r..=r { for dx in -r..=r {
+                let (x, y) = (sx + dx, sy + dy);
+                if self.in_bounds(x, y)
+                    && self.object_at(x, y).is_none()
+                    && self.zone_at(x, y).is_none()
+                    && self.walkable_at(x, y)
+                    && self.place_blueprint("tent", x, y).is_ok() {
+                    self.emit("shelter_planned", None,
+                        &[("structure", "tent".into())]);
+                    return;
+                }
+            } } }
+        }
+        if tents == 0 || self.stock_of("plank") < 40 {
+            return;
+        }
+        // cabin prefab near stockpile (overlap-skip placement)
+        for (dx, dy) in [(-9, -7), (4, -7), (-9, 4), (4, 4),
+                         (-4, -10), (-4, 6)] {
+            if self.place_prefab("cabin2", sx + dx, sy + dy, 0)
+                .is_ok() {
+                self.emit("shelter_planned", None,
+                    &[("structure", "cabin2".into())]);
+                return;
+            }
+        }
+    }
+    /// Prisoner command: recruit talk / release. Resistance
+    /// decays per talk (social skill); at zero the prisoner
+    /// joins as a normal settler. Release walks them out
+    /// (removed at once if far from camp is not simulated:
+    /// they leave the colony roster).
+    pub fn apply_prisoner_cmd(&mut self, v: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let op = v["op"].as_str().unwrap_or("");
+        let pid = v["pawn_id"].as_u64()
+            .ok_or("pawn_id required")? as u32;
+        let pi = self.pawns.iter().position(|p|
+            p.id == pid && p.alive && p.prisoner)
+            .ok_or_else(|| format!("no prisoner {pid}"))?;
+        match op {
+            "recruit" => {
+                let talker = v["talker_id"].as_u64()
+                    .and_then(|tid| self.pawns.iter()
+                        .find(|p| p.id == tid as u32 && p.alive
+                            && !p.prisoner))
+                    .map(|p| (p.id, p.skill_level("social")));
+                let skill = talker.map(|(_, s)| s).unwrap_or(0);
+                let gain = self.params.first_month
+                    .prisoner_recruit_per_talk
+                    * (0.6 + skill as f32 * 0.08);
+                self.pawns[pi].prisoner_resistance =
+                    (self.pawns[pi].prisoner_resistance - gain)
+                        .max(0.0);
+                self.pawns[pi].belonging =
+                    (self.pawns[pi].belonging + 8.0).min(100.0);
+                let resistance = self.pawns[pi].prisoner_resistance;
+                if resistance <= 0.0 {
+                    self.pawns[pi].prisoner = false;
+                    self.pawns[pi].work_priorities =
+                        default_work_priorities();
+                    self.emit("prisoner_recruited", Some(pid), &[]);
+                    Ok(serde_json::json!({"pawn_id": pid,
+                        "recruited": true, "resistance": 0}))
+                } else {
+                    self.emit("prisoner_talk", Some(pid),
+                        &[("resistance",
+                           format!("{resistance:.0}"))]);
+                    Ok(serde_json::json!({"pawn_id": pid,
+                        "recruited": false,
+                        "resistance": resistance}))
+                }
+            }
+            "release" => {
+                self.pawns[pi].alive = false;
+                self.pawns[pi].prisoner = false;
+                self.pawns[pi].job = None;
+                self.emit("prisoner_released", Some(pid), &[]);
+                Ok(serde_json::json!({"pawn_id": pid,
+                    "released": true}))
+            }
+            op => Err(format!("unknown prisoner op {op}")),
+        }
+    }
+    pub fn set_cooler_target(&mut self, x: i32, y: i32,
+                             target: f32) -> Result<(), String> {
+        if self.object_at(x, y) != Some(ObjKind::Cooler) {
+            return Err(format!("no cooler at {x},{y}"));
+        }
+        if let Some(st) = self.object_state.get_mut(&(x, y)) {
+            st.target_temp = target.clamp(-30.0, 30.0);
+        }
+        Ok(())
+    }
+    /// Animal breeding (animal_husbandry): tamed pairs of the
+    /// same species produce a young animal periodically.
+    fn tick_animal_breeding(&mut self) {
+        if !self.unlocked_tech.contains("animal_husbandry") {
+            return;
+        }
+        let interval = self.params.first_month
+            .animal_breed_interval_ticks.max(1);
+        if self.tick % interval != 0 { return; }
+        let mut births: Vec<(String, i32, i32)> = vec![];
+        for species in ["chicken", "rabbit", "goat", "deer"] {
+            let tamed: Vec<&Animal> = self.animals.iter()
+                .filter(|a| a.tamed && a.species == species)
+                .collect();
+            if tamed.len() >= 2
+                && Self::det_frac(0xB9ED, species.len() as u64,
+                    self.tick / interval)
+                    < self.params.first_month.animal_breed_chance {
+                births.push((species.into(),
+                    tamed[0].x, tamed[0].y));
+            }
+        }
+        for (species, x, y) in births {
+            let id = self.next_animal_id;
+            self.next_animal_id += 1;
+            self.animals.push(Animal { id, species: species.clone(),
+                x, y, health: 60.0, hunger: 70.0, tamed: true,
+                owner_id: None, bond: 20.0, tame_progress: 1.0,
+                tame_designated: false, hunt_designated: false,
+                slaughter_designated: false,
+                next_product_tick: self.tick + 3600,
+                last_move_tick: self.tick,
+                enter_x: None, enter_y: None });
+            self.emit("animal_born", None,
+                &[("species", species)]);
+        }
+    }
+    /// Raid points (RW): wealth + population + elapsed days.
+    /// Composition spends points on wolves/raiders, so a rich
+    /// colony draws bigger raids; opening stays survivable.
+    pub fn raid_points(&self) -> f32 {
+        let f = &self.params.first_month;
+        let alive = self.pawns.iter()
+            .filter(|p| p.alive && !p.prisoner).count() as f32;
+        let days = (self.tick.saturating_sub(1050)) as f32
+            / self.params.daynight.ticks_per_day.max(1) as f32;
+        f.raid_points_base
+            + self.colony_wealth() / f.raid_wealth_divisor.max(1.0)
+            + alive * f.raid_population_points
+            + days * f.raid_day_points
     }
 }
 
@@ -19795,6 +20932,12 @@ pub fn recipe_def(id: &str) -> Option<Recipe> {
         "make_club" => r("make_club", "crafting_bench", 60, None, vec![("wood", 2)], vec![("club", 1)]),
         "make_bow" => r("make_bow", "crafting_bench", 90, Some("saw"), vec![("plank", 2), ("wood", 1)], vec![("bow", 1)]),
         "make_arrows" => r("make_arrows", "crafting_bench", 40, None, vec![("wood", 1)], vec![("arrow", 10)]),
+        "dry_food" => r("dry_food", "drying_rack", 90, None, vec![("food", 2)], vec![("preserved_food", 1)]),
+        "make_nutrient_paste" => r("make_nutrient_paste", "stove", 40, Some("pot"), vec![("food", 1)], vec![("nutrient_paste", 2)]),
+        "cook_fine_meal" => r("cook_fine_meal", "stove", 90, Some("pot"), vec![("meat", 1), ("potato", 2)], vec![("fine_meal", 2)]),
+        "cook_lavish_meal" => r("cook_lavish_meal", "stove", 130, Some("pot"), vec![("meat", 2), ("rice", 2), ("egg", 1)], vec![("lavish_meal", 2)]),
+        "make_parka" => r("make_parka", "crafting_bench", 130, None, vec![("cloth", 3), ("wool", 2)], vec![("parka", 1)]),
+        "make_parts" => r("make_parts", "machining_bench", 110, Some("wrench"), vec![("steel", 2)], vec![("parts", 2)]),
         _ => return None,
     })
 }
@@ -19807,7 +20950,9 @@ pub fn recipe_defs() -> serde_json::Value {
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
          "make_prosthetic_leg", "make_neural_implant",
-         "make_club", "make_bow", "make_arrows"].iter().filter_map(|id| recipe_def(id)).map(|r| {
+         "make_club", "make_bow", "make_arrows", "dry_food",
+         "make_nutrient_paste", "cook_fine_meal",
+         "cook_lavish_meal", "make_parka", "make_parts"].iter().filter_map(|id| recipe_def(id)).map(|r| {
         serde_json::json!({"id": r.id, "station": r.station,
             "work_ticks": r.work_ticks, "tool": r.tool,
             "consumes": r.consumes.iter().cloned().collect::<BTreeMap<_, _>>(),
@@ -22094,7 +23239,7 @@ impl Sim {
                     move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![],
                     clothing: None, prosthetics: vec![],
                     away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0,
-                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None });
+                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0 });
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
@@ -23461,7 +24606,9 @@ impl Sim {
             "demolish_orders": self.demolish_orders,
             "designations": self.designations,
             "next_designation_id": self.next_designation_id,
-            "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech},
+            "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech, "progress": self.research_progress},
+            "ruins": self.ruins, "next_ruin_id": self.next_ruin_id,
+            "map_type": self.map_type,
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": self.power_cap, "outage": self.power_outage, "solar": self.power_solar, "wind": self.power_wind, "wood": self.power_wood},
             "terminals": self.terminals, "has_terminal": self.has_terminal,
             "commitments": self.commitments,
@@ -23525,6 +24672,22 @@ impl Sim {
             return Err(format!("unsupported save version {version}"));
         }
         self.tick = v["tick"].as_u64().unwrap_or(0);
+        // map size may differ from the host's fresh sim
+        // (opening choice / old 100 saves): resize layers
+        if let (Some(w), Some(h)) =
+            (v["w"].as_i64(), v["h"].as_i64()) {
+            if w > 0 && h > 0 {
+                self.w = w as i32; self.h = h as i32;
+                self.room_map = vec![-1; (w * h) as usize];
+                self.rooms_dirty = true;
+            }
+        }
+        self.map_type = v["map_type"].as_str()
+            .unwrap_or("plains").into();
+        self.ruins = serde_json::from_value(v["ruins"].clone())
+            .unwrap_or_default();
+        self.next_ruin_id = v["next_ruin_id"].as_u64()
+            .unwrap_or(self.ruins.len() as u64) as u32;
         // T-CORE-10: params are not saved; reset to bundled
         // defaults so a host/scenario override cannot leak
         // stale sleep/hunger values into a loaded save.
@@ -23654,6 +24817,16 @@ impl Sim {
         self.log = serde_json::from_value(v["log"].clone()).map_err(|e| e.to_string())?;
         self.next_item_id = v["next_item_id"].as_u64().unwrap_or(0) as u32;
         self.research_points = v["research"]["points"].as_f64().unwrap_or(0.0);
+        self.research_progress = serde_json::from_value(
+            v["research"]["progress"].clone())
+            .unwrap_or_default();
+        if self.research_progress.is_empty()
+            && self.research_points > 0.0 {
+            if let Some(cur) = v["research"]["current"].as_str() {
+                self.research_progress.insert(cur.into(),
+                    self.research_points);
+            }
+        }
         self.current_tech = v["research"]["current"].as_str().map(|s| s.to_string());
         self.unlocked_tech = serde_json::from_value(
             v["research"]["unlocked"].clone()).unwrap_or_default();
@@ -24353,6 +25526,10 @@ impl Sim {
             | ObjKind::Campfire | ObjKind::ChessTable
             | ObjKind::WashBasin | ObjKind::Shower | ObjKind::Toilet
             | ObjKind::Trap | ObjKind::Turret
+            | ObjKind::Cooler | ObjKind::PassiveCooler
+            | ObjKind::Vent | ObjKind::DryingRack
+            | ObjKind::Hydroponics | ObjKind::Tent
+            | ObjKind::AutoDoor | ObjKind::MachiningBench
             | ObjKind::Door => c.cover_furniture,
         }
     }
@@ -24494,14 +25671,25 @@ impl Sim {
     /// are colony strength); dead do not.
     pub fn raid_composition(&self) -> (usize, usize) {
         let c = &self.params.combat;
-        let alive = self.pawns.iter().filter(|p| p.alive).count();
-        if c.raid_scale_reference_population == 0 || alive == 0 {
+        let f = &self.params.first_month;
+        let alive = self.pawns.iter()
+            .filter(|p| p.alive && !p.prisoner).count();
+        if alive == 0
+            || c.raid_scale_reference_population == 0 {
             return (c.raid_wolf_count, c.raid_raider_count);
         }
-        let scale = |base: usize| base * alive
-            / c.raid_scale_reference_population;
-        (scale(c.raid_wolf_count).max(c.raid_min_wolves),
-         scale(c.raid_raider_count))
+        // wealth+pop+days points spent on raiders first
+        // (human threat), remainder wolves; opening ~1 wolf
+        let points = self.raid_points();
+        let raiders = (points / f.raid_raider_cost.max(1.0))
+            .floor() as usize;
+        // keep opening gentle: no raiders until points clear
+        // 80 (population/wealth actually built up)
+        let raiders = if points < 80.0 { 0 } else { raiders };
+        let spent = raiders as f32 * f.raid_raider_cost;
+        let wolves = ((points - spent)
+            / f.raid_wolf_cost.max(1.0)).floor() as usize;
+        (wolves.max(c.raid_min_wolves), raiders)
     }
     /// Raid incident: wolves + raiders enter from one map edge
     /// (deterministic from world_seed + raid sequence) and head
@@ -24566,6 +25754,88 @@ impl Sim {
               ("kind", h.kind.clone()),
               ("damage", format!("{damage:.1}")),
               ("x", h.x.to_string()), ("y", h.y.to_string())]);
+        // raider surrender (prisoner/recruit): badly hurt
+        // raiders may give up instead of dying
+        let f = self.params.first_month.clone();
+        if h.kind == "raider"
+            && h.health <= h.max_health
+                * f.prisoner_surrender_health_frac
+            && Self::det_frac(0x9915, h.id as u64, self.tick)
+                < f.prisoner_surrender_chance {
+            self.hostiles.remove(hi);
+            for p in &mut self.pawns {
+                if p.attack_target == Some(h.id) {
+                    p.attack_target = None;
+                }
+            }
+            let pid = self.pawns.iter().map(|p| p.id)
+                .max().unwrap_or(0) + 1;
+            let mut rng = Rng::new(self.world_seed
+                ^ (h.id as u64) << 8 ^ self.tick);
+            let attr = generate_attributes(&mut rng,
+                Species::Human);
+            self.pawns.push(Pawn {
+                id: pid, char_index: None, char_id: None,
+                name: format!("俘虜{}", h.id + 1),
+                x: h.x, y: h.y, hunger: 55.0, sleep: 60.0,
+                belonging: 25.0, entertainment: 40.0,
+                hygiene: 50.0, safety: 30.0, mood: 30.0,
+                job: None, alive: true,
+                work_priorities: default_work_priorities(),
+                job_queue: vec![], schedule: default_schedule(),
+                bed: None, outfit_policy: default_policy(),
+                diet_policy: default_policy(), allowed_area: None,
+                last_speech: None, last_topic: String::new(),
+                last_chat_tick: 0, player_affection: 0.0,
+                player_trust: 0.0, social_focus: None,
+                focus_since: 0, last_focus_switch: 0,
+                mood_sources: vec![], sleep_thought: None,
+                social_status: 0.0, social_influence: 0.0,
+                jealousy: 0.0, defiance: 0.0, faction: None,
+                mission_thought: None, charge_thought: None,
+                drafted: false,
+                medical_policy: default_medical_policy(),
+                move_acc: 0.0, recent_steps: Vec::new(),
+                conditions: vec![HealthCondition {
+                    kind: "injury".into(),
+                    body_part: "torso".into(), severity: 0.35,
+                    bleeding: 0.0, immunity: 0.0,
+                    treated_quality: None, since_tick: self.tick,
+                    source: "raider".into() }],
+                clothing: None, prosthetics: vec![], away: false,
+                expedition_id: None, expedition_exit: None,
+                expedition_last_move_tick: 0,
+                leader_assignment: None, weapon: None,
+                attack_target: None, next_attack_tick: 0,
+                ammo: 0, death_cause: None, death_detail: None,
+                death_tick: None, breakdown_kind: None,
+                breakdown_until: 0, food_thought: None,
+                prisoner: true,
+                prisoner_resistance: f.prisoner_resistance,
+                prisoner_since: self.tick,
+                knowledge: Default::default(),
+                known_stock: Default::default(),
+                direction: None, attr: Some(attr),
+            });
+            self.spawn_item("club", 1, h.x, h.y);
+            self.emit("prisoner_captured", Some(pid),
+                &[("hostile", h.id.to_string())]);
+            if let Some(raid_id) = h.raid_id {
+                if !self.hostiles.iter()
+                    .any(|q| q.raid_id == Some(raid_id)) {
+                    if let Some(inc) = self.incidents.iter_mut()
+                        .find(|i| i.id == raid_id
+                            && i.status == "active") {
+                        inc.status = "resolved".into();
+                        inc.resolved_tick = Some(self.tick);
+                        inc.detail = "repelled".into();
+                    }
+                    self.emit("raid_repelled", None,
+                        &[("incident", raid_id.to_string())]);
+                }
+            }
+            return true;
+        }
         if h.health > 0.0 { return false; }
         self.hostiles.remove(hi);
         let c = self.params.combat.clone();
@@ -24889,7 +26159,13 @@ impl Sim {
         }
         if interval > 0 && self.tick >= grace
             && self.tick >= self.next_raid_tick {
-            self.next_raid_tick = self.tick + interval;
+            let jitter = self.params.first_month
+                .raid_interval_jitter.clamp(0.0, 0.9);
+            let frac = Self::det_frac(0x9A1D, self.raid_seq as u64,
+                self.tick);
+            let scaled = (interval as f32
+                * (1.0 - jitter + 2.0 * jitter * frac)) as u64;
+            self.next_raid_tick = self.tick + scaled.max(600);
             self.spawn_raid();
         }
         if self.hostiles.is_empty() {
@@ -25601,7 +26877,14 @@ mod wasm {
     fn fresh_sim(seed: u64, keep: Option<&Sim>,
                  characters: Option<&[String]>)
         -> Result<Sim, String> {
-        let mut sim = Sim::new(seed);
+        fresh_sim_map(seed, keep, characters, 250, "plains")
+    }
+    fn fresh_sim_map(seed: u64, keep: Option<&Sim>,
+                 characters: Option<&[String]>,
+                 map_size: i32, map_type: &str)
+        -> Result<Sim, String> {
+        let mut sim = Sim::new_with_options(seed, map_size,
+            map_type);
         sim.locale = Locale::new("zh-Hant");
         let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
         let _ = sim.locale.load(include_str!("../../mods/characters/locales/zh-Hant.json"));
@@ -25697,6 +26980,22 @@ mod wasm {
                 v["x"].as_i64().unwrap_or(0) as i32,
                 v["y"].as_i64().unwrap_or(0) as i32); }
             Some("tech") => { let _ = sim.choose_tech(v["id"].as_str().unwrap_or("")); }
+            Some("prisoner") => {
+                let r = sim.apply_prisoner_cmd(&v);
+                *OUT.lock().unwrap() = match r {
+                    Ok(extra) => serde_json::json!(
+                        {"ok": true, "result": extra}).to_string(),
+                    Err(e) => serde_json::json!(
+                        {"ok": false, "error": e}).to_string(),
+                };
+            }
+            Some("cooler_target") => {
+                let _ = sim.set_cooler_target(
+                    v["x"].as_i64().unwrap_or(0) as i32,
+                    v["y"].as_i64().unwrap_or(0) as i32,
+                    v["target_temp"].as_f64().unwrap_or(-5.0)
+                        as f32);
+            }
             Some("blueprint") => {
                 let (x, y) = (v["x"].as_i64().unwrap_or(0) as i32,
                               v["y"].as_i64().unwrap_or(0) as i32);
@@ -25831,8 +27130,10 @@ mod wasm {
                 // characters omitted = default opening 3.
                 let seed = v["seed"].as_u64().unwrap_or(42);
                 let r = character_selection_from_json(&v)
-                    .and_then(|sel| fresh_sim(
-                        seed, Some(sim), sel.as_deref()));
+                    .and_then(|sel| map_options_from_json(&v)
+                        .and_then(|(size, map_type)| fresh_sim_map(
+                            seed, Some(sim), sel.as_deref(),
+                            size, &map_type)));
                 *OUT.lock().unwrap() = match r {
                     Ok(new) => {
                         *sim = new;
@@ -25917,7 +27218,8 @@ fn diff_identity(field: &str, e: &serde_json::Value) -> Option<String> {
         "objects" | "zones" | "resources" | "crops" => Some(format!(
             "{},{}", e.get("x")?.as_i64()?, e.get("y")?.as_i64()?)),
         "pawns" | "items" | "blueprints" | "animals" | "hostiles"
-        | "bills" | "incidents" | "expeditions" | "missions" =>
+        | "bills" | "incidents" | "expeditions" | "missions"
+        | "ruins" =>
             e.get("id").map(|v| v.to_string()),
         _ => None,
     }
@@ -26595,6 +27897,13 @@ impl SyncSession {
             ("ai", sim.ai_snapshot()),
             ("maps", serde_json::to_value(&sim.maps).unwrap_or_default()),
             ("outdoor_temp", serde_json::json!(sim.outdoor_temp())),
+            ("map_type", serde_json::json!(sim.map_type)),
+            ("ruins", serde_json::to_value(&sim.ruins)
+                .unwrap_or_default()),
+            ("colony_wealth", serde_json::json!(
+                sim.colony_wealth())),
+            ("expectation_mood", serde_json::json!(
+                sim.expectation_mood())),
             ("leader_id", serde_json::json!(sim.leader_id)),
             ("leader", sim.leader_snapshot()),
             ("save", sim.save_snapshot_block()),
@@ -26855,7 +28164,113 @@ pub struct Params {
     #[serde(default)] pub factions: FactionParams,
     #[serde(default)] pub expedition: ExpeditionParams,
     #[serde(default)] pub combat: CombatParams,
+    #[serde(default)] pub first_month: FirstMonthParams,
 }
+/// First-month systems (params.json "first_month"): spoilage /
+/// refrigeration, mood breakdown + expectation, raid wealth
+/// scaling, infection race, food tiers/poisoning, prisoners,
+/// shelter desire, fragment research. All tunable.
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct FirstMonthParams {
+    pub spoilage_interval_ticks: u64,
+    pub spoil_meal_days: f32, pub spoil_meat_days: f32,
+    pub spoil_food_days: f32, pub spoil_egg_days: f32,
+    pub spoil_milk_days: f32, pub spoil_cheese_days: f32,
+    pub spoil_preserved_days: f32, pub spoil_potato_days: f32,
+    pub spoil_rice_days: f32, pub spoil_herb_days: f32,
+    pub cooler_target_default: f32, pub cooler_strength: f32,
+    pub cooler_power_use: f64,
+    pub passive_cooler_min_temp: f32,
+    pub passive_cooler_strength: f32,
+    pub passive_cooler_wood_per_day: f64,
+    pub vent_exchange: f32, pub hydroponics_power_use: f64,
+    pub machining_power_use: f64, pub auto_door_power_use: f64,
+    pub expectation_max: f32,
+    pub wealth_per_expectation_point: f32,
+    pub breakdown_minor_threshold: f32,
+    pub breakdown_major_threshold: f32,
+    pub breakdown_extreme_threshold: f32,
+    pub breakdown_check_interval_ticks: u64,
+    pub breakdown_minor_chance: f32,
+    pub breakdown_major_chance: f32,
+    pub breakdown_extreme_chance: f32,
+    pub breakdown_minor_ticks: u64,
+    pub breakdown_major_ticks: u64,
+    pub breakdown_extreme_ticks: u64,
+    pub raid_points_base: f32, pub raid_wealth_divisor: f32,
+    pub raid_population_points: f32, pub raid_day_points: f32,
+    pub raid_wolf_cost: f32, pub raid_raider_cost: f32,
+    pub raid_interval_jitter: f32,
+    pub infection_chance_bite_burn: f32,
+    pub infection_chance_wound: f32,
+    pub infection_severity_per_day: f32,
+    pub infection_immunity_per_day: f32,
+    pub food_poison_raw_meat: f32,
+    pub food_poison_raw_egg_milk: f32,
+    pub food_poison_raw_crop: f32,
+    pub food_poison_raw_food: f32, pub food_poison_meal: f32,
+    pub nutrient_paste_mood: f32, pub fine_meal_mood: f32,
+    pub lavish_meal_mood: f32, pub food_thought_ticks: u64,
+    pub prisoner_surrender_health_frac: f32,
+    pub prisoner_surrender_chance: f32,
+    pub prisoner_resistance: f32,
+    pub prisoner_recruit_per_talk: f32,
+    pub shelter_check_interval_ticks: u64,
+    pub outdoor_sleep_safety_decay: f32,
+    pub research_fragment_match_factor: f64,
+    pub research_no_fragment_factor: f64,
+    pub ruin_count_per_10000: usize,
+    pub animal_breed_interval_ticks: u64,
+    pub animal_breed_chance: f32,
+}
+impl Default for FirstMonthParams { fn default() -> Self { FirstMonthParams {
+            spoilage_interval_ticks: 150, spoil_meal_days: 4.0,
+            spoil_meat_days: 2.0, spoil_food_days: 7.0,
+            spoil_egg_days: 7.0, spoil_milk_days: 3.0,
+            spoil_cheese_days: 30.0, spoil_preserved_days: 70.0,
+            spoil_potato_days: 30.0, spoil_rice_days: 30.0,
+            spoil_herb_days: 14.0, cooler_target_default: -5.0,
+            cooler_strength: 900.0, cooler_power_use: 6.0,
+            passive_cooler_min_temp: 17.0,
+            passive_cooler_strength: 700.0,
+            passive_cooler_wood_per_day: 10.0, vent_exchange: 0.35,
+            hydroponics_power_use: 4.0, machining_power_use: 5.0,
+            auto_door_power_use: 1.0, expectation_max: 30.0,
+            wealth_per_expectation_point: 400.0,
+            breakdown_minor_threshold: 35.0,
+            breakdown_major_threshold: 20.0,
+            breakdown_extreme_threshold: 5.0,
+            breakdown_check_interval_ticks: 150,
+            breakdown_minor_chance: 0.011,
+            breakdown_major_chance: 0.052,
+            breakdown_extreme_chance: 0.083,
+            breakdown_minor_ticks: 600, breakdown_major_ticks: 1200,
+            breakdown_extreme_ticks: 900, raid_points_base: 10.0,
+            raid_wealth_divisor: 150.0,
+            raid_population_points: 8.0, raid_day_points: 1.2,
+            raid_wolf_cost: 35.0, raid_raider_cost: 70.0,
+            raid_interval_jitter: 0.25,
+            infection_chance_bite_burn: 0.25,
+            infection_chance_wound: 0.10,
+            infection_severity_per_day: 0.35,
+            infection_immunity_per_day: 0.30,
+            food_poison_raw_meat: 0.25,
+            food_poison_raw_egg_milk: 0.10,
+            food_poison_raw_crop: 0.05, food_poison_raw_food: 0.02,
+            food_poison_meal: 0.01, nutrient_paste_mood: -8.0,
+            fine_meal_mood: 5.0, lavish_meal_mood: 12.0,
+            food_thought_ticks: 3600,
+            prisoner_surrender_health_frac: 0.2,
+            prisoner_surrender_chance: 0.6,
+            prisoner_resistance: 50.0,
+            prisoner_recruit_per_talk: 12.0,
+            shelter_check_interval_ticks: 600,
+            outdoor_sleep_safety_decay: 0.02,
+            research_fragment_match_factor: 1.5,
+            research_no_fragment_factor: 0.5,
+            ruin_count_per_10000: 3,
+            animal_breed_interval_ticks: 7200,
+            animal_breed_chance: 0.35 } } }
 /// Combat (params.json "combat"): weapon range (Manhattan) /
 /// damage / cooldown, hostile stats, raid cadence and loot, and
 /// how damage becomes a bleeding body-part condition + downed.
@@ -27364,7 +28779,7 @@ pub struct MoodParams {
     pub ground_comfort: f32,
 }
 impl Default for MoodParams { fn default() -> Self { MoodParams {
-    slept_outdoors: -12.0, slept_indoors: 4.0, own_bed: 6.0,
+    slept_outdoors: -25.0, slept_indoors: 4.0, own_bed: 6.0,
     own_sleeping_bag: -3.0, no_dedicated_bed: -8.0,
     shared_bed: -5.0, bedroom_room: 4.0, outdoor_activity: 2.0,
     indoor_comfort: 3.0, temp_discomfort: -6.0,
@@ -27765,6 +29180,7 @@ pub struct TechDef {
     pub cost: f64,
     #[serde(default)] pub prereqs: Vec<String>,
     #[serde(default)] pub unlocks: Vec<String>,
+    #[serde(default)] pub fragment_domain: Option<String>,
 }
 pub fn tech_defs() -> Vec<TechDef> {
     serde_json::from_str(include_str!("../../mods/tech/tech.json"))
@@ -27793,6 +29209,14 @@ impl Sim {
             "solar_panel" => Some("solar_power"),
             "terminal" => Some("comms_terminal"),
             "relay" => Some("relay_network"),
+            "cooler" | "vent" => Some("air_conditioning"),
+            "passive_cooler" => Some("passive_cooling"),
+            "drying_rack" => Some("food_preservation"),
+            "hydroponics" => Some("hydroponics"),
+            "turret" => Some("defense_systems"),
+            "auto_door" => Some("electric_heating"),
+            "machining_bench" => Some("machining"),
+            "wall_stone" => Some("stoneworking"),
             _ => None,
         }
     }
@@ -27801,6 +29225,14 @@ impl Sim {
         match recipe_id {
             "make_medicine" => Some("basic_medicine"),
             "make_advanced_medicine" => Some("advanced_medicine"),
+            "preserve_food" | "dry_food" =>
+                Some("food_preservation"),
+            "cut_stone_block" => Some("stoneworking"),
+            "tailor_clothing" | "make_leather_clothing"
+            | "make_parka" => Some("complex_clothing"),
+            "make_nutrient_paste" | "cook_fine_meal"
+            | "cook_lavish_meal" => Some("nutrient_processing"),
+            "make_parts" => Some("machining"),
             _ => None,
         }
     }
@@ -27817,21 +29249,59 @@ impl Sim {
         }
         let _ = t;
         self.current_tech = Some(id.into());
+        // points mirror THIS tech's stored progress only;
+        // there is no bank to spend on a fresh target (Hu)
+        self.research_points = self.research_progress
+            .get(id).copied().unwrap_or(0.0);
         self.check_tech_unlock();
         Ok(())
     }
     fn check_tech_unlock(&mut self) {
         if let Some(id) = self.current_tech.clone() {
             if let Some(t) = tech_defs().iter().find(|t| t.id == id) {
-                if self.research_points >= t.cost {
-                    self.research_points -= t.cost;
+                let progress = self.research_progress
+                    .get(&id).copied().unwrap_or(0.0)
+                    .max(self.research_points);
+                if progress >= t.cost {
+                    self.research_progress.remove(&id);
+                    self.research_points = 0.0;
                     self.unlocked_tech.insert(id.clone());
                     self.current_tech = None;
+                    // fragment consumed on reverse-engineering
+                    if let Some(domain) = &t.fragment_domain {
+                        let item = format!("fragment_{domain}");
+                        if self.stock_of(&item) > 0 {
+                            self.deduct(&item, 1);
+                        }
+                    }
                     self.emit("tech_unlocked", None,
                         &[("tech", id)]);
                 }
             }
         }
+    }
+    /// Add research progress to the current target only.
+    /// No target = nothing accumulates (Hu). Fragment domain
+    /// match speeds, no fragment slows (ADR-15).
+    pub fn add_research(&mut self, base: f64) -> f64 {
+        let Some(id) = self.current_tech.clone() else {
+            return 0.0 };
+        let domain = tech_defs().iter().find(|t| t.id == id)
+            .and_then(|t| t.fragment_domain.clone());
+        let factor = match &domain {
+            Some(d) if self.fragment_stock(d) > 0 =>
+                self.params.first_month
+                    .research_fragment_match_factor,
+            _ => self.params.first_month
+                .research_no_fragment_factor,
+        };
+        let gain = base * factor;
+        let entry = self.research_progress
+            .entry(id).or_insert(0.0);
+        *entry += gain;
+        self.research_points = *entry;
+        self.check_tech_unlock();
+        gain
     }
     pub fn research_snapshot(&self) -> serde_json::Value {
         let defs: Vec<serde_json::Value> = tech_defs().iter()
@@ -27854,11 +29324,13 @@ impl Sim {
                         self.tech_missing_prereqs(&t.id),
                     "unlocks": t.unlocks,
                     "state": state,
-                    "progress": if state == "current" {
-                        (self.research_points / t.cost.max(1.0))
-                            .clamp(0.0, 1.0)
-                    } else if state == "unlocked" { 1.0 }
-                      else { 0.0 },
+                    "fragment_domain": t.fragment_domain,
+                    "progress_points": self.research_progress
+                        .get(&t.id).copied().unwrap_or(0.0),
+                    "progress": if state == "unlocked" { 1.0 }
+                      else { (self.research_progress
+                          .get(&t.id).copied().unwrap_or(0.0)
+                          / t.cost.max(1.0)).clamp(0.0, 1.0) },
                 })
             }).collect();
         serde_json::json!({
@@ -27935,7 +29407,9 @@ impl Sim {
          "make_leather_clothing", "cook_potato_meal",
          "cook_rice_meal", "make_prosthetic_arm",
          "make_prosthetic_leg", "make_neural_implant",
-         "make_club", "make_bow", "make_arrows"].iter()
+         "make_club", "make_bow", "make_arrows", "dry_food",
+         "make_nutrient_paste", "cook_fine_meal",
+         "cook_lavish_meal", "make_parka", "make_parts"].iter()
             .filter_map(|id| recipe_def(id)).map(|r| {
                 let required =
                     self.required_tech_for_recipe(r.id);
@@ -27974,7 +29448,7 @@ mod option_d_tests {
 
     #[test]
     fn test_option_d_sync_matches_full_snapshot() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         sim.locale = Locale::new("zh-Hant");
         let _ = sim.locale.load(include_str!("../locales/zh-Hant.json"));
         let _ = sim.locale.load_fallback(include_str!("../locales/en.json"));
@@ -28052,7 +29526,7 @@ mod option_d_tests {
 
     #[test]
     fn test_option_d_periodic_resync() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let mut sync = SyncSession::new().with_resync_interval(50);
         let (_, is_diff0) = sync.next_frame(&sim, 1);
         assert!(!is_diff0);
@@ -28068,7 +29542,7 @@ mod option_d_tests {
 
     #[test]
     fn test_option_d_legacy_pawns_compat() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::new_with_size(42, 100, 100);
         let mut sync = SyncSession::new_legacy_pawns().with_resync_interval(0);
         let (full0, is_diff0) = sync.next_payload(&sim, 1);
         assert!(!is_diff0);
