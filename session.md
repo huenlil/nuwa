@@ -272,3 +272,6 @@
 - 2027-01-02 偽3D五步管線評估（Muse，未 push；Hu「都能用上嗎」）：docs/pseudo-3d-pipeline-evaluation.md。結論不能全用：像素規格只取密度原則、資產檢查值得補、Dual-Grid 試點雪/草（河流等高線不換）、精靈堆疊不做（固定鏡頭無旋轉需求、成本最高）、粒子已在用可加水面波紋、法線跳過（雙端不一致）。建議順序等 Hu 拍板，未實作。
 
 - T-ART-08 認領（2027-01-02）：先 push 評估規格，再照建議順序製作。
+- T-ART-08 完成（2027-01-02）：評估 push f642eea；check_assets 262/0 errors；密度規格；web 焦散/雨漣漪+Dual-Grid 雪草試點；harness 兩版 ALL OK。實作未 push 待 Hu 批准+iPad 驗。
+
+- T-WEB-89（2027-01-02，Muse，未 push；Hu 截圖雪原）：雪地格紋（逐格橢圓）改無縫、cabin2→小木屋、警示去冗餘+雪地對比底襯、藍圖連續足跡去棋盤/黑條紋、指定圖示字色、小地圖資源點柔化。web 兩版，harness 208x2 ALL OK。待 Hu push 批准+iPad 驗。

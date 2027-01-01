@@ -2507,6 +2507,18 @@ const checks = [
         ['stone','iron','copper','gold','coal'].includes(r.kind))
         .every(r => snap.terrain[Math.floor(r.y) * snap.w
             + Math.floor(r.x)] === 8)],
+  ['T-ART-08 dual-grid snow + caustics/rain ripples',
+    html.includes('function drawSnowDualGrid()')
+    && html.includes('drawSnowDualGrid(); // T-ART-08')
+    && html.includes('T-ART-08 caustics + rain ripples')],
+  ['T-WEB-89 screenshot snow/cabin2/alert/blueprint',
+    html.includes('T-WEB-89 snow seamless')
+    && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
+    && html.includes("replace(/\\bcabin2\\b/g,'小木屋')")
+    && html.includes('g.demand!==g.missing')
+    && html.includes('background:rgba(46,41,36,0.62)')
+    && html.includes('T-WEB-89 contiguous prefab')
+    && html.includes('no black stripe on untouched')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
