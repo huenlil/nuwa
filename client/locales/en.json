@@ -1702,5 +1702,9 @@
  "zone.11": "Roof",
  "zone.12": "Build roof",
  "zone.13": "Remove roof",
- "zone.14": "Clear snow"
+ "zone.14": "Clear snow",
+ "item.copper": "Copper Ore",
+ "item.copper_ore": "Copper Ore",
+ "item.wire_metal": "Copper/Iron/Scrap",
+ "terrain.8": "Mountain rock"
 }

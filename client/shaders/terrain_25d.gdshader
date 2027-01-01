@@ -58,6 +58,10 @@ vec3 terrain_base_color(int code, vec2 wxz) {
 		c = vec3(0.10, 0.22, 0.38); // Deep water
 	} else if (code == 7) {
 		c = vec3(0.90, 0.93, 0.96); // Snow surface (T-CORE-15)
+	} else if (code == 8) {
+		c = vec3(0.45, 0.40, 0.36); // Mountain rock (T-CORE-23)
+		float strata = 0.92 + 0.08 * sin(wxz.y * 9.0 + n2 * 4.0);
+		return c * strata;
 	}
 	return c + vec3(drift * 0.95, drift * 0.85, drift * 0.55);
 }
@@ -114,7 +118,7 @@ void fragment() {
 		}
 
 		// Base land color (never borrow square water/sand tiles directly on land edges).
-		int land_code = (c_exact >= 4 && c_exact != 7) ? 0 : c_exact;
+		int land_code = (c_exact >= 4 && c_exact != 7 && c_exact != 8) ? 0 : c_exact;
 		vec3 land_col = terrain_base_color(land_code, world_xz);
 		float bank_sand = max(sand_val * 0.85, smoothstep(0.14, 0.38, water_val));
 		vec3 sand_col = (c_exact == 7) ? vec3(0.93, 0.95, 0.98)

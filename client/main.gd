@@ -20,7 +20,7 @@ const UI_SETTINGS_PATH := "user://ui_settings.json"
 const SETTINGS_PATH := "user://settings.json"
 # Warehouse categories (Godot_spec.md 3.1): raw / processed / goods.
 const WAREHOUSE_CATS := [
-	["raw", ["wood", "stone", "iron", "gold", "coal", "scrap", "wreck",
+	["raw", ["wood", "stone", "iron", "copper", "gold", "coal", "scrap", "wreck",
 		"rice", "potato", "herb", "dirty_water"]],
 	["processed", ["plank", "stone_brick", "steel", "parts", "saw",
 		"pot", "wrench", "clean_water", "leather", "cloth", "clothing"]],
@@ -193,10 +193,12 @@ const TERRAIN_COLORS := {
 	5: Color(0.24, 0.46, 0.62),  # ShallowWater
 	6: Color(0.10, 0.22, 0.38),  # DeepWater
 	7: Color(0.90, 0.93, 0.96),  # Snow (T-CORE-15)
+	8: Color(0.45, 0.40, 0.36),  # Rock mountain (T-CORE-23)
 }
 
 const RESOURCE_COLORS := {
 	"iron": Color(0.55, 0.58, 0.64),
+	"copper": Color(0.72, 0.42, 0.24),
 	"gold": Color(0.88, 0.72, 0.24),
 	"coal": Color(0.18, 0.18, 0.20),
 	"scrap": Color(0.50, 0.40, 0.32),
@@ -210,6 +212,7 @@ const RESOURCE_COLORS := {
 const RESOURCE_GLINT := {
 	"gold": [Color(1.0, 0.84, 0.43), 1.0],
 	"iron": [Color(0.82, 0.89, 1.0), 0.75],
+	"copper": [Color(1.0, 0.70, 0.50), 0.8],
 	"parts": [Color(0.67, 0.94, 0.92), 0.8],
 	"coal": [Color(0.78, 0.80, 0.86), 0.35],
 	"scrap": [Color(1.0, 0.86, 0.71), 0.4],
@@ -636,7 +639,7 @@ const OBJ_SPRITE_MAP := {
 	25: "sprinkler", 26: "campfire", 27: "chess_table",
 }
 const ITEM_SPRITE_IDS: Array[String] = [
-	"wood", "plank", "stone", "stone_block", "iron_ore", "steel", "gold_ore", "coal", "scrap_metal",
+	"wood", "plank", "stone", "stone_block", "iron_ore", "copper_ore", "steel", "gold_ore", "coal", "scrap_metal",
 	"raw_water", "clean_water", "food", "preserved_food", "potato", "rice", "egg", "milk", "meat", "meal", "cheese", "herb",
 	"parts", "standard_battery", "saw", "pot", "wrench", "medicine", "advanced_medicine", "prosthetic_arm", "prosthetic_leg",
 	"neural_implant", "wool", "leather", "cloth", "clothing", "leather_clothing", "club", "bow", "arrow", "sleeping_bag",
@@ -1833,7 +1836,7 @@ func _load_world_sprites() -> void:
 			var tex = load(fpath)
 			if tex is Texture2D:
 				tree_textures[k] = tex
-	for k in ["iron", "gold", "coal", "scrap", "wreck", "parts", "stone"]:
+	for k in ["iron", "copper", "gold", "coal", "scrap", "wreck", "parts", "stone"]:
 		var fpath := "res://assets/res_%s.png" % k
 		if ResourceLoader.exists(fpath):
 			var tex = load(fpath)
@@ -11656,6 +11659,9 @@ func _refresh_cell_inspector() -> void:
 				var nid := str(nk)
 				var need_n := int(bp_needs[nk])
 				var del_n := int(bp_deliv.get(nid, 0)) if bp_deliv is Dictionary else 0
+				if nid == "wire_metal" and bp_deliv is Dictionary:
+					# T-CORE-21 copper/iron/scrap alternatives
+					del_n = int(bp_deliv.get("scrap_metal", 0)) + int(bp_deliv.get("copper_ore", 0)) + int(bp_deliv.get("iron_ore", 0))
 				var mrow := HBoxContainer.new()
 				mrow.add_theme_constant_override("separation", 4)
 				if item_textures.has(nid):
@@ -12466,6 +12472,14 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 				4:  # Sand speckle
 					if dh > 0.66:
 						d_circle.call(dp, 1.5, Color(0.78, 0.70, 0.52, 0.8))
+				8:  # Rock strata + facet crack (T-CORE-23)
+					for f in [0.3, 0.58, 0.84]:
+						d_line.call(rect.position + Vector2(0, TILE * f),
+							rect.position + Vector2(TILE, TILE * (f - 0.08)),
+							Color(0.24, 0.20, 0.16, 0.55), 1.2)
+					d_line.call(rect.position + Vector2(TILE * (0.3 + dh * 0.4), 0),
+						rect.position + Vector2(TILE * 0.55, TILE),
+						Color(0.85, 0.78, 0.68, 0.35), 1.2)
 				7:  # Snow drift hollow + sparkle
 					d_circle.call(dp, 2.6, Color(0.72, 0.80, 0.90, 0.35))
 					if dh > 0.5:
@@ -12491,10 +12505,10 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
 							Color(0.72, 0.86, 0.96, 0.5), 1.1)
 					if has_terrain:
-						var w_w := _terrain_at(terrain, w, h, x - 1, y, 0) >= 5
-						var w_e := _terrain_at(terrain, w, h, x + 1, y, 0) >= 5
-						var w_n := _terrain_at(terrain, w, h, x, y - 1, 0) >= 5
-						var w_s := _terrain_at(terrain, w, h, x, y + 1, 0) >= 5
+						var w_w := _terrain_at(terrain, w, h, x - 1, y, 0) in [5, 6]
+						var w_e := _terrain_at(terrain, w, h, x + 1, y, 0) in [5, 6]
+						var w_n := _terrain_at(terrain, w, h, x, y - 1, 0) in [5, 6]
+						var w_s := _terrain_at(terrain, w, h, x, y + 1, 0) in [5, 6]
 						var near_deep := (_terrain_at(terrain, w, h, x, y - 1, 0) == 6
 							or _terrain_at(terrain, w, h, x, y + 1, 0) == 6
 							or _terrain_at(terrain, w, h, x - 1, y, 0) == 6

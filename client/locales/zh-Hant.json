@@ -1702,5 +1702,9 @@
  "zone.11": "屋頂",
  "zone.12": "建屋頂指定",
  "zone.13": "拆屋頂指定",
- "zone.14": "清雪指定"
+ "zone.14": "清雪指定",
+ "item.copper": "銅礦",
+ "item.copper_ore": "銅礦石",
+ "item.wire_metal": "銅/鐵/廢金屬",
+ "terrain.8": "山岩"
 }

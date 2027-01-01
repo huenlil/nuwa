@@ -15,6 +15,8 @@ const TERRAIN_PALETTE := {
 	4: Color(0.66, 0.59, 0.42),  # Sand
 	5: Color(0.26, 0.48, 0.66),  # ShallowWater
 	6: Color(0.10, 0.22, 0.38),  # DeepWater
+	7: Color(0.90, 0.93, 0.96),  # Snow
+	8: Color(0.45, 0.40, 0.36),  # Rock mountain (T-CORE-23)
 }
 
 var map_w := 100
