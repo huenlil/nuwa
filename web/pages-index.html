@@ -229,6 +229,11 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
    near-opaque per Hu contrast complaint), obvious collapse,
    alert badge below lowered minimap */
 #inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1;font-size:11.5px;line-height:1.35;padding:7px 8px}
+/* T-WEB-85 inspector skills/status side-by-side 2-col (Hu) */
+.inspgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;margin-top:2px}
+.inspcell{min-width:0;white-space:nowrap}
+.inspcell .xpbar{display:block;width:100%;height:5px;background:var(--track);margin-top:1px}
+.inspcell .xpbar>i{display:block;height:5px}
 #insphead button{min-width:68px;min-height:36px;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700}
 .insptabs button{padding:4px 2px;font-size:12px;min-height:34px}
 #events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
@@ -3614,9 +3619,9 @@ function billIoHtml(r){ // T-WEB-74 stock once as (n), legend in header
   return need&&have<v?`<span class="miss">${seg}</span>`:`${ITEM_ZH[k]||STOCK_ZH[k]||k}×${v}<span class="stk">(${have})</span>`;}).join('＋');
  const tool=r.tool?`　工具：<span class="${(stock[r.tool]||0)>0?'':'miss'}">${ITEM_ZH[r.tool]||r.tool}</span>`:'';
  return (part(r.consumes,true)||'無材料')+' → '+(part(r.produces,false)||'—')+tool;}
-function billModeSeg(cur,fn){return '<span class="seg">'
+function billModeSeg(cur,expr){return '<span class="seg">'
  +[['forever','無限'],['count','做 N 個'],['until','指定庫存']] /* T-WEB-81 forever leftmost */.map(([m,lb])=>
-  `<button class="${cur===m?'on':''}" onclick="${fn}('${m}')">${lb}</button>`).join('')+'</span>';}
+  `<button class="${cur===m?'on':''}" onclick="${expr.replace('MODE',"'"+m+"'")}">${lb}</button>`).join('')+'</span>';} /* T-WEB-84: onclick must be a call, not an arrow-function definition (m=>...('forever') never runs, tap only flashes :active red) */
 function openProd(station){closePanels('prodwin');
  if(station)prodStation=station;
  document.getElementById('prodwin').style.display='block';renderBills();}
@@ -3730,7 +3735,7 @@ function renderBills(){
    <span class="billname">${billShortName(b.recipe_id)}</span>
    <span class="billbadge">${BP_ZH[r.station]||r.station||''}</span>
    ${b.auto?'<span class="billbadge auto">自動訂單</span>':''}${st}<span class="billio">${billIoHtml(r)}</span></div>
-   <div class="billctl"><span class="billmeta">${meta}</span><span class="sp"></span>${billModeSeg(b.mode,`m=>billSet(${b.id},m,${b.amount})`)}
+   <div class="billctl"><span class="billmeta">${meta}</span><span class="sp"></span>${billModeSeg(b.mode,`billSet(${b.id},MODE,${b.amount})`)}
    ${b.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billSet(${b.id},'${b.mode}',${b.amount-1})">−</button><input type="number" min="1" value="${b.amount}" aria-label="數量" onchange="billSet(${b.id},'${b.mode}',parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billSet(${b.id},'${b.mode}',${b.amount+1})">＋</button></span>`:''}
    <span class="sp"></span>
    <button onclick="billOp('${b.suspended?'resume':'suspend'}',${b.id})">${b.suspended?'繼續':'暫停'}</button>
@@ -3747,7 +3752,7 @@ function renderBills(){
    ${locked?`<span class="billbadge blk">需研究 ${techZh(r.required_tech)}</span>`:''}</div>
    <div class="rio">${billIoHtml(r)}</div>
    <div class="billctl" style="border:0;margin:0;padding:0">
-   ${billModeSeg(d.mode,`m=>{billDraftOf('${r.id}').mode=m;renderBills()}`)}
+   ${billModeSeg(d.mode,`billDraftOf('${r.id}').mode=MODE;renderBills()`)}
    ${d.mode!=='forever'?`<span class="billstep"><button aria-label="減少數量" onclick="billDraftOf('${r.id}').amount=Math.max(1,billDraftOf('${r.id}').amount-1);renderBills()">−</button><input type="number" min="1" value="${d.amount}" aria-label="數量" onchange="billDraftOf('${r.id}').amount=Math.max(1,parseInt(this.value)||1)"><button aria-label="增加數量" onclick="billDraftOf('${r.id}').amount++;renderBills()">＋</button></span>`:''}
    <button ${locked?'disabled':''} onclick="addBill('${r.id}')">新增訂單</button></div></div>`;}).join('')
   :'<div style="opacity:.8;padding:6px 2px">（此篩選下無配方）</div>';
@@ -4617,11 +4622,11 @@ async function loopOnce(){
     // 技能（摺疊）/ 屬性性格特質（摺疊）/ 作息指派. Open state is
     // kept across the 250ms re-render in window._inspOpen.
     window._inspOpen=window._inspOpen||{};
-    const bar=(label,v)=>`<div>${label} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${Math.max(0,Math.min(100,v))}%;background:${v<30?'var(--vermillion-ink)':v<55?'var(--warn-ink)':'var(--moss-ink)'}"></span></span> ${v.toFixed(0)}</div>`;
+    const bar=(label,v)=>`<span class="inspcell">${label} <b>${v.toFixed(0)}</b><span class="xpbar"><i style="width:${Math.max(0,Math.min(100,v))}%;background:${v<30?'var(--vermillion-ink)':v<55?'var(--warn-ink)':'var(--moss-ink)'}"></i></span></span>`;
     const skillOrder=['gathering','farming','construction','crafting','cooking','medical','research','engineering','shooting','melee','social','art'];
     const skills=p.skills?skillOrder.filter(k=>p.skills[k]).map(k=>{const v=p.skills[k];
       const pct=Math.round((v.xp_progress??0)*100);
-      return `<span title="${SKILL_ZH[k]||k}：${I18N.skillDesc[k]||''} 熱情：${I18N.passion[v.passion]||v.passion} 經驗 ${(v.xp??0).toFixed(0)}/${(v.xp_needed??0).toFixed(0)}" style="display:inline-block;min-width:104px;margin-bottom:3px">${SKILL_ZH[k]||k} <b>${v.level}</b>${''.repeat(v.passion)}${''.repeat(2-v.passion)}<span style="display:block;width:96px;height:5px;background:var(--track)"><span style="display:block;height:5px;width:${pct}%;background:var(--moss-ink)"></span></span></span>`}).join(''):'';
+      return `<span title="${SKILL_ZH[k]||k}：${I18N.skillDesc[k]||''} 熱情：${I18N.passion[v.passion]||v.passion} 經驗 ${(v.xp??0).toFixed(0)}/${(v.xp_needed??0).toFixed(0)}" class="inspcell">${SKILL_ZH[k]||k} <b>${v.level}</b>${'★'.repeat(v.passion)}${'☆'.repeat(2-v.passion)}<span class="xpbar"><i style="width:${pct}%;background:var(--moss-ink)"></i></span></span>`}).join(''):'';
     const sec=(t,body)=>`<div style="margin-top:8px;border-top:1px solid rgba(90,74,58,.35);padding-top:5px"><b style="color:var(--vermillion-ink)">${t}</b>${body}</div>`;
     const fold=(key,t,body)=>`<details style="margin-top:8px;border-top:1px solid rgba(90,74,58,.35);padding-top:5px" ${window._inspOpen[key]?'open':''} ontoggle="window._inspOpen.${key}=this.open"><summary style="cursor:pointer;color:var(--vermillion-ink)"><b>${t}</b></summary>${body}</details>`;
     const eff=p.direction_effect||{status:'none'};
@@ -4651,7 +4656,7 @@ async function loopOnce(){
       `<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`,
       p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
     ].join('');
-    const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id).slice(0,4);
+    const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
      const expName=expObj?(expObj.name||expObj.destination||''):'';
     window._inspTab=window._inspTab||'status';
@@ -4661,9 +4666,9 @@ async function loopOnce(){
      `<b>${p.away?' ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
      `<div class="insptabs">${tabBtn('status','狀態')}${tabBtn('gear','裝備')}${tabBtn('skills','技能')}${tabBtn('ai','AI')}</div>`+
      panel('status',sec('狀態',
-       bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
+       `<div class="inspgrid">`+bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
        bar('歸屬',p.belonging)+bar('娛樂',p.entertainment)+
-       bar('衛生',p.hygiene)+bar('安全',p.safety)+
+       bar('衛生',p.hygiene)+bar('安全',p.safety)+`</div>`+
        (p.health&&p.health.conditions&&p.health.conditions.length?
          `<div style="font-size:12px;color:var(--vermillion-ink)"> ${p.health.conditions.map(c=>`${{injury:'受傷',burn:'燒傷',illness:'疾病',starvation:'飢餓',exhaustion:'衰竭',infection:'感染',food_poisoning:'食物中毒',hypothermia:'失溫',heatstroke:'中暑'}[c.kind]||c.kind} 嚴重度 ${Math.round(c.severity*100)}%${c.bleeding>0?' 出血':''}${c.treated_quality!=null?' 已治療':' 未治療'}`).join('；')}${p.health.needs_bed_rest?'（需臥床休養）':''}</div>`:'')+
        (p.prisoner?`<div style="font-size:12px"><b>俘虜</b> 抵抗 ${Math.round(p.prisoner_resistance||0)} <button onclick="prisonerCmd('recruit',${p.id})">招募</button> <button onclick="prisonerCmd('release',${p.id})">釋放</button></div>`:'')+
@@ -4673,7 +4678,7 @@ async function loopOnce(){
        ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:'')))+panel('ai',sec('方向與決策',
        `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${p.job_target&&p.job_target.via_direction?' （方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):'（依方向/需求）'}</div>`+
        `<ul style="margin:4px 0 0 16px;padding:0">${decisionBullets}</ul>`+
-       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${e.source==='ai'?'':''}${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div>${skills}</div>`)+
+       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${esc(pawnNameById(e.pawn_id))}${e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id)):(e.topic==='topic.player_dialogue'?' → 指揮官':'')}：${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div class="inspgrid">${skills}</div>`)+
      sec('屬性／性格／特質',
        `<div>性格：${(p.personality||'').split(', ').map(t=>I18N.personality[t]||t).join('、')}</div>`+
        `<div>特質：${(p.traits||[]).map(t=>TRAIT_ZH[t]||t).join('、')||'無'}</div>`+
