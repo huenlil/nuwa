@@ -950,9 +950,16 @@ pub struct ObjectState {
     #[serde(default)] pub uses_since_maintenance: u64,
     #[serde(default)] pub burning: bool,
     #[serde(default)] pub broken: bool,
-    /// Wood-generator fuel buffer, in wood units. Auto-refuelled
-    /// from colony wood stock; fractional burn is deterministic.
+    /// Generator fuel buffer, in wood-equivalent units.
+    /// Auto-refuelled from colony stock: coal first (Hu
+    /// 2027-01-02: coal is the higher-efficiency fuel, 1 coal =
+    /// params.power.coal_fuel_value wood units), then wood.
+    /// Fractional burn is deterministic.
     #[serde(default)] pub fuel: f64,
+    /// Portion of `fuel` that came from coal (wood-equivalent
+    /// units), so demolishing refunds coal/wood exactly instead
+    /// of converting coal into wood. Burns proportionally.
+    #[serde(default)] pub fuel_coal: f64,
     /// Battery charge stored in THIS battery (power topology):
     /// charge/discharge only inside its wire network; the
     /// colony power_stored total is the sum over batteries.
@@ -1031,7 +1038,7 @@ impl ObjectState {
             material: if k == ObjKind::Wall {
                 Some("wood".into()) } else { None },
             stored_item: None, stored_count: 0, stored_amount: 0.0, uses: 0,
-            uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, charge: 0.0,
+            uses_since_maintenance: 0, burning: false, broken: false, fuel: 0.0, fuel_coal: 0.0, charge: 0.0,
             species: None, footprint: 1, anchor: None,
             armed: k == ObjKind::Trap, rearm_at: None,
             ammo: 0, next_fire_tick: 0, target_temp: 0.0 }
@@ -5721,7 +5728,10 @@ impl Sim {
     /// totals are the sums over networks; outage = any
     /// network with consumers in outage.
     pub fn recompute_power(&mut self, advance: bool) {
-        // refuel wood generators from real wood stock first
+        // refuel generators from real stock first: coal before
+        // wood (coal is the higher-efficiency fuel, Hu
+        // 2027-01-02 -- 1 coal fills coal_fuel_value wood units,
+        // so it runs that many times longer per item hauled)
         if advance {
             let gens: Vec<(i32, i32)> = self.structure_cells.iter()
                 .map(|&(y, x)| (x, y))
@@ -5732,13 +5742,25 @@ impl Sim {
             for (x, y) in gens {
                 let fuel = self.object_state_at(x, y)
                     .map(|st| st.fuel).unwrap_or(0.0);
-                if fuel < 1.0 && self.stock_of("wood") > 0 {
-                    self.deduct("wood", 1);
-                    if let Some(st) = self.object_state
-                        .get_mut(&(x, y)) {
-                        st.fuel += 1.0;
+                if fuel < 1.0 {
+                    let coal_value = self.params.power
+                        .coal_fuel_value.max(0.01);
+                    if self.stock_of("coal") > 0 {
+                        self.deduct("coal", 1);
+                        if let Some(st) = self.object_state
+                            .get_mut(&(x, y)) {
+                            st.fuel += coal_value;
+                            st.fuel_coal += coal_value;
+                        }
+                        self.record_object_dirty(x, y);
+                    } else if self.stock_of("wood") > 0 {
+                        self.deduct("wood", 1);
+                        if let Some(st) = self.object_state
+                            .get_mut(&(x, y)) {
+                            st.fuel += 1.0;
+                        }
+                        self.record_object_dirty(x, y);
                     }
-                    self.record_object_dirty(x, y);
                 }
             }
         }
@@ -5850,7 +5872,15 @@ impl Sim {
                 for (x, y) in gens {
                     if let Some(st) = self.object_state
                         .get_mut(&(x, y)) {
+                        // coal portion burns proportionally so a
+                        // later demolish refunds the right items
+                        let before = st.fuel;
                         st.fuel = (st.fuel - burn).max(0.0);
+                        if before > 0.0 {
+                            st.fuel_coal *= st.fuel / before;
+                        } else {
+                            st.fuel_coal = 0.0;
+                        }
                     }
                     self.record_object_dirty(x, y);
                 }
@@ -6348,6 +6378,7 @@ impl Sim {
         self.tick_spoilage();
         self.tick_breakdowns();
         self.ensure_shelter();
+        self.ensure_warmth();
         self.tick_animal_breeding();
         self.tick_animals();
         self.tick_trade();
@@ -7408,13 +7439,26 @@ impl Sim {
                                 }
                             }
                         }
-                        let fuel_left = self.object_state_at(
-                            job.tx, job.ty).map(|st| st.fuel)
-                            .unwrap_or(0.0);
+                        let (fuel_left, fuel_coal) =
+                            self.object_state_at(job.tx, job.ty)
+                            .map(|st| (st.fuel, st.fuel_coal))
+                            .unwrap_or((0.0, 0.0));
                         self.set_object(job.tx, job.ty, None);
-                        if fuel_left >= 1.0 {
+                        // refund unburned fuel as the items it
+                        // came from (coal portion back as coal)
+                        let coal_value = self.params.power
+                            .coal_fuel_value.max(0.01);
+                        let coal_back = (fuel_coal / coal_value)
+                            .floor() as i64;
+                        if coal_back >= 1 {
+                            self.spawn_item("coal", coal_back,
+                                px, py);
+                        }
+                        let wood_left = fuel_left
+                            - coal_back as f64 * coal_value;
+                        if wood_left >= 1.0 {
                             self.spawn_item("wood",
-                                fuel_left.floor() as i64, px, py);
+                                wood_left.floor() as i64, px, py);
                         }
                         if kind == ObjKind::Terminal {
                             self.terminals.retain(|t| *t != (job.tx, job.ty));
@@ -8387,6 +8431,7 @@ impl Sim {
             for b in st.uses.to_le_bytes() { mix(b); }
             for b in st.uses_since_maintenance.to_le_bytes() { mix(b); }
             for b in ((st.fuel * 1000.0) as i64).to_le_bytes() { mix(b); }
+            for b in ((st.fuel_coal * 1000.0) as i64).to_le_bytes() { mix(b); }
             for b in ((st.charge * 1000.0) as i64).to_le_bytes() { mix(b); }
             mix(st.burning as u8); mix(st.broken as u8);
         }}
@@ -10915,6 +10960,7 @@ impl Sim {
             if st.burning { put(&mut m, "burning", true.into()); }
             if st.broken { put(&mut m, "broken", true.into()); }
             if st.fuel > 0.0 { put(&mut m, "fuel", st.fuel.into()); }
+            if st.fuel_coal > 0.0 { put(&mut m, "fuel_coal", st.fuel_coal.into()); }
             if let Some(t) = st.regrow_at {
                 put(&mut m, "regrow_in", t.saturating_sub(self.tick).into());
             }
@@ -13135,9 +13181,11 @@ mod tests {
         }}
         // total cost is plank-based (production queue makes planks)
         let defs = prefab_defs();
-        assert_eq!(defs[0]["total_needs"]["plank"], 77);
-        assert!(defs[0]["total_needs"].get("parts").is_none(), "cabin must be buildable: parts have no source yet");
-        assert_eq!(defs[0]["total_needs"]["wire_metal"], 5, "pre-wired cabin: 5 wire cells");
+        let cabin = defs.as_array().unwrap().iter()
+            .find(|d| d["id"] == "cabin2").unwrap();
+        assert_eq!(cabin["total_needs"]["plank"], 77);
+        assert!(cabin["total_needs"].get("parts").is_none(), "cabin must be buildable: parts have no source yet");
+        assert_eq!(cabin["total_needs"]["wire_metal"], 5, "pre-wired cabin: 5 wire cells");
         sim.spawn_item("plank", 90, 50, 50);
         sim.spawn_item("parts", 4, 50, 50);
         sim.spawn_item("scrap_metal", 10, 50, 50);
@@ -13209,6 +13257,64 @@ mod tests {
                 .map(|b| (b.x, b.y)).collect::<Vec<_>>());
     }
 
+
+    #[test]
+    fn prefab_catalogue_rich_and_simple_cabin_unpowered() {
+        // T-CORE-24 (Hu「藍圖豐富一點，包括簡化版的無電小屋」):
+        // 12 prefabs, every cell a known structure inside the
+        // footprint, no tech-gated structure smuggled in (prefab
+        // placement has no tech check, so gated cells would bypass
+        // research), simple cabin truly has no electric cell.
+        let defs = prefab_defs();
+        let arr = defs.as_array().unwrap();
+        assert_eq!(arr.len(), PREFAB_IDS.len());
+        assert_eq!(arr.len(), 12);
+        let sim0 = Sim::new_with_size(9, 100, 100);
+        for d in arr {
+            let id = d["id"].as_str().unwrap();
+            let def = prefab_def(id).unwrap();
+            assert!(d["total_needs"].as_object().unwrap()
+                .values().all(|v| v.as_i64().unwrap() > 0), "{id} cost");
+            for (dx, dy, st) in &def.cells {
+                assert!(*dx >= 0 && *dx < def.w && *dy >= 0 && *dy < def.h,
+                    "{id} cell {st} outside footprint");
+                assert!(BUILDABLE.contains(st) || *st == "wall",
+                    "{id} unknown structure {st}");
+                assert!(sim0.required_tech_for_structure(st).is_none(),
+                    "{id} contains tech-gated {st}");
+            }
+            // no two object-layer cells share a tile
+            let mut seen = std::collections::BTreeSet::new();
+            for (dx, dy, st) in &def.cells {
+                assert!(seen.insert((*dx, *dy, blueprint_layer(st))),
+                    "{id} duplicate {st} at {dx},{dy}");
+            }
+        }
+        let simple = prefab_def("cabin_simple").unwrap();
+        assert!(!simple.cells.iter().any(|(_, _, st)| matches!(*st,
+            "lamp" | "heater" | "wire" | "solar_panel" | "battery")),
+            "simple cabin must be unpowered");
+        let sd = arr.iter().find(|d| d["id"] == "cabin_simple").unwrap();
+        assert!(sd["total_needs"].get("wire_metal").is_none());
+        assert!(sd["total_needs"]["plank"].as_i64().unwrap() < 77,
+            "simple cabin cheaper than cabin2");
+        // every prefab actually places on clear ground, all rotations
+        for id in PREFAB_IDS {
+            for rot in 0..4 {
+                let mut sim = Sim::new_with_size(9, 100, 100);
+                for y in 15..45 { for x in 15..45 {
+                    sim.set_terrain(x, y, Terrain::Grass);
+                    sim.set_object(x, y, None);
+                }}
+                let gid = sim.place_prefab(id, 25, 25, rot)
+                    .unwrap_or_else(|e| panic!("{id} rot{rot}: {e}"));
+                let placed = sim.blueprints.iter()
+                    .filter(|b| b.group_id == Some(gid)).count();
+                assert_eq!(placed, prefab_def(id).unwrap().cells.len(),
+                    "{id} rot{rot} cells skipped on clear ground");
+            }
+        }
+    }
 
     #[test]
     fn buildable_singles_workbench_furniture_zones() {
@@ -15982,6 +16088,55 @@ mod tests {
     }
 
     #[test]
+    fn coal_is_higher_efficiency_generator_fuel() {
+        // Hu 2027-01-02: coal = higher-efficiency fuel.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        sim.load_mod_actions(WORKSHOP).unwrap();
+        sim.set_object(55, 50, Some(ObjKind::WoodGenerator));
+        // coal only, no wood: generator runs, 1 coal fills
+        // coal_fuel_value (3) wood-equivalent units
+        sim.spawn_item("coal", 2, 50, 50);
+        let coal0 = sim.stock_of("coal");
+        sim.recompute_power(true);
+        assert_eq!(sim.power_wood, 25.0, "coal powers generator");
+        assert_eq!(sim.stock_of("coal"), coal0 - 1);
+        let st = sim.object_state_at(55, 50).unwrap();
+        assert!(st.fuel > 2.9 && st.fuel <= 3.0,
+            "1 coal = 3 wood units: {}", st.fuel);
+        assert!((st.fuel_coal - st.fuel).abs() < 0.01);
+        // coal preferred over wood when both in stock
+        if let Some(st) = sim.object_state.get_mut(&(55, 50)) {
+            st.fuel = 0.0; st.fuel_coal = 0.0;
+        }
+        sim.spawn_item("wood", 5, 50, 50);
+        let (c1, w1) = (sim.stock_of("coal"), sim.stock_of("wood"));
+        sim.recompute_power(true);
+        assert_eq!(sim.stock_of("coal"), c1 - 1, "coal first");
+        assert_eq!(sim.stock_of("wood"), w1, "wood untouched");
+        // coal lasts ~3x: burn 600 ticks of wood_per_tick
+        // (1 wood unit) and fuel remains
+        for _ in 0..600 { sim.recompute_power(true); }
+        assert!(sim.object_state_at(55, 50).unwrap().fuel > 1.9,
+            "coal outlasts 1 wood unit");
+        // no coal + no wood + empty buffer: stops (unchanged)
+        if let Some(st) = sim.object_state.get_mut(&(55, 50)) {
+            st.fuel = 0.0; st.fuel_coal = 0.0;
+        }
+        sim.deduct("coal", sim.stock_of("coal"));
+        sim.deduct("wood", sim.stock_of("wood"));
+        sim.recompute_power(true);
+        assert_eq!(sim.power_wood, 0.0);
+        // snapshot exposes fuel + coal portion for the popup
+        sim.spawn_item("coal", 1, 50, 50);
+        sim.recompute_power(true);
+        let snap = sim.snapshot();
+        let gen = snap["objects"].as_array().unwrap().iter()
+            .find(|o| o["x"] == 55 && o["y"] == 50).unwrap();
+        assert!(gen["fuel"].as_f64().unwrap() > 2.9);
+        assert!(gen["fuel_coal"].as_f64().unwrap() > 2.9);
+    }
+
+    #[test]
     fn rw_research_prereqs_unlock_buildings_and_recipes() {
         // Hu 2026-12-29: RW research basics first (bench/points/
         // prereqs/unlock buildings+recipes); skill tree later.
@@ -18598,7 +18753,7 @@ mod tests {
         let mut sim = Sim::new_with_size(7, 100, 100); seed_stock(&mut sim);
         let snap = sim.snapshot();
         let tut = &snap["tutorial"];
-        assert_eq!(tut["steps"].as_array().unwrap().len(), 4);
+        assert_eq!(tut["steps"].as_array().unwrap().len(), 12);
         assert_eq!(tut["steps"][0]["id"], "chop");
         assert_eq!(tut["steps"][0]["text_key"], "tutorial.chop");
         assert_eq!(tut["steps"][0]["done"], false);
@@ -18608,7 +18763,7 @@ mod tests {
         sim.place_blueprint("wall", 20, 20).unwrap();
         sim.run(1);
         let tut = sim.snapshot()["tutorial"].clone();
-        assert_eq!(tut["steps"][1]["done"], true,
+        assert_eq!(tut["steps"][4]["done"], true,
             "blueprint step done: {tut}");
         assert_eq!(tut["current"], 0);
         // remaining step events complete the tutorial
@@ -18618,10 +18773,23 @@ mod tests {
             &[("structure", "wall".into())]);
         sim.emit("action_completed", Some(0),
             &[("action", "core:socialize".into())]);
+        // quantity goals: stock / zones / structures / tech
+        sim.spawn_item("wood", 30, 50, 50);
+        sim.spawn_item("food", 15, 50, 50);
+        sim.spawn_item("clean_water", 20, 50, 50);
+        for i in 0..12 {
+            sim.set_zone(10 + i, 10, Some(ZoneKind::Stockpile));
+            sim.set_zone(10 + i, 12, Some(ZoneKind::Growing));
+        }
+        for i in 0..3 {
+            sim.set_object(30 + i, 30, Some(ObjKind::Bed));
+        }
+        sim.set_object(34, 30, Some(ObjKind::Campfire));
+        sim.unlocked_tech.insert("basic_tools".into());
         sim.run(1);
         let tut = sim.snapshot()["tutorial"].clone();
-        assert_eq!(tut["done_all"], true);
-        assert_eq!(tut["current"], 4);
+        assert_eq!(tut["done_all"], true, "all quests: {tut}");
+        assert_eq!(tut["current"], 12);
         assert!(sim.has_event("tutorial_completed", None));
         // reset re-arms and does not count past events
         let out = sim.apply_tutorial_cmd(&serde_json::json!(
@@ -18647,7 +18815,7 @@ mod tests {
             {"op": "reset"})).unwrap();
         loaded.place_blueprint("wall", 22, 22).unwrap();
         loaded.run(1);
-        assert_eq!(loaded.snapshot()["tutorial"]["steps"][1]
+        assert_eq!(loaded.snapshot()["tutorial"]["steps"][4]
             ["done"], true);
         // saving between an event and the next tick keeps the
         // pending tutorial progress through load
@@ -18657,10 +18825,97 @@ mod tests {
         let mut loaded3 = Sim::new_with_size(99, 100, 100);
         loaded3.load_json(&saved3).unwrap();
         loaded3.run(1);
-        assert_eq!(loaded3.snapshot()["tutorial"]["steps"][1]
+        assert_eq!(loaded3.snapshot()["tutorial"]["steps"][4]
             ["done"], true);
         assert!(sim.apply_tutorial_cmd(&serde_json::json!(
             {"op": "bogus"})).is_err());
+    }
+
+    #[test]
+    fn tutorial_goal_quests_progress_and_latch() {
+        // Hu 2027-01-02: 新手導引任務 (collect/build goals)
+        let mut sim = Sim::new_with_size(7, 100, 100);
+        let tut = sim.snapshot()["tutorial"].clone();
+        let wood = &tut["steps"][1];
+        assert_eq!(wood["id"], "gather_wood");
+        assert_eq!(wood["goal_kind"], "stock");
+        assert_eq!(wood["target"], 30);
+        assert_eq!(wood["progress"], 0);
+        assert_eq!(wood["done"], false);
+        sim.spawn_item("wood", 29, 50, 50);
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][1]["progress"], 29);
+        assert_eq!(tut["steps"][1]["done"], false);
+        sim.spawn_item("wood", 1, 50, 50);
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][1]["done"], true,
+            "wood quest completes at 30: {tut}");
+        assert!(sim.has_event("tutorial_step_completed",
+            Some(("step", "gather_wood"))));
+        // spending the stock never un-completes the quest
+        sim.items.retain(|s| s.item != "wood");
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][1]["done"], true);
+        // build goal counts placed structures
+        for i in 0..3 {
+            sim.set_object(30 + i, 30, Some(ObjKind::Bed));
+        }
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][6]["id"], "beds");
+        assert_eq!(tut["steps"][6]["progress"], 3);
+        assert_eq!(tut["steps"][6]["done"], true);
+    }
+
+    #[test]
+    fn tutorial_quests_vary_by_map_type_snow_warmth_first() {
+        // Hu 2027-01-02: 還要根據地圖類型變更, 雪地先取暖
+        let first = |t: &str| {
+            let sim = Sim::new_with_options(7, 200, t);
+            let tut = sim.snapshot()["tutorial"].clone();
+            (tut["steps"][0]["id"].as_str().unwrap().to_string(),
+             tut["total"].as_u64().unwrap())
+        };
+        assert_eq!(first("snow"), ("warm_campfire".into(), 13));
+        assert_eq!(first("desert"), ("desert_water".into(), 13));
+        assert_eq!(first("forest"), ("forest_planks".into(), 13));
+        assert_eq!(first("mountain"),
+            ("mountain_stone".into(), 13));
+        assert_eq!(first("river"), ("river_food".into(), 13));
+        assert_eq!(first("coast"), ("coast_food".into(), 13));
+        // plains is the baseline chain, no variant step
+        assert_eq!(first("plains"), ("chop".into(), 12));
+        // snow warmth is autonomous: a campfire blueprint is
+        // planned without player control, then building it
+        // completes the first quest
+        let mut sim = Sim::new_with_options(7, 200, "snow");
+        sim.run(400);
+        assert!(sim.blueprints.iter().any(|b|
+            b.structure == "campfire")
+            || sim.objects.iter().flatten().any(|k|
+                *k == ObjKind::Campfire),
+            "snow campfire planned autonomously");
+        sim.set_object(30, 30, Some(ObjKind::Campfire));
+        sim.run(1);
+        let tut = sim.snapshot()["tutorial"].clone();
+        assert_eq!(tut["steps"][0]["done"], true,
+            "warmth quest completes: {tut}");
+        // variant state survives save/load with hash
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new_with_options(99, 200, "snow");
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.state_hash(), hash);
+        assert_eq!(loaded.snapshot()["tutorial"]["steps"][0]
+            ["done"], true);
+        // non-snow maps never auto-plan warmth
+        let mut sim = Sim::new_with_options(7, 200, "plains");
+        sim.run(400);
+        assert!(!sim.blueprints.iter().any(|b|
+            b.structure == "campfire"));
     }
 
     #[test]
@@ -19407,7 +19662,13 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
             "wire" => m(&[("wire_metal", 1)]),
-            "stockpile" => m(&[]),
+            "wash_basin" => m(&[("plank", 3)]),
+            "shower" => m(&[("parts", 2), ("plank", 2)]),
+            "toilet" => m(&[("plank", 2), ("stone_block", 2)]),
+            "chess_table" => m(&[("plank", 4)]),
+            "campfire" => m(&[("wood", 4)]),
+            "well" => m(&[("stone_block", 4), ("plank", 2)]),
+            "stockpile" | "growing" | "dumping" => m(&[]),
             _ => m(&[("plank", 2)]),
         };
     }
@@ -19694,13 +19955,169 @@ pub fn workshop_def() -> PrefabDef {
     PrefabDef { id: "workshop", name_key: "prefab.workshop",
         w: 9, h: 7, cells }
 }
+/// Enclosed shell helper (T-CORE-24): perimeter walls + south door
+/// at door_x, plank floor inside. Furniture cells are added by the
+/// caller on interior coordinates.
+fn enclosed_cells(w: i32, h: i32, door_x: i32)
+    -> Vec<(i32, i32, &'static str)> {
+    let mut cells = vec![];
+    for y in 0..h { for x in 0..w {
+        let perimeter = x == 0 || x == w - 1 || y == 0 || y == h - 1;
+        if perimeter {
+            cells.push((x, y, if x == door_x && y == h - 1
+                { "door" } else { "wall" }));
+        } else {
+            cells.push((x, y, "floor"));
+        }
+    }}
+    cells
+}
+fn prefab(id: &'static str, name_key: &'static str, w: i32, h: i32,
+          mut cells: Vec<(i32, i32, &'static str)>,
+          extra: &[(i32, i32, &'static str)]) -> PrefabDef {
+    cells.extend_from_slice(extra);
+    PrefabDef { id, name_key, w, h, cells }
+}
+/// Simplified no-power cabin (Hu 2027-01-02「簡化版的無電小屋」):
+/// 5x4, sleeping bags instead of beds, no lamp/heater/wire at all --
+/// the cheap first roof before any electricity exists.
+pub fn cabin_simple_def() -> PrefabDef {
+    prefab("cabin_simple", "prefab.cabin_simple", 5, 4,
+        enclosed_cells(5, 4, 2),
+        &[(1, 1, "sleeping_bag"), (3, 1, "sleeping_bag"),
+          (2, 1, "table"), (1, 2, "chair"),
+          (2, 2, "stockpile"), (3, 2, "water_tank")])
+}
+/// Four-person dormitory cabin, 9x5: 4 beds, heater + lamp
+/// pre-wired out the south door like cabin2.
+pub fn cabin4_def() -> PrefabDef {
+    prefab("cabin4", "prefab.cabin4", 9, 5,
+        enclosed_cells(9, 5, 4),
+        &[(1, 1, "bed"), (3, 1, "bed"), (5, 1, "bed"),
+          (7, 1, "bed"), (4, 1, "heater"),
+          (2, 2, "chair"), (3, 2, "table"), (4, 2, "chair"),
+          (5, 2, "lamp"), (7, 2, "water_tank"),
+          (1, 3, "stockpile"), (2, 3, "stockpile"),
+          (6, 3, "wash_basin"),
+          (4, 1, "wire"), (5, 1, "wire"), (5, 2, "wire"),
+          (5, 3, "wire"), (4, 3, "wire"), (4, 4, "wire")])
+}
+/// Open tent camp, 7x4: no walls/floor -- two tents around a
+/// campfire, the day-one shelter before planks exist.
+pub fn tent_camp_def() -> PrefabDef {
+    prefab("tent_camp", "prefab.tent_camp", 7, 4, vec![],
+        &[(1, 1, "tent"), (5, 1, "tent"), (3, 1, "table"),
+          (2, 2, "chair"), (3, 2, "campfire"), (4, 2, "chair"),
+          (1, 3, "stockpile"), (5, 3, "stockpile"),
+          (3, 3, "water_tank")])
+}
+/// Kitchen / dining hall, 7x5: stove, table + chairs, tank,
+/// stockpile row, pre-wired lamp + heater.
+pub fn kitchen_def() -> PrefabDef {
+    prefab("kitchen", "prefab.kitchen", 7, 5,
+        enclosed_cells(7, 5, 3),
+        &[(1, 1, "stove"), (3, 1, "heater"), (5, 1, "water_tank"),
+          (2, 2, "chair"), (3, 2, "table"), (4, 2, "chair"),
+          (5, 2, "lamp"),
+          (1, 3, "stockpile"), (2, 3, "stockpile"),
+          (4, 3, "stockpile"), (5, 3, "stockpile"),
+          (3, 1, "wire"), (4, 1, "wire"), (5, 1, "wire"),
+          (5, 2, "wire"), (5, 3, "wire"), (4, 3, "wire"),
+          (3, 3, "wire"), (3, 4, "wire")])
+}
+/// Storage barn, 7x5: stockpile across the whole interior
+/// (lamp cell excluded -- zones never cover objects).
+pub fn storage_def() -> PrefabDef {
+    let mut cells = enclosed_cells(7, 5, 3);
+    for y in 1..4 { for x in 1..6 {
+        if !(x == 3 && y == 2) { cells.push((x, y, "stockpile")); }
+    }}
+    prefab("storage", "prefab.storage", 7, 5, cells,
+        &[(3, 2, "lamp"), (3, 2, "wire"), (3, 3, "wire"),
+          (3, 4, "wire")])
+}
+/// Bathroom, 5x4: wash basin + shower + toilet + tank, lamp
+/// pre-wired out the door (shower needs power).
+pub fn bathroom_def() -> PrefabDef {
+    prefab("bathroom", "prefab.bathroom", 5, 4,
+        enclosed_cells(5, 4, 2),
+        &[(1, 1, "wash_basin"), (3, 1, "shower"),
+          (1, 2, "toilet"), (3, 2, "water_tank"), (2, 1, "lamp"),
+          (2, 1, "wire"), (3, 1, "wire"), (2, 2, "wire"),
+          (2, 3, "wire")])
+}
+/// Clinic, 7x5: two patient beds, wash basin, table, tank,
+/// stockpile for medicine, pre-wired lamp + heater.
+pub fn clinic_def() -> PrefabDef {
+    prefab("clinic", "prefab.clinic", 7, 5,
+        enclosed_cells(7, 5, 3),
+        &[(1, 1, "bed"), (5, 1, "bed"), (3, 1, "heater"),
+          (2, 2, "wash_basin"), (3, 2, "table"), (4, 2, "chair"),
+          (5, 2, "lamp"), (1, 3, "water_tank"),
+          (4, 3, "stockpile"), (5, 3, "stockpile"),
+          (3, 1, "wire"), (4, 1, "wire"), (5, 1, "wire"),
+          (5, 2, "wire"), (5, 3, "wire"), (4, 3, "wire"),
+          (3, 3, "wire"), (3, 4, "wire")])
+}
+/// Recreation room, 7x5: chess table, dining set, campfire
+/// corner, pre-wired lamp + heater.
+pub fn recreation_def() -> PrefabDef {
+    prefab("recreation", "prefab.recreation", 7, 5,
+        enclosed_cells(7, 5, 3),
+        &[(1, 1, "campfire"), (3, 1, "heater"), (5, 1, "lamp"),
+          (2, 2, "chair"), (3, 2, "chess_table"), (4, 2, "chair"),
+          (1, 3, "table"), (2, 3, "chair"), (5, 3, "water_tank"),
+          (3, 1, "wire"), (4, 1, "wire"), (5, 1, "wire"),
+          (4, 3, "wire"), (3, 3, "wire"), (3, 4, "wire")])
+}
+/// Farm plot, 9x6 open field: growing zone with sprinkler +
+/// well cells carved out (zones never cover objects), stockpile
+/// row along the south edge for the harvest.
+pub fn farm_plot_def() -> PrefabDef {
+    let mut cells = vec![];
+    for y in 1..5 { for x in 1..8 {
+        if !((x == 4 && y == 2) || (x == 4 && y == 4)) {
+            cells.push((x, y, "growing"));
+        }
+    }}
+    for x in 2..7 { cells.push((x, 5, "stockpile")); }
+    prefab("farm_plot", "prefab.farm_plot", 9, 6, cells,
+        &[(4, 2, "sprinkler"), (4, 4, "well")])
+}
+/// Defense post, 7x4 open line: traps in front, sandbag row,
+/// floored firing step with a lamp. Rotate to face the threat.
+pub fn defense_post_def() -> PrefabDef {
+    let mut cells = vec![];
+    for x in [1, 3, 5] { cells.push((x, 0, "trap")); }
+    for x in 0..7 { cells.push((x, 1, "sandbag")); }
+    for x in 0..7 { cells.push((x, 2, "floor")); }
+    prefab("defense_post", "prefab.defense_post", 7, 4, cells,
+        &[(3, 3, "lamp"), (1, 3, "stockpile"),
+          (5, 3, "stockpile")])
+}
+/// All prefab ids in catalogue order (cheap shelter first).
+pub const PREFAB_IDS: &[&str] = &["cabin_simple", "cabin2", "cabin4",
+    "tent_camp", "kitchen", "storage", "bathroom", "clinic",
+    "recreation", "workshop", "farm_plot", "defense_post"];
 pub fn prefab_def(id: &str) -> Option<PrefabDef> {
-    match id { "cabin2" => Some(cabin_def()),
-        "workshop" => Some(workshop_def()), _ => None }
+    match id {
+        "cabin_simple" => Some(cabin_simple_def()),
+        "cabin2" => Some(cabin_def()),
+        "cabin4" => Some(cabin4_def()),
+        "tent_camp" => Some(tent_camp_def()),
+        "kitchen" => Some(kitchen_def()),
+        "storage" => Some(storage_def()),
+        "bathroom" => Some(bathroom_def()),
+        "clinic" => Some(clinic_def()),
+        "recreation" => Some(recreation_def()),
+        "workshop" => Some(workshop_def()),
+        "farm_plot" => Some(farm_plot_def()),
+        "defense_post" => Some(defense_post_def()),
+        _ => None }
 }
 /// Prefab catalogue for clients (preview layout + total material cost).
 pub fn prefab_defs() -> serde_json::Value {
-    serde_json::Value::Array(["cabin2", "workshop"].iter()
+    serde_json::Value::Array(PREFAB_IDS.iter()
         .filter_map(|id| prefab_def(id)).map(|d| {
             let mut total: BTreeMap<String, i64> = BTreeMap::new();
             for (_, _, st) in &d.cells {
@@ -21978,6 +22395,38 @@ impl Sim {
     /// bags outdoors should be deadly): with no indoor/tent bed
     /// for everyone, autonomously blueprint tents first (cloth/
     /// leather), then a cabin prefab when materials allow.
+    /// Warmth first on snow maps (Hu 2027-01-02: 雪地應該
+    /// 要先取暖): with no campfire/heater standing or planned,
+    /// autonomously blueprint a campfire by the stockpile so
+    /// the first quest completes without player control.
+    fn ensure_warmth(&mut self) {
+        if self.map_type != "snow" { return; }
+        let interval = self.params.first_month
+            .shelter_check_interval_ticks.max(1);
+        if self.tick % interval != 0 { return; }
+        let warm = self.structure_cells.iter().any(|&(y, x)|
+            matches!(self.object_at(x, y),
+                Some(ObjKind::Campfire) | Some(ObjKind::Heater)));
+        let pending = self.blueprints.iter().any(|b| !b.done
+            && matches!(b.structure.as_str(),
+                "campfire" | "heater"));
+        if warm || pending { return; }
+        let Some((sx, sy)) = self.nearest_stockpile(
+            (self.w / 2, self.h / 2)) else { return };
+        for r in 1..9 { for dy in -r..=r { for dx in -r..=r {
+            let (x, y) = (sx + dx, sy + dy);
+            if self.in_bounds(x, y)
+                && self.object_at(x, y).is_none()
+                && self.zone_at(x, y).is_none()
+                && self.walkable_at(x, y)
+                && self.place_blueprint("campfire", x, y)
+                    .is_ok() {
+                self.emit("warmth_planned", None,
+                    &[("structure", "campfire".into())]);
+                return;
+            }
+        } } }
+    }
     fn ensure_shelter(&mut self) {
         let interval = self.params.first_month
             .shelter_check_interval_ticks.max(1);
@@ -26751,8 +27200,24 @@ pub struct TutorialPendingEvent {
 pub struct TutorialStep {
     pub id: String,
     pub text_key: String,
-    pub event_kind: String,
+    #[serde(default)] pub event_kind: String,
     #[serde(default)] pub event_params: BTreeMap<String, String>,
+    /// Quantity goal (Hu 2027-01-02 新手導引任務): collect N
+    /// stock / build N structures / zone N cells / unlock N
+    /// techs. Event steps leave this None.
+    #[serde(default)] pub goal: Option<TutorialGoal>,
+    /// Map types this step applies to (Hu 2027-01-02: 任務依
+    /// 地圖類型變更, 雪地先取暖). Empty = every map type.
+    /// Variant steps sit at the front of tutorial.json so the
+    /// type's first priority is the first quest shown.
+    #[serde(default)] pub map_types: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TutorialGoal {
+    /// stock | structure | zone | tech
+    pub kind: String,
+    #[serde(default)] pub ids: Vec<String>,
+    pub count: i64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -26771,6 +27236,15 @@ impl TutorialEngine {
         let mut done = vec![];
         while self.current < self.steps.len() {
             let step = &self.steps[self.current];
+            // quantity-goal and other-map-type steps are not
+            // event steps; the live Sim tracker owns those
+            if step.event_kind.is_empty()
+                || (!step.map_types.is_empty()
+                    && !step.map_types.iter()
+                        .any(|t| t == &sim.map_type)) {
+                self.current += 1;
+                continue;
+            }
             let hit = sim.events[self.seen_events.min(sim.events.len())..].iter().any(|e|
                 e.kind == step.event_kind
                 && step.event_params.iter().all(|(k, v)| e.params.get(k) == Some(v)));
@@ -28027,7 +28501,7 @@ impl Sim {
 
     // ----- tutorial (mods/tutorial steps, event driven) -----
     pub fn tutorial_snapshot(&self) -> serde_json::Value {
-        let defs = tutorial_defs();
+        let defs = tutorial_defs_for(&self.map_type);
         let done: Vec<bool> = (0..defs.len()).map(|i|
             self.tutorial.done.get(i).copied().unwrap_or(false))
             .collect();
@@ -28036,10 +28510,19 @@ impl Sim {
         let done_all = self.tutorial.skipped
             || done.iter().all(|d| *d);
         let steps: Vec<serde_json::Value> = defs.iter()
-            .enumerate().map(|(i, st)| serde_json::json!({
+            .enumerate().map(|(i, st)| {
+                let (progress, target) =
+                    self.tutorial_goal_progress(*st)
+                        .unwrap_or((if done[i] {1} else {0}, 1));
+                serde_json::json!({
                 "id": st.id, "text_key": st.text_key,
                 "text": self.locale.tr(&st.text_key),
-                "done": done[i] })).collect();
+                "done": done[i],
+                "progress": progress.min(target),
+                "target": target,
+                "goal_kind": st.goal.as_ref()
+                    .map(|g| g.kind.clone()) })
+            }).collect();
         let body = if done_all { String::new() } else {
             self.locale.tr(&defs[current].text_key) };
         serde_json::json!({
@@ -28052,6 +28535,27 @@ impl Sim {
             "skipped": self.tutorial.skipped,
             "active": !done_all,
             "body": body, "text": body })
+    }
+    /// Current quantity toward a step's goal, if it has one.
+    pub fn tutorial_goal_progress(&self, st: &TutorialStep)
+        -> Option<(i64, i64)> {
+        let g = st.goal.as_ref()?;
+        let cur = match g.kind.as_str() {
+            "stock" => g.ids.iter().map(|id| self.stock_of(id)).sum(),
+            "structure" => self.structure_cells.iter()
+                .filter(|&&(y, x)| self.object_at(x, y)
+                    .map_or(false, |k| g.ids.iter()
+                        .any(|id| id == kind_structure(k))))
+                .count() as i64,
+            "zone" => self.zone_cells.iter()
+                .filter(|&&(y, x)| self.zone_at(x, y)
+                    .map_or(false, |z| g.ids.iter()
+                        .any(|id| id == z.id())))
+                .count() as i64,
+            "tech" => self.unlocked_tech.len() as i64,
+            _ => 0,
+        };
+        Some((cur, g.count.max(1)))
     }
     /// Tutorial command: skip | reset | status. Reset re-arms
     /// every step and only counts events from now on.
@@ -28068,8 +28572,8 @@ impl Sim {
                 Ok(self.tutorial_snapshot())
             }
             "reset" => {
-                self.tutorial.done =
-                    vec![false; tutorial_defs().len()];
+                self.tutorial.done = vec![false;
+                    tutorial_defs_for(&self.map_type).len()];
                 self.tutorial.skipped = false;
                 self.tutorial.pending_events.clear();
                 self.tutorial.seen_events = self.events.len();
@@ -28081,9 +28585,17 @@ impl Sim {
         }
     }
     fn tick_tutorial(&mut self) {
-        let defs = tutorial_defs();
+        let defs = tutorial_defs_for(&self.map_type);
         if self.tutorial.done.len() != defs.len() {
-            self.tutorial.done.resize(defs.len(), false);
+            // old saves predate map-type variants: their done
+            // flags cover the common steps in order, so remap
+            // positionally onto common steps, variants fresh
+            let old = std::mem::take(&mut self.tutorial.done);
+            let mut common = old.into_iter();
+            self.tutorial.done = defs.iter().map(|st|
+                if st.map_types.is_empty() {
+                    common.next().unwrap_or(false)
+                } else { false }).collect();
         }
         if self.tutorial.skipped
             || self.tutorial.done.iter().all(|d| *d) {
@@ -28110,6 +28622,20 @@ impl Sim {
                         params.get(k) == Some(v)) {
                     self.tutorial.done[i] = true;
                     completed.push(st.id.clone());
+                }
+            }
+        }
+        // quantity goals complete when the colony reaches them,
+        // regardless of step order (done flags latch, so spending
+        // the stock afterwards never un-completes a quest)
+        for (i, st) in defs.iter().enumerate() {
+            if !self.tutorial.done[i] {
+                if let Some((cur, target)) =
+                    self.tutorial_goal_progress(st) {
+                    if cur >= target {
+                        self.tutorial.done[i] = true;
+                        completed.push(st.id.clone());
+                    }
                 }
             }
         }
@@ -28258,6 +28784,15 @@ impl Sim {
 
 /// Tutorial step definitions from mods/tutorial (embedded;
 /// parsed once).
+/// Steps for one map type: common steps plus that type's
+/// variant steps (front of the file = first quest).
+pub fn tutorial_defs_for(map_type: &str)
+    -> Vec<&'static TutorialStep> {
+    tutorial_defs().iter().filter(|st|
+        st.map_types.is_empty()
+        || st.map_types.iter().any(|t| t == map_type))
+        .collect()
+}
 pub fn tutorial_defs() -> &'static [TutorialStep] {
     static DEFS: std::sync::OnceLock<Vec<TutorialStep>> =
         std::sync::OnceLock::new();
@@ -30180,6 +30715,10 @@ pub struct PowerParams {
     pub heater_use: f64,
     pub robot_use: f64,
     pub wood_per_tick: f64,
+    /// Coal efficiency: wood-equivalent fuel units per 1 coal
+    /// (Hu 2027-01-02). >1 = coal lasts longer than wood.
+    #[serde(default = "default_coal_fuel_value")]
+    pub coal_fuel_value: f64,
     pub relay_radius: i32,
     pub use_interval_ticks: u64,
     #[serde(default = "default_sprinkler_use")]
@@ -30192,6 +30731,7 @@ pub struct PowerParams {
     pub wire_work: u32,
 }
 fn default_wire_cost() -> i64 { 1 }
+fn default_coal_fuel_value() -> f64 { 3.0 }
 fn default_wire_work() -> u32 { 20 }
 fn default_sprinkler_use() -> f64 { 2.0 }
 impl Default for PowerParams { fn default() -> Self { PowerParams {
@@ -30199,7 +30739,8 @@ impl Default for PowerParams { fn default() -> Self { PowerParams {
     wood_generator_output: 25.0, battery_capacity: 200.0,
     terminal_use: 5.0, relay_use: 3.0, lamp_use: 1.0,
     heater_use: 3.0, robot_use: 3.0,
-    wood_per_tick: 1.0 / 600.0, relay_radius: 40,
+    wood_per_tick: 1.0 / 600.0, coal_fuel_value: 3.0,
+    relay_radius: 40,
     use_interval_ticks: 300, sprinkler_use: 2.0,
     wire_scrap_cost: 1, wire_work: 20 } } }
 /// Mood sources beyond needs (RW thoughts): sleeping outdoors,
