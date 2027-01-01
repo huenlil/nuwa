@@ -253,3 +253,9 @@
 - T-WEB-81（2027-01-02，Muse，未 push；Hu「看起來有東西消失了」「無限放到最左邊才合理」）：生產佇列模式順序改 無限/做 N 個/指定庫存（原做到庫存），數量步進以 .billstep 包裝 flex:0 0 auto 明確恢復顯示（訂單卡+配方列，aria-label），web 兩版同步；harness 新增 T-WEB-81、T-WEB-72 標籤斷言同步，兩版 196 checks ALL OK。最終圖 your_files/nuwa-bills-final.png 離線渲染自檢（無限最左、步進 − 數量 ＋ 可見，非真機截圖）。未 push、未真機 iPad 驗證。
 
 - T-WEB-82（2027-01-02，Muse，未 push；Hu 截圖+「淨水不能選擇無限」）：生產佇列面板 680px cap+扣上下條高度、篩選 sticky、配方列不換行、觸控停用 hover+選取加粗內框、數量框 44x30、billSet 樂觀更新。harness 兩版 197 ALL OK。未 push、未真機 iPad 驗證。
+
+- T-CORE-18/T-WEB-84（2027-01-02，Muse，未 push）：淨水無限閃紅根因=billModeSeg onclick 箭頭函式定義未呼叫；改 MODE 佔位真呼叫。core 測試 done=3 淨水0->6、HTTP add/set forever ok、harness 199x2 ALL OK、cargo 152/152。待 Hu push 批准+iPad 驗。
+
+- T-WEB-83（2027-01-02，Muse，未 push；Hu「社交紀錄應該包含對象」）：根因 core SocialLogEntry 本有 listener_id，但 web/Godot 最近社交只顯示說話者文字、且只列自己說的話。web 兩版 filter 改 pawn_id 或 listener_id 皆入列，格式「說話者 → 對象：文字」（pawnNameById、玩家對話 → 指揮官）；Godot main.gd 同格式（snap pawns 名表、ui.hud.commander 新 locale zh/en）。驗證 harness 兩版 199 checks ALL OK（T-WEB-83 斷言、real snapshot）、Godot check-only main.gd exit 0。未 push、未真機 iPad 驗證。
+
+- T-WEB-85（2027-01-02，Muse，未 push；Hu「人物資訊的技能做成並排顯示」「狀態也是」）：web 兩版 inspector 技能+狀態改 .inspgrid 2 欄並排（原技能 min-width:104px 在 220px 面板只能單欄、狀態全寬 7 列）；熱情星 ''.repeat 空字串順修 ★/☆；Godot 本已 2 欄不動。harness 兩版各 200 checks ALL OK（新增 T-WEB-85）。待 Hu push 批准+iPad 驗。

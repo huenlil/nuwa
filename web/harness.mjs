@@ -2441,6 +2441,22 @@ const checks = [
     && html.includes('.billctl input[type=number]{width:44px;height:30px;min-height:30px')
     && html.includes('T-WEB-82 optimistic: selection shows at once')
     && html.includes("if(b){b.mode=mode;b.amount=amount;")],
+  ['T-WEB-83 social log includes listener target',
+    html.includes('e.pawn_id===p.id||e.listener_id===p.id')
+    && html.includes("pawnNameById(e.pawn_id))}${e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id))")
+    && html.includes("e.topic==='topic.player_dialogue'?' → 指揮官'")],
+  ['T-WEB-84 bill mode onclick is a call not arrow definition (forever tap flash-red fix)',
+    html.includes("expr.replace('MODE',\"'\"+m+\"'\")")
+    && html.includes('billSet(${b.id},MODE,${b.amount})')
+    && !html.includes('m=>billSet')
+    && !html.includes('m=>{billDraftOf')],
+  ['T-WEB-85 inspector skills+status side-by-side 2-col grid',
+    html.includes('.inspgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px')
+    && html.includes('<div class="inspgrid">${skills}</div>')
+    && html.includes('`<div class="inspgrid">`+bar(')
+    && (html.match(/class="inspcell"/g)||[]).length>=2
+    && !html.includes('min-width:104px')
+    && html.includes("'★'.repeat(v.passion)")],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
