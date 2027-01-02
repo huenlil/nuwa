@@ -1186,22 +1186,45 @@ function previewSkills(pv){
    (v&&typeof v==='object')?(v.level??v.value):v]);
  return arr.filter(([k])=>k)
   .sort((a,b)=>(b[1]??-1)-(a[1]??-1));}
+const BG_ZH={old_world_engineer:'舊世界工程師',scavenger:'拾荒者',soldier:'士兵',farmer:'農夫',ai_keeper:'AI 守護者',drifter:'流浪者'};
+const REFUGEE_SOURCE_ZH={native:'原住民',cryopod:'冷凍艙倖存者'};
+const REFUGEE_ZH={origin:{river_town:'河岸小鎮',mountain_village:'山間村落',old_station:'舊車站聚落',coastal_camp:'海岸營地',forest_settlement:'森林聚落',ruined_city:'廢墟城市邊緣',cryopod_vault:'舊世界的冷凍艙庫'},
+ reason:{raid:'聚落遭到襲擊',flood:'洪水淹沒了家園',fire:'大火燒毀了住所',drought:'旱災讓水源枯竭',disease:'疫病在聚落蔓延',beast_attack:'野獸群襲擊了營地',power_failure:'電力系統崩潰、維生停擺',cryopod_thaw:'冷凍艙維生耗盡、被緊急喚醒'},
+ journey:{river_road:'沿著河岸走了許久',mountain_pass:'翻過了山間小徑',ruined_highway:'沿著廢棄公路前行',night_travel:'多半在夜裡趕路避開危險',caravan_partway:'前半段跟著商隊同行'},
+ goal:{safe_home:'想找一個能安穩住下來的家',find_family:'想打聽失散家人的消息',rebuild_life:'想重新把生活建立起來',help_others:'想用自己的本事幫上忙',find_work:'想找一份能換取食物的工作'}};
+function refugeeStory(pv){ // T-CORE-31 story beats -> one line
+ if(!pv||!pv.origin)return'';
+ const o=REFUGEE_ZH.origin[pv.origin],r=REFUGEE_ZH.reason[pv.reason],
+  j=REFUGEE_ZH.journey[pv.journey],g=REFUGEE_ZH.goal[pv.goal];
+ if(!o||!r)return'';
+ return `來自${o}，因${r}而離開；${j||''}，走了約 ${pv.story_days||'?'} 天才到這裡。${g||''}。`;}
 function previewHtml(i){
  const pv=i&&i.preview;if(!pv)return'';
- const bg=typeof pv.background==='string'?pv.background
+ const bgRaw=typeof pv.background==='string'?pv.background
   :(pv.background&&(pv.background.name||pv.background.title))||'';
+ const bg=BG_ZH[bgRaw]||bgRaw;
  const top=previewSkills(pv).slice(0,3);
  const traits=(Array.isArray(pv.traits)?pv.traits:[])
   .map(t=>typeof t==='string'?t:(t.name||t.id||'')).filter(Boolean);
+ const story=refugeeStory(pv);
+ const gearBits=[pv.clothing?({clothing:'衣物',leather_clothing:'皮衣',parka:'防寒大衣'}[pv.clothing]||pv.clothing):'',
+  pv.weapon?({club:'木棒',bow:'弓'}[pv.weapon]||pv.weapon)+(pv.ammo?`（箭 ${pv.ammo}）`:''):''].filter(Boolean);
+ const pack=Object.entries(pv.gear||{}).filter(([,n])=>n>0)
+  .map(([k,n])=>`${STOCK_ZH[k]||k}×${n}`);
  if(!pv.name&&!bg&&!top.length&&!traits.length)return'';
  return '<div style="border:1.5px solid var(--wood);'
   +'border-radius:var(--radius-sm);padding:6px 8px;margin:4px 0;'
   +'background:var(--washi-bright);font-size:12px">'
   +(pv.name?`<b> ${esc(pv.name)}</b> `:'')
+  +(pv.age?`${pv.age} 歲 `:'')
+  +(pv.source?`來源：${esc(REFUGEE_SOURCE_ZH[pv.source]||pv.source)}<br>`:'')
   +(bg?`背景：${esc(bg)}<br>`:'')
+  +(story?`${esc(story)}<br>`:'')
   +(top.length?`最高技能：${top.map(([k,v])=>esc(SKILL_ZH[k]||k)+(v!=null?' '+v:'')).join('、')}<br>`:'')
   +(traits.length
-   ?`特質：${traits.map(t=>esc(TRAIT_ZH[t]||t)).join('、')}`:'')
+   ?`特質：${traits.map(t=>esc(TRAIT_ZH[t]||t)).join('、')}<br>`:'')
+  +(gearBits.length?`隨身裝備：${esc(gearBits.join('、'))}<br>`:'')
+  +(pack.length?`背包物資：${esc(pack.join('、'))}`:'')
   +'</div>';}
 // Expedition destination minimap: terrain cells + resource dots +
 // party marker on a small canvas inside the expedition panel.
@@ -5041,6 +5064,11 @@ async function loopOnce(){
       `<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`,
       p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
     ].join('');
+    const relLabel=r=>r.bond==='married'?['配偶','var(--moss-ink)']:r.bond==='cohabiting'?['同居伴侶','var(--moss-ink)']:r.grudge?['憎恨','var(--vermillion-ink)']:r.fear>=30?['畏懼','var(--vermillion-ink)']:r.affection>=50&&r.intimacy>=30?['親密','var(--moss-ink)']:r.affection>=30?['友好','var(--moss-ink)']:r.affection<=-30?['敵意','var(--vermillion-ink)']:r.affection<=-10?['冷淡','var(--warn-ink)']:r.trust>=30?['信賴','var(--moss-ink)']:r.debt>=20?['虧欠','var(--warn-ink)']:['普通','inherit'];
+    const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}</b></div><div style="font-size:11px;opacity:.85">好感 ${Math.round(r.affection)}・信任 ${Math.round(r.trust)}・尊重 ${Math.round(r.respect)}・親密 ${Math.round(r.intimacy)}・恐懼 ${Math.round(r.fear)}・恩情債 ${Math.round(r.debt)}</div>`}).join('');
+    // T-CORE-30 inspector social memories: remembered history
+    const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事'};
+    const memRows=(p.social_memories||[]).filter(m=>m.kind!=='chat').slice(0,6).map(m=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>第 ${m.day} 天・${esc((m.other_name||'指揮官').split('（')[0])}：${MEM_ZH[m.kind]||m.kind}${m.source==='heard'?'（聽說）':''}</span><b style="color:${m.valence>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.valence>=0?'好印象':'壞印象'}</b></div>`).join('');
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
      const expName=expObj?(expObj.name||expObj.destination||''):'';
@@ -5060,7 +5088,7 @@ async function loopOnce(){
        (p.breakdown?`<div style="font-size:12px;color:var(--vermillion-ink)"><b>心情崩潰（${{minor:'輕微',major:'嚴重',extreme:'極端'}[p.breakdown]||p.breakdown}）</b></div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b> 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
        `<div style="font-size:12px">${p.indoor?' 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):' 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
-       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:'')))+panel('ai',sec('方向與決策',
+       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+(relRows?sec('對其他人的社交狀態',relRows):'')+(memRows?sec('記得的社交歷程',memRows):''))+panel('ai',sec('方向與決策',
        `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${p.job_target&&p.job_target.via_direction?' （方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):'（依方向/需求）'}</div>`+
        `<ul style="margin:4px 0 0 16px;padding:0">${decisionBullets}</ul>`+
        (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${esc(pawnNameById(e.pawn_id))}${e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id)):(e.topic==='topic.player_dialogue'?' → 指揮官':'')}：${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div class="inspgrid">${skills}</div>`)+
