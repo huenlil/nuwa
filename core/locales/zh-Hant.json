@@ -820,5 +820,7 @@
  "work.medical": "醫療",
  "work.production": "生產",
  "work.research": "研究",
- "work.social": "社交"
+ "work.social": "社交",
+ "event.ruin_restore_planned": "規劃修復遺跡居住：{ruin}（{cells} 格）",
+ "event.ruin_restored": "遺跡修復完成，可以居住了：{ruin}"
 }

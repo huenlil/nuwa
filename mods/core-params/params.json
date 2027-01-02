@@ -566,6 +566,8 @@
     "research_no_fragment_factor": 0.5,
     "ruin_count_per_10000": 3,
     "animal_breed_interval_ticks": 7200,
-    "animal_breed_chance": 0.35
+    "animal_breed_chance": 0.35,
+    "ruin_restore_beds": 3,
+    "ruin_restore_auto_distance": 36
   }
 }

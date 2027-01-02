@@ -820,5 +820,7 @@
  "work.medical": "Medical",
  "work.production": "Production",
  "work.research": "Research",
- "work.social": "Social"
+ "work.social": "Social",
+ "event.ruin_restore_planned": "Ruin repair planned: {ruin} ({cells} cells)",
+ "event.ruin_restored": "Ruin restored and habitable: {ruin}"
 }
