@@ -328,3 +328,9 @@
 - T-WEB-98（2027-01-02，Muse，未 push）：Hu 沙漠截圖自審——小岩丘方框截斷（buildRockField F<0.06 跳格截斷碎石裙，改 >=0.015、沙漠岩色暖提亮）、沙漠下雨（core roll_weather 加 map_type：沙漠雨 x0.2 永不雪、雪原多轉雪、河/海岸 x1.2，params desert_rain_factor/wet_map_rain_factor）、沙紋刮痕弧縮短降淡、popup 懸空朱紅線移除、沙漠樹冠乾黃、小地圖岩/樹降噪。cargo 171/171、harness 平原兩版 228 ok ALL OK。待 Hu push 批准+iPad 驗。
 
 - T-WEB-99（2027-01-02，Muse，未 push）：Hu「地圖邊界也是要留一段類似地圖捲軸的背景」。T-WEB-97 clamp 貼齊地圖邊使背景露不出來，改 MAP_MARGIN=4 格可捲出邊界（上限固定、不入虛空）；web 兩版 drawScrollMargin（深木桌面/和紙捲面延出3.2格+紙纖維/裱褙邊帶+金線/左右木軸+軸頭/投影）地形下繪製、drawScrollFrame 地圖邊墨框+金框；Godot main.gd 同步 clamp 與邊距條繪製（只畫地圖外條帶、不蓋地形 chunk；2.5D 未同步）。驗證 harness 平原真快照兩版各 228 checks ALL OK（T-WEB-97 斷言同步新 clamp、新增 T-WEB-99）、Godot check-only exit 0、離線渲染 your_files/nuwa-scroll-margin-99.png（非真機）。待 Hu push 批准+iPad 驗邊界捲動。
+
+- T-WEB-100 認領（2027-01-02）：Hu 截圖綠洲方框/圓點自審修復，勿 push。
+
+- T-WEB-100（2027-01-02，Muse，未 push）：Hu 沙漠截圖綠洲方框/圓點。根因三層：core desert_oasis_soil 用 Chebyshev BFS 距離、泥土/草緣天生方環；web tc1 泥土逐格橢圓點；草緣 tc0 在沙漠沙底上根本沒畫（地形迴圈跳過 tc0），只剩深棕泥土框。修：chamfer Euclidean 距離變換+sin 平滑波動邊界（泥土 d<=2.25、草緣 d<=4.05）、泥土無縫濕土+稀疏跨格斑+提亮、tc0 沙漠補繪綠緣、feather 加寬降淡、綠洲樹環 seed jitter、小地圖泥土/漿果降噪。web 兩版同步。驗證 cargo 171/171、harness 平原兩版 229 ALL OK、沙漠 seed7 真快照綠洲有機形狀（沙57612/草379/泥土263）。待 Hu push 批准+iPad 驗（舊沙漠存檔載入會重套地表、新形狀生效）。
+
+- T-WEB-101 認領（2027-01-02）：Hu 沙漠第2天截圖自審，勿 push。

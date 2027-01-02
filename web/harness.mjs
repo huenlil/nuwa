@@ -2622,6 +2622,13 @@ const checks = [
     && html.includes('drawScrollMargin(); // T-WEB-99')
     && html.includes('function drawScrollFrame()')
     && html.includes('drawScrollFrame(); // T-WEB-99')],
+  ['T-WEB-100 oasis square frame/dots screenshot',
+    html.includes('T-WEB-100 oasis grass fringe')
+    && html.includes('T-WEB-100 dirt: seamless moist soil, no')
+    && !html.includes("ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7)")
+    && html.includes("snap.map_type==='desert')&&tc!==7)drawTerrainTile")
+    && html.includes('T-WEB-100 wide soft feather, no frame edge')
+    && html.includes('T-WEB-100 minimap oasis not dark square')],
   ['T-WEB-98 desert screenshot rock square/rain/sand arcs/popup rule',
     html.includes('T-WEB-98 small-hill square truncation')
     && html.includes('if(F[y*w+x]<0.015)continue;')
