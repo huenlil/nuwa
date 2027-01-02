@@ -125,7 +125,7 @@ class _StaticObjChunkCanvas:
 				var okind := int(obj.get("kind", 0))
 				if okind == 1 and obj.get("anchor", null) is Array:
 					continue
-				var sy := float(oy + (2 if int(obj.get("footprint", 1)) >= 2 else 1)) * t
+				var sy: float = float(oy + (2 if int(obj.get("footprint", 1)) >= 2 else 1)) * t
 				if okind in [3, 9, 10, 11, 19]: sy = float(oy) * t + 4.0
 				list.append({"sort_y": sy, "type": "obj", "x": ox, "y": oy, "data": obj})
 		list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -2187,8 +2187,8 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 		return "walk_side" + step if dk in ["left", "right"] else "walk" + step
 	if arrived and job_raw in STATION_JOBS:
 		if jt is Dictionary:
-			var fx := float(jt.get("x", 0)) - float(p.get("x", 0))
-			var fy := float(jt.get("y", 0)) - float(p.get("y", 0))
+			var fx: float = float(jt.get("x", 0)) - float(p.get("x", 0))
+			var fy: float = float(jt.get("y", 0)) - float(p.get("y", 0))
 			if absf(fx) > absf(fy) * 1.2:
 				pawn_facing[pid] = 1.0 if fx > 0.0 else -1.0
 				return "work_side"
@@ -4099,8 +4099,8 @@ func _draw_wires(x0: int, y0: int, x1: int, y1: int) -> void:
 	for w in wires:
 		if not (w is Dictionary):
 			continue
-		var wx := int(w.get("x", 0))
-		var wy := int(w.get("y", 0))
+		var wx: float = int(w.get("x", 0))
+		var wy: float = int(w.get("y", 0))
 		if wx < x0 - 1 or wx > x1 + 1 or wy < y0 - 1 or wy > y1 + 1:
 			continue
 		var centre := Vector2(wx + 0.5, wy + 0.5) * TILE
@@ -12286,8 +12286,8 @@ func _draw_ore_vein_on(canvas: Node2D, res_node: Dictionary) -> void:
 			var h := _tile_hash(rxi * 4 + gx, ryi * 4 + gy)
 			if h > 0.18 + 0.78 * frac:
 				continue
-			var fx := float(rxi) + (float(gx) + 0.12 + _tile_hash(rxi * 4 + gx + 101, ryi * 4 + gy) * 0.76) / 4.0
-			var fy := float(ryi) + (float(gy) + 0.12 + _tile_hash(rxi * 4 + gx, ryi * 4 + gy + 103) * 0.76) / 4.0
+			var fx: float = float(rxi) + (float(gx) + 0.12 + _tile_hash(rxi * 4 + gx + 101, ryi * 4 + gy) * 0.76) / 4.0
+			var fy: float = float(ryi) + (float(gy) + 0.12 + _tile_hash(rxi * 4 + gx, ryi * 4 + gy + 103) * 0.76) / 4.0
 			var r := TILE * (0.065 + _tile_hash(rxi * 4 + gx + 107, ryi * 4 + gy) * 0.09)
 			var rot := _tile_hash(rxi * 4 + gx, ryi * 4 + gy + 109) * PI
 			var pts := PackedVector2Array()
@@ -12771,7 +12771,9 @@ func _dual_stamp(ci: RID, terrain: Array, w: int, h: int,
 		layers[0][1])
 	for li in range(1, layers.size()):
 		var code := int(layers[li][0])
-		var shapes: Array = shapes_water if code in [5, 6] else shapes_land
+		if code in [5, 6]:
+			continue # T-WEB-114 water continuous field below
+		var shapes: Array = shapes_land
 		var passes := [[0, layers[li][2], 0.30], [1, layers[li][2], 0.55],
 			[2, layers[li][1], 1.0]]
 		if (layers[li][3] as Color).a > 0.0:
@@ -12800,137 +12802,206 @@ func _dual_stamp(ci: RID, terrain: Array, w: int, h: int,
 					for poly in shapes[mask][int(ps[0])]:
 						var pts := PackedVector2Array()
 						for p in poly:
-							pts.append(origin + p * TILE)
+							# T-WEB-114 absolute-position vertex warp
+							var wp: Vector2 = origin / TILE + p
+							var off := Vector2(
+								(_vnoise(wp.x * 0.5 + 9.1, wp.y * 0.5 + 2.7) - 0.5) * 0.18,
+								(_vnoise(wp.x * 0.5 + 4.3, wp.y * 0.5 + 15.9) - 0.5) * 0.18)
+							pts.append(origin + (p + off) * TILE)
 						RenderingServer.canvas_item_add_polygon(ci, pts,
 							PackedColorArray([col]))
+	_edge_fade_stamp(ci, terrain, w, h, x0, y0, x1, y1, true)
 
 # T-WEB-113 terrain render modes (Hu: 做成兩套, 設定切換):
 # dual = dual-grid above (default); edge = RW-style edge fade
-# (per-tile fill in pass 1 + neighbour alpha-gradient contact
-# fade + continuous water depth field + rock strata/scree).
+# (continuous scalar field per terrain layer, contour bands;
+# T-WEB-114 replaced per-tile gradient quads + strata rows).
 # Same core terrain data, client-only, instant switch.
 func _terrain_mode() -> String:
 	var m := str(settings.get("terrain_mode", "dual"))
 	return m if m in ["dual", "edge"] else "dual"
 func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
-		x0: int, y0: int, x1: int, y1: int) -> void:
+		x0: int, y0: int, x1: int, y1: int,
+		only_water: bool = false) -> void:
+	# T-WEB-114: continuous land field per layer (tile-centre
+	# indicator, bilinear smoothstep, value-noise domain warp,
+	# contour-polygonised feather/body/inner bands) -- replaces
+	# per-tile neighbour gradient quads + fixed-row rock strata
+	# that squared every contact (Hu iPad Safari screenshot).
 	var desert := str(snap.get("map_type", "")) == "desert"
 	var base_code := 4 if desert else 0
 	var body := {0: Color(0.40, 0.45, 0.29), 1: Color(0.66, 0.55, 0.38),
 		4: Color(0.79, 0.68, 0.49), 7: Color(0.90, 0.93, 0.96),
 		9: Color(0.54, 0.48, 0.32), 5: Color(0.37, 0.53, 0.60),
 		6: Color(0.24, 0.35, 0.43), 8: Color(0.47, 0.42, 0.36)}
+	var feather := {0: Color(0.49, 0.54, 0.35), 1: Color(0.72, 0.60, 0.43),
+		4: Color(0.83, 0.73, 0.54), 7: Color(0.93, 0.95, 0.97),
+		9: Color(0.63, 0.55, 0.37), 8: Color(0.63, 0.56, 0.45)}
+	var inner := {8: Color(0.55, 0.50, 0.42)}
+	var layers: Array = [4, 0, 1, 9, 8] if desert else [0, 1, 4, 7, 9, 8]
 	var code_at := func(x: int, y: int) -> int:
 		var c := _terrain_at(terrain, w, h, clampi(x, 0, w - 1),
 			clampi(y, 0, h - 1), base_code)
 		return base_code if c == 2 or c == 3 else c
-	# land contact fade: neighbour colour gradient into this tile
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			var c: int = code_at.call(x, y)
-			for d in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
-				var nc: int = code_at.call(x + d[0], y + d[1])
-				if nc == c or c in [5, 6] or nc in [5, 6]:
-					continue
-				var strong: bool = nc == 8 or c == 8 # rock foot scree
-				var col: Color = body.get(nc, body[base_code])
-				var a_edge := 0.75 if strong else 0.55
-				var depth := TILE * (0.62 if strong else 0.45)
-				var ex: float = (x + 0.5 + float(d[0]) * 0.5) * TILE
-				var ey: float = (y + 0.5 + float(d[1]) * 0.5) * TILE
-				var pts := PackedVector2Array()
-				var cols := PackedColorArray()
-				var c_edge := Color(col, a_edge)
-				var c_in := Color(col, 0.0)
-				if d[0] != 0:
-					pts = PackedVector2Array([Vector2(ex, y * TILE),
-						Vector2(ex, (y + 1) * TILE),
-						Vector2(ex - float(d[0]) * depth, (y + 1) * TILE),
-						Vector2(ex - float(d[0]) * depth, y * TILE)])
-				else:
-					pts = PackedVector2Array([Vector2(x * TILE, ey),
-						Vector2((x + 1) * TILE, ey),
-						Vector2((x + 1) * TILE, ey - float(d[1]) * depth),
-						Vector2(x * TILE, ey - float(d[1]) * depth)])
-				cols = PackedColorArray([c_edge, c_edge, c_in, c_in])
-				RenderingServer.canvas_item_add_polygon(ci, pts, cols)
-	# rock strata
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			if code_at.call(x, y) != 8:
-				continue
-			for f in [0.3, 0.58, 0.84]:
-				RenderingServer.canvas_item_add_line(ci,
-					Vector2(x * TILE, (y + f) * TILE),
-					Vector2((x + 1) * TILE, (y + f - 0.08) * TILE),
-					Color(0.20, 0.17, 0.14, 0.35), 1.2, true)
-	# continuous water depth field, contour bands
-	var depth_val := func(c: int) -> float:
-		return 1.0 if c == 6 else 0.62 if c == 5 else 0.30 if c == 9 else 0.16 if c == 4 else 0.0
-	var field_at := func(px: float, py: float) -> float:
-		var warp := sin(px * 1.7 + py * 2.3) * 0.09 + sin(px * 0.6 - py * 1.1) * 0.12
-		var qx := px + warp
-		var qy := py + cos(px * 1.3 - py * 1.9) * 0.09
-		var ix := int(floor(qx - 0.5))
-		var iy := int(floor(qy - 0.5))
-		var fx := qx - 0.5 - ix
-		var fy := qy - 0.5 - iy
-		var sx := fx * fx * (3.0 - 2.0 * fx)
-		var sy := fy * fy * (3.0 - 2.0 * fy)
-		var va: float = depth_val.call(code_at.call(ix, iy))
-		var vb: float = depth_val.call(code_at.call(ix + 1, iy))
-		var vc: float = depth_val.call(code_at.call(ix, iy + 1))
-		var vd: float = depth_val.call(code_at.call(ix + 1, iy + 1))
-		return va * (1 - sx) * (1 - sy) + vb * sx * (1 - sy) \
-			+ vc * (1 - sx) * sy + vd * sx * sy
-	var bands := [[0.14, Color(0.63, 0.55, 0.37, 0.55)],
-		[0.32, Color(0.53, 0.66, 0.71, 0.85)],
-		[0.50, Color(0.37, 0.53, 0.60, 1.0)],
-		[0.76, Color(0.24, 0.35, 0.43, 1.0)],
-		[0.92, Color(0.18, 0.28, 0.35, 1.0)]]
+	# opaque base over the chunk (pass-1 per-tile shade must not
+	# show through feather bands as a checkerboard)
+	if not only_water:
+		RenderingServer.canvas_item_add_rect(ci,
+			Rect2(x0 * TILE, y0 * TILE, (x1 - x0 + 1) * TILE,
+				(y1 - y0 + 1) * TILE), body[base_code])
+	var present := {}
+	for y in range(y0 - 1, y1 + 2):
+		for x in range(x0 - 1, x1 + 2):
+			present[code_at.call(x, y)] = true
+	var lat := func(ix: int, iy: int) -> float:
+		var v := sin(float(ix) * 127.1 + float(iy) * 311.7) * 43758.5453
+		return v - floor(v)
+	var vnoise := func(px: float, py: float) -> float:
+		var ix := int(floor(px))
+		var iy := int(floor(py))
+		var fx: float = px - ix
+		var fy: float = py - iy
+		var sx: float = fx * fx * (3.0 - 2.0 * fx)
+		var sy: float = fy * fy * (3.0 - 2.0 * fy)
+		return lat.call(ix, iy) * (1 - sx) * (1 - sy) \
+			+ lat.call(ix + 1, iy) * sx * (1 - sy) \
+			+ lat.call(ix, iy + 1) * (1 - sx) * sy \
+			+ lat.call(ix + 1, iy + 1) * sx * sy
 	var sub := 3
-	for band in bands:
-		var th := float(band[0])
-		var col: Color = band[1]
-		for y in range(y0 - 1, y1 + 1):
-			for x in range(x0 - 1, x1 + 1):
-				var near := false
-				for dy in range(2):
-					for dx in range(2):
-						if depth_val.call(code_at.call(x + dx, y + dy)) > 0.0:
-							near = true
-				if not near:
+	var gx0 := x0 - 1
+	var gy0 := y0 - 1
+	var nx := (x1 - x0 + 3) * sub + 1
+	var ny := (y1 - y0 + 3) * sub + 1
+	# contour-polygonise bands of a sampled scalar field
+	var contour := func(val_at: Callable, bands: Array) -> void:
+		var grid := PackedFloat32Array()
+		grid.resize(nx * ny)
+		for j in range(ny):
+			for i in range(nx):
+				grid[j * nx + i] = val_at.call(
+					gx0 + float(i) / sub, gy0 + float(j) / sub)
+		for band in bands:
+			var th := float(band[0])
+			var col: Color = band[1]
+			for j in range(ny - 1):
+				var run := -1
+				for i in range(nx):
+					var full: bool = i < nx - 1 \
+						and grid[j * nx + i] >= th \
+						and grid[j * nx + i + 1] >= th \
+						and grid[(j + 1) * nx + i] >= th \
+						and grid[(j + 1) * nx + i + 1] >= th
+					if full and run < 0:
+						run = i
+					if not full and run >= 0:
+						RenderingServer.canvas_item_add_rect(ci, Rect2(
+							(gx0 + float(run) / sub) * TILE,
+							(gy0 + float(j) / sub) * TILE,
+							float(i - run) / sub * TILE,
+							TILE / sub), col)
+						run = -1
+					if i >= nx - 1 or full:
+						continue
+					var quad := [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]
+					var vals: Array = []
+					var vmax := 0.0
+					for q in quad:
+						var fv: float = grid[q[1] * nx + q[0]]
+						vals.append(fv)
+						vmax = maxf(vmax, fv)
+					if vmax < th:
+						continue
+					var pts := PackedVector2Array()
+					for k in range(4):
+						var a: Array = quad[k]
+						var b: Array = quad[(k + 1) % 4]
+						var va := float(vals[k])
+						var vb := float(vals[(k + 1) % 4])
+						if va >= th:
+							pts.append(Vector2(gx0 + float(a[0]) / sub,
+								gy0 + float(a[1]) / sub) * TILE)
+						if (va >= th) != (vb >= th):
+							var t := (th - va) / (vb - va)
+							pts.append(Vector2(
+								gx0 + (float(a[0]) + (float(b[0]) - float(a[0])) * t) / sub,
+								gy0 + (float(a[1]) + (float(b[1]) - float(a[1])) * t) / sub) * TILE)
+					if pts.size() >= 3:
+						RenderingServer.canvas_item_add_polygon(ci, pts,
+							PackedColorArray([col]))
+	var field_of := func(code: int) -> Callable:
+		return func(px: float, py: float) -> float:
+			var wx: float = px + (vnoise.call(px * 0.35 + 13.7, py * 0.35 + 4.1) - 0.5) * 0.36
+			var wy: float = py + (vnoise.call(px * 0.35 + 7.3, py * 0.35 + 19.9) - 0.5) * 0.36
+			var ix := int(floor(wx - 0.5))
+			var iy := int(floor(wy - 0.5))
+			var fx: float = wx - 0.5 - ix
+			var fy: float = wy - 0.5 - iy
+			var sx: float = fx * fx * (3.0 - 2.0 * fx)
+			var sy: float = fy * fy * (3.0 - 2.0 * fy)
+			var va := 1.0 if code_at.call(ix, iy) == code else 0.0
+			var vb := 1.0 if code_at.call(ix + 1, iy) == code else 0.0
+			var vc := 1.0 if code_at.call(ix, iy + 1) == code else 0.0
+			var vd := 1.0 if code_at.call(ix + 1, iy + 1) == code else 0.0
+			return va * (1 - sx) * (1 - sy) + vb * sx * (1 - sy) \
+				+ vc * (1 - sx) * sy + vd * sx * sy
+	for code_v in ([] if only_water else layers):
+		var code := int(code_v)
+		if code == base_code or not present.has(code):
+			continue
+		var fc: Color = feather[code]
+		var bands := [[0.16, Color(fc, 0.32)], [0.34, Color(fc, 0.55)],
+			[0.5, body[code]]]
+		if inner.has(code):
+			var ic: Color = Color(0.87, 0.91, 0.94) \
+				if code == 8 and str(snap.get("map_type", "")) == "snow" \
+				else inner[code]
+			bands.append([0.78, ic])
+		contour.call(field_of.call(code), bands)
+	# continuous water depth field, contour bands
+	if present.has(5) or present.has(6) or present.has(9):
+		var depth_val := func(c: int) -> float:
+			return 1.0 if c == 6 else 0.62 if c == 5 else 0.30 if c == 9 else 0.16 if c == 4 else 0.0
+		var depth_at := func(px: float, py: float) -> float:
+			var wx: float = px + (vnoise.call(px * 0.4 + 3.1, py * 0.4 + 8.7) - 0.5) * 0.3
+			var wy: float = py + (vnoise.call(px * 0.4 + 11.3, py * 0.4 + 1.9) - 0.5) * 0.3
+			var ix := int(floor(wx - 0.5))
+			var iy := int(floor(wy - 0.5))
+			var fx: float = wx - 0.5 - ix
+			var fy: float = wy - 0.5 - iy
+			var sx: float = fx * fx * (3.0 - 2.0 * fx)
+			var sy: float = fy * fy * (3.0 - 2.0 * fy)
+			var va: float = depth_val.call(code_at.call(ix, iy))
+			var vb: float = depth_val.call(code_at.call(ix + 1, iy))
+			var vc: float = depth_val.call(code_at.call(ix, iy + 1))
+			var vd: float = depth_val.call(code_at.call(ix + 1, iy + 1))
+			return va * (1 - sx) * (1 - sy) + vb * sx * (1 - sy) \
+				+ vc * (1 - sx) * sy + vd * sx * sy
+		contour.call(depth_at, [[0.14, Color(0.63, 0.55, 0.37, 0.55)],
+			[0.32, Color(0.53, 0.66, 0.71, 0.85)],
+			[0.50, Color(0.37, 0.53, 0.60, 1.0)],
+			[0.76, Color(0.24, 0.35, 0.43, 1.0)],
+			[0.92, Color(0.18, 0.28, 0.35, 1.0)]])
+	# rock texture: short hash-placed diagonal hatches inside
+	# the rock field -- never fixed-row strata lines
+	if present.has(8) and not only_water:
+		var rock_f: Callable = field_of.call(8)
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				if code_at.call(x, y) != 8:
 					continue
-				for sy2 in range(sub):
-					for sx2 in range(sub):
-						var qx := x + float(sx2) / sub
-						var qy := y + float(sy2) / sub
-						var qx1 := x + float(sx2 + 1) / sub
-						var qy1 := y + float(sy2 + 1) / sub
-						var quad := [[qx, qy], [qx1, qy], [qx1, qy1], [qx, qy1]]
-						var vals: Array = []
-						var vmax := 0.0
-						for q in quad:
-							var fv: float = field_at.call(q[0], q[1])
-							vals.append(fv)
-							vmax = maxf(vmax, fv)
-						if vmax < th:
-							continue
-						var pts := PackedVector2Array()
-						for i in range(4):
-							var a: Array = quad[i]
-							var b: Array = quad[(i + 1) % 4]
-							var va := float(vals[i])
-							var vb := float(vals[(i + 1) % 4])
-							if va >= th:
-								pts.append(Vector2(a[0], a[1]) * TILE)
-							if (va >= th) != (vb >= th):
-								var t := (th - va) / (vb - va)
-								pts.append(Vector2(a[0] + (b[0] - a[0]) * t,
-									a[1] + (b[1] - a[1]) * t) * TILE)
-						if pts.size() >= 3:
-							RenderingServer.canvas_item_add_polygon(ci, pts,
-								PackedColorArray([col]))
+				for s in range(2):
+					var h1: float = lat.call(x * 3 + s * 17, y * 5 + s * 29)
+					var h2: float = lat.call(x * 7 + s * 11, y * 3 + s * 41)
+					var cx := x + 0.2 + h1 * 0.6
+					var cy := y + 0.2 + h2 * 0.6
+					if rock_f.call(cx, cy) < 0.62:
+						continue
+					var ang := 0.5 + h1 * 0.9
+					var ln := 0.22 + h2 * 0.3
+					RenderingServer.canvas_item_add_line(ci,
+						Vector2(cx - cos(ang) * ln / 2, cy - sin(ang) * ln / 2) * TILE,
+						Vector2(cx + cos(ang) * ln / 2, cy + sin(ang) * ln / 2) * TILE,
+						Color(0.20, 0.17, 0.14, 0.30), 1.2, true)
 func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 		w: int, h: int, x0: int, y0: int, x1: int, y1: int,
 		snow_cover: float) -> void:
@@ -13068,24 +13139,24 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 						d_circle.call(dp + Vector2(5, -3), 1.1, Color(1, 1, 1, 0.95))
 				6:  # DeepWater flow: crest segments drift downstream
 					for row_i in range(3):
-						var wy := 7.0 + float(row_i) * 8.0 \
+						var wy: float = 7.0 + float(row_i) * 8.0 \
 							+ sin(0.0 * 2.0 + float(x) * 0.8 \
 							+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
 						var off := fmod(0.0 * 7.0 + dh * 14.0 \
 							+ float(row_i) * 9.0, 14.0)
 						for seg in range(-1, 2):
-							var sx := off + float(seg) * 14.0
+							var sx: float = off + float(seg) * 14.0
 							d_line.call(rect.position + Vector2(sx, wy),
-								rect.position + Vector2(sx + 8.0, wy - 1.5),
-								Color(0.67, 0.80, 0.87, 0.30), 1.2)
+								rect.position + Vector2(sx + 4.5, wy - 0.8),
+								Color(0.67, 0.80, 0.87, 0.17), 1.1)
 				5:  # ShallowWater flow shimmer drifting downstream + ford stepping stones
 					var so := sin(0.0 * 2.0 + float(x + y * 2)) * 1.2
 					var soff := fmod(0.0 * 5.5 + dh * 16.0, 16.0)
 					for seg in range(-1, 2):
 						var sx2 := soff + float(seg) * 16.0
 						d_line.call(rect.position + Vector2(sx2, 14.0 + so),
-							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
-							Color(0.84, 0.92, 0.95, 0.26), 1.1)
+							rect.position + Vector2(sx2 + 5.0, 13.2 + so),
+							Color(0.84, 0.92, 0.95, 0.16), 1.0)
 					if has_terrain:
 						var w_w := _terrain_at(terrain, w, h, x - 1, y, 0) in [5, 6]
 						var w_e := _terrain_at(terrain, w, h, x + 1, y, 0) in [5, 6]
@@ -13651,7 +13722,7 @@ func _draw() -> void:
 		if cell.x < x0 - 1 or cell.x > x1 + 1 or cell.y < y0 - 1 or cell.y > y1 + 1: continue
 		var obj: Dictionary = dynamic_objs[cell_v]
 		var okind := int(obj.get("kind", 0))
-		var sy := float(cell.y + 1) * TILE
+		var sy: float = float(cell.y + 1) * TILE
 		if okind == 8: sy = float(cell.y) * TILE
 		drawables.append({"sort_y": sy, "type": "obj", "x": cell.x, "y": cell.y, "data": obj})
 	if (not snap.has("objects")) and (not has_terrain):
@@ -14223,7 +14294,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 					TILE * 1.15 * ts), Color(0.42, 0.29, 0.20))
 				for i in range(5):
 					var fi := float(i)
-					var fy := base.y - TILE * (0.55 + fi * 0.42) * ts
+					var fy: float = base.y - TILE * (0.55 + fi * 0.42) * ts
 					var hw := TILE * (0.62 - fi * 0.1) * ts
 					var cx2 := base.x + sway * (0.3 + fi * 0.18)
 					canvas.draw_colored_polygon(PackedVector2Array([
@@ -14438,7 +14509,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 				Color(0.42, 0.80, 0.96, flick))
 			if r_active:
 				var scan := fmod(elapsed_total / 1.4 + _tile_hash(ox, oy), 1.0)
-				var sx := r.position.x + 6 + scan * (r.size.x - 12)
+				var sx: float = r.position.x + 6 + scan * (r.size.x - 12)
 				canvas.draw_line(Vector2(sx, r.position.y + 6), Vector2(sx, r.position.y + 14),
 					Color(0.9, 0.98, 1.0, 0.9), 1.6)
 		15: # Stove (flames + smoke while operating; smoke particles

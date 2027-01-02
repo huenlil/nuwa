@@ -87,8 +87,9 @@ vec3 terrain_base_color(int code, vec2 wxz) {
 		c = vec3(0.90, 0.93, 0.96); // Snow #e6edf4 (T-CORE-15)
 	} else if (code == 8) {
 		c = vec3(0.45, 0.40, 0.36); // Mountain rock (T-CORE-23)
-		float strata = 0.92 + 0.08 * sin(wxz.y * 9.0 + n2 * 4.0);
-		return c * strata;
+		float mottle = 0.94 + 0.10 * (vnoise(wxz * 1.35 + 6.2) - 0.5)
+			+ 0.05 * (vnoise(wxz * 3.1 + 2.8) - 0.5);
+		return c * mottle;
 	}
 	return c + vec3(drift * 0.95, drift * 0.85, drift * 0.55);
 }
@@ -167,9 +168,8 @@ vec3 dual_layer(vec3 col, int code, vec2 i, vec2 f) {
 }
 
 
-// T-WEB-113 edge-fade mode (RW-style): per-tile colour +
-// neighbour alpha fade across contact edges + continuous
-// water depth field. Same data, client-only switch.
+// T-WEB-113 edge-fade mode (RW-style), T-WEB-114 continuous
+// field fix. Same data, client-only switch.
 float depth_val(int c) {
 	if (c == 6) return 1.0;
 	if (c == 5) return 0.62;
@@ -191,34 +191,54 @@ float depth_field(vec2 wxz) {
 	float d = depth_val(dual_code_at(i + vec2(1.0, 1.0)));
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+// T-WEB-114: continuous scalar field per terrain layer
+// (tile-centre indicator, bilinear smoothstep, value-noise
+// domain warp) -- replaces per-tile neighbour-distance fade
+// whose rectangular falloff squared every contact corner,
+// and sin(y) rock strata that striped horizontally.
+float edge_field(int code, vec2 wxz) {
+	vec2 warp = vec2(vnoise(wxz * 0.35 + vec2(13.7, 4.1)) - 0.5,
+		vnoise(wxz * 0.35 + vec2(7.3, 19.9)) - 0.5) * 0.36;
+	vec2 p = wxz + warp - vec2(0.5);
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = dual_code_at(i) == code ? 1.0 : 0.0;
+	float b = dual_code_at(i + vec2(1.0, 0.0)) == code ? 1.0 : 0.0;
+	float c = dual_code_at(i + vec2(0.0, 1.0)) == code ? 1.0 : 0.0;
+	float d = dual_code_at(i + vec2(1.0, 1.0)) == code ? 1.0 : 0.0;
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+vec3 edge_layer(vec3 col, int code, vec2 wxz) {
+	float v = edge_field(code, wxz);
+	if (v <= 0.02) return col;
+	col = mix(col, dual_feather(code), smoothstep(0.08, 0.24, v) * 0.32);
+	col = mix(col, dual_feather(code), smoothstep(0.26, 0.42, v) * 0.55);
+	col = mix(col, dual_body(code), smoothstep(0.44, 0.56, v));
+	if (code == 8)
+		col = mix(col, dual_inner(code), smoothstep(0.72, 0.84, v));
+	return col;
+}
 vec3 edge_fade_color(vec2 wxz, int c_exact, out float is_water) {
-	vec2 tc = floor(wxz);
-	vec2 f = fract(wxz);
-	int own = dual_code_at(tc);
-	vec3 col = (own == 5 || own == 6) ? vec3(0.63, 0.55, 0.37)
-		: dual_body(own);
-	// neighbour colour bleeding across each contact edge
-	int nbs[4];
-	nbs[0] = dual_code_at(tc + vec2(-1.0, 0.0));
-	nbs[1] = dual_code_at(tc + vec2(1.0, 0.0));
-	nbs[2] = dual_code_at(tc + vec2(0.0, -1.0));
-	nbs[3] = dual_code_at(tc + vec2(0.0, 1.0));
-	float dists[4];
-	dists[0] = f.x; dists[1] = 1.0 - f.x;
-	dists[2] = f.y; dists[3] = 1.0 - f.y;
-	for (int i = 0; i < 4; i++) {
-		int nc = nbs[i];
-		if (nc == own || nc == 5 || nc == 6 || own == 5 || own == 6)
-			continue;
-		float strong = (nc == 8 || own == 8) ? 1.0 : 0.0;
-		float wdt = mix(0.45, 0.62, strong);
-		float a = (1.0 - smoothstep(0.0, wdt, dists[i]))
-			* mix(0.55, 0.75, strong);
-		col = mix(col, dual_body(nc), a);
+	vec3 col;
+	if (desert_map > 0.5) {
+		col = dual_body(4);
+		col = edge_layer(col, 0, wxz);
+		col = edge_layer(col, 1, wxz);
+	} else {
+		col = dual_body(0);
+		col = edge_layer(col, 1, wxz);
+		col = edge_layer(col, 4, wxz);
+		col = edge_layer(col, 7, wxz);
 	}
-	if (own == 8) { // rock strata
-		col *= 0.92 + 0.08 * sin(wxz.y * 9.0 + vnoise(wxz * 0.95 + 17.3) * 4.0);
-	}
+	col = edge_layer(col, 9, wxz);
+	// rock texture: value-noise mottling inside the rock field,
+	// never horizontal strata stripes
+	float rv = edge_field(8, wxz);
+	col = edge_layer(col, 8, wxz);
+	float mottle = (vnoise(wxz * 1.35 + 6.2) - 0.5) * 0.10
+		+ (vnoise(wxz * 3.1 + 2.8) - 0.5) * 0.05;
+	col += vec3(mottle) * smoothstep(0.5, 0.7, rv);
 	// continuous depth bands curve the shoreline
 	float dv = depth_field(wxz);
 	col = mix(col, vec3(0.63, 0.55, 0.37), smoothstep(0.10, 0.18, dv) * 0.55);
@@ -232,7 +252,6 @@ vec3 edge_fade_color(vec2 wxz, int c_exact, out float is_water) {
 	col = mix(col, vec3(0.67, 0.80, 0.87), is_water * shimmer * 0.16);
 	return col;
 }
-
 vec3 srgb_to_linear(vec3 c) {
 	return pow(max(c, vec3(0.0)), vec3(2.2));
 }
@@ -256,8 +275,13 @@ void fragment() {
 		float drift = (vnoise(world_xz * 0.22) - 0.5) * 0.07;
 		col += vec3(drift);
 	} else {
-		// T-WEB-111 dual-grid layers in priority order
-		vec2 p = world_xz - vec2(0.5);
+		// T-WEB-111 dual-grid layers in priority order;
+		// T-WEB-114 domain warp breaks puzzle-piece shapes,
+		// water bands below are already smoothstep fields
+		vec2 p = world_xz + vec2(
+			vnoise(world_xz * 0.5 + vec2(9.1, 2.7)) - 0.5,
+			vnoise(world_xz * 0.5 + vec2(4.3, 15.9)) - 0.5) * 0.18
+			- vec2(0.5);
 		vec2 di = floor(p);
 		vec2 df = p - di;
 		if (desert_map > 0.5) {
