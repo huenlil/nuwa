@@ -2555,6 +2555,20 @@ const checks = [
     && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
     && html.includes('scree apron feather')
     && !html.includes("ctx.fillStyle='#776b5e';ctx.fillRect(px-0.6,py-0.6")],
+  ['T-WEB-93 inspector social status toward others',
+    html.includes('對其他人的社交狀態')
+    && html.includes('p.relationships')
+    && html.includes('好感 ${Math.round(r.affection)}')
+    && html.includes('恩情債 ${Math.round(r.debt)}')],
+  ['T-CORE-29 bond/grudge labels in inspector',
+    html.includes("r.bond==='married'?['配偶'")
+    && html.includes("r.bond==='cohabiting'?['同居伴侶'")
+    && html.includes("r.grudge?['憎恨'")],
+  ['T-CORE-30 social memories inspector + topic',
+    html.includes('T-CORE-30 inspector social memories')
+    && html.includes('p.social_memories')
+    && html.includes('記得的社交歷程')
+    && html.includes("commitment_breached:'違約'")],
   ['T-CORE-25 coal higher-efficiency fuel',
     html.includes('煤是高效燃料，發電機優先燒煤，1 煤抵 3 木材')
     && html.includes('ob.fuel_coal')
@@ -2563,6 +2577,19 @@ const checks = [
   ['T-CORE-26 tutorial goal quests progress bar',
     html.includes('const hasGoal=s.goal_kind&&s.target>1')
     && html.includes('(s.progress||0)/s.target')],
+  ['T-CORE-32 refugee source native/cryopod card',
+    html.includes('REFUGEE_SOURCE_ZH')
+    && html.includes("native:'原住民'")
+    && html.includes("cryopod:'冷凍艙倖存者'")
+    && html.includes('cryopod_vault')
+    && html.includes('cryopod_thaw')
+    && html.includes('來源：')],
+  ['T-CORE-31 refugee story + gear preview card',
+    html.includes('function refugeeStory(pv)')
+    && html.includes('REFUGEE_ZH')
+    && html.includes('隨身裝備：')
+    && html.includes('背包物資：')
+    && html.includes("BG_ZH[bgRaw]||bgRaw")],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
