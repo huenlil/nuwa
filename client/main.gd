@@ -6013,23 +6013,34 @@ func _draw_animal(a: Dictionary) -> void:
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 func _draw_caravan(cdata: Dictionary) -> void:
+	# T-WEB-102 (Hu: pack animal wrong size/cargo): merchant at pawn
+	# height (1.5 TILE) beside a full-size pack donkey (obj_caravan,
+	# saddlebags+crates+bedroll strapped on) 1.65 TILE wide; the old
+	# lone 1.45-TILE sprite had no merchant and read undersized.
 	var c := Vector2(float(cdata.get("x", 0)) + 0.5,
 		float(cdata.get("y", 0)) + 0.6) * TILE
+	var base_y := c.y + TILE * 0.28
 	_draw_ellipse_shadow(c + Vector2(0, TILE * 0.28),
-		TILE * 0.52, 0.32)
+		TILE * 1.05, 0.32)
 	if caravan_tex != null:
-		var cw := TILE * 1.45
+		var cw := TILE * 1.65
 		var ch := cw * float(caravan_tex.get_height()) / maxf(1.0, float(caravan_tex.get_width()))
-		draw_texture_rect(caravan_tex, Rect2(c.x - cw * 0.5, c.y + TILE * 0.32 - ch, cw, ch), false)
+		# content bottom pad ~6% of the square sprite
+		draw_texture_rect(caravan_tex, Rect2(c.x + TILE * 0.55 - cw * 0.5, base_y - ch * 0.94, cw, ch), false)
 	else:
 		draw_string(ui_font, c + Vector2(-TILE * 0.32, TILE * 0.22),
 			tr_key("ui.s0334"), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			clampi(int(TILE * 0.85), 16, 40), Color.WHITE)
+	var man_tex: Texture2D = pawn_textures.get(0, null)
+	if man_tex != null:
+		var mh := TILE * 1.5
+		var mw := mh * float(man_tex.get_width()) / maxf(1.0, float(man_tex.get_height()))
+		draw_texture_rect(man_tex, Rect2(c.x - TILE * 0.72 - mw * 0.5, base_y - mh, mw, mh), false)
 	var fs := clampi(content_font_size - 2, 10, 22)
-	draw_string_outline(ui_font, c + Vector2(-16, -TILE * 0.35),
+	draw_string_outline(ui_font, c + Vector2(-16, -TILE * 1.05),
 		tr_key("ui.s0335"), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4,
 		Color(0.16, 0.13, 0.10, 0.85))
-	draw_string(ui_font, c + Vector2(-16, -TILE * 0.35), tr_key("ui.s0335"),
+	draw_string(ui_font, c + Vector2(-16, -TILE * 1.05), tr_key("ui.s0335"),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, COL_PAPER_TEXT)
 
 

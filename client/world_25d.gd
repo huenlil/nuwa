@@ -1670,10 +1670,10 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 				caravan_sprite = _create_entity_sprite()
 			caravan_sprite.visible = true
 			vis_count += 1
-			_apply_sprite_frame(caravan_sprite, "caravan", cr, csz, 1.45, false, false, 0.0)
+			_apply_sprite_frame(caravan_sprite, "caravan", cr, csz, 1.65, false, false, 0.0) # T-WEB-102
 			caravan_sprite.position = Vector3(cx, 0.02, cz)
 			caravan_sprite.modulate = cur_day_tint.lerp(Color.WHITE, clampf(cur_darkness * 0.18, 0.0, 0.12))
-			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(1.1, 1.0, 0.52)), Vector3(cx, 0.02, cz)))
+			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(1.35, 1.0, 0.52)), Vector3(cx, 0.02, cz)))
 			dsh_cols.append(Color(1, 1, 1, 0.38))
 
 	# Hide culled sprites (and keep stable node per active entity)
