@@ -43,7 +43,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;background:#2e4630;touch
 #objpopup .objsel{padding-bottom:2px} /* T-WEB-98 no dangling vermillion rule under popup (read as a full fertility bar) */
 #objpopup .objenv{border-top:1px dashed rgba(90,74,58,.5);margin-top:6px;padding-top:6px}
 #objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}
-#objpopupx{float:right;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;font-size:13px;line-height:1;font-weight:700}
+/* T-WEB-107 close X unified with .panelx below (no float) */
 #bottombar{bottom:0;left:0;right:0;box-sizing:border-box;scrollbar-width:none;background:var(--charcoal);color:var(--ink-on-dark);border:0;border-top:2px solid #9A7A52;border-radius:0;display:flex;gap:2px;justify-content:flex-start;padding:8px 12px calc(8px + env(safe-area-inset-bottom));overflow-x:auto}
 #bottombar button{padding:5px 10px;white-space:nowrap}
 #archmenu{bottom:58px;left:10px;display:none;max-width:520px}
@@ -121,24 +121,35 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .menurow{display:flex;gap:6px;align-items:center;padding:2px 0;background:var(--washi)}
 .menurow .grip{flex:0 0 18px;align-self:stretch;cursor:grab;touch-action:none;border-right:2px solid var(--wood);background-image:radial-gradient(circle,var(--wood) 1.6px,transparent 1.7px);background-size:6px 8px;background-position:center}
 .menurow.dragging{opacity:.55}
-.panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;font-size:13px;line-height:1;font-weight:700}
+/* T-WEB-107 (Hu: close buttons wreck alignment everywhere): one
+   header row per panel -- title flexes, 28px X pinned right, sticky
+   so it stays reachable while scrolling. No float: a floated X made
+   titles/tabs/first content lines wrap ragged around it, underlines
+   run beneath it, and canvases slide under it. */
+.panelx,#objpopupx,#stocktoggle{flex:none;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;position:relative;line-height:1}
+.panelhead{position:sticky;top:-8px;z-index:4;display:flex;align-items:center;gap:8px;min-height:28px;margin:-2px 0 6px;padding:2px 0 6px;background:#F3ECE1;border-bottom:2px solid rgba(90,74,58,.35)}
+.panelhead.notitle{border-bottom:0;margin-bottom:2px;padding-bottom:2px}
+.panelhead h3{flex:1;min-width:0;margin:0!important;border:0;padding:0} /* inline h3 margin would offset title vs X */
+.panelhead .paneltitle{flex:1;min-width:0;font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#placeconfirm button,#rotatebtn{margin:0}
 /* T-WEB-73: close buttons are render-drawn (two CSS bars), never a
    text glyph -- the injected .panelx had textContent='' (empty box
    top-right, Hu) and font ✕ renders inconsistently per platform. */
 .panelx,#objpopupx,#stocktoggle{color:var(--ink)}
-#objpopupx,#stocktoggle{position:relative}
 .panelx::before,.panelx::after,#objpopupx::before,#objpopupx::after,#stocktoggle::before,#stocktoggle::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:2.5px;border-radius:2px;background:currentColor;pointer-events:none}
 .panelx::before,#objpopupx::before,#stocktoggle::before{transform:translate(-50%,-50%) rotate(45deg)}
 .panelx::after,#objpopupx::after,#stocktoggle::after{transform:translate(-50%,-50%) rotate(-45deg)}
-.settabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
+.settabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:34px;background:var(--washi-95);padding:8px 0;z-index:2}
 .settabs button{flex:1;min-width:72px}
 .settabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #settingsbody .embedded{position:static!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;border:0;box-shadow:none;padding:0;background:transparent;backdrop-filter:none}
-#settingsbody .embedded .panelx{display:none}
+#settingsbody .embedded .panelx,#settingsbody .embedded .panelhead{display:none}
 .hud{font-size:calc(14px*var(--uiscale,1))}
 @media (max-height:760px){#events{max-height:100px}#inspector{top:118px;bottom:124px}#topbar{top:306px;bottom:124px}}
 /* T-WEB-05 inspector compact + collapsible (Hu: too big, too many windows) */
-#insphead{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:13px}
+#insphead{display:flex;align-items:center;gap:6px;min-height:28px;font-weight:700;font-size:13px}
+#insphead span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#insphead button{margin:0}
 #insphead button{min-width:44px;min-height:36px;padding:2px 8px}
 #inspector.collapsed{display:none}
 #inspector.collapsed #inspbody{display:none}
@@ -166,7 +177,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .restable .up{color:#9E3B28;font-weight:700}.restable .down{color:#4E6B47;font-weight:700}.restable .flat{color:#7A6B5D}
 .restable td.cat{color:#7A6B5D;font-size:11px;white-space:nowrap}
 #topbar{display:none;z-index:18}
-#stocktoggle{float:right;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;font-size:13px;line-height:1}
+/* T-WEB-107 stocktoggle sits in #topbar .panelhead (no float) */
 @media (max-height:760px){#topbar{top:44px;left:10px;right:auto;max-height:calc(100dvh - 120px)}}
 #bottombar button[data-menu="settings"]{position:sticky;right:0;background:var(--charcoal);box-shadow:-8px 0 8px rgba(46,41,36,.55)}
 #survivalbar .brand{position:sticky;left:0;background:var(--charcoal);padding-right:6px;z-index:1}
@@ -196,7 +207,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #events{top:160px;right:10px}
 #alertbadge{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700;min-height:40px;padding:4px 12px;border-radius:6px;box-shadow:var(--shadow)}
 #historywin{z-index:20;width:min(560px,94vw);max-height:calc(100dvh - 124px);overflow:auto;overscroll-behavior:contain}
-.histtabs{display:flex;gap:4px;position:sticky;top:-12px;background:var(--washi-95);padding:8px 0;z-index:2}
+.histtabs{display:flex;gap:4px;position:sticky;top:34px;background:var(--washi-95);padding:8px 0;z-index:2}
 .histtabs button{flex:1;min-width:72px}
 .histtabs button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
 #histev,#histdec{font-size:12px;line-height:1.55}
@@ -286,6 +297,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 #prodfilters{position:sticky;top:39px;z-index:2;background:#F3ECE1;padding:4px 0 2px;margin:-2px 0 2px}
 #prodwin .prodhead{position:sticky;top:0;z-index:3;background:var(--charcoal);color:var(--ink-on-dark);display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px 6px 0 0}
 #prodwin .prodhead b{font-size:16px;flex:1}
+#prodwin .prodhead .panelx{color:var(--ink-on-dark);background:transparent;border-color:rgba(240,232,220,.5)}
 #prodwin .prodhead .cnt{font-size:12px;opacity:.85}
 #prodwin .prodbody{padding:6px 10px 8px}
 #prodwin h4{margin:8px 0 4px;font-size:13px;color:var(--vermillion-ink);border-bottom:2px solid rgba(90,74,58,.35);padding-bottom:4px}
@@ -354,9 +366,23 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .reciperow .rio{font-size:12.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .reciperow .rio .stk{color:var(--ink-soft);font-size:11.5px}
 @media (max-width:640px){.reciperow{grid-template-columns:1fr}}
-#objacts{position:sticky;top:-8px;z-index:2;background:var(--washi-92);border-bottom:2px solid rgba(90,74,58,.45);padding:2px 0 7px;margin-bottom:7px;display:flex;flex-wrap:wrap;gap:4px}
+/* T-WEB-106 menu tidy (Hu: this menu is a mess): one header row
+   (title + same-cell cycle + close), actions as a compact 2-col
+   grid with primary/danger weight, info below in short lines.
+   No full-width stacked buttons, no explanation paragraphs. */
+#objhead{display:flex;align-items:center;gap:6px;min-height:28px;margin-bottom:6px}
+#objtitle{flex:1;min-width:0;font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#objcyc{flex:none;height:28px;min-height:28px;margin:0;padding:2px 8px;font-size:11.5px;line-height:1}
+/* T-WEB-107 objpopupx in #objhead flex row */
+#objacts{display:grid;grid-template-columns:1fr 1fr;gap:4px;border-bottom:2px solid rgba(90,74,58,.45);padding-bottom:7px;margin-bottom:7px}
 #objacts:empty{display:none;border:0;padding:0;margin:0}
-#objacts button{flex:1 1 auto;min-height:40px}
+#objacts button{margin:0;min-height:36px;padding:4px 6px;font-size:12.5px;line-height:1.25}
+#objacts button.prim{background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink);font-weight:700}
+#objacts button.danger{color:var(--vermillion-ink);border-color:rgba(158,59,40,.55)}
+#objacts .actnote{grid-column:1/-1;font-size:12px;opacity:.85}
+#objacts .acthead{grid-column:1/-1;font-size:11px;letter-spacing:.08em;color:var(--ink-soft);margin-top:2px}
+#objinfo{font-size:12px;line-height:1.55}
+#objinfo .objenv{border-top:1px dashed rgba(90,74,58,.5);margin-top:6px;padding-top:5px;color:var(--ink-soft);font-size:11.5px}
 /* T-WEB-82 touch: hover style eats first tap + mimics selection (淨水無限) */
 @media (hover:none){#prodwin button:hover{background:var(--washi-bright);color:var(--ink);border-color:var(--wood)}#prodwin .seg button.on:hover,#prodwin .prodfilters button.on:hover{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}}
 .segpick{display:inline-flex;flex-wrap:wrap;gap:0;vertical-align:middle}.segpick button{margin:0;border-radius:0;padding:5px 9px;font-size:12.5px}.segpick button:first-child{border-radius:4px 0 0 4px}.segpick button:last-child{border-radius:0 4px 4px 0}.segpick button.on{background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)}
@@ -365,13 +391,13 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <canvas id="c"></canvas><canvas id="wxfx" aria-hidden="true"></canvas>
 <div class="hud" id="survivalbar"><span id="survival"></span><button class="surv" id="stockbtn" onclick="toggleStock(this)">資源 ▾</button><span id="clockbar"><span id="tick"></span><button data-speed="0" onclick="setSpeed(0)" title="暫停">||</button><button data-speed="1" class="sel" onclick="setSpeed(1)" title="1x">1x</button><button data-speed="3" onclick="setSpeed(3)" title="3x">3x</button><button data-speed="6" onclick="setSpeed(6)" title="6x">6x</button></span></div>
 <div id="chiptip"></div>
-<div class="hud" id="topbar"><b id="topbartitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button><div id="chipdetail"></div><div id="resources"></div></div>
-<div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:680px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div><button onclick="document.getElementById('research').style.display='none'">關閉</button></div>
-<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b id="prodtitle">生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝此台優先級，每台 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button id="prodclear" onclick="clearProd()">取消全部訂單</button><span style="flex:1"></span><button onclick="document.getElementById('prodwin').style.display='none'">關閉</button></div></div></div>
-<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div></div>
+<div class="hud" id="topbar"><div class="panelhead"><b id="topbartitle" class="paneltitle">資源</b><button id="stocktoggle" onclick="closeTopbar()" title="關閉" aria-label="關閉"></button></div><div id="chipdetail"></div><div id="resources"></div></div>
+<div class="hud" id="research" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:680px;max-width:94vw;overflow:auto"><h3 style="margin:4px 0">研究</h3><div id="tech"></div></div>
+<div class="hud" id="prodwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><div class="prodhead"><b id="prodtitle">生產佇列</b><span class="cnt">(數字)=庫存・<span style="color:#FF9D8A;font-weight:700">紅色=缺料</span></span><span class="cnt" id="billcount"></span><button class="panelx" onclick="document.getElementById('prodwin').style.display='none'" title="關閉" aria-label="關閉"></button></div><div class="prodbody"><div id="prodfilters"></div><h4>訂單佇列（上→下＝此台優先級，每台 1 人依序執行）</h4><div id="billlist"></div><h4>新增訂單（配方）</h4><div id="recipelist"></div><div style="margin-top:10px;display:flex;gap:6px"><button id="prodclear" onclick="clearProd()">取消全部訂單</button></div></div></div>
+<div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button></div></div>
 <div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史"> 警示</button><div id="trackerlines"></div></div>
-<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
-<div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup(true)" title="關閉" aria-label="關閉"></button><div id="objacts"></div><div id="objinfo"></div></div>
+<div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div></div></div>
+<div class="hud" id="objpopup"><div id="objhead"><span id="objtitle"></span><button id="objcyc" onclick="cyclePick()" title="再點切換同格下一層" style="display:none"></button><button id="objpopupx" onclick="closeObjPopup(true)" title="關閉" aria-label="關閉"></button></div><div id="objacts"></div><div id="objinfo"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
 <div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:52px;height:52px;border-radius:8px;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
@@ -384,10 +410,10 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div style="display:flex;gap:6px;margin:8px 0"><input id="missioninput" placeholder="例：建造可住4人的房子／建造四個工作間的工作室" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')createMissionUI()"><button onclick="createMissionUI()">發布任務</button></div>
 <div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="quickMission('建造可住4人的房子')">可住4人的房子</button><button onclick="quickMission('建造四個工作間的工作室')">四個工作間</button><button onclick="quickMission('建造2個水缸')">2個水缸</button><button onclick="quickMission('建造4張床')">4張床</button></div>
 <div id="missionmsg" style="font-size:12px;min-height:16px;margin:6px 0"></div><div id="missionlist"></div>
-<button onclick="document.getElementById('missionwin').style.display='none'">關閉</button></div>
+</div>
 <div class="hud" id="syswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0" id="systitle">系統</h3>
 <div id="sysmsg" style="font-size:12px;min-height:16px"></div><div id="sysbody"></div>
-<button onclick="document.getElementById('syswin').style.display='none'">關閉</button></div>
+</div>
 <div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:680px;max-width:96vw;max-height:calc(100dvh - 24px);overflow:auto"><h3 style="margin:4px 0">世界地圖・遠征</h3>
 <canvas id="worldmap" width="640" height="412" style="width:100%;border:2px solid var(--wood);background:#7fa8b8;cursor:pointer" aria-label="世界地圖，點地點選為遠征目的地"></canvas>
 <div id="expsiteinfo" style="font-size:13px;margin:4px 0"></div>
@@ -401,7 +427,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <button onclick="launchExpedition()">出發遠征</button></div>
 <div id="expmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div>
 <h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
-<button onclick="document.getElementById('expeditionwin').style.display='none'">關閉</button></div>
+</div>
 <div class="hud" id="savewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw">
 <div style="font-size:13px;line-height:2">模式 <span class="segpick" id="savemode" data-value="free"></span><br>自動存檔 <span class="segpick" id="saveautosave" data-value="off"></span>
 <button onclick="applySaveSettings()">套用設定</button></div>
@@ -414,9 +440,9 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 </div>
 <div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><div id="menusettings"></div><button onclick="resetMenuLayout()">恢復預設</button></div>
 <div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div id="helplist" style="font-size:12px;max-height:46vh;overflow:auto;margin-top:8px"></div></div></div>
-<div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後， 禁用）</h3><div id="workgrid"></div><button onclick="document.getElementById('workwin').style.display='none'">關閉</button></div>
-<div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div><button onclick="document.getElementById('schedwin').style.display='none'">關閉</button></div>
-<div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div><button onclick="document.getElementById('assignwin').style.display='none'">關閉</button></div>
+<div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後， 禁用）</h3><div id="workgrid"></div></div>
+<div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div></div>
+<div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div></div>
 <div class="hud" id="aiwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:94vw">
 <div style="font-size:13px;line-height:2">
 <button class="tgl" id="aienabled" aria-pressed="false" onclick="aiToggleEnabled()">停用</button> AI 方向（本地模型）<br>
@@ -444,9 +470,9 @@ API Key <input id="aikey" type="password" placeholder="本地模型可留空"><b
 <div id="seedmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div></div>
 </div>
 <div class="hud" id="tutorialwin" style="display:none;bottom:150px;left:10px;width:310px;max-width:92vw;max-height:62vh;overflow:auto"><h3 style="margin:4px 0"> 教學</h3><div id="tutbody">（尚未載入）</div>
-<div><button onclick="tutorialCmd('skip')">跳過教學</button><button onclick="tutorialCmd('reset')">重置教學</button><button onclick="closeTutorial()">關閉</button></div></div>
+<div><button onclick="tutorialCmd('skip')">跳過教學</button><button onclick="tutorialCmd('reset')">重置教學</button></div></div>
 <div class="hud" id="pawnbar"></div>
-<div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸ 展開</button></div><div id="inspbody"><div id="info">點角色看方向與決策；點地形／物件彈出資訊卡。</div>
+<div class="hud collapsed" id="inspector"><div id="insphead"><span>資訊</span><button id="insptoggle" onclick="toggleInsp()" title="收合／展開">▸ 展開</button></div><div id="inspbody"><div id="info">點角色看行動；點地形／物件彈出資訊卡。</div>
 <div id="acts"></div></div></div>
 <div class="hud embedded" id="debugwin" style="display:none"><div class="dbg-head">
 <span class="segpick" id="dbgpawn" data-value=""></span><span class="segpick" id="dbgsrc" data-value=""></span>
@@ -756,7 +782,6 @@ function drawCritter(c){const img=ASSETS[c.k];if(!img||!img.complete)return;
   c.x+=(c.tx-c.x)*0.008;c.y+=(c.ty-c.y)*0.008;
   const w=T*0.9,h=w*img.height/img.width;
   ctx.drawImage(img,c.x*T-w/2,c.y*T-h,w,h); }
-const ANIMAL_ZH={rabbit:'兔子',chicken:'雞',fox:'狐狸',deer:'鹿',goat:'山羊'};
 
 // ---- animal animation frames (2026-12-29): 6 species x
 // idle/walk1/walk2/eat/sleep, generated sheets sliced to
@@ -902,6 +927,7 @@ action:{'core:chop':'砍樹','core:gather':'採集','core:eat':'進食','core:sl
 item:{clean_water:'淨水',raw_water:'生水',food:'食物',wood:'木材',parts:'零件',preserved_food:'保存食物',plank:'木板',saw:'鋸子',pot:'鍋具',wrench:'扳手',stone:'石材',stone_block:'石磚',steel:'鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:'馬鈴薯',rice:'稻米',herb:'藥草',medicine:'藥品',advanced_medicine:'進階藥品',standard_battery:'標準電池',egg:'蛋',milk:'牛奶',wool:'羊毛',meal:'熟食',cheese:'起司',meat:'肉',leather:'皮革',cloth:'布料',clothing:'衣物',knife:'短刀',club:'木棒',spear:'長矛',sword:'劍',bow:'弓',arrow:'箭矢',wire:'電線',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍',prosthetic_arm:'義肢手臂',prosthetic_leg:'義肢腿',neural_implant:'神經植入體',nutrient_paste:'營養膏',fine_meal:'精緻餐',lavish_meal:'豪華餐',parka:'派克大衣',fragment_food:'碎片（食物）',fragment_power:'碎片（電力）',fragment_medical:'碎片（醫療）',fragment_comms:'碎片（通訊）',fragment_industry:'碎片（工業）',fragment_defense:'碎片（防禦）',fragment_bio:'碎片（生物）'},
 source:{player:'玩家命令',designation:'指定派工',l3:'AI 方向',l2:'自主模擬',l2_need:'依需求自主',l2_direction:'依方向自主',l2_default:'自主預設'},
 species:{Human:'人類',Robot:'機器人',Uploaded:'上傳者'},
+animal:{rabbit:'兔子',chicken:'雞',fox:'狐狸',deer:'鹿',goat:'山羊',wolf:'狼',unknown:'野生動物'}, /* T-I18N-03 mirrors core/locales animal.* */
 personality:{outgoing:'外向',solitary:'孤僻',brave:'勇敢',timid:'膽小',diligent:'勤奮',lazy:'懶散',kind:'仁慈',cold:'冷淡',cautious:'謹慎',impulsive:'衝動',curious:'好奇',conservative:'保守','even-tempered':'性情平穩'},
 tech:{basic_electricity:'基礎電力',comms_terminal:'通訊終端',basic_medicine:'基礎醫療',basic_agriculture:'基礎農業',batteries:'電池',solar_power:'太陽能',relay_network:'中繼網路',advanced_medicine:'進階醫療',food_preservation:'食物保存',passive_cooling:'被動冷卻',stoneworking:'石工',complex_clothing:'複雜衣物',air_conditioning:'空調',electric_heating:'電熱',hydroponics:'水耕',nutrient_processing:'營養加工',defense_systems:'防禦系統',machining:'機械加工',animal_husbandry:'畜牧'},
 work:{construction:'建造',hauling:'搬運',gathering:'採集',production:'生產',research:'研究',social:'社交',medical:'醫療',animals:'動物'},
@@ -912,7 +938,9 @@ const TRAIT_ZH=I18N.trait;
 const JOB_ZH=I18N.action;
 const ITEM_ZH=I18N.item;
 function itemZh(k){return ITEM_ZH[k]||k}
+function animalZh(k){return I18N.animal[k]||I18N.animal.unknown} // T-I18N-03 unknown species never raw id
 function sourceZh(k){return I18N.source[k]||k}
+function l3Enabled(){try{return !!aiSettings.enabled;}catch(e){return false;}} // T-WEB-110 L3 off: no direction/AI items; other actions are L2
 function techZh(k){return I18N.tech[k]||k}
 function jobZh(a){return JOB_ZH[a]||(a||'').split(':').pop()}
 const ITEM_EN={prosthetic_arm:'Prosthetic arm',prosthetic_leg:'Prosthetic leg',neural_implant:'Neural implant',meal:'Meal',potato:'Potato',rice:'Rice',clean_water:'Clean water',steel:'Steel',parts:'Parts',standard_battery:'Standard battery'};
@@ -930,6 +958,7 @@ function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
   .replace(/tick (\d+) 送達/g,(m,n)=>fmtDayTime(+n)+' 送達')
   .replace(/向 (\d+) 承諾/g,(m,n)=>'向 '+pawnNameById(+n)+' 承諾')
   .replace(/wolves:(\d+),raiders:(\d+)/g,(m,w,r)=>'狼×'+w+(+r?'、襲擊者×'+r:''))
+  .replace(/\b(rabbit|chicken|fox|deer|goat|wolf)\b/g,(m,sp)=>animalZh(sp)) /* T-WEB-108 event species raw id */
   .replace(/ \(\d+,\d+\)/g,'')
   .replace(/\b(cabin_simple|cabin2|cabin4|tent_camp|kitchen|storage|bathroom|clinic|recreation|workshop|farm_plot|defense_post|ruin_restore)\b/g,(m,id)=>prefabZh(id))
   .replace(/(\d+)\.\d{4,}(?=\/)/g,'$1');}
@@ -1038,27 +1067,44 @@ function showObjPopup(x,y,sx,sy){
  if(px+w>vw-10)px=Math.max(10,(objPopupPos?objPopupPos.x:0)-w-14);
  py=Math.max(56,Math.min(py,Math.max(56,vh-220)));
  el.style.left=px+'px';el.style.top=py+'px';
- el.style.maxHeight=Math.min(320,Math.max(120,vh-py-56))+'px';
- el.style.display='block';}
+ el.style.maxHeight=Math.max(120,vh-128)+'px'; // T-WEB-105
+ el.style.display='block';fitObjPopup();}
+// T-WEB-105 (Hu screenshot: popup ran under the bottom bar, third
+// button cut mid-height with no scroll affordance): after content
+// renders, lift the popup so its whole height sits above the
+// bottom bar (topbar..bottombar), scrolling only if taller than that.
+function fitObjPopup(){
+ const el=document.getElementById('objpopup');
+ if(!el||el.style.display==='none')return;
+ const vh=(typeof innerHeight!=='undefined'&&innerHeight)||cv.height;
+ const top=56,bottom=vh-72; // above bottombar
+ el.style.maxHeight=Math.max(120,bottom-top)+'px';
+ const h=Math.min(el.scrollHeight||0,bottom-top);
+ let py=parseFloat(el.style.top)||top;
+ if(py+h>bottom)py=bottom-h;
+ if(py<top)py=top;
+ el.style.top=py+'px';}
 function closeObjPopup(resetCycle){selObj=null;selObjs=[];selHostile=null;if(resetCycle)pickCycle=null;
  objPopupPos=null;objPopupKey=null;
  const el=document.getElementById('objpopup');
  if(el)el.style.display='none';
  const oi=document.getElementById('objinfo');if(oi)oi.innerHTML='';
- const oa=document.getElementById('objacts');if(oa)oa.innerHTML='';}
+ const oa=document.getElementById('objacts');if(oa)oa.innerHTML='';
+ const ot=document.getElementById('objtitle');if(ot)ot.textContent='';
+ const oc=document.getElementById('objcyc');if(oc)oc.style.display='none';}
 function renderHostileInfo(h){
  showObjPopup(h.x,h.y);
  const info=document.getElementById('objinfo');
  const acts=document.getElementById('objacts');
+ const ht=document.getElementById('objtitle');
+ if(ht)ht.textContent=hostileLabel(h);
+ const hc=document.getElementById('objcyc');if(hc)hc.style.display='none';
  if(info)info.innerHTML=
-  `<b>${HOSTILE_ICON[h.kind]||''} ${esc(hostileLabel(h))}</b> `
-  +``
-  +`<div>HP ${h.hp!=null?Math.round(h.hp):'—'}${h.max_hp!=null?'／'+Math.round(h.max_hp):''}${coverPct(h.cover)!=null?'　 掩體 '+coverPct(h.cover)+'%':''}</div>`
-  +'';
+  `<div>HP ${h.hp!=null?Math.round(h.hp):'—'}${h.max_hp!=null?'／'+Math.round(h.max_hp):''}${coverPct(h.cover)!=null?'・掩體 '+coverPct(h.cover)+'%':''}</div>`;
  if(acts){const ps=selectedPawns();
   acts.innerHTML=ps.length
-   ?`<button onclick="attackHostile(${JSON.stringify(h.id)})"> 攻擊（${ps.map(p=>esc(p.name.split('（')[0])).join('、')}）</button>`
-   :'<div style="font-size:12px">先選一名小人，再右鍵敵對攻擊。</div>';}}
+   ?`<button class="prim" onclick="attackHostile(${JSON.stringify(h.id)})">攻擊（${ps.map(p=>esc(p.name.split('（')[0])).join('、')}）</button>`
+   :'<div class="actnote">先選小人</div>';}}
 const WEAPON_ZH={knife:'短刀',club:'木棒',spear:'長矛',axe:'斧',
  sword:'劍',bow:'弓',pistol:'手槍',rifle:'步槍',shotgun:'霰彈槍'};
 function weaponId(w){
@@ -1616,7 +1662,7 @@ function maybeAutoTutorial(){
 
 // expected-action text, e.g. 前往 (52,46) 砍樹 → 回儲物區
 function expectedText(p){
- const jt=p.job_target; if(!jt)return '閒置（依方向/需求決定下一步）';
+ const jt=p.job_target; if(!jt)return l3Enabled()?'閒置（依方向/需求決定下一步）':'閒置（依需求決定下一步）';
  let s='前往'+jobZh(jt.action);
  if(jt.carrying)s+=`（攜帶 ${ITEM_ZH[jt.carrying.item]||jt.carrying.item}×${jt.carrying.count}）`;
  if(jt.then)s+=' → '+(jt.then.kind==='blueprint'?'送到藍圖':'回儲物區');
@@ -2057,7 +2103,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
 let pickCycle=null; // T-WEB-103 same-cell click cycling {x,y,stack,idx}
-const STOCK_ZH={clean_water:' 淨水',food:' 食物',wood:' 木材',parts:' 零件',preserved_food:' 保存食物',raw_water:' 生水',plank:' 木板',saw:' 鋸子',pot:' 鍋具',wrench:' 扳手',stone:' 石材',stone_block:' 石磚',steel:' 鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草',medicine:' 藥品',advanced_medicine:' 進階藥品',meal:' 熟食',cheese:' 起司',meat:' 肉',leather:'皮革',cloth:' 布料',clothing:' 衣物',prosthetic_arm:' 義肢手臂',prosthetic_leg:' 義肢腿',neural_implant:' 神經植入體',arrow:' 箭矢',wire:' 電線'};
+const STOCK_ZH={clean_water:' 淨水',food:' 食物',wood:' 木材',parts:' 零件',preserved_food:' 保存食物',raw_water:' 生水',plank:' 木板',saw:' 鋸子',pot:' 鍋具',wrench:' 扳手',stone:' 石材',stone_block:' 石磚',steel:' 鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草',medicine:' 藥品',advanced_medicine:' 進階藥品',meal:' 熟食',cheese:' 起司',meat:' 肉',leather:'皮革',cloth:' 布料',clothing:' 衣物',prosthetic_arm:' 義肢手臂',prosthetic_leg:' 義肢腿',neural_implant:' 神經植入體',arrow:' 箭矢',wire:' 電線',egg:' 蛋',milk:' 牛奶',wool:' 羊毛'}; // T-WEB-108 animal products
 
 // Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
 // including at zero. Root cause of "no drinking water in the table":
@@ -2374,7 +2420,7 @@ function drawTree(o){
 function objTitle(o){
  if(o.type==='caravan'){const c=caravanNow();return '商隊'+(c&&c.name?'：'+c.name:'');}
  if(o.type==='ruin')return '遺跡：'+({house:'民宅',workshop:'工坊',clinic:'診所',depot:'倉庫',tower:'通訊塔',barracks:'營房',lab:'實驗室'}[o.kind]||o.kind);
- if(o.type==='animal')return '動物：'+o.kind;
+ if(o.type==='animal')return '動物：'+animalZh(o.kind); // T-I18N-03 via I18N.animal
  if(o.type==='item')return '物品：'+(STOCK_ZH[o.kind]||o.kind);
  if(o.type==='blueprint')return '藍圖：'+(BP_ZH[o.kind]||o.kind);
  if(o.type==='decor')return DECOR_INFO[o.kind].name;
@@ -2391,80 +2437,88 @@ function pendingMove(x,y){return (snap&&snap.blueprints||[]).find(b=>!b.done&&b.
 function deleteZone(x,y){post('/delete_zone',{x,y});closeObjPopup();}
 function cancelMove(x,y){post('/cancel_move',{x,y});}
 function cancelDemolish(x,y){post('/cancel_demolish',{x,y});}
+function renderObjHead(){
+ const t=document.getElementById('objtitle');
+ if(t)t.textContent=selObj?objTitle(selObj):'';
+ const c=document.getElementById('objcyc');
+ if(c){const show=!!(selObj&&pickCycle&&pickCycle.stack.length>1
+   &&samePick(selObj,pickCycle.stack[pickCycle.idx]));
+  c.style.display=show?'':'none';
+  if(show)c.textContent='同格 '+(pickCycle.idx+1)+'/'+pickCycle.stack.length+' ›';}}
 function renderObjActs(){
  const el=document.getElementById('objacts');
+ renderObjHead();
  if(!selObj){el.innerHTML='';return}
  const pawn=snap&&snap.pawns.find(p=>p.id===sel&&p.alive);
  const who=pawn?pawn.name.split('（')[0]:'';
  // RW: designate publishes to everyone; prioritize needs a selected pawn
- const desBtn=(label,kind)=>`<button onclick="designate('${kind}',${selObj.x},${selObj.y})">指定${label}（全體）</button>`
-  +(pawn?`<button onclick="prioritize('${kind}',${selObj.x},${selObj.y},false)">優先${label}（${who}）</button>`:'');
+ const desBtn=(label,kind)=>`<button${kind==='demolish'?' class="danger"':''} onclick="designate('${kind}',${selObj.x},${selObj.y})">指定${label}</button>`
+  +(pawn?`<button class="prim" onclick="prioritize('${kind}',${selObj.x},${selObj.y},false)">優先${label}（${who}）</button>`:'');
  const btn=(label,action)=>pawn
-  ?`<button onclick="prioritize(null,${selObj.x},${selObj.y},false,'${action}')">${label}（${who}）</button>`
-  :`<button disabled title="先點選一名小人再右鍵指派">${label}（先選小人）</button>`;
+  ?`<button class="prim" onclick="prioritize(null,${selObj.x},${selObj.y},false,'${action}')">${label}（${who}）</button>`
+  :`<button disabled title="先點選一名小人">${label}（先選小人）</button>`;
  let h='';
  if(selObj.type==='blueprint'){
-  h='<div style="opacity:.8;font-size:12px">藍圖已發布給全體，依建造優先級自動派工。</div>'
-   +(pawn?`<button onclick="prioritize('build',${selObj.x},${selObj.y},false)">優先施工（${who}）</button>`
+  h=(pawn?`<button class="prim" onclick="prioritize('build',${selObj.x},${selObj.y},false)">優先施工（${who}）</button>`
      :'<button disabled title="先點選一名小人">優先施工（先選小人）</button>');
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===selObj.x&&b.y===selObj.y);
   h+=bp&&bp.move_from
-   ?`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`
-   :`<button onclick="post('/cancel_blueprint',{x:${selObj.x},y:${selObj.y}})">取消藍圖（退還材料）</button>`;
+   ?`<button class="danger" onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`
+   :`<button class="danger" onclick="post('/cancel_blueprint',{x:${selObj.x},y:${selObj.y}})">取消藍圖</button>`;
   if(bp&&bp.group_id!=null)
-   h+=`<button onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${prefabZh(bp.prefab)}，退還材料）</button>`;
+   h+=`<button class="danger" onclick="post('/cancel_blueprint',{group_id:${bp.group_id}})">取消整組（${prefabZh(bp.prefab)}）</button>`;
  }
  if(selObj.type==='object'){
   if(selObj.kind===1)h=desBtn('砍樹','chop')
     +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
-      ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
+      ?`<button class="danger" onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
   else if(selObj.kind===17)h=desBtn('採集','gather')
     +(((snap.designations||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
-      ?`<button onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
+      ?`<button class="danger" onclick="post('/cancel_designation',{x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
   else if(selObj.kind===3||selObj.kind===19){h=btn('睡覺','core:sleep');
     const owner=(snap.objects||[]).find(o=>o.x===selObj.x&&o.y===selObj.y)?.bed_owner;
-    if(pawn&&owner!==pawn.id)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${pawn.id},x:${selObj.x},y:${selObj.y}})">指派此床給${who}</button>`;
-    if(owner!=null)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${owner},clear:true})">取消床位指派</button>`;}
-  else if(selObj.kind===4)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
+    if(pawn&&owner!==pawn.id)h+=`<button onclick="post('/assign',{op:'bed',pawn_id:${pawn.id},x:${selObj.x},y:${selObj.y}})">指派床位（${who}）</button>`;
+    if(owner!=null)h+=`<button class="danger" onclick="post('/assign',{op:'bed',pawn_id:${owner},clear:true})">取消指派</button>`;}
+  else if(selObj.kind===4)h='<button class="prim" onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food')+btn('維修','example.survival_workshop:repair_machine');
   else if(selObj.kind===14)h=btn('研究','core:research')
-    +'<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
-  else if(selObj.kind===15)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
+    +'<button class="prim" onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">研究</button>';
+  else if(selObj.kind===15)h='<button class="prim" onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('淨水','example.survival_workshop:purify_water')
     +btn('保存食物','example.survival_workshop:preserve_food');
-  else if(selObj.kind===16)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('維修','example.survival_workshop:repair_machine');
-  else if(selObj.kind===37||selObj.kind===41)h='<button onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>';
-  else if(selObj.kind===6)h='<button onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">開啟研究視窗</button>';
+  else if(selObj.kind===16)h='<button class="prim" onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>'+btn('維修','example.survival_workshop:repair_machine');
+  else if(selObj.kind===37||selObj.kind===41)h='<button class="prim" onclick="openProdBench(selObj.x,selObj.y,selObj.kind)">生產佇列</button>';
+  else if(selObj.kind===6)h='<button class="prim" onclick="const r=document.getElementById(\'research\');r.style.display=\'block\'">研究</button>';
   else if(selObj.kind===18)h=desBtn('取水','fetch_water');
   if(selObj.kind!==1&&selObj.kind!==17){
    const mv={3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1,25:1}[selObj.kind];
    if(pendingMove(selObj.x,selObj.y))
-    h+=`<button onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`;
-   else if(mv)h+=`<button onclick="startMove(${selObj.x},${selObj.y})">搬移位置（點新位置）</button>`;
+    h+=`<button class="danger" onclick="cancelMove(${selObj.x},${selObj.y})">取消搬移</button>`;
+   else if(mv)h+=`<button onclick="startMove(${selObj.x},${selObj.y})">搬移</button>`;
    if((snap.demolish_orders||[]).some(d=>d.x===selObj.x&&d.y===selObj.y))
-    h+=`<button onclick="cancelDemolish(${selObj.x},${selObj.y})">取消拆除</button>`;
-   else h+=desBtn('拆除（地板保留，退部分材料）','demolish');
-   h+=desBtn('維修保養（降故障率）','maintain');
+    h+=`<button class="danger" onclick="cancelDemolish(${selObj.x},${selObj.y})">取消拆除</button>`;
+   else h+=desBtn('拆除','demolish');
+   h+=desBtn('維修','maintain');
    const _ob=(snap.objects||[]).find(t=>t.x===selObj.x&&t.y===selObj.y);
    if(_ob&&_ob.burning)h+=desBtn('滅火','extinguish');
   }
  }
  if(selObj.type==='caravan'){const c=caravanNow();
-  h=!c?'<div style="font-size:12px">商隊已離開。</div>'
+  h=!c?'<div class="actnote">商隊已離開</div>'
    :c.state==='trading'
-    ?'<button onclick="openSystems(\'trade\',true)">交易</button>'
-    :`<div style="font-size:12px">${c.state==='leaving'?'商隊離開中，無法交易。':'商隊前往營地中，抵達後可交易。'}</div>`;}
+    ?'<button class="prim" onclick="openSystems(\'trade\',true)">交易</button>'
+    :`<div class="actnote">${c.state==='leaving'?'離開中，無法交易':'前往營地中'}</div>`;}
  if(selObj.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===selObj.id);
   h=((r&&r.charges>0)?desBtn('拾荒','scavenge'):'')
    +(!r?'':(r.restored||r.habitable)
-     ?'<div style="font-size:12px">已修復，可居住（室內睡覺）。</div>'
-     :r.restoring?'<div style="font-size:12px">修復施工中：補牆、裝門、放睡袋。</div>'
-     :`<button onclick="post('/blueprint',{prefab:'ruin_restore',x:${selObj.x},y:${selObj.y}})">修復居住（補牆／門／睡袋）</button>`);}
+     ?'<div class="actnote">已修復，可居住</div>'
+     :r.restoring?'<div class="actnote">修復施工中</div>'
+     :`<button class="prim" onclick="post('/blueprint',{prefab:'ruin_restore',x:${selObj.x},y:${selObj.y}})">修復居住</button>`);}
  if(selObj.type==='animal')h=desBtn('狩獵','hunt')+desBtn('馴養','tame');
  if(selObj.type==='item')h=desBtn('搬運','haul');
  if(selObj.type==='decor')
   h=desBtn('開採','mine')
    +(((snap.designations||[]).some(d=>d.kind==='mine'&&d.x===selObj.x&&d.y===selObj.y))
-     ?`<button onclick="post('/cancel_designation',{kind:'mine',x:${selObj.x},y:${selObj.y}})">取消開採指定</button>`:'');
+     ?`<button class="danger" onclick="post('/cancel_designation',{kind:'mine',x:${selObj.x},y:${selObj.y}})">取消指定</button>`:'');
  if(selObj.type==='terrain'){
   if(selObj.kind===5||selObj.kind===6)h=desBtn('取水','fetch_water');
   if((snap.items||[]).some(i=>i.x===selObj.x&&i.y===selObj.y))
@@ -2476,44 +2530,40 @@ function renderObjActs(){
       ['textiles','紡織'],['medicine','醫療'],['other','其他']];
     const allowed=(z.allowed&&z.allowed.length)?z.allowed
       :cats.map(c=>c[0]);
-    h='<div style="font-size:12px;opacity:.85">儲存優先級（整片相連區一併套用）：</div>'
+    h='<div class="acthead">優先級</div>'
      +['低','正常','優先','最高'].map((lb,i)=>
        `<button class="${(z.priority??1)===i?'sel':''}" onclick="setStockpilePrio(${selObj.x},${selObj.y},${i})">${lb}</button>`).join('')
-     +'<div style="font-size:12px;opacity:.85">接受物品分類：</div>'
+     +'<div class="acthead">接受分類</div>'
      +cats.map(([c,lb])=>`<button class="${allowed.includes(c)?'sel':''}" onclick="toggleStockpileCat(${selObj.x},${selObj.y},'${c}')">${lb}</button>`).join('');
    }
    if(selObj.kind===7){
     const z=(snap.zones||[]).find(z=>z.x===selObj.x&&z.y===selObj.y);
-    h='<div style="font-size:12px;opacity:.85">作物（整片相連種植區一併更換）：</div>'
-     +(snap.crop_defs||[]).map(c=>`<button class="${z&&z.crop===c.id?'sel':''}" onclick="setCrop('${c.id}',${selObj.x},${selObj.y})">${I18N.crop[c.id]||c.id}（${c.grow_days}天・產${ITEM_ZH[c.yield_item]||c.yield_item}×${c.yield_count}）</button>`).join('')
+    h='<div class="acthead">作物</div>'
+     +(snap.crop_defs||[]).map(c=>`<button class="${z&&z.crop===c.id?'sel':''}" onclick="setCrop('${c.id}',${selObj.x},${selObj.y})">${I18N.crop[c.id]||c.id}・${c.grow_days}天</button>`).join('')
      +(z&&z.mature?desBtn('收穫','harvest'):z&&!z.plant_crop?desBtn('播種','sow'):'');
    }
    h+=selObj.kind>=10
-     ?`<button onclick="post('/shrink_area',{x:${selObj.x},y:${selObj.y},x2:${selObj.x},y2:${selObj.y}});closeObjPopup()">移除此格區域／指定</button>`
-     :`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
- if(pickCycle&&pickCycle.stack.length>1
-    &&samePick(selObj,pickCycle.stack[pickCycle.idx]))
-  h=`<button onclick="cyclePick()">同格 ${pickCycle.idx+1}／${pickCycle.stack.length}：${objTitle(selObj)}（再點切換）</button>`+h;
- el.innerHTML=h;
+     ?`<button class="danger" onclick="post('/shrink_area',{x:${selObj.x},y:${selObj.y},x2:${selObj.x},y2:${selObj.y}});closeObjPopup()">移除此格</button>`
+     :`<button class="danger" onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域</button>`;}
+ el.innerHTML=h;fitObjPopup();
 }
 const YIELD_ZH={raw_water:' 生水',food:' 食物',wood:' 木材',iron_ore:'鐵礦石',copper_ore:'銅礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:' 零件',stone:' 石材',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草'};
 function durBar(dur,max){if(dur==null||!max||dur>=max)return'';const pc=Math.max(0,Math.min(100,dur/max*100));
  return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion-ink)':'var(--moss-ink)'}"></span></span></div>`;}
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
- const ti=TERRAIN_INFO[tc]||TERRAIN_INFO[0];
  const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[tc]??0;
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
  const room=(snap.rooms||[]).find(r=>o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
- const season=snap.season?I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'';
- const wtxt=(typeof weatherText==='function'&&snap.weather)?weatherText(snap.weather):'';
- const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
- return '<div class="objenv"><h4>地形／環境</h4>'
-  +(showTerrain?'<div>地形：'+terrainName(tc)+(fert>0?'　肥力：'+Math.round(fert*100)+'%':'')+'</div>':'')
-  +((room&&(!ob||ob.indoor))
-    ?'<div>室內（'+(ROOM_ZH[room.label_key]||room.purpose)+'）　溫度 '+(room.temp!=null?room.temp.toFixed(0)+'°C':'—')+'</div>'
-    :'<div>室外'+(snap.outdoor_temp!=null?'　溫度 '+snap.outdoor_temp.toFixed(0)+'°C':'')+'</div>')
-  +'</div>';}
+ const parts=[];
+ if(o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7))
+  parts.push(terrainName(tc)+(fert>0?'・肥力 '+Math.round(fert*100)+'%':''));
+ if(room&&(!ob||ob.indoor))
+  parts.push('室內（'+(ROOM_ZH[room.label_key]||room.purpose)+'）'
+   +(room.temp!=null?' '+room.temp.toFixed(0)+'°C':''));
+ else parts.push('室外'
+   +(snap.outdoor_temp!=null?' '+snap.outdoor_temp.toFixed(0)+'°C':''));
+ return '<div class="objenv">'+parts.join('・')+'</div>';}
 function renderObjInfo(){
  if(!selObj||!snap)return;
  // T-WEB-71 sync moving selection coords before popup placement
@@ -2621,34 +2671,30 @@ function renderObjInfo(){
  if(o.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===o.id);
   if(!a){closeObjPopup();return;} // animal gone (dead/left): close cleanly
   o.x=a.x;o.y=a.y; // T-WEB-71 selection tracks the animal, popup follows
-  if(a)extra=`<div>健康：${Math.round(a.health)}　飢餓：${Math.round(a.hunger)}<br>${a.tamed?'已馴養':'野生'}${a.pet?'（寵物）':''}<br>產出：${a.product||'—'}　肉 ×${a.meat_yield}／皮 ×${a.leather_yield}</div>`;}
+  if(a)extra=`<div>健康：${Math.round(a.health)}　飢餓：${Math.round(a.hunger)}<br>${a.tamed?'已馴養':'野生'}${a.pet?'（寵物）':''}<br>產出：${a.product?(STOCK_ZH[a.product]||a.product).trim():'—'}　肉 ×${a.meat_yield}／皮 ×${a.leather_yield}</div>`;}
  if(o.type==='item'){const here=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   extra='<div>此格物品：'+here.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count+(i.freshness!=null?'（新鮮度 '+Math.round(i.freshness*100)+'%）':'')).join('、')+'</div>';}
  if(o.type==='blueprint'){
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
-  if(!bp){document.getElementById('objinfo').innerHTML='<b>藍圖已完成或取消</b>';return}
+  if(!bp){document.getElementById('objinfo').innerHTML='<div>已完成或取消</div>';return}
   const prog=bp.work_total>0?Math.round((1-bp.work_left/bp.work_total)*100):0;
   const mats=Object.entries(bp.needs||{}).map(([k,v])=>{
    const d=deliveredFor(bp,k);
-   return `<div${d<v?' style="color:#B42318;font-weight:700"':''}>材料 ${STOCK_ZH[k]||k}：已交付 ${d}／需求 ${v}${d<v?'，缺 '+(v-d):' '}</div>`}).join('')
-   ||'<div>材料：無（搬移／免費區域）</div>';
+   return `<div${d<v?' style="color:#B42318;font-weight:700"':''}>${STOCK_ZH[k]||k} ${d}／${v}${d<v?'（缺 '+(v-d)+'）':''}</div>`}).join('')
+   ||'<div>無材料需求</div>';
   const worker=snap.pawns.find(p=>p.job_target&&p.job_target.x===o.x&&p.job_target.y===o.y
    &&(p.job==='core:build_blueprint'||p.job==='core:deliver'||p.job==='core:move_object'));
-  document.getElementById('objinfo').innerHTML=
-   `<b>藍圖：${BP_ZH[bp.structure]||bp.structure}</b>`
-   +mats
-   +`<div>施工進度：${prog}%（剩 ${bp.work_left}/${bp.work_total}）</div>`
-   +`<div>${worker?'施工者：'+worker.name+'（'+jobZh(worker.job)+'）':'目前無人施工'}</div>`
-   ;
-  return;
+  document.getElementById('objinfo').innerHTML=mats
+   +`<div>進度 ${prog}%・${worker?worker.name+'（'+jobZh(worker.job)+'）':'無人施工'}</div>`
+   +objEnvHtml(o);
+  fitObjPopup();return;
  }
  // T-WEB-43: popup = data only; explanations live in the
  // tutorial/help tab (renderHelpList), not in every popup.
  const move=''; // T-WEB-72 popup: no move-cost/coordinate filler
  document.getElementById('objinfo').innerHTML=
-  '<div class="objsel">'
-  +`<b>${objTitle(o)}</b>${move}${extra}`
-  +'</div>';
+  '<div class="objsel">'+extra+'</div>'+objEnvHtml(o);
+ fitObjPopup();
 }
 function pickObject(x,y,fx,fy){
  // pending blueprint on the exact cell wins (施工/取消 from its card)
@@ -2765,7 +2811,7 @@ addEventListener('keydown',e=>{
     designateDrag=null;return;}
   if(selObj||selHostile!=null){closeObjPopup();return;}
   sel=null;selSet=new Set();follow=null;
-  document.getElementById('info').textContent='點角色看方向與決策；點地形／物件彈出資訊卡。';
+  document.getElementById('info').textContent='點角色看行動；點地形／物件彈出資訊卡。';
   document.getElementById('acts').innerHTML='';}});
 function renderActs(){
    const p=snap&&snap.pawns.find(q=>q.id===sel);
@@ -2780,8 +2826,8 @@ function renderActs(){
     +(p&&p.away?'<div style="color:var(--warn-ink);font-size:12px"> 遠征中：不在營地，無法下命令；返回後恢復（遠征面板可召回）。</div>':'')
     +(window._inspTab==='gear'?weaponActsHtml(p):'')+combatHintHtml(p)
     +`<button ${p&&!p.away&&(p.job||q)?'':'disabled'} onclick="post('/cancel_job',{pawn_id:${sel}})">取消命令${q?'（含佇列 '+q+'）':''}</button>`
-    +`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`
-    +`<button ${p&&!p.away?'':'disabled'} onclick="aiManualBtn(false)">AI 更新方向</button>`
+    +(l3Enabled()?`<button ${p&&p.direction?'':'disabled'} onclick="post('/clear_direction',{pawn_id:${sel}})">清除方向</button>`
+    +`<button ${p&&!p.away?'':'disabled'} onclick="aiManualBtn(false)">AI 更新方向</button>`:'')
     +`<button ${p&&!p.away?'':'disabled'} onclick="openDialogue(${sel})"> 指揮官對話</button>`
     +(window._inspTab==='gear'?installBtns:'');
  }
@@ -3002,7 +3048,7 @@ function drawWaterField(){ // continuous river, drawn once under terrain tiles
    ctx.moveTo(p[0][0]*T,p[0][1]*T);
    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
    ctx.closePath();}
-  ctx.fill();});
+  ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
  ctx.fillStyle='rgba(150,124,78,0.55)'; // sand speckle
  for(const [x,y] of speckles){if(!inV(x,y))continue;
   ctx.beginPath();ctx.arc(x*T,y*T,Math.max(1,T*0.045),0,7);ctx.fill();}
@@ -3061,19 +3107,21 @@ function buildRockField(){
   const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
   const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
-  return v+0.045*Math.sin(x*1.9+Math.sin(y*1.4)*2.3)
-          +0.03*Math.sin(y*2.6+x*0.9+1.3)
-          +0.018*Math.sin((x+y)*4.1);};
+  return v+0.075*Math.sin(x*1.55+Math.sin(y*1.35)*2.5) // T-WEB-109 edge tuck: stronger breakup, no straight row edge
+          +0.05*Math.sin(y*2.3+x*0.95+1.3)
+          +0.028*Math.sin((x+y)*3.9);};
  const snowMap=snap.map_type==='snow';
  const desertMap=snap.map_type==='desert'; // T-WEB-98 warm scree
  // T-WEB-95 snow mountain (Hu screenshot): mid layers were
  // near-white, so the massif interior matched the snowfield and
  // only the cliff rim showed -- a brown ribbon outline. Snow
  // belongs on the cap only; slopes stay grey-brown rock.
- const layers=[
+ const layers=[ // T-WEB-109 two outer feather steps: apron tapers into ground, no hard cut
+  [0.045,snowMap?'rgba(150,140,128,0.14)':desertMap?'rgba(190,168,128,0.16)':'rgba(172,154,126,0.18)'],
+  [0.085,snowMap?'rgba(150,140,128,0.28)':desertMap?'rgba(190,168,128,0.30)':'rgba(172,154,126,0.34)'],
   [0.13,snowMap?'rgba(150,140,128,0.42)':desertMap?'rgba(190,168,128,0.45)':'rgba(172,154,126,0.50)'], // scree apron feather
   [0.23,snowMap?'rgba(128,118,106,0.72)':desertMap?'rgba(170,148,112,0.72)':'rgba(148,130,106,0.78)'], // scree
-  [0.33,desertMap?'rgba(104,88,68,0.96)':'rgba(76,64,52,0.96)'], // cliff shadow rim (T-WEB-98 desert hill was a near-black hole)
+  [0.33,desertMap?'rgba(104,88,68,0.88)':'rgba(76,64,52,0.88)'], // cliff shadow rim, softened T-WEB-109
   [0.43,desertMap?'rgba(136,120,98,0.99)':'rgba(119,107,94,0.99)'],  // rock body
   [0.57,snowMap?'rgba(146,142,138,0.99)':'rgba(124,112,98,0.99)'],
   [0.71,snowMap?'rgba(176,180,182,0.99)':'rgba(138,126,110,0.99)'],
@@ -3086,7 +3134,7 @@ function buildRockField(){
    if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
     out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
   return out;};
- const SUB=3;
+ const SUB=4; // T-WEB-109 finer contour facets
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
   // T-WEB-98 small-hill square truncation (Hu screenshot): cells
   // with F<0.06 were skipped, so the scree apron was cut at the
@@ -3123,32 +3171,204 @@ function drawRockField(){
    ctx.moveTo(p[0][0]*T,p[0][1]*T);
    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
    ctx.closePath();}
-  ctx.fill();});
+  ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
  ctx.fillStyle='rgba(96,82,66,0.6)'; // scree stones on the apron
  for(const [x,y,hs] of speckles){if(!inV(x,y))continue;
   ctx.beginPath();
   ctx.ellipse(x*T,y*T,Math.max(1,T*(0.05+hs*0.06)),
    Math.max(0.7,T*0.04),hs*3,0,7);ctx.fill();}}
-function drawSnowDualGrid(){ // T-ART-08 dual-grid pilot (snow/grass):
- // render cell offset (+0.5,+0.5), 16 cases from 4 logic corners;
- // snow blob through edge midpoints smooths the hard tile edge.
- if(!snap.terrain)return;
- const isSnow=(x,y)=>terrainAt(x,y)===7;
- ctx.fillStyle='#e9eff6';
- for(let y=Math.max(0,_view.y0-1);y<=Math.min(snap.h-1,_view.y1);y++)
- for(let x=Math.max(0,_view.x0-1);x<=Math.min(snap.w-1,_view.x1);x++){
-  const c=[isSnow(x,y),isSnow(x+1,y),isSnow(x,y+1),isSnow(x+1,y+1)];
-  const n=c.filter(Boolean).length; if(n===0||n===4)continue;
-  const px=(x+0.5)*T,py=(y+0.5)*T,h=T/2;
-  const corners=[[px,py],[px+T,py],[px,py+T],[px+T,py+T]];
-  const mids=[[px+h,py],[px+T,py+h],[px+h,py+T],[px,py+h]]; // T R B L
+
+// T-WEB-105 oasis organic shore (Hu screenshot: green rectangle +
+// dirt rectangle frame around the pond, again). Per-tile fillRect
+// for tc0/tc1 can only ever step in axis-aligned squares however
+// organic the core distance field is. Same scalar-field contour
+// as rock/water: blurred membership + noise, polygonised into
+// feather layers -- grass fringe outer, moist dirt inner, edges
+// curve and taper into the sand. Desert only; other maps keep
+// tile dirt (fertile soil patches there are player-made).
+let _oasisCache=null;
+function buildOasisField(){
+ const w=snap.w,h=snap.h,ter=snap.terrain||[];
+ const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
+    +src[y*w+Math.min(w-1,x+1)])/4;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
+    +tmp[Math.min(h-1,y+1)*w+x])/4;
+  return out;};
+ const mkField=test=>{let F=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)F[i]=test(ter[i])?1:0;
+  F=blur(blur(F));
+  const at=(x,y)=>{
+   const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
+         gy=Math.max(0,Math.min(h-1.001,y-0.5));
+   const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
+   const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
+   const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
+          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
+   return v+0.075*Math.sin(x*1.55+Math.sin(y*1.3)*2.6) // T-WEB-109 edge tuck
+           +0.05*Math.sin(y*2.2+x*1.05+0.7)
+           +0.028*Math.sin((x-y)*3.7);};
+  return {F,at};}; // T-WEB-109 raw F gates cells: noise alone must not paint feather speckles far from the oasis
+ const groups=[
+  {...mkField(tc=>tc===0||tc===1), // grass fringe + dirt
+   layers:[[0.07,'rgba(102,116,74,0.15)'], // T-WEB-109 outer feather
+           [0.16,'rgba(102,116,74,0.38)'],
+           [0.30,'rgba(102,116,74,0.72)'],
+           [0.44,'#66744a']]},
+  {...mkField(tc=>tc===1), // moist dirt shore
+   layers:[[0.07,'rgba(150,122,84,0.16)'], // T-WEB-109 outer feather
+           [0.16,'rgba(150,122,84,0.42)'],
+           [0.30,'rgba(158,130,90,0.80)'],
+           [0.44,'#a88c61']]}];
+ const clip=(pts,th)=>{
+  const out=[];
+  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
+   if(a[2]>=th)out.push(a);
+   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+  return out;};
+ const SUB=3,speckles=[];
+ for(const g of groups){
+  g.polys=g.layers.map(()=>[]);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const tc=ter[y*w+x];
+   if(g===groups[0]&&tc===0&&((x*23+y*29)%7===0))
+    speckles.push([x+0.2+((x*31+y*17)%60)/100,
+                   y+0.3+((x*13+y*41)%50)/100,0]);
+   if(g===groups[1]&&tc===1&&((x*17+y*31)%9===0))
+    speckles.push([x+0.25+((x*19+y*23)%55)/100,
+                   y+0.35+((x*29+y*11)%45)/100,1]);
+   if(g.F[y*w+x]<0.015)continue; // T-WEB-109 raw membership gate
+   for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
+    const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
+    const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+     .map(([qx,qy])=>[qx,qy,g.at(qx,qy)]);
+    const vmax=Math.max(...quad.map(p=>p[2]));
+    g.layers.forEach(([th],li)=>{
+     if(vmax<th)return;
+     const p=clip(quad,th);
+     if(p.length>=3)g.polys[li].push(p);});}}}
+ return {groups,speckles};}
+function drawOasisField(){ // T-WEB-105 desert oasis contour shore
+ if(!snap.terrain||snap.map_type!=='desert')return;
+ let sum=snap.w*100000+snap.h;
+ for(let i=0;i<snap.terrain.length;i++)
+  sum=(sum*31+snap.terrain[i])>>>0;
+ if(!_oasisCache||_oasisCache.sum!==sum)
+  _oasisCache={sum,...buildOasisField()};
+ const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
+ for(const g of _oasisCache.groups)
+  g.layers.forEach(([,col],li)=>{
+   ctx.fillStyle=col;ctx.beginPath();
+   for(const p of g.polys[li]){
+    if(!inV(p[0][0],p[0][1]))continue;
+    ctx.moveTo(p[0][0]*T,p[0][1]*T);
+    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
+    ctx.closePath();}
+   ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
+ for(const [x,y,kind] of _oasisCache.speckles){
+  if(!inV(x,y))continue;
+  ctx.fillStyle=kind?'rgba(96,76,50,0.20)':'rgba(140,156,96,0.35)';
   ctx.beginPath();
-  for(let i=0;i<4;i++){ if(!c[i])continue;
-   const [cx,cy]=corners[i];
-   ctx.moveTo(cx,cy);
-   ctx.quadraticCurveTo(cx,cy,mids[i===0?0:i===1?1:i===2?3:2][0],mids[i===0?0:i===1?1:i===2?3:2][1]);
-   ctx.quadraticCurveTo(px+h,py+h,cx,cy); }
-  ctx.fill();}}
+  ctx.ellipse(x*T,y*T,T*0.42,T*0.16,0.4,0,7);ctx.fill();}}
+
+// T-WEB-109 edge tuck (Hu: mountain/oasis/every edge not tucked
+// in): natural terrain that still tile-filled (snow 7, sand 4 and
+// dirt 1 off-desert) stepped in axis-aligned squares at every
+// boundary. Same scalar-field contour as rock/oasis, but only
+// boundary cells are polygonised (interior keeps tile fill, so a
+// full snowfield costs perimeter polys, not 62k cells): feather
+// layers taper into the neighbouring ground, top layer replaces
+// the square edge cell. Built floor/road keep square trim --
+// paving is supposed to end straight.
+let _softEdgeCache=null;
+function buildSoftEdges(){
+ const w=snap.w,h=snap.h,ter=snap.terrain||[];
+ const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
+    +src[y*w+Math.min(w-1,x+1)])/4;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
+    +tmp[Math.min(h-1,y+1)*w+x])/4;
+  return out;};
+ const mkField=code=>{let F=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)F[i]=ter[i]===code?1:0;
+  F=blur(blur(F));
+  const at=(x,y)=>{
+   const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
+         gy=Math.max(0,Math.min(h-1.001,y-0.5));
+   const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
+   const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
+   const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
+          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
+   return v+0.07*Math.sin(x*1.6+Math.sin(y*1.35)*2.5)
+           +0.045*Math.sin(y*2.4+x*1.0+0.9)
+           +0.025*Math.sin((x+y)*3.9);};
+  return {F,at};};
+ const desert=snap.map_type==='desert';
+ const groups=[
+  {code:7,layers:[[0.08,'rgba(233,239,246,0.30)'],
+                  [0.20,'rgba(237,242,248,0.62)'],
+                  [0.34,'rgba(237,242,248,0.88)'],
+                  [0.44,'#edf2f8']]},
+  ...(desert?[]:[
+  {code:4,layers:[[0.08,'rgba(205,182,128,0.30)'],
+                  [0.20,'rgba(205,182,128,0.62)'],
+                  [0.34,'rgba(205,182,128,0.88)'],
+                  [0.44,'#cdb680']]},
+  {code:1,layers:[[0.08,'rgba(168,140,97,0.30)'],
+                  [0.20,'rgba(168,140,97,0.62)'],
+                  [0.34,'rgba(168,140,97,0.88)'],
+                  [0.44,'#a88c61']]}])];
+ const clip=(pts,th)=>{
+  const out=[];
+  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
+   if(a[2]>=th)out.push(a);
+   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+  return out;};
+ const SUB=4;
+ for(const g of groups){
+  const {F,at}=mkField(g.code);
+  g.polys=g.layers.map(()=>[]);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const f=F[y*w+x];
+   if(f<0.015||f>0.985)continue; // boundary band only
+   for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
+    const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
+    const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+     .map(([qx,qy])=>[qx,qy,at(qx,qy)]);
+    const vmax=Math.max(...quad.map(p=>p[2]));
+    g.layers.forEach(([th],li)=>{
+     if(vmax<th)return;
+     const p=clip(quad,th);
+     if(p.length>=3)g.polys[li].push(p);});}}}
+ return {groups};}
+function isSoftEdgeCell(x,y,tc){ // T-WEB-109 boundary cell: contour, not square fill
+ if(tc!==7&&tc!==1&&tc!==4)return false;
+ if(snap.map_type==='desert'&&(tc===1||tc===4))return false;
+ return terrainAt(x-1,y)!==tc||terrainAt(x+1,y)!==tc
+     ||terrainAt(x,y-1)!==tc||terrainAt(x,y+1)!==tc;}
+function drawSoftNaturalEdges(){ // T-WEB-109 snow/sand/dirt contour tuck
+ if(!snap.terrain)return;
+ let sum=snap.w*100000+snap.h+(snap.map_type==='desert'?7:0);
+ for(let i=0;i<snap.terrain.length;i++)
+  sum=(sum*31+snap.terrain[i])>>>0;
+ if(!_softEdgeCache||_softEdgeCache.sum!==sum)
+  _softEdgeCache={sum,...buildSoftEdges()};
+ const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
+ for(const g of _softEdgeCache.groups)
+  g.layers.forEach(([,col],li)=>{
+   ctx.fillStyle=col;ctx.beginPath();
+   for(const p of g.polys[li]){
+    if(!inV(p[0][0],p[0][1]))continue;
+    ctx.moveTo(p[0][0]*T,p[0][1]*T);
+    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
+    ctx.closePath();}
+   ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();});} // T-WEB-109 seal alpha seams
 function terrainAt(x,y){if(!snap||!snap.terrain)return 0;
  return (x>=0&&y>=0&&x<snap.w&&y<snap.h)?snap.terrain[y*snap.w+x]:0;}
 function wallDoorAt(x,y){const set=window._wallDoorSet;
@@ -3241,7 +3461,7 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  else if(tc===1){ // T-WEB-100 dirt: seamless moist soil, no
   // per-tile oval dot (Hu screenshot dotted square frame);
   // sparse multi-tile blotches only, lighter against sand
-  ctx.fillStyle='rgba(138,111,74,0.62)';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  ctx.fillStyle='#a88c61';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-105 opaque: translucent+overdraw doubled alpha at every tile edge = grid lines
   if(x%4===0&&y%3===0){const bh=((x*17+y*31)%89)/89;
    if(bh<0.7){ctx.fillStyle=bh<0.35?'rgba(96,76,50,0.16)':'rgba(176,148,104,0.18)';
     ctx.beginPath();ctx.ellipse(px+T*(bh*3.0-1.0),py+T*(((bh*7)%1)*2.2-0.6),
@@ -4445,11 +4665,15 @@ function drawSpeech(p,cx,topY){
  if((window._bubbleCount=(window._bubbleCount||0)+1)>3)return;
  const fs=Math.max(11,Math.min(13,T*0.5));
  ctx.save();ctx.font='bold '+fs+'px sans-serif';
- const maxW=110,lines=[];let line='';
+ const maxW=118,lines=[];let line='';
  for(const ch of text){
-  if(ctx.measureText(line+ch).width>maxW&&line){lines.push(line);line=ch;}
+  if(ctx.measureText(line+ch).width>maxW&&line
+     &&!'，。！？、；：…'.includes(ch)){lines.push(line);line=ch;}
   else line+=ch;}
  if(line)lines.push(line);
+ // T-WEB-105 no orphan punctuation line (Hu screenshot: 。alone)
+ if(lines.length>1&&/^[，。！？、；：…]+$/.test(lines[lines.length-1])){
+  lines[lines.length-2]+=lines.pop();}
  if(lines.length>2){lines.length=2;lines[1]=lines[1].slice(0,-1)+'…';}
  const w=Math.max(...lines.map(l=>ctx.measureText(l).width))+16;
  const lh=fs*1.25,h=lines.length*lh+10;
@@ -4694,8 +4918,10 @@ async function loopOnce(){
   drawScrollFrame(); // T-WEB-99 ink frame on the map edge
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++)
-    if(snap.terrain[y*snap.w+x]===7)drawTerrainTile(x,y,7); // snow under shoreline
-  drawSnowDualGrid(); // T-ART-08 snow/grass dual-grid pilot
+    if(snap.terrain[y*snap.w+x]===7&&!isSoftEdgeCell(x,y,7))drawTerrainTile(x,y,7); // snow interior; edge by contour T-WEB-109
+  // T-WEB-109 snow edge by drawSoftNaturalEdges contour (dual-grid pilot superseded)
+  drawOasisField(); // T-WEB-105 oasis contour under water shore
+  drawSoftNaturalEdges(); // T-WEB-109 snow/sand/dirt edges tucked, under water/rock
   drawWaterField(); // continuous river/sand under terrain tiles
   drawRockField(); // T-CORE-28 organic mountain silhouette
   drawOreVeins(); // T-WEB-94 ore flecked into the rock, same pass
@@ -4703,7 +4929,7 @@ async function loopOnce(){
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
-    const tc=snap.terrain[y*snap.w+x]; if((tc||snap.map_type==='desert')&&tc!==7)drawTerrainTile(x,y,tc);} // T-WEB-100 desert grass fringe paints over sand base
+    const tc=snap.terrain[y*snap.w+x]; if(tc&&tc!==7&&!isSoftEdgeCell(x,y,tc)&&!(snap.map_type==='desert'&&(tc===0||tc===1)))drawTerrainTile(x,y,tc);} // T-WEB-105/109 natural edges by contour, not square tiles
   // layer 2: zones on the ground (stockpile frame), under items/pawns
   const stockSet=new Set((snap.zones||[]).filter(z=>z.kind===5).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===5&&inView(z.x,z.y))drawStockpile(z.x,z.y,stockSet);
@@ -5154,7 +5380,7 @@ async function loopOnce(){
   ctx.strokeRect(mx+(camX-cv.width/2/T)*ms,my+(camY-cv.height/2/T)*ms,cv.width/T*ms,cv.height/T*ms);
   // T-WEB-46: no sun track above minimap; time is in topbar clock
   setHtmlCached('pawnbar',snap.pawns.map(p=>
-    `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?' 遠征中':(p.job?jobZh(p.job):'閒置'))+(p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?' ':''}${esc(p.name.split('（')[0].split('·')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':p.job?jobZh(p.job):(p.direction&&p.direction.focus?jobZh(p.direction.focus):'閒置'))}</small></button>`).join(''));
+    `<button class="${selSet.has(p.id)?'sel':''}" ${p.away?'style="opacity:.55"':''} title="${esc(p.name+'｜'+(p.away?' 遠征中':(p.job?jobZh(p.job):'閒置'))+(l3Enabled()&&p.direction?'｜方向：'+p.direction.goal:''))}" onclick="setSel(${p.id},event.shiftKey)"><span class="pname">${p.away?' ':''}${esc(p.name.split('（')[0].split('·')[0])}</span><span class="mood"><i style="width:${Math.max(0,Math.min(100,p.mood))}%"></i></span><small>${esc(p.away?'遠征中':p.job?jobZh(p.job):(l3Enabled()&&p.direction&&p.direction.focus?jobZh(p.direction.focus):'閒置'))}</small></button>`).join(''));
   const hostileSel=selHostile!=null
    ?hostilesNow().find(h=>String(h.id)===String(selHostile)):null;
   if(selHostile!=null&&!hostileSel)selHostile=null;
@@ -5195,18 +5421,20 @@ async function loopOnce(){
           `<li>${esc({goal:'目標',focus_action:'焦點工作',rationale:'理由'}[k]||k)}：${esc(k==='focus_action'?jobZh(v):v)}</li>`).join('');
       else rawBullets=`<li>${esc(p.direction.raw_summary)}</li>`;}
     const decisionBullets=[
-      p.direction?`<li>方向：${esc(p.direction.goal)}（${sourceZh(p.direction.source)}${p.direction.trigger?'／觸發 '+esc(p.direction.trigger):''}${p.direction.model?'／模型 '+esc(p.direction.model):''}）</li>`:'',
+      l3Enabled()&&p.direction?`<li>方向：${esc(p.direction.goal)}（${sourceZh(p.direction.source)}${p.direction.trigger?'／觸發 '+esc(p.direction.trigger):''}${p.direction.model?'／模型 '+esc(p.direction.model):''}）</li>`:'',
       `<li>指揮官關係：好感 ${(p.player_affection??0).toFixed(0)}／信任 ${(p.player_trust??0).toFixed(0)}，通訊 ${{camp:'營地覆蓋',terminal:'終端覆蓋',relay:'中繼覆蓋',none:'未覆蓋'}[p.comm_coverage]||'—'}（ 對話可請求／承諾，角色可拒絕）</li>`,
       `<li>社會資本：地位 ${(p.social_status??0).toFixed(0)}／影響 ${(p.social_influence??0).toFixed(0)}／嫉妒 ${(p.jealousy??0).toFixed(0)}／抗命 ${(p.defiance??0).toFixed(0)}　派系 ${factionZh(p.faction)}${p.is_leader?'　 組長':''}</li>`,
-      `<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`,
-      p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
+      l3Enabled()?`<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`:'',
+      l3Enabled()&&p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
     ].join('');
     const relLabel=r=>r.bond==='married'?['配偶','var(--moss-ink)']:r.bond==='cohabiting'?['同居伴侶','var(--moss-ink)']:r.grudge?['憎恨','var(--vermillion-ink)']:r.fear>=30?['畏懼','var(--vermillion-ink)']:r.affection>=50&&r.intimacy>=30?['親密','var(--moss-ink)']:r.affection>=30?['友好','var(--moss-ink)']:r.affection<=-30?['敵意','var(--vermillion-ink)']:r.affection<=-10?['冷淡','var(--warn-ink)']:r.trust>=30?['信賴','var(--moss-ink)']:r.debt>=20?['虧欠','var(--warn-ink)']:['普通','inherit'];
     const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}</b></div><div style="font-size:11px;opacity:.85">好感 ${Math.round(r.affection)}・信任 ${Math.round(r.trust)}・尊重 ${Math.round(r.respect)}・親密 ${Math.round(r.intimacy)}・恐懼 ${Math.round(r.fear)}・恩情債 ${Math.round(r.debt)}</div>`}).join('');
     // T-CORE-30 inspector social memories: remembered history
-    const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事'};
+    const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事',group_chat:'群體聊天'};
     const memRows=(p.social_memories||[]).filter(m=>m.kind!=='chat').slice(0,6).map(m=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>第 ${m.day} 天・${esc((m.other_name||'指揮官').split('（')[0])}：${MEM_ZH[m.kind]||m.kind}${m.source==='heard'?'（聽說）':''}</span><b style="color:${m.valence>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.valence>=0?'好印象':'壞印象'}</b></div>`).join('');
-    const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id).slice(0,4);
+    // T-CORE-39 group social: faction （政黨） + work crew （工作群組）
+    const groupRows=(p.groups||[]).map(g=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>${g.kind==='faction'?'派系':'工作群組'}・${esc(g.label||g.id)}（${g.members} 人）</span><b style="color:${g.cohesion>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">凝聚力 ${Math.round(g.cohesion)}</b></div>`).join('');
+    const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id||(e.participant_ids||[]).includes(p.id)).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
      const expName=expObj?(expObj.name||expObj.destination||''):'';
     window._inspTab=window._inspTab||'status';
@@ -5214,7 +5442,7 @@ async function loopOnce(){
     const panel=(id,body)=>`<div data-insppanel="${id}" style="display:${window._inspTab===id?'block':'none'}">${body}</div>`;
     document.getElementById('info').innerHTML=
      `<b>${p.away?' ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
-     `<div class="insptabs">${tabBtn('status','狀態')}${tabBtn('gear','裝備')}${tabBtn('skills','技能')}${tabBtn('ai','AI')}</div>`+
+     `<div class="insptabs">${tabBtn('status','狀態')}${tabBtn('gear','裝備')}${tabBtn('skills','技能')}${tabBtn('ai','行動')}</div>`+
      panel('status',sec('狀態',
        `<div class="inspgrid">`+bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
        bar('歸屬',p.belonging)+bar('娛樂',p.entertainment)+
@@ -5225,10 +5453,10 @@ async function loopOnce(){
        (p.breakdown?`<div style="font-size:12px;color:var(--vermillion-ink)"><b>心情崩潰（${{minor:'輕微',major:'嚴重',extreme:'極端'}[p.breakdown]||p.breakdown}）</b></div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b> 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
        `<div style="font-size:12px">${p.indoor?' 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):' 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
-       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+(relRows?sec('對其他人的社交狀態',relRows):'')+(memRows?sec('記得的社交歷程',memRows):''))+panel('ai',sec('方向與決策',
-       `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${p.job_target&&p.job_target.via_direction?' （方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):'（依方向/需求）'}</div>`+
+       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+(groupRows?sec('所屬群體',groupRows):'')+(relRows?sec('對其他人的社交狀態',relRows):'')+(memRows?sec('記得的社交歷程',memRows):''))+panel('ai',sec('行動',
+       `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${l3Enabled()&&p.job_target&&p.job_target.via_direction?' （方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):(l3Enabled()?'（依方向/需求）':'（依需求）')}</div>`+
        `<ul style="margin:4px 0 0 16px;padding:0">${decisionBullets}</ul>`+
-       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${esc(pawnNameById(e.pawn_id))}${e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id)):(e.topic==='topic.player_dialogue'?' → 指揮官':'')}：${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div class="inspgrid">${skills}</div>`)+
+       (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${esc(pawnNameById(e.pawn_id))}${e.group_kind?' → '+(e.group_kind==='faction'?factionZh(e.group_id):esc((snap.social_groups||[]).find(g=>g.kind===e.group_kind&&g.id===e.group_id)?.label||e.group_id))+'（'+(e.participant_ids||[]).length+' 人群體）':e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id)):(e.topic==='topic.player_dialogue'?' → 指揮官':'')}：${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div class="inspgrid">${skills}</div>`)+
      sec('屬性／性格／特質',
        `<div>性格：${(p.personality||'').split(', ').map(t=>I18N.personality[t]||t).join('、')}</div>`+
        `<div>特質：${(p.traits||[]).map(t=>TRAIT_ZH[t]||t).join('、')||'無'}</div>`+
@@ -5512,10 +5740,10 @@ cv.addEventListener('contextmenu',e=>{
   showCtx(hostileLabel(hostile)
    +(hostile.hp!=null?' HP '+Math.round(hostile.hp)
      +(hostile.max_hp!=null?'/'+Math.round(hostile.max_hp):''):''),
-   [{label:' 攻擊（先選小人／徵召）',disabled:true,fn:()=>{}},
+   [{label:'攻擊（先選小人）',disabled:true,fn:()=>{}},
     {label:'查看資訊',fn:()=>{selHostile=hostile.id;selObj=null;
       renderHostileInfo(hostile);}},
-    {label:'跳轉到敵對位置',
+    {label:'跳轉',
      fn:()=>focusCamera(hostile.x,hostile.y)}],
    e.clientX,e.clientY);return;}
  // right-click a pawn: info/follow/cancel only (no direct work orders;
@@ -5529,21 +5757,19 @@ cv.addEventListener('contextmenu',e=>{
    {label:'跟隨',fn:()=>{setSel(p.id,false);follow=p.id;}},
    {label:'取消目前命令',disabled:!p.job&&!(p.job_queue||[]).length,
      fn:()=>post('/cancel_job',{pawn_id:p.id})},
-   {label:'清除方向',disabled:!p.direction,
-     fn:()=>post('/clear_direction',{pawn_id:p.id})},
+   ...(l3Enabled()?[{label:'清除方向',disabled:!p.direction,
+     fn:()=>post('/clear_direction',{pawn_id:p.id})}]:[]),
   ],e.clientX,e.clientY);return;}
  const bpHit=(snap.blueprints||[]).find(b=>!b.done&&b.x===x&&b.y===y);
  if(bpHit){const bitems=[
-   {label:'查看藍圖資訊',fn:()=>{selObj={type:'blueprint',x,y,kind:bpHit.structure,id:bpHit.id};renderObjActs();renderObjInfo();}}];
+   {label:'查看資訊',fn:()=>{selObj={type:'blueprint',x,y,kind:bpHit.structure,id:bpHit.id};renderObjActs();renderObjInfo();}}];
   if(primary)bitems.push({label:'優先施工'+who,
     fn:()=>prioritize('build',x,y,queue)});
-  else bitems.push({label:'已發布給全體（依建造優先級派工）',
-    disabled:true,fn:()=>{}});
   bitems.push(bpHit.move_from
      ?{label:'取消搬移',fn:()=>cancelMove(x,y)}
-     :{label:'取消藍圖（退還材料）',fn:()=>post('/cancel_blueprint',{x,y})});
+     :{label:'取消藍圖',fn:()=>post('/cancel_blueprint',{x,y})});
   if(bpHit.group_id!=null)bitems.push(
-   {label:'取消整組（退還材料）',fn:()=>post('/cancel_blueprint',{group_id:bpHit.group_id})});
+   {label:'取消整組',fn:()=>post('/cancel_blueprint',{group_id:bpHit.group_id})});
   if(primary)bitems.push({label:'移動到此處'+who,
     fn:()=>gotoSelected(x,y,queue)});
   showCtx('藍圖：'+(BP_ZH[bpHit.structure]||bpHit.structure),
@@ -5552,7 +5778,7 @@ cv.addEventListener('contextmenu',e=>{
  // work-target menu: selected pawn -> prioritize; none -> designate
  const workItems=(kind,label,ox,oy)=>primary
    ?[{label:'優先'+label+who,fn:()=>prioritize(kind,ox,oy,queue)}]
-   :[{label:'指定'+label+'（發布給全體）',fn:()=>designate(kind,ox,oy)}];
+   :[{label:'指定'+label,fn:()=>designate(kind,ox,oy)}];
  if(o&&o.type==='decor'){const items=[
    {label:'查看資訊',fn:()=>{selObj=o;renderObjActs();renderObjInfo();}},
    ...workItems('mine','開採',o.x,o.y)];
@@ -5573,17 +5799,17 @@ cv.addEventListener('contextmenu',e=>{
    {label:'生產佇列',fn:()=>{selObj=o;renderObjActs();renderObjInfo();openProdBench(o.x,o.y,o.kind);}});
   if(o.kind===14){if(primary)items.push({label:'優先研究'+who,
      fn:()=>prioritize(null,o.x,o.y,queue,'core:research')});
-   items.push({label:'開啟研究視窗',fn:()=>{closePanels('research');document.getElementById('research').style.display='block';renderResearch(true);}});}
-  if(o.kind===6)items.push({label:'開啟研究視窗',
+   items.push({label:'研究',fn:()=>{closePanels('research');document.getElementById('research').style.display='block';renderResearch(true);}});}
+  if(o.kind===6)items.push({label:'研究',
    fn:()=>{closePanels('research');document.getElementById('research').style.display='block';renderResearch(true);}});
   if(pendingMove(o.x,o.y))
    items.push({label:'取消搬移',fn:()=>cancelMove(o.x,o.y)});
   else if({3:1,19:1,4:1,6:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,20:1,22:1,23:1,24:1,25:1}[o.kind])
-   items.push({label:'搬移位置…',fn:()=>{selObj=o;startMove(o.x,o.y);}});
+   items.push({label:'搬移',fn:()=>{selObj=o;startMove(o.x,o.y);}});
   if(o.kind!==1&&o.kind!==17){
    if((snap.demolish_orders||[]).some(d=>d.x===o.x&&d.y===o.y))
-    items.push({label:'取消拆除指定',fn:()=>cancelDemolish(o.x,o.y)});
-   else items.push(...workItems('demolish','拆除（退部分材料）',o.x,o.y));}
+    items.push({label:'取消拆除',fn:()=>cancelDemolish(o.x,o.y)});
+   else items.push(...workItems('demolish','拆除',o.x,o.y));}
   if(primary)items.push({label:'移動到此處'+who,
     fn:()=>gotoSelected(x,y,queue)});
   showCtx(objTitle(o),items,e.clientX,e.clientY);return;}
@@ -5600,16 +5826,16 @@ cv.addEventListener('contextmenu',e=>{
  if(primary)items.push({label:'移動到此處'+who,
    fn:()=>gotoSelected(x,y,queue)});
  if(isWater)items.push(...workItems('fetch_water','取水',x,y),
-   {label:'查看水源資訊',fn:()=>{selObj={type:'terrain',x,y,kind:terrCode};
+   {label:'查看資訊',fn:()=>{selObj={type:'terrain',x,y,kind:terrCode};
      renderObjActs();renderObjInfo();}});
  if(loose)items.push(...workItems('haul','搬運',x,y));
- if(zone){items.push({label:'查看'+ZONE_INFO[zone.kind].name+'資訊',
+ if(zone){items.push({label:'查看資訊',
    fn:()=>{selObj={type:'zone',x,y,kind:zone.kind};
      renderObjActs();renderObjInfo();}});
    if(zone.kind===7){const z=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
      if(z&&z.mature)items.push(...workItems('harvest','收穫',x,y));
      else if(z&&!z.plant_crop)items.push(...workItems('sow','播種',x,y));}
-   items.push({label:'刪除區域（物品保留在地面）',
+   items.push({label:'刪除區域',
      fn:()=>deleteZone(x,y)});}
  if(!items.length)return;
  showCtx((zone?ZONE_INFO[zone.kind].name+'／':'')+terr,
@@ -5913,13 +6139,24 @@ for(const ev of ['pointerdown','mousedown','touchstart']){
    // made iPad deployment impossible). Close panels, let it through.
    if(bpMode||moveMode){closePanels();return;}
    closePanels();e.preventDefault();e.stopPropagation();}},true);}
-// Visible sticky close button on every panel.
-for(const id of PANEL_IDS){const el=document.getElementById(id);
- if(!el||!el.insertBefore||el.querySelector('.panelx'))continue;
+// T-WEB-107: every panel gets one header row (title + close X)
+// instead of a floated X intruding into the first content lines.
+// Panels with an <h3> move it into the row; title-less panels get a
+// named span (hidden again when embedded in Settings tabs).
+const PANEL_TITLES={savewin:'存檔',aiwin:'AI 設定',seedwin:'世界種子',menuwin:'選單設定'};
+for(const id of [...PANEL_IDS,'tutorialwin']){const el=document.getElementById(id);
+ if(!el||!el.insertBefore||el.querySelector('.panelhead')||el.querySelector('.panelx'))continue;
+ const head=document.createElement('div');head.className='panelhead';
+ const h3=[...el.children].find(c=>c.tagName==='H3');
+ if(h3)head.appendChild(h3);
+ else{const t=document.createElement('span');t.className='paneltitle';
+  t.textContent=PANEL_TITLES[id]||'';head.appendChild(t);
+  if(!t.textContent)head.classList.add('notitle');}
  const x=document.createElement('button');x.className='panelx';
  x.textContent='';x.title='關閉';x.setAttribute('aria-label','關閉');
- x.onclick=()=>{el.style.display='none';closePanels();};
- el.insertBefore(x,el.firstChild);}
+ x.onclick=id==='tutorialwin'?()=>closeTutorial()
+  :()=>{el.style.display='none';closePanels();};
+ head.appendChild(x);el.insertBefore(head,el.firstChild);}
 // Bottom-bar selected state.
 document.getElementById('bottombar').addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
@@ -6164,7 +6401,7 @@ function renderSystems(){if(!snap)return;
   const list=(snap.animals||[]).filter(a=>
    sysMode==='animals'?a.tamed:!a.tamed);
   el.innerHTML=(list.length?list.map(a=>`<div style="display:flex;gap:8px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:5px 0">
-   <span style="min-width:90px"><b>${ANIMAL_ZH[a.species]||a.species}</b></span>
+   <span style="min-width:90px"><b>${animalZh(a.species)}</b></span>
    <span style="flex:1;font-size:12px">${a.tamed
      ?(a.pet?' 寵物':' 畜牧')+' 主人：'+(a.owner_id!=null?pawnName(a.owner_id):'無')
        +(a.product?' 產出 '+itemZh(a.product):'')
@@ -6249,6 +6486,7 @@ function renderSystems(){if(!snap)return;
  const demandZh={medical_care:'醫療照護',water_security:'飲水保障',
   food_security:'糧食保障',rest:'休息保障',recognition:'認可與地位'};
  el.innerHTML=leaderHtml()+(f.groups||[]).map(g=>`<div style="font-size:13px;margin:4px 0"><b>${factionZh(g.faction)}</b> 成員 ${g.members.map(pawnName).join('、')}　不滿 ${Math.round(g.grievance)}</div>`).join('')
+  +((snap.social_groups||[]).length?`<div style="font-size:13px;margin-top:8px"><b>群體社交（派系／工作群組）</b></div>`+(snap.social_groups||[]).map(g=>`<div style="font-size:13px;margin:4px 0">${g.kind==='faction'?'派系':'工作群組'}・<b>${esc(g.label||g.id)}</b> 成員 ${(g.member_names||[]).map(n=>esc(n.split('（')[0])).join('、')}　凝聚力 ${Math.round(g.cohesion)}</div>`).join(''):'')
   +((f.demands||[]).length?(f.demands||[]).map(d=>`<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0">
     <b>${factionZh(d.faction)}：${demandZh[d.kind]||d.kind}</b>
     <span style="font-size:12px">狀態 ${{pending:'待回應',accepted:'已接受',met:'已滿足',fulfilled:'已滿足',refused:'已拒絕',expired:'已逾期'}[d.status]||d.status}　期限 ${fmtDayTime(d.deadline_tick)}</span>
