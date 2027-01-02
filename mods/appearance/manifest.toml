@@ -1,0 +1,5 @@
+schema_version = 1
+mod_id = "core.appearance"
+name = "Core Appearance"
+version = "0.1.0"
+game_version = ">=0.1, <2.0"

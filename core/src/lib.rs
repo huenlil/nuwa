@@ -37,20 +37,27 @@ impl Rng {
 // leaves the floor. Movement cost = terrain cost x object factor;
 // blocking objects make the cell impassable regardless of terrain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater, Snow, Rock }
+pub enum Terrain { Grass, Dirt, Floor, Road, Sand, ShallowWater, DeepWater, Snow, Rock,
+    /// RW Riverbank (T-WEB-112): fertile shore band around
+    /// rivers/lakes -- walk speed 76% (cost 1.32), fertility
+    /// 140%; code 9 is the client contract.
+    Riverbank }
 impl Terrain {
     pub fn code(self) -> u8 { match self { Terrain::Grass=>0, Terrain::Dirt=>1,
         Terrain::Floor=>2, Terrain::Road=>3, Terrain::Sand=>4, Terrain::ShallowWater=>5,
-        Terrain::DeepWater=>6, Terrain::Snow=>7, Terrain::Rock=>8 } }
+        Terrain::DeepWater=>6, Terrain::Snow=>7, Terrain::Rock=>8,
+        Terrain::Riverbank=>9 } }
     pub fn from_code(c: u64) -> Terrain { match c { 1=>Terrain::Dirt, 2=>Terrain::Floor,
         3=>Terrain::Road, 4=>Terrain::Sand, 5=>Terrain::ShallowWater,
-        6=>Terrain::DeepWater, 7=>Terrain::Snow, 8=>Terrain::Rock, _=>Terrain::Grass } }
+        6=>Terrain::DeepWater, 7=>Terrain::Snow, 8=>Terrain::Rock,
+        9=>Terrain::Riverbank, _=>Terrain::Grass } }
     /// Base move-cost multiplier (spec: distance/terrain; tunable via params).
     pub fn base_cost(self, p: &TerrainParams) -> f32 { match self {
         Terrain::Grass => p.grass, Terrain::Dirt => p.dirt, Terrain::Floor => p.floor,
         Terrain::Road => p.road, Terrain::Sand => p.sand,
         Terrain::ShallowWater => p.shallow_water,
         Terrain::Snow => p.snow,
+        Terrain::Riverbank => p.riverbank,
         // deep water / mountain rock are impassable
         // (move_cost_at returns None); cost is infinite so no
         // path ever prefers them
@@ -64,7 +71,10 @@ pub enum ObjKind { Tree, Wall, Bed, Workbench, Terminal, Door, Table, Chair, Lam
     Campfire, ChessTable, WashBasin, Shower, Toilet,
     Sandbag, Trap, Turret,
     Cooler, PassiveCooler, Vent, DryingRack, Hydroponics, Tent,
-    AutoDoor, MachiningBench }
+    AutoDoor, MachiningBench,
+    /// Bridge deck over shallow/deep water (T-WEB-112);
+    /// terrain underneath stays water, code 42 contract.
+    Bridge }
 impl ObjKind {
     /// Snapshot codes kept stable from the old single-tile scheme
     /// (5 was stockpile, now a zone; see ZoneKind).
@@ -83,7 +93,8 @@ impl ObjKind {
         ObjKind::Cooler=>34, ObjKind::PassiveCooler=>35,
         ObjKind::Vent=>36, ObjKind::DryingRack=>37,
         ObjKind::Hydroponics=>38, ObjKind::Tent=>39,
-        ObjKind::AutoDoor=>40, ObjKind::MachiningBench=>41 } }
+        ObjKind::AutoDoor=>40, ObjKind::MachiningBench=>41,
+        ObjKind::Bridge=>42 } }
     pub fn from_code(c: u64) -> Option<ObjKind> { match c { 1=>Some(ObjKind::Tree),
         2=>Some(ObjKind::Wall), 3=>Some(ObjKind::Bed), 4=>Some(ObjKind::Workbench),
         6=>Some(ObjKind::Terminal), 8=>Some(ObjKind::Door), 9=>Some(ObjKind::Table),
@@ -103,7 +114,8 @@ impl ObjKind {
         35=>Some(ObjKind::PassiveCooler), 36=>Some(ObjKind::Vent),
         37=>Some(ObjKind::DryingRack), 38=>Some(ObjKind::Hydroponics),
         39=>Some(ObjKind::Tent), 40=>Some(ObjKind::AutoDoor),
-        41=>Some(ObjKind::MachiningBench), _=>None } }
+        41=>Some(ObjKind::MachiningBench),
+        42=>Some(ObjKind::Bridge), _=>None } }
     /// Object move factor; None = impassable. Doors/chairs/lamps are
     /// passable furniture; tables/heaters/tanks block their cell.
     pub fn move_factor(self) -> Option<f32> { match self {
@@ -114,6 +126,9 @@ impl ObjKind {
         // traps are flat ground devices
         ObjKind::Sandbag => Some(1.8), ObjKind::Trap => Some(1.0),
         ObjKind::Tent => Some(1.1), ObjKind::AutoDoor => Some(1.1),
+        // deck factor; move_cost_at prices water+bridge at
+        // params.terrain.bridge instead of terrain x factor
+        ObjKind::Bridge => Some(1.0),
         ObjKind::Wall | ObjKind::Workbench | ObjKind::Terminal
         | ObjKind::Table | ObjKind::Heater | ObjKind::WaterTank
         | ObjKind::ResearchBench | ObjKind::Stove
@@ -258,6 +273,252 @@ pub fn is_dump_item(item: &str) -> bool {
     matches!(item, "scrap_metal" | "stone" | "coal")
 }
 
+
+// ---------- appearance (T-ART-10): data-driven dress-up ----------
+// Defs live in mods/appearance/appearance.json (embedded like
+// crops/params): body types, skin tones, hair styles/colours,
+// clothing styles/colours, hats, the 8 opening-character presets
+// (char_index mapping; the face/frame identity is unchanged --
+// preset pawns keep custom=false so clients may keep using the
+// whole-character frame) and generation pools keyed by refugee
+// source / background. Generated and refugee pawns get
+// custom=true and no preset, so clients render them from these
+// parts instead of impersonating a preset character.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    #[serde(default)] pub body: String,
+    #[serde(default)] pub skin: String,
+    #[serde(default)] pub hair: String,
+    #[serde(default)] pub hair_color: String,
+    #[serde(default)] pub clothing_style: String,
+    #[serde(default)] pub clothing_color: String,
+    #[serde(default)] pub hat: String,
+    /// true = generated / player-edited (render from parts);
+    /// false = untouched opening-character preset.
+    #[serde(default)] pub custom: bool,
+    /// Opening character id this appearance came from
+    /// (kept as origin after a player edit flips custom).
+    #[serde(default)] pub preset: Option<String>,
+}
+impl Default for Appearance {
+    /// Empty sentinel: old saves / old refugee previews lack
+    /// the field and load_json backfills a real appearance.
+    fn default() -> Self {
+        Appearance { body: String::new(), skin: String::new(),
+            hair: String::new(), hair_color: String::new(),
+            clothing_style: String::new(),
+            clothing_color: String::new(), hat: String::new(),
+            custom: true, preset: None }
+    }
+}
+impl Appearance {
+    pub fn is_empty(&self) -> bool { self.body.is_empty() }
+    /// Replace any id the current defs do not know (hand-edited
+    /// or mod-removed saves) with that category's first entry,
+    /// so snapshot hex lookups never come back blank.
+    pub fn sanitized(mut self) -> Appearance {
+        let d = appearance_defs();
+        let fix = |v: &mut String, opts: &[AppearanceOption]| {
+            if !opts.iter().any(|o| &o.id == v) {
+                if let Some(first) = opts.first() {
+                    *v = first.id.clone();
+                }
+            }
+        };
+        fix(&mut self.body, &d.body_types);
+        fix(&mut self.skin, &d.skin_tones);
+        fix(&mut self.hair, &d.hair_styles);
+        fix(&mut self.hair_color, &d.hair_colors);
+        fix(&mut self.clothing_style, &d.clothing_styles);
+        fix(&mut self.clothing_color, &d.clothing_colors);
+        fix(&mut self.hat, &d.hats);
+        self
+    }
+    /// Set one field by inspector name, validating the value
+    /// against the defs. A successful edit makes the pawn
+    /// custom (parts rendering) even if it started as a preset.
+    pub fn set_field(&mut self, field: &str, value: &str)
+        -> Result<(), String> {
+        let d = appearance_defs();
+        let (slot, opts): (&mut String, &[AppearanceOption]) =
+            match field {
+            "body" | "body_type" =>
+                (&mut self.body, &d.body_types),
+            "skin" | "skin_tone" =>
+                (&mut self.skin, &d.skin_tones),
+            "hair" | "hair_style" =>
+                (&mut self.hair, &d.hair_styles),
+            "hair_color" =>
+                (&mut self.hair_color, &d.hair_colors),
+            "clothing_style" =>
+                (&mut self.clothing_style, &d.clothing_styles),
+            "clothing_color" =>
+                (&mut self.clothing_color, &d.clothing_colors),
+            "hat" => (&mut self.hat, &d.hats),
+            other => return Err(format!(
+                "unknown appearance field {other}")),
+        };
+        if !opts.iter().any(|o| o.id == value) {
+            return Err(format!(
+                "unknown appearance {field} value {value}"));
+        }
+        *slot = value.to_string();
+        self.custom = true;
+        Ok(())
+    }
+    /// Snapshot shape: colour ids plus resolved hex so web /
+    /// Godot can tint without shipping the def table, while the
+    /// inspector shows localised names by id.
+    pub fn to_json(&self) -> serde_json::Value {
+        let d = appearance_defs();
+        let hex = |opts: &[AppearanceOption], id: &str| {
+            opts.iter().find(|o| o.id == id)
+                .and_then(|o| o.hex.clone())
+                .unwrap_or_else(|| "#ffffff".into())
+        };
+        serde_json::json!({
+            "body": self.body, "skin": self.skin,
+            "skin_hex": hex(&d.skin_tones, &self.skin),
+            "hair": self.hair, "hair_color": self.hair_color,
+            "hair_hex": hex(&d.hair_colors, &self.hair_color),
+            "clothing_style": self.clothing_style,
+            "clothing_color": self.clothing_color,
+            "clothing_hex": hex(&d.clothing_colors,
+                                &self.clothing_color),
+            "hat": self.hat, "custom": self.custom,
+            "preset": self.preset })
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppearanceOption {
+    pub id: String,
+    #[serde(default)] pub name_key: String,
+    #[serde(default)] pub hex: Option<String>,
+    #[serde(default)] pub width: Option<f32>,
+    #[serde(default)] pub height: Option<f32>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppearancePreset {
+    pub char_index: u32,
+    pub char_id: String,
+    pub body: String, pub skin: String,
+    pub hair: String, pub hair_color: String,
+    pub clothing_style: String, pub clothing_color: String,
+    pub hat: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AppearancePool {
+    #[serde(default)] pub body: Vec<String>,
+    #[serde(default)] pub skin: Vec<String>,
+    #[serde(default)] pub hair: Vec<String>,
+    #[serde(default)] pub hair_color: Vec<String>,
+    #[serde(default)] pub clothing_style: Vec<String>,
+    #[serde(default)] pub clothing_color: Vec<String>,
+    #[serde(default)] pub hat: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppearanceDefs {
+    pub body_types: Vec<AppearanceOption>,
+    pub skin_tones: Vec<AppearanceOption>,
+    pub hair_styles: Vec<AppearanceOption>,
+    pub hair_colors: Vec<AppearanceOption>,
+    pub clothing_styles: Vec<AppearanceOption>,
+    pub clothing_colors: Vec<AppearanceOption>,
+    pub hats: Vec<AppearanceOption>,
+    #[serde(default)] pub presets: Vec<AppearancePreset>,
+    /// Pools keyed by background first, then source
+    /// ("native" / "cryopod"), then "default". Repeated ids
+    /// weight the draw.
+    #[serde(default)]
+    pub generation: BTreeMap<String, AppearancePool>,
+}
+pub fn appearance_defs() -> &'static AppearanceDefs {
+    static DEFS: std::sync::OnceLock<AppearanceDefs> =
+        std::sync::OnceLock::new();
+    DEFS.get_or_init(|| serde_json::from_str(
+        include_str!("../../mods/appearance/appearance.json"))
+        .expect("bundled appearance.json must parse"))
+}
+/// Preset appearance for an opening character (custom=false).
+pub fn appearance_preset(char_index: u32) -> Option<Appearance> {
+    appearance_defs().presets.iter()
+        .find(|p| p.char_index == char_index)
+        .map(|p| Appearance {
+            body: p.body.clone(), skin: p.skin.clone(),
+            hair: p.hair.clone(),
+            hair_color: p.hair_color.clone(),
+            clothing_style: p.clothing_style.clone(),
+            clothing_color: p.clothing_color.clone(),
+            hat: p.hat.clone(), custom: false,
+            preset: Some(p.char_id.clone()) })
+}
+pub fn appearance_preset_by_id(char_id: &str)
+    -> Option<Appearance> {
+    appearance_defs().presets.iter()
+        .find(|p| p.char_id == char_id)
+        .and_then(|p| appearance_preset(p.char_index))
+}
+/// Deterministic generated appearance (custom=true): the pool
+/// is chosen by background, else source, else default, so a
+/// native farmer reads warm/braided/wide-brim and a cryopod
+/// engineer reads cool/capped without any re-roll between the
+/// refugee preview and the accepted pawn.
+pub fn generate_appearance(rng: &mut Rng, source: &str,
+                           background: &str) -> Appearance {
+    let d = appearance_defs();
+    let pool = d.generation.get(background)
+        .or_else(|| d.generation.get(source))
+        .or_else(|| d.generation.get("default"));
+    let pick = |rng: &mut Rng, xs: &[String],
+                opts: &[AppearanceOption]| -> String {
+        if xs.is_empty() {
+            opts.first().map(|o| o.id.clone())
+                .unwrap_or_default()
+        } else {
+            xs[rng.below(xs.len() as u64) as usize].clone()
+        }
+    };
+    let empty = AppearancePool::default();
+    let pool = pool.unwrap_or(&empty);
+    Appearance {
+        body: pick(rng, &pool.body, &d.body_types),
+        skin: pick(rng, &pool.skin, &d.skin_tones),
+        hair: pick(rng, &pool.hair, &d.hair_styles),
+        hair_color: pick(rng, &pool.hair_color, &d.hair_colors),
+        clothing_style: pick(rng, &pool.clothing_style,
+                             &d.clothing_styles),
+        clothing_color: pick(rng, &pool.clothing_color,
+                             &d.clothing_colors),
+        hat: pick(rng, &pool.hat, &d.hats),
+        custom: true, preset: None,
+    }.sanitized()
+}
+/// Inspector option table for the full snapshot (static defs;
+/// diffs drop it while unchanged).
+pub fn appearance_defs_snapshot() -> serde_json::Value {
+    let d = appearance_defs();
+    let opts = |xs: &[AppearanceOption]| xs.iter().map(|o| {
+        let mut v = serde_json::json!({
+            "id": o.id, "name_key": o.name_key });
+        if let Some(hex) = &o.hex { v["hex"] = hex.clone().into(); }
+        if let Some(w) = o.width { v["width"] = w.into(); }
+        if let Some(h) = o.height { v["height"] = h.into(); }
+        v
+    }).collect::<Vec<_>>();
+    serde_json::json!({
+        "body_types": opts(&d.body_types),
+        "skin_tones": opts(&d.skin_tones),
+        "hair_styles": opts(&d.hair_styles),
+        "hair_colors": opts(&d.hair_colors),
+        "clothing_styles": opts(&d.clothing_styles),
+        "clothing_colors": opts(&d.clothing_colors),
+        "hats": opts(&d.hats),
+        "presets": d.presets.iter().map(|p| serde_json::json!({
+            "char_index": p.char_index, "char_id": p.char_id,
+            "appearance": appearance_preset(p.char_index)
+                .map(|a| a.to_json()) })).collect::<Vec<_>>() })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pawn {
     pub id: u32,
@@ -271,6 +532,12 @@ pub struct Pawn {
     #[serde(default)] pub char_index: Option<u32>,
     /// CharacterDef id (e.g. "elena_voss"); None like char_index.
     #[serde(default)] pub char_id: Option<String>,
+    /// Dress-up appearance (T-ART-10): preset for opening
+    /// characters, generated for refugees / generated pawns.
+    /// Old saves lack it (empty sentinel) and load_json
+    /// backfills preset by char_index or a deterministic
+    /// generated look -- never a preset impersonation.
+    #[serde(default)] pub appearance: Appearance,
     pub name: String,
     pub x: i32, pub y: i32,
     /// 0 = starving, 100 = full
@@ -576,6 +843,11 @@ pub struct RefugeePreview {
     /// Supplies in their pack, spawned as ground items at the
     /// pawn on accept (haulable, never silently merged).
     #[serde(default)] pub gear: BTreeMap<String, i64>,
+    /// Generated look shown on the refugee card; accept copies
+    /// it verbatim (preview never re-rolls). Old previews lack
+    /// it (empty sentinel) and load_json backfills from
+    /// source/background.
+    #[serde(default)] pub appearance: Appearance,
 }
 fn default_refugee_species() -> String { "Human".into() }
 
@@ -705,6 +977,10 @@ pub struct MapSite {
     #[serde(default)] pub kind: String,
     /// 0..3, scales destination node quantity (risk/reward).
     #[serde(default)] pub danger: u32,
+    /// RW river feature on this world tile (T-WEB-112):
+    /// river|confluence|delta|source|island|glacier|canyon
+    /// or "" (no river). Old saves default empty.
+    #[serde(default)] pub river_feature: String,
 }
 /// T-CORE-37 (Hu: 各地圖的聚落才是衝突): a settlement on
 /// another map site is the actor behind conflict -- raids
@@ -819,6 +1095,9 @@ pub struct Expedition {
     #[serde(default)] pub world_y: i32,
     #[serde(default)] pub travel_ticks: u64,
     #[serde(default)] pub path: Vec<(i32, i32)>,
+    /// River feature carried from the destination site
+    /// (T-WEB-112); drives the 40x40 destination terrain.
+    #[serde(default)] pub river_feature: String,
 }
 /// World map (T-CORE-36, Hu: RW has a world map, only then
 /// do expeditions mean anything): a deterministic tile grid
@@ -829,8 +1108,11 @@ pub struct Expedition {
 /// and terrain (mountains, swamp, desert) actually matter.
 /// Tile codes: 0 ocean, 1 coast, 2 plains, 3 forest,
 /// 4 desert, 5 tundra, 6 highlands, 7 wetlands.
-pub fn world_tile(seed: u64, x: i32, y: i32, w: i32, h: i32)
-    -> (u8, &'static str, f32) {
+/// Shared world fields (elevation / moisture /
+/// temperature, each ~0..1) behind world_tile biomes and
+/// the river network tracing (T-WEB-112).
+pub fn world_field(seed: u64, x: i32, y: i32, w: i32, h: i32)
+    -> (f32, f32, f32) {
     fn lattice(seed: u64, ix: i32, iy: i32) -> f32 {
         let mut z = seed ^ (ix as u64).wrapping_mul(
             0x9E37_79B9_7F4A_7C15)
@@ -862,6 +1144,11 @@ pub fn world_tile(seed: u64, x: i32, y: i32, w: i32, h: i32)
     let moist = noise(seed ^ 0x4015, fx, fy, 9.0) * 0.7
         + noise(seed ^ 0x4016, fx, fy, 3.5) * 0.3;
     let temp = 1.0 - ((fy / h.max(1) as f32) - 0.5).abs() * 2.0;
+    (elev, moist, temp)
+}
+pub fn world_tile(seed: u64, x: i32, y: i32, w: i32, h: i32)
+    -> (u8, &'static str, f32) {
+    let (elev, moist, temp) = world_field(seed, x, y, w, h);
     if elev < 0.30 { (0, "ocean", f32::INFINITY) }
     else if elev < 0.345 { (1, "coast", 1.0) }
     else if elev > 0.74 { (6, "highlands", 3.2) }
@@ -872,6 +1159,419 @@ pub fn world_tile(seed: u64, x: i32, y: i32, w: i32, h: i32)
         (7, "wetlands", 1.8)
     } else if moist > 0.54 { (3, "forest", 1.3) }
     else { (2, "plains", 1.0) }
+}
+/// One world-map river cell (T-WEB-112): feature id is
+/// river|confluence|delta|source|island|glacier|canyon,
+/// width grows downstream (world-tile units, client line
+/// width). Snapshot contract: world_map.rivers[].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorldRiverCell {
+    pub x: i32, pub y: i32,
+    pub feature: String,
+    pub width: f32,
+}
+fn river_hash(seed: u64, x: i32, y: i32, salt: u64) -> f32 {
+    let mut z = seed ^ salt
+        ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+}
+fn river_feature_rank(f: &str) -> u8 {
+    match f { "confluence" => 6, "delta" => 5,
+        "glacier" => 4, "source" => 4, "canyon" => 3,
+        "island" => 2, _ => 1 }
+}
+/// Feature id on a world tile, "" when no river there.
+pub fn river_feature_at(rivers: &[WorldRiverCell],
+                        x: i32, y: i32) -> &str {
+    rivers.iter().find(|r| r.x == x && r.y == y)
+        .map(|r| r.feature.as_str()).unwrap_or("")
+}
+/// Local-map river feature for the home tile: the opening
+/// map type decides the headline feature (coast delta,
+/// snow glacier, mountain canyon, river confluence first),
+/// other types inherit the world tile's feature; desert
+/// has an oasis instead of a river.
+pub fn home_river_feature(map_type: &str,
+                          cell_feature: &str) -> String {
+    match map_type {
+        "coast" => "delta".into(),
+        "snow" => "glacier".into(),
+        "mountain" => "canyon".into(),
+        "river" => "confluence".into(),
+        "desert" => String::new(),
+        _ if !cell_feature.is_empty() => cell_feature.into(),
+        _ => "river".into(),
+    }
+}
+/// Deterministic world river network (T-WEB-112, RW river
+/// features): sources on high / cold ground flow downhill
+/// to the coast; tributaries join main stems (confluence),
+/// mouths are deltas, cold sources glaciers, high reaches
+/// canyons, wide plain reaches may carry islands. Same
+/// seed + params reproduce the network exactly; nothing
+/// is stored in saves.
+pub fn world_rivers(seed: u64, p: &ExpeditionParams)
+    -> Vec<WorldRiverCell> {
+    let (w, h) = (p.world_width.max(8), p.world_height.max(8));
+    let want = p.river_count;
+    if want == 0 { return vec![]; }
+    let idx = |x: i32, y: i32| (y * w + x) as usize;
+    let mut elev = vec![0.0f32; (w * h) as usize];
+    let mut moist = vec![0.0f32; (w * h) as usize];
+    let mut temp = vec![0.0f32; (w * h) as usize];
+    let mut code = vec![0u8; (w * h) as usize];
+    for y in 0..h { for x in 0..w {
+        let (e, m, t) = world_field(seed, x, y, w, h);
+        elev[idx(x, y)] = e; moist[idx(x, y)] = m;
+        temp[idx(x, y)] = t;
+        code[idx(x, y)] = world_tile(seed, x, y, w, h).0;
+    }}
+    // ---- source selection: one cold (glacier) and one
+    // high (canyon) source reserved first, then the best
+    // remaining high/wet ground, spaced apart ----
+    let mut sources: Vec<(i32, i32)> = vec![];
+    let pick = |sources: &mut Vec<(i32, i32)>,
+                score: &dyn Fn(i32, i32) -> Option<f32>| {
+        for spacing in [7i32, 5, 3] {
+            let mut best: Option<(f32, i32, i32)> = None;
+            for y in 1..h - 1 { for x in 1..w - 1 {
+                if code[idx(x, y)] <= 1 { continue; }
+                if sources.iter().any(|&(sx, sy)|
+                    (sx - x).abs().max((sy - y).abs())
+                        < spacing) { continue; }
+                let Some(sc) = score(x, y) else { continue };
+                let sc = sc + river_hash(seed, x, y,
+                    0x50_55_52_43) * 0.12;
+                if best.map_or(true, |(b, _, _)| sc > b) {
+                    best = Some((sc, x, y));
+                }
+            }}
+            if let Some((_, x, y)) = best {
+                sources.push((x, y)); return;
+            }
+        }
+    };
+    // glacier source: cold + high
+    pick(&mut sources, &|x, y| {
+        let (e, t) = (elev[idx(x, y)], temp[idx(x, y)]);
+        if t <= p.river_glacier_temp_max + 0.06 && e > 0.52 {
+            Some(e * 1.4 - t)
+        } else { None }
+    });
+    // canyon source: highest ground, not frozen
+    pick(&mut sources, &|x, y| {
+        let e = elev[idx(x, y)];
+        if e >= p.river_canyon_elev_min {
+            Some(e * 1.5 + moist[idx(x, y)] * 0.2)
+        } else { None }
+    });
+    while sources.len() < want {
+        let before = sources.len();
+        pick(&mut sources, &|x, y| {
+            let e = elev[idx(x, y)];
+            if e > 0.54 {
+                Some(e + moist[idx(x, y)] * 0.35)
+            } else { None }
+        });
+        if sources.len() == before { break; }
+    }
+    while sources.len() < want {
+        let before = sources.len();
+        pick(&mut sources, &|x, y| {
+            let e = elev[idx(x, y)];
+            if e > 0.42 { Some(e) } else { None }
+        });
+        if sources.len() == before { break; }
+    }
+    // ---- flow tracing ----
+    // cells: (feature, width, downstream next cell)
+    let mut cells: BTreeMap<(i32, i32),
+        (String, f32, Option<(i32, i32)>)> = BTreeMap::new();
+    let trace = |start: (i32, i32),
+                 target: Option<(i32, i32)>,
+                 cells: &BTreeMap<(i32, i32),
+                     (String, f32, Option<(i32, i32)>)>|
+        -> Vec<(i32, i32)> {
+        let mut path = vec![start];
+        let mut seen: std::collections::BTreeSet<(i32, i32)>
+            = [(start)].into_iter().collect();
+        loop {
+            let (x, y) = *path.last().unwrap();
+            if path.len() > 1 && cells.contains_key(&(x, y)) {
+                break; // joined an existing river
+            }
+            if path.len() > 3 && (code[idx(x, y)] == 1
+                || elev[idx(x, y)] < 0.36) {
+                break; // reached the coast / mouth
+            }
+            if path.len() >= 90 { break; }
+            let mut best: Option<(f32, i32, i32)> = None;
+            for dy in -1..=1 { for dx in -1..=1 {
+                if dx == 0 && dy == 0 { continue; }
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= w || ny >= h
+                    || seen.contains(&(nx, ny))
+                    || code[idx(nx, ny)] == 0 { continue; }
+                // downhill first; tributaries also steer
+                // toward their confluence point; moisture
+                // attracts, hash jitter breaks ties so
+                // channels meander instead of ruling lines
+                let mut sc = elev[idx(nx, ny)] * 1.6
+                    - moist[idx(nx, ny)] * 0.10
+                    + river_hash(seed, nx, ny, 0xF10A) * 0.03
+                    + if dx != 0 && dy != 0 { 0.012 }
+                      else { 0.0 };
+                if let Some((tx, ty)) = target {
+                    let d = ((nx - tx).pow(2)
+                        + (ny - ty).pow(2)) as f32;
+                    sc += d.sqrt() * 0.045;
+                    // joining any existing river near the
+                    // target is a confluence too
+                    if cells.contains_key(&(nx, ny)) {
+                        sc -= 0.6;
+                    }
+                }
+                if best.map_or(true, |(b, _, _)| sc < b) {
+                    best = Some((sc, nx, ny));
+                }
+            }}
+            let Some((_, nx, ny)) = best else { break };
+            // inland local minimum with no target: lake /
+            // wetland mouth, stop as delta
+            if target.is_none() && path.len() > 4
+                && elev[idx(nx, ny)] > elev[idx(x, y)] + 0.05
+                && elev[idx(x, y)] < 0.50 {
+                break;
+            }
+            path.push((nx, ny));
+            seen.insert((nx, ny));
+        }
+        path
+    };
+    let add_path = |path: &[(i32, i32)], main: bool,
+                        cells: &mut BTreeMap<(i32, i32),
+                            (String, f32,
+                             Option<(i32, i32)>)>| {
+        let n = path.len().max(1);
+        let mut last_island = -10i32;
+        for (i, &(x, y)) in path.iter().enumerate() {
+            let frac = i as f32 / (n - 1).max(1) as f32;
+            let width = if main {
+                0.8 + 2.3 * frac
+            } else { 0.7 + 1.3 * frac };
+            let joined = i > 0
+                && cells.contains_key(&(x, y));
+            let (e, t) = (elev[idx(x, y)], temp[idx(x, y)]);
+            let feature = if joined {
+                "confluence"
+            } else if i == n - 1 && n > 3 {
+                // mouth: coast, lowland or lake shore
+                "delta"
+            } else if i == 0 {
+                if t <= p.river_glacier_temp_max {
+                    "glacier"
+                } else { "source" }
+            } else if i == 1
+                && t <= p.river_glacier_temp_max {
+                "glacier"
+            } else if e >= p.river_canyon_elev_min
+                && river_hash(seed, x, y, 0xCA99)
+                    < p.river_canyon_chance {
+                "canyon"
+            } else if main && width >= 1.7
+                && (i as i32 - last_island) >= 5
+                && river_hash(seed, x, y, 0x151A)
+                    < p.river_island_chance * 2.2 {
+                last_island = i as i32;
+                "island"
+            } else { "river" };
+            let next = path.get(i + 1).copied();
+            match cells.get_mut(&(x, y)) {
+                Some(cell) => {
+                    if river_feature_rank(feature)
+                        > river_feature_rank(&cell.0) {
+                        cell.0 = feature.to_string();
+                    }
+                    if width > cell.1 {
+                        cell.1 = width;
+                        if next.is_some() { cell.2 = next; }
+                    }
+                }
+                None => {
+                    cells.insert((x, y),
+                        (feature.to_string(), width, next));
+                }
+            }
+        }
+    };
+    let mut main_paths: Vec<Vec<(i32, i32)>> = vec![];
+    for &src in &sources {
+        let path = trace(src, None, &cells);
+        if path.len() < 3 { continue; }
+        add_path(&path, true, &mut cells);
+        main_paths.push(path);
+    }
+    // tributaries: steer a side source into a mid-stem
+    // point of each main river (chance per river)
+    for (mi, path) in main_paths.iter().enumerate() {
+        if path.len() < 8 { continue; }
+        let roll = river_hash(seed, mi as i32, 77, 0x7B1B);
+        if roll >= p.river_tributary_chance { continue; }
+        let join_i = (path.len() as f32
+            * (0.4 + 0.3 * river_hash(seed, mi as i32, 78,
+                0x7B1C))) as usize;
+        let join = path[join_i.min(path.len() - 2)];
+        // side source: high ground 5-11 tiles away
+        let mut best: Option<(f32, i32, i32)> = None;
+        for y in 1..h - 1 { for x in 1..w - 1 {
+            if code[idx(x, y)] <= 1
+                || cells.contains_key(&(x, y)) { continue; }
+            let d = ((x - join.0).pow(2)
+                + (y - join.1).pow(2)) as f32;
+            let d = d.sqrt();
+            if !(5.0..=11.0).contains(&d) { continue; }
+            let sc = elev[idx(x, y)] * 1.4
+                + moist[idx(x, y)] * 0.2
+                + river_hash(seed, x, y, 0x7B1D) * 0.15;
+            if best.map_or(true, |(b, _, _)| sc > b) {
+                best = Some((sc, x, y));
+            }
+        }}
+        let Some((_, sx, sy)) = best else { continue };
+        let tpath = trace((sx, sy), Some(join), &cells);
+        if tpath.len() < 3 { continue; }
+        add_path(&tpath, false, &mut cells);
+    }
+    // widen downstream of every confluence
+    let confluences: Vec<(i32, i32)> = cells.iter()
+        .filter(|(_, c)| c.0 == "confluence")
+        .map(|(k, _)| *k).collect();
+    for start in confluences {
+        let mut cur = cells.get(&start)
+            .and_then(|c| c.2);
+        let mut boost = 0.55f32;
+        let mut guard = 0;
+        while let Some(cell_xy) = cur {
+            guard += 1;
+            if guard > 90 || boost < 0.05 { break; }
+            let Some(cell) = cells.get_mut(&cell_xy)
+                else { break };
+            cell.1 = (cell.1 + boost).min(3.8);
+            cur = cell.2;
+            boost *= 0.92;
+        }
+    }
+    let mut out: Vec<WorldRiverCell> = cells.into_iter()
+        .map(|((x, y), (feature, width, _))| WorldRiverCell {
+            x, y, feature,
+            width: (width * 10.0).round() / 10.0 })
+        .collect();
+    out.sort_by_key(|r| (r.y, r.x));
+    out
+}
+/// Paint one river channel as a continuous distance
+/// profile (T-WEB-112): points are (x, y, deep half-width,
+/// ford factor 0..1); a cell's distance to the polyline
+/// decides deep centre / shallow band / sand strip /
+/// bank band, so width and meander vary smoothly instead
+/// of the old 1-cell-deep staircase. `rank` keeps a later
+/// channel's bank from overwriting an earlier channel's
+/// deep water at a confluence. Sand strips, rock banks
+/// and islands are recorded in `protected` so snow /
+/// mountain / riverbank passes never erase them.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_river_channel(terrain: &mut [Terrain],
+    rank: &mut [i8], protected: &mut std::collections::BTreeSet<(i32, i32)>,
+    w: i32, h: i32, pts: &[(f32, f32, f32, f32)],
+    shallow_band: f32, sand_strip: f32, bank_band: f32,
+    bank_kind: Terrain, outer: Option<(f32, Terrain)>) {
+    if pts.len() < 2 { return; }
+    let max_reach = pts.iter().map(|p| p.2).fold(0.0f32,
+        f32::max) + shallow_band + sand_strip + bank_band
+        + outer.map(|o| o.0).unwrap_or(0.0) + 1.5;
+    let (mut x0, mut y0) = (f32::MAX, f32::MAX);
+    let (mut x1, mut y1) = (f32::MIN, f32::MIN);
+    for &(x, y, _, _) in pts {
+        x0 = x0.min(x); y0 = y0.min(y);
+        x1 = x1.max(x); y1 = y1.max(y);
+    }
+    let (xa, xb) = (((x0 - max_reach).floor() as i32).max(0),
+                    ((x1 + max_reach).ceil() as i32).min(w - 1));
+    let (ya, yb) = (((y0 - max_reach).floor() as i32).max(0),
+                    ((y1 + max_reach).ceil() as i32).min(h - 1));
+    for y in ya..=yb { for x in xa..=xb {
+        // closest point on the polyline (cell centres)
+        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+        let (mut best_d2, mut best_deep, mut best_ford)
+            = (f32::MAX, 0.0f32, 0.0f32);
+        let (mut best_cx, mut best_cy) = (0.0f32, 0.0f32);
+        for seg in pts.windows(2) {
+            let (ax, ay, ad, af) = seg[0];
+            let (bx, by, bd, bf) = seg[1];
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 <= 0.0 { 0.0 } else {
+                (((px - ax) * dx + (py - ay) * dy) / len2)
+                    .clamp(0.0, 1.0)
+            };
+            let (cx, cy) = (ax + dx * t, ay + dy * t);
+            let d2 = (px - cx).powi(2) + (py - cy).powi(2);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_deep = ad + (bd - ad) * t;
+                best_ford = af + (bf - af) * t;
+                best_cx = cx; best_cy = cy;
+            }
+        }
+        // smooth shoreline wobble: bank/rock edges
+        // never run straight (dual-grid contact rows)
+        let wob = 0.30 * (best_cy * 0.55
+                + best_cx * 0.21).sin()
+            + 0.18 * (best_cy * 1.13
+                - best_cx * 0.17).sin();
+        let d_raw = best_d2.sqrt();
+        let d = d_raw - wob;
+        let i = (y * w + x) as usize;
+        // deep centre stays exact (fords shoal fully);
+        // wobble only roughens shallow/bank edges
+        let (kind, r): (Terrain, i8) = if d_raw <= best_deep {
+            (Terrain::DeepWater, 3)
+        } else if d <= best_deep + shallow_band {
+            (Terrain::ShallowWater, 2)
+        } else if sand_strip > 0.0
+            && d <= best_deep + shallow_band + sand_strip {
+            (Terrain::Sand, 1)
+        } else if d <= best_deep + shallow_band
+            + sand_strip + bank_band {
+            // ford gap in a canyon wall: the crossing
+            // stays walkable riverbank, not rock
+            if best_ford > 0.55
+                && bank_kind == Terrain::Rock {
+                (Terrain::Riverbank, 1)
+            } else { (bank_kind, 1) }
+        } else if let Some((outer_band, outer_kind)) = outer {
+            if d <= best_deep + shallow_band + sand_strip
+                + bank_band + outer_band {
+                (outer_kind, 0)
+            } else { continue; }
+        } else { continue; };
+        if r < rank[i] { continue; }
+        // outer snow never buries existing water/rock
+        if r == 0 && matches!(terrain[i],
+            Terrain::DeepWater | Terrain::ShallowWater
+            | Terrain::Rock | Terrain::Riverbank) {
+            continue;
+        }
+        terrain[i] = kind;
+        rank[i] = r;
+        if matches!(kind, Terrain::Sand | Terrain::Rock)
+            && r == 1 {
+            protected.insert((x, y));
+        }
+    }}
 }
 /// Home tile: land near the continent centre, preferring
 /// the biome the player picked for the home map.
@@ -979,10 +1679,62 @@ pub fn world_site_resources(kind: &str, biome: &str)
     };
     v.iter().map(|t| t.to_string()).collect()
 }
+/// Site resources with a river feature folded in
+/// (T-WEB-112): river sites always advertise raw water,
+/// fertile features food/herb, canyon stone/iron.
+pub fn world_site_resources_with_feature(kind: &str,
+    biome: &str, feature: &str) -> Vec<String> {
+    let mut v = world_site_resources(kind, biome);
+    let extra: &[&str] = match feature {
+        "confluence" | "delta" | "island" =>
+            &["raw_water", "food", "herb"],
+        "source" | "glacier" => &["raw_water", "herb"],
+        "canyon" => &["raw_water", "stone", "iron_ore"],
+        "river" => &["raw_water", "food"],
+        _ => &[],
+    };
+    for e in extra {
+        if !v.iter().any(|t| t == e) {
+            v.push(e.to_string());
+        }
+    }
+    v.truncate(5);
+    v
+}
+fn push_world_site(maps: &mut Vec<MapSite>,
+                   kind_count: &mut BTreeMap<&'static str, usize>,
+                   seed: u64, x: i32, y: i32, c: f32,
+                   biome: &str, feature: &str) {
+    let kinds = ["ruins", "resource", "outpost", "cache"];
+    let id = maps.len() as u32;
+    let kind = kinds[((seed >> (id % 24)) as usize
+        + id as usize) % kinds.len()];
+    let ki = *kind_count.entry(kind).or_insert(0);
+    kind_count.insert(kind, ki + 1);
+    let danger = (match kind {
+        "ruins" => 2, "cache" => 1,
+        "resource" => 1, _ => 0 }
+        + if c >= 18.0 { 1 } else { 0 }).min(3);
+    maps.push(MapSite {
+        id,
+        name: format!("world.site.{kind}.{}", ki % 8),
+        seed: seed ^ 0x517E_0000
+            ^ (id as u64).wrapping_mul(0x9E37_79B9),
+        biome: biome.into(),
+        known_resources: world_site_resources_with_feature(
+            kind, biome, feature),
+        status: "unexplored".into(),
+        world_x: x, world_y: y,
+        kind: kind.into(), danger,
+        river_feature: feature.into() });
+}
 /// Generate the world-map site list for a new game: home
 /// (id 0) plus reachable sites in near/mid/far bands so an
 /// early expedition is always possible and far sites are
-/// a real journey. Deterministic from the world seed.
+/// a real journey. River-feature sites (confluence /
+/// delta / source / glacier / canyon / island) are
+/// guaranteed one each when the network has them
+/// (T-WEB-112). Deterministic from the world seed.
 pub fn generate_world_maps(seed: u64, map_type: &str,
                            p: &ExpeditionParams)
     -> Vec<MapSite> {
@@ -991,6 +1743,9 @@ pub fn generate_world_maps(seed: u64, map_type: &str,
     let (cost, _) = world_costs(seed, p, home);
     let (_, home_biome, _) = world_tile(seed, home.0, home.1,
                                         w, h);
+    let rivers = world_rivers(seed, p);
+    let home_feature = home_river_feature(map_type,
+        river_feature_at(&rivers, home.0, home.1));
     let mut maps = vec![MapSite {
         id: 0, name: "home".into(), seed,
         biome: home_biome.into(),
@@ -998,10 +1753,11 @@ pub fn generate_world_maps(seed: u64, map_type: &str,
             "stone".into(), "raw_water".into()],
         status: "home".into(),
         world_x: home.0, world_y: home.1,
-        kind: "home".into(), danger: 0 }];
+        kind: "home".into(), danger: 0,
+        river_feature: home_feature }];
     // candidates: reachable land at a real distance
-    let mut cand: Vec<(u64, i32, i32, f32, &'static str)> =
-        vec![];
+    let mut cand: Vec<(u64, i32, i32, f32, &'static str)>
+        = vec![];
     for y in 0..h { for x in 0..w {
         if (x, y) == home { continue; }
         let Some(c) = cost[(y * w + x) as usize] else {
@@ -1015,12 +1771,67 @@ pub fn generate_world_maps(seed: u64, map_type: &str,
     } }
     cand.sort_by_key(|e| e.0);
     let want = p.world_site_count.max(1);
-    // distance bands: guarantee near sites first
+    let mut kind_count: BTreeMap<&'static str, usize>
+        = BTreeMap::new();
+    let spaced = |maps: &[MapSite], x: i32, y: i32,
+                  spacing: i32| {
+        !maps.iter().any(|m|
+            (m.world_x - x).abs().max(
+                (m.world_y - y).abs()) < spacing)
+    };
+    // near sites first: an early expedition is always
+    // possible even after feature sites take their slots
+    for spacing in [4i32, 3, 2] {
+        for &(_, x, y, c, biome) in &cand {
+            if maps.len() - 1 >= want.min(3) { break; }
+            if c >= 9.0 || !spaced(&maps, x, y, spacing) {
+                continue;
+            }
+            let f = river_feature_at(&rivers, x, y)
+                .to_string();
+            push_world_site(&mut maps, &mut kind_count,
+                seed, x, y, c, biome, &f);
+        }
+    }
+    // one site per river feature, reachable + spaced
+    for feature in ["confluence", "delta", "source",
+                    "glacier", "canyon", "island"] {
+        if maps.len() - 1 >= want { break; }
+        if maps.iter().any(|m|
+            m.river_feature == feature
+            && m.status != "home") { continue; }
+        let mut cells: Vec<(u64, i32, i32, f32)> = rivers
+            .iter().filter(|r| r.feature == feature
+                && (r.x, r.y) != home)
+            .filter_map(|r| cost[(r.y * w + r.x) as usize]
+                .map(|c| {
+                    let mut rng = Rng::new(seed
+                        ^ 0xFEA7_0000
+                        ^ ((r.x as u64) << 32)
+                        ^ (r.y as u64));
+                    (rng.next_u64(), r.x, r.y, c)
+                })).collect();
+        cells.sort_by_key(|e| e.0);
+        'pick: for spacing in [4i32, 3, 2, 1] {
+            for min_cost in [2.5f32, 1.0] {
+                for &(_, x, y, c) in &cells {
+                    if c < min_cost
+                        || !spaced(&maps, x, y, spacing) {
+                        continue;
+                    }
+                    let (_, biome, _) =
+                        world_tile(seed, x, y, w, h);
+                    push_world_site(&mut maps,
+                        &mut kind_count, seed, x, y, c,
+                        biome, feature);
+                    break 'pick;
+                }
+            }
+        }
+    }
+    // distance bands fill the rest
     let bands: [(f32, f32, usize); 3] = [
-        (2.5, 9.0, 4), (9.0, 18.0, 8), (18.0, 1e9, want)];
-    let kinds = ["ruins", "resource", "outpost", "cache"];
-    let mut kind_count: BTreeMap<&str, usize> =
-        BTreeMap::new();
+        (2.5, 9.0, 4), (9.0, 18.0, 10), (18.0, 1e9, want)];
     for (lo, hi, band_want) in bands {
         for spacing in [4i32, 3, 2] {
             for &(_, x, y, c, biome) in &cand {
@@ -1029,34 +1840,14 @@ pub fn generate_world_maps(seed: u64, map_type: &str,
                         && hi < 1e8 {
                     break;
                 }
-                if c < lo || c >= hi { continue; }
-                if maps.iter().any(|m|
-                    (m.world_x - x).abs().max(
-                        (m.world_y - y).abs()) < spacing) {
+                if c < lo || c >= hi
+                    || !spaced(&maps, x, y, spacing) {
                     continue;
                 }
-                let id = maps.len() as u32;
-                let kind = kinds[((seed >> (id % 24)) as usize
-                    + id as usize) % kinds.len()];
-                let ki = *kind_count.entry(kind).or_insert(0);
-                kind_count.insert(kind, ki + 1);
-                let danger = (match kind {
-                    "ruins" => 2, "cache" => 1,
-                    "resource" => 1, _ => 0 }
-                    + if c >= 18.0 { 1 } else { 0 }).min(3);
-                maps.push(MapSite {
-                    id,
-                    name: format!("world.site.{kind}.{}",
-                                  ki % 8),
-                    seed: seed ^ 0x517E_0000
-                        ^ (id as u64).wrapping_mul(
-                            0x9E37_79B9),
-                    biome: biome.into(),
-                    known_resources:
-                        world_site_resources(kind, biome),
-                    status: "unexplored".into(),
-                    world_x: x, world_y: y,
-                    kind: kind.into(), danger });
+                let f = river_feature_at(&rivers, x, y)
+                    .to_string();
+                push_world_site(&mut maps, &mut kind_count,
+                    seed, x, y, c, biome, &f);
             }
             if maps.len() - 1 >= want { break; }
         }
@@ -1411,6 +2202,7 @@ impl ObjectState {
             ObjKind::Tent => (50, 1, None, 0),
             ObjKind::AutoDoor => (100, 1, None, 0),
             ObjKind::MachiningBench => (150, 1, None, 0),
+            ObjKind::Bridge => (120, 1, None, 0),
         };
         ObjectState { durability, max_durability: durability, quantity,
             yield_item, yield_count, regrow_at: None,
@@ -2103,64 +2895,287 @@ impl Sim {
             };
             blob(&mut terrain, &mut tr, Terrain::Dirt, scale_count(26));
             blob(&mut terrain, &mut tr, Terrain::Sand, scaled(7, sand_f));
-            // Cohesive ponds (4-way orthogonal walk with rounded 2x2 cores)
-            // so pools never break into disconnected diagonal 1-tile puddles.
+            // Ponds (T-WEB-112): rotated ellipse blobs with a
+            // deep centre on larger pools -- the old 2x2-core
+            // orthogonal walk read as squarish puddles with a
+            // white dual-grid outline on snow (Hu total-sheet
+            // self-audit). Edge radius wobbles by angle so the
+            // shoreline is organic before dual-grid smoothing.
             for _ in 0..scaled(6, pond_f) {
-                let (mut x, mut y) = (tr.below(w as u64) as i32, tr.below(h as u64) as i32);
-                let steps = 5 + tr.below(8);
-                for _ in 0..steps {
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let (px, py) = (x + dx, y + dy);
-                        if px >= 0 && px < w && py >= 0 && py < h
-                            && (px - camp_x).abs() + (py - camp_y).abs() > 6
-                            && (dx == 0 && dy == 0 || tr.below(5) != 0)
-                        {
-                            terrain[(py * w + px) as usize] = Terrain::ShallowWater;
-                        }
-                    }
-                    let (sx, sy) = match tr.below(4) {
-                        0 => (1, 0),
-                        1 => (-1, 0),
-                        2 => (0, 1),
-                        _ => (0, -1),
-                    };
-                    x = (x + sx).clamp(0, w - 1);
-                    y = (y + sy).clamp(0, h - 1);
+                let (cx, cy) = (tr.below(w as u64) as i32,
+                                tr.below(h as u64) as i32);
+                // ellipse ponds keep out of the camp
+                // clearing entirely (deep centre must
+                // never swallow camp/door cells)
+                if (cx - camp_x).abs() + (cy - camp_y).abs() <= 16 {
+                    continue;
                 }
+                let rx = 2.2 + tr.below(20) as f32 / 10.0;
+                let ry = 1.6 + tr.below(16) as f32 / 10.0;
+                let ang = tr.below(628) as f32 / 100.0;
+                let (ca, sa) = (ang.cos(), ang.sin());
+                let wob = tr.below(628) as f32 / 100.0;
+                let rmax = rx.max(ry).ceil() as i32 + 1;
+                for dy in -rmax..=rmax { for dx in -rmax..=rmax {
+                    let (px, py) = (cx + dx, cy + dy);
+                    if px < 0 || px >= w || py < 0 || py >= h
+                        || (px - camp_x).abs()
+                            + (py - camp_y).abs() <= 6 { continue; }
+                    let (lx, ly) = (dx as f32 * ca + dy as f32 * sa,
+                                    -dx as f32 * sa + dy as f32 * ca);
+                    let theta = ly.atan2(lx);
+                    let edge = 1.0 + 0.16 * (theta * 3.0 + wob).sin()
+                        + 0.08 * (theta * 5.0 - wob).cos();
+                    let d = ((lx / (rx * edge)).powi(2)
+                        + (ly / (ry * edge)).powi(2)).sqrt();
+                    if d <= 1.0 {
+                        terrain[(py * w + px) as usize] =
+                            if d <= 0.42 && rx >= 3.0 {
+                                Terrain::DeepWater
+                            } else { Terrain::ShallowWater };
+                    }
+                }}
             }
         }
-        // River (Hu 2026-12-29): a meandering north-south band west
-        // of camp -- deep centre (impassable), shallow banks
-        // (wadeable, fetchable), sand shore. Two-harmonic meander +
-        // gentle width variation for organic curves while keeping
-        // east bank ~8-12 tiles from stockpile and camp dry.
-        // Shallow FORDS break the deep centre every ~16 rows (plus
-        // one by camp) so the river is crossable and never splits the map.
-        {
+        // River (T-WEB-112, Hu RW reference: wide river,
+        // deep blue-grey centre, shallow band, sandbars /
+        // islands / confluence, no white shore outline):
+        // continuous distance profile west of camp. Deep
+        // half-width ~3.4 on river maps (~7 deep + shallow
+        // bands = 8-12 water cells), ~1.9 elsewhere; long-
+        // wave meander, smooth width change, gradient
+        // fords (deep centre shoals to wadeable), feature
+        // from map type + home world tile (confluence
+        // tributary, delta distributaries to the sea,
+        // source/glacier taper, canyon rock walls, island
+        // sandbars). Camp stays dry east of the bank and
+        // the camp ford crosses to the west bank.
+        let mut protected_cells:
+            std::collections::BTreeSet<(i32, i32)>
+            = Default::default();
+        if map_type != "desert" {
+            let ep = Params::default().expedition;
+            let rivers = world_rivers(seed, &ep);
+            let home_tile = world_home_tile(seed, map_type,
+                                            &ep);
+            let feature = home_river_feature(map_type,
+                river_feature_at(&rivers,
+                    home_tile.0, home_tile.1));
             let phase = (seed % 628) as f32 / 100.0;
-            for y in 0..if map_type == "desert" { 0 } else { h } {
-                let yf = y as f32;
-                let cx_f = (camp_x - 12) as f32
-                    + 2.0 * (yf * 0.085 + phase).sin()
-                    + 0.9 * (yf * 0.19 + phase * 1.7).cos();
-                let cx = cx_f.round() as i32;
-                let extra_w: i32 = (if (yf * 0.14 + phase * 0.6).sin() > 0.45 { 1 } else { 0 })
-                    + if map_type == "river" { 2 } else { 0 };
-                let ford = ((camp_y - 2)..=camp_y).contains(&y)
-                    || (y + (seed % 16) as i32) % 16 < 2;
-                for dx in -2..=(2 + extra_w) {
-                    let kind = if dx == -2 || dx == 2 + extra_w {
-                        Terrain::Sand
-                    } else if ford || dx == -1 || dx == 1 + extra_w {
-                        Terrain::ShallowWater
-                    } else {
-                        Terrain::DeepWater
-                    };
-                    let x = cx + dx;
-                    if x >= 0 && x < w {
-                        terrain[(y * w + x) as usize] = kind;
-                    }
+            let wide = matches!(feature.as_str(),
+                "confluence" | "delta" | "island")
+                || map_type == "river";
+            let base_cx = camp_x as f32
+                - if wide { 16.0 } else { 13.5 };
+            let cx_at = |yf: f32| -> f32 {
+                // long-wave meander bends west only, so
+                // the east bank never floods the camp
+                // clearing (water stays >=9 cells away)
+                base_cx
+                    + 1.9 * ((yf * 0.045 + phase).sin() - 1.0)
+                    + 0.8 * ((yf * 0.11 + phase * 1.7).cos()
+                        - 1.0)
+            };
+            let base_deep = if map_type == "river" {
+                ep.river_deep_half_width_river_map
+            } else {
+                match feature.as_str() {
+                    "confluence" => 2.7,
+                    "delta" => 2.6,
+                    "island" => 2.8,
+                    "canyon" => 1.05,
+                    _ => ep.river_deep_half_width,
                 }
+            };
+            let deep_tol = if map_type == "river" { 0.7 }
+                else if feature == "canyon" { 0.25 }
+                else { 0.45 };
+            let join_y = camp_y as f32 - 8.0;
+            let ford_interval = ep.river_ford_interval
+                .max(12) as f32;
+            let ford_at = |yf: f32| -> f32 {
+                // gradient ford: gaussian shoaling around
+                // centres every interval, one by camp
+                let rel = (yf - (camp_y as f32 - 1.0))
+                    / ford_interval;
+                let dc = (rel - rel.round()).abs()
+                    * ford_interval;
+                (-(dc / 3.8).powi(2)).exp()
+            };
+            let deep_at = |yf: f32| -> (f32, f32) {
+                let mut deep = base_deep
+                    * (1.0 + 0.16 * (yf * 0.055
+                            + phase * 0.6).sin()
+                        + 0.08 * (yf * 0.13
+                            + phase * 2.1).cos());
+                deep = deep.clamp(base_deep - deep_tol,
+                                  base_deep + deep_tol);
+                let t = (yf / h as f32).clamp(0.0, 1.0);
+                let smooth = t * t * (3.0 - 2.0 * t);
+                match feature.as_str() {
+                    // source: narrow spring in the north,
+                    // widening downstream to the south
+                    "source" => deep *= 0.35 + 0.85 * smooth,
+                    "glacier" => deep *= 0.5 + 0.65 * smooth,
+                    "confluence" => deep *= 1.0 + 0.4
+                        * (-((yf - join_y) / 9.0).powi(2))
+                            .exp(),
+                    "delta" => deep *= 1.0 + 0.25 * smooth,
+                    _ => {}
+                }
+                let ford = ford_at(yf);
+                (deep * (1.0 - ford).powf(1.4), ford)
+            };
+            // channel profile wins over pond blobs it
+            // crosses (a pond deep centre must not sit
+            // inside the ford/bank bands)
+            let mut rank: Vec<i8> =
+                vec![-1; terrain.len()];
+            let shallow = ep.river_shallow_band;
+            let bank = ep.river_bank_band;
+            // tributary first (main stem wins the junction)
+            if feature == "confluence" {
+                let (jx, jy) = (cx_at(join_y), join_y);
+                let mut pts = vec![];
+                for k in 0..=28 {
+                    let t = k as f32 / 28.0;
+                    let x = -4.0 + (jx + 4.0) * t
+                        + 3.0 * (t * 3.1 + phase).sin()
+                            * (1.0 - t);
+                    let y = (jy - 55.0) + 55.0 * t
+                        + 2.0 * (t * 4.3 + phase).cos()
+                            * t * (1.0 - t);
+                    let deep = if map_type == "river" {
+                        1.6 + 1.1 * t
+                    } else { 1.2 + 0.8 * t };
+                    let ford = (-((t - 0.45) / 0.07)
+                        .powi(2)).exp();
+                    pts.push((x, y,
+                        deep * (1.0 - ford).powf(1.4), ford));
+                }
+                paint_river_channel(&mut terrain, &mut rank,
+                    &mut protected_cells, w, h, &pts,
+                    shallow, 0.0, bank,
+                    Terrain::Riverbank, None);
+            }
+            // delta distributaries: two channels split
+            // east to the sea, north and south of camp,
+            // sand strips between water and riverbank
+            if feature == "delta" {
+                for (y0, y1) in [(camp_y as f32 - 30.0,
+                                  camp_y as f32 - 48.0),
+                                 (camp_y as f32 + 18.0,
+                                  camp_y as f32 + 40.0)] {
+                    let (sx, sy) = (cx_at(y0), y0);
+                    let mut pts = vec![];
+                    for k in 0..=36 {
+                        let t = k as f32 / 36.0;
+                        let x = sx + (w as f32 + 4.0 - sx) * t;
+                        let y = sy + (y1 - sy) * t
+                            + 4.0 * (t * 5.0 + phase).sin()
+                                * t * (1.0 - t);
+                        let ford = [camp_x as f32 + 25.0,
+                                    camp_x as f32 + 70.0]
+                            .iter().map(|fc|
+                                (-((x - fc) / 3.2).powi(2))
+                                    .exp())
+                            .fold(0.0f32, f32::max);
+                        let deep = (1.5 + 0.6 * t)
+                            * (1.0 - ford).powf(1.4);
+                        pts.push((x, y, deep, ford));
+                    }
+                    paint_river_channel(&mut terrain,
+                        &mut rank, &mut protected_cells,
+                        w, h, &pts, shallow, 0.8, bank,
+                        Terrain::Riverbank, None);
+                }
+            }
+            // main stem
+            let mut pts = vec![];
+            let mut yf = -4.0f32;
+            while yf <= h as f32 + 4.0 {
+                let (deep, ford) = deep_at(yf);
+                pts.push((cx_at(yf), yf, deep, ford));
+                yf += 1.0;
+            }
+            let (sand_strip, bank_band, bank_kind, outer) =
+                match feature.as_str() {
+                    "canyon" => (0.0, 2.4, Terrain::Rock,
+                                 None),
+                    "delta" => (0.8, bank,
+                                Terrain::Riverbank, None),
+                    // glacier: snow shore beyond the
+                    // riverbank band (bank itself stays
+                    // visible, never a white outline)
+                    "glacier" => (0.0, bank,
+                        Terrain::Riverbank,
+                        Some((1.6, Terrain::Snow))),
+                    _ => (0.0, bank, Terrain::Riverbank,
+                          None),
+                };
+            paint_river_channel(&mut terrain, &mut rank,
+                &mut protected_cells, w, h, &pts,
+                shallow, sand_strip, bank_band, bank_kind,
+                outer);
+            // sandbar / river islands: elongated ellipse,
+            // sand rim + grass core, clear of the camp
+            // ford so the crossing stays open
+            let islands: &[(f32, f32, f32)] =
+                match feature.as_str() {
+                    "island" => &[(-24.0, 10.0, 1.7),
+                                  (26.0, 11.0, 1.8)],
+                    "confluence" | "river" | "delta" =>
+                        &[(28.0, 8.0, 1.4)],
+                    _ => &[],
+                };
+            for &(dy, half_len, half_wid) in islands {
+                let cy = camp_y as f32 + dy;
+                let cx = cx_at(cy);
+                let (ya, yb) = ((cy - half_len - 1.0)
+                    as i32, (cy + half_len + 1.0) as i32);
+                let (xa, xb) = ((cx - half_wid - 1.0)
+                    as i32, (cx + half_wid + 1.0) as i32);
+                for y in ya..=yb { for x in xa..=xb {
+                    if x < 0 || y < 0 || x >= w || y >= h {
+                        continue;
+                    }
+                    // island follows the meander
+                    let lx = x as f32 + 0.5 - cx_at(y as f32);
+                    let ly = y as f32 + 0.5 - cy;
+                    let d = ((lx / half_wid).powi(2)
+                        + (ly / half_len).powi(2)).sqrt();
+                    if d <= 1.0 {
+                        let i = (y * w + x) as usize;
+                        terrain[i] = if d <= 0.55 {
+                            Terrain::Grass
+                        } else { Terrain::Sand };
+                        protected_cells.insert((x, y));
+                    }
+                }}
+            }
+            // source / glacier spring pool at the north
+            // end: shallow ellipse with a deep centre
+            if matches!(feature.as_str(),
+                        "source" | "glacier") {
+                let (cx, cy) = (cx_at(8.0), 8.0f32);
+                for y in 2..=14 { for x in
+                    (cx as i32 - 6)..=(cx as i32 + 6) {
+                    if x < 0 || y < 0 || x >= w || y >= h {
+                        continue;
+                    }
+                    let lx = x as f32 + 0.5 - cx;
+                    let ly = y as f32 + 0.5 - cy;
+                    let d = ((lx / 3.4).powi(2)
+                        + (ly / 5.0).powi(2)).sqrt();
+                    if d <= 1.0 {
+                        terrain[(y * w + x) as usize] =
+                            if d <= 0.4 {
+                                Terrain::DeepWater
+                            } else {
+                                Terrain::ShallowWater
+                            };
+                    }
+                }}
             }
         }
         if map_type == "coast" {
@@ -2170,11 +3185,22 @@ impl Sim {
                 let shore = w - (w / 6)
                     + (3.0 * ((y as f32) * 0.07 + phase).sin()) as i32;
                 for x in shore.max(camp_x + 18)..w {
-                    terrain[(y * w + x) as usize] =
+                    let i = (y * w + x) as usize;
+                    // delta distributary mouths stay open
+                    // through the beach into the sea
+                    if matches!(terrain[i],
+                        Terrain::DeepWater
+                        | Terrain::ShallowWater) {
+                        continue;
+                    }
+                    terrain[i] =
                         if x < shore + 2 { Terrain::Sand }
                         else if x < shore + 5 {
                             Terrain::ShallowWater }
                         else { Terrain::DeepWater };
+                    if terrain[i] == Terrain::Sand {
+                        protected_cells.insert((x, y));
+                    }
                 }
             }
         }
@@ -2182,12 +3208,19 @@ impl Sim {
             // T-CORE-15 (Hu: 雪原根本沒雪): snow is the surface,
             // not just a temperature delta. Grass/dirt/sand all
             // become snow terrain (code 7); water stays water.
-            for t in terrain.iter_mut() {
+            // riverbank + protected sandbars/islands keep
+            // their shore colour -- snow never paints a
+            // white outline around the river (T-WEB-112)
+            for y in 0..h { for x in 0..w {
+                if protected_cells.contains(&(x, y)) {
+                    continue;
+                }
+                let t = &mut terrain[(y * w + x) as usize];
                 if matches!(t, Terrain::Grass | Terrain::Dirt
                             | Terrain::Sand) {
                     *t = Terrain::Snow;
                 }
-            }
+            }}
         }
         if map_type == "desert" {
             // T-CORE-34 (Hu: 沙漠怎麼都是綠地): same class of
@@ -2249,6 +3282,9 @@ impl Sim {
                     continue;
                 }
                 let i = (y * w + x) as usize;
+                if protected_cells.contains(&(x, y)) {
+                    continue;
+                }
                 if !matches!(terrain[i], Terrain::Grass
                         | Terrain::Dirt | Terrain::Sand
                         | Terrain::Snow) { continue; }
@@ -2284,7 +3320,8 @@ impl Sim {
                     if j >= 6 && hash(k as i32, j as i32,
                         0x4B4E_4F4C_4C00_0001) < 0.45 { continue; }
                     let (x, y) = (camp_x + dx + ox, camp_y + dy + oy);
-                    if x >= 0 && x < w && y >= 0 && y < h {
+                    if x >= 0 && x < w && y >= 0 && y < h
+                        && !protected_cells.contains(&(x, y)) {
                         let i = (y * w + x) as usize;
                         if matches!(terrain[i], Terrain::Grass
                                 | Terrain::Dirt | Terrain::Sand
@@ -2300,6 +3337,11 @@ impl Sim {
             for y in 0..h { for x in 0..w {
                 let i = (y * w + x) as usize;
                 if terrain[i] != Terrain::Rock { continue; }
+                // canyon walls are the river's banks, not
+                // mountain spill -- never cleared
+                if protected_cells.contains(&(x, y)) {
+                    continue;
+                }
                 // irregular bank setback: always clear within 1,
                 // clear at distance 2 only where hash says so --
                 // no straight parallel cut along the river
@@ -2316,10 +3358,11 @@ impl Sim {
                 if near_water { clear.push(i); }
             }}
             for i in clear {
-                terrain[i] = if map_type == "snow" {
-                    Terrain::Snow }
-                    else if map_type == "desert" { Terrain::Sand }
-                    else { Terrain::Grass };
+                // cleared bank rock becomes fertile
+                // riverbank (desert keeps sand shore)
+                terrain[i] = if map_type == "desert" {
+                    Terrain::Sand
+                } else { Terrain::Riverbank };
             }
             // organic cleanup: drop isolated rock specks (<=1 rock
             // neighbour) and fill deep notches (>=6 rock
@@ -2328,6 +3371,9 @@ impl Sim {
             for _pass in 0..2 {
                 let mut flip: Vec<(usize, bool)> = Vec::new();
                 for y in 1..h - 1 { for x in 1..w - 1 {
+                    if protected_cells.contains(&(x, y)) {
+                        continue;
+                    }
                     let i = (y * w + x) as usize;
                     let mut rn = 0;
                     for ddy in -1..=1 { for ddx in -1..=1 {
@@ -2403,18 +3449,61 @@ impl Sim {
                         terrain[i] = Terrain::Sand;
                     }
                 }}
-                for dy in -4..=4 { for dx in -4..=4 {
-                    let d2 = dx * dx + dy * dy;
-                    let edge = ((cx + dx) * 31 + (cy + dy) * 17
-                        + seed as i32).rem_euclid(5);
-                    if d2 <= 10 || (d2 <= 13 && edge < 2) {
+                // rotated ellipse pool, deep centre
+                // (T-WEB-112; same language as ponds)
+                let ang = (seed % 628) as f32 / 100.0;
+                let (ca, sa) = (ang.cos(), ang.sin());
+                for dy in -5..=5 { for dx in -5..=5 {
+                    let (lx, ly) = (dx as f32 * ca
+                            + dy as f32 * sa,
+                        -dx as f32 * sa + dy as f32 * ca);
+                    let theta = ly.atan2(lx);
+                    let edge = 1.0
+                        + 0.14 * (theta * 3.0 + ang).sin();
+                    let d = ((lx / (4.2 * edge)).powi(2)
+                        + (ly / (3.0 * edge)).powi(2)).sqrt();
+                    if d <= 1.0 {
                         terrain[((cy + dy) * w + cx + dx)
-                            as usize] = Terrain::ShallowWater;
+                            as usize] = if d <= 0.4 {
+                                Terrain::DeepWater
+                            } else {
+                                Terrain::ShallowWater
+                            };
                     }
                 }}
             }
             Self::desert_oasis_soil(&mut terrain, w, h,
                                     &Default::default());
+        }
+        // Riverbank outer ring (T-WEB-112): every land
+        // cell touching river/pond water becomes fertile
+        // riverbank, except protected sandbars / delta
+        // sand / beach and the desert oasis soil logic.
+        if map_type != "desert" {
+            let mut bank_cells = vec![];
+            for y in 0..h { for x in 0..w {
+                let i = (y * w + x) as usize;
+                if protected_cells.contains(&(x, y)) {
+                    continue;
+                }
+                if !matches!(terrain[i], Terrain::Grass
+                        | Terrain::Dirt | Terrain::Sand
+                        | Terrain::Snow) { continue; }
+                let near_water = [(1,0),(-1,0),(0,1),(0,-1)]
+                    .iter().any(|(dx, dy)| {
+                        let (nx, ny) = (x + dx, y + dy);
+                        nx >= 0 && nx < w && ny >= 0
+                            && ny < h
+                            && matches!(terrain[(ny * w + nx)
+                                    as usize],
+                                Terrain::ShallowWater
+                                | Terrain::DeepWater)
+                    });
+                if near_water { bank_cells.push(i); }
+            }}
+            for i in bank_cells {
+                terrain[i] = Terrain::Riverbank;
+            }
         }
         let mut objects = vec![None; area_cells];
         for _ in 0..scaled(880, tree_f) {
@@ -2604,17 +3693,25 @@ impl Sim {
                 // the nearest dry cell and grow knoll arms
                 let mut spot = (camp_x + dx, camp_y + dy);
                 if matches!(sim.terrain_at(spot.0, spot.1),
-                        Terrain::ShallowWater | Terrain::DeepWater) {
-                    for (ox, oy) in [(0,3),(3,0),(-3,0),(0,-3),
-                            (3,3),(-3,3),(3,-3),(-3,-3),(0,6),
-                            (6,0),(-6,0),(0,-6)] {
+                        Terrain::ShallowWater | Terrain::DeepWater
+                        | Terrain::Riverbank) {
+                    // shift toward camp first so the
+                    // guaranteed node stays near camp
+                    let toward = if dx < 0 { 1 } else { -1 };
+                    for (ox, oy) in [(3 * toward,0),
+                            (4 * toward,0),(3 * toward,3),
+                            (3 * toward,-3),(0,3),(0,-3),
+                            (5 * toward,0),(-3,3),(3,3),
+                            (-3,-3),(3,-3),(0,6),(6,0),
+                            (-6,0),(0,-6)] {
                         let cand = (camp_x + dx + ox,
                                     camp_y + dy + oy);
                         if sim.in_bounds(cand.0, cand.1)
                             && !matches!(sim.terrain_at(cand.0,
                                     cand.1),
                                 Terrain::ShallowWater
-                                | Terrain::DeepWater) {
+                                | Terrain::DeepWater
+                                | Terrain::Riverbank) {
                             spot = cand; break;
                         }
                     }
@@ -2693,7 +3790,8 @@ impl Sim {
                         }
                         if matches!(sim.terrain_at(x, y),
                             Terrain::ShallowWater
-                            | Terrain::DeepWater | Terrain::Floor) {
+                            | Terrain::DeepWater | Terrain::Floor
+                            | Terrain::Riverbank) {
                             continue;
                         }
                         if used.contains(&(x, y)) { continue; }
@@ -2839,7 +3937,7 @@ impl Sim {
         sim.spawn_initial_animals(seed);
         for (i, name) in ["Mei", "Jun", "Ada"].iter().enumerate() {
             sim.pawns.push(Pawn {
-                id: i as u32, char_index: None, char_id: None, name: name.to_string(),
+                id: i as u32, char_index: None, char_id: None, appearance: Appearance::default(), name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
                 work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, social_memories: vec![], player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0, partner_id: None, bond_kind: String::new(), bond_since: 0, grudges: vec![], last_bond_proposal_tick: 0, last_duel_tick: 0,
@@ -2853,6 +3951,12 @@ impl Sim {
             }
             sim.pawns[i].work_priorities =
                 seeded_work_priorities(&a.skills);
+            // generated look from its background pool; separate
+            // stream so the attribute roll above is unchanged
+            let mut arng = Rng::new(seed ^ 0xA99E_0000
+                ^ (i as u64).wrapping_mul(0x9E37_79B9));
+            sim.pawns[i].appearance = generate_appearance(
+                &mut arng, "", &a.background);
             sim.pawns[i].attr = Some(a);
         }
         sim.rebuild_spatial_indexes();
@@ -2880,6 +3984,14 @@ impl Sim {
     /// None = impassable (blocking object or out of bounds).
     pub fn move_cost_at(&self, x: i32, y: i32) -> Option<f32> {
         if !self.in_bounds(x, y) { return None; }
+        // bridge deck spans water at road-like cost; the
+        // terrain underneath stays water, so demolishing
+        // the bridge restores the impassable river
+        if self.object_at(x, y) == Some(ObjKind::Bridge)
+            && matches!(self.terrain_at(x, y),
+                Terrain::DeepWater | Terrain::ShallowWater) {
+            return Some(self.params.terrain.bridge);
+        }
         if matches!(self.terrain_at(x, y), Terrain::DeepWater | Terrain::Rock) { return None; }
         let base = self.terrain_at(x, y).base_cost(&self.params.terrain);
         match self.object_at(x, y) {
@@ -4730,6 +5842,7 @@ impl Sim {
             Terrain::DeepWater => a.fertility_deep_water,
             Terrain::Snow => a.fertility_snow,
             Terrain::Rock => a.fertility_rock,
+            Terrain::Riverbank => a.fertility_riverbank,
         }
     }
     pub fn crop_at(&self, x: i32, y: i32) -> Option<&CropPlant> {
@@ -7532,7 +8645,11 @@ impl Sim {
                                 | Some(ObjKind::SleepingBag))))));
             if needs_move {
                 let terrain_factor = match self.terrain_at(px, py) {
-                    Terrain::ShallowWater => (1.0 / self.params.terrain.shallow_water.max(1.0)).min(0.45),
+                    // wading is slow; riverbank walks at
+                    // RW 76% (cost 1.32 in params)
+                    Terrain::ShallowWater => (1.0 / self.params.terrain.shallow_water.max(1.0)).min(0.35),
+                    Terrain::Riverbank => 1.0
+                        / self.params.terrain.riverbank.max(1.0),
                     Terrain::Sand => 0.90,
                     _ => 1.0,
                 };
@@ -7905,7 +9022,14 @@ impl Sim {
                             .sum::<i64>();
                         let give = (*count).min(need.max(0));
                         *self.blueprints[bid].delivered.entry(item.clone()).or_insert(0) += give;
-                        if count - give > 0 { self.spawn_item(item, count - give, job.tx, job.ty); }
+                        if count - give > 0 {
+                            // overflow at the pawn's feet
+                            // (bridge blueprints sit on water)
+                            let (px, py) = (self.pawns[pi].x,
+                                            self.pawns[pi].y);
+                            self.spawn_item(item, count - give,
+                                            px, py);
+                        }
                         self.emit("blueprint_delivered", Some(self.pawns[pi].id),
                                   &[("item", item.clone()), ("count", give.to_string())]);
                     } else if (item == "raw_water" || item == "clean_water")
@@ -8540,6 +9664,10 @@ impl Sim {
                     self.resolve_incident("equipment_failure",
                         job.tx, job.ty);
                 }
+                self.designations.retain(|d| !(d.x == job.tx
+                    && d.y == job.ty
+                    && matches!(d.kind.as_str(),
+                        "maintain" | "repair")));
                 self.emit("object_maintained", Some(self.pawns[pi].id),
                     &[("x", job.tx.to_string()),
                       ("y", job.ty.to_string())]);
@@ -8760,14 +9888,18 @@ impl Sim {
         out
     }
     fn pawn_groups_json(&self, p: &Pawn) -> Vec<serde_json::Value> {
-        Self::pawn_group_ids(p).into_iter().map(|(kind, id)| {
+        // T-WEB-111: a 1-person "group" is not a group (Hu
+        // screenshot: 工作群組・搬運（1人）凝聚力 0). Same >=2
+        // rule social_groups_snapshot already applied.
+        Self::pawn_group_ids(p).into_iter().filter_map(|(kind, id)| {
             let members = self.group_member_ids(kind, &id);
-            serde_json::json!({
+            if members.len() < 2 { return None; }
+            Some(serde_json::json!({
                 "kind": kind, "id": id,
                 "label": self.group_label(kind, &id),
                 "members": members.len(),
                 "cohesion": self.group_cohesion(&members),
-            })
+            }))
         }).collect()
     }
     /// Group conversation at a gathering (T-CORE-39). Speaker
@@ -10108,6 +11240,20 @@ impl Sim {
             if let Some(c) = &p.clothing {
                 for b in c.bytes() { mix(b); }
             }
+            // T-ART-10 appearance is authoritative state
+            for v in [&p.appearance.body, &p.appearance.skin,
+                      &p.appearance.hair,
+                      &p.appearance.hair_color,
+                      &p.appearance.clothing_style,
+                      &p.appearance.clothing_color,
+                      &p.appearance.hat] {
+                for b in v.bytes() { mix(b); }
+                mix(0);
+            }
+            mix(p.appearance.custom as u8);
+            if let Some(pr) = &p.appearance.preset {
+                for b in pr.bytes() { mix(b); }
+            }
             for b in p.medical_policy.bytes() { mix(b); }
             for b in ((p.move_acc * 1000.0) as i64).to_le_bytes() {
                 mix(b);
@@ -10211,6 +11357,17 @@ impl Sim {
                 for t in &pv.traits {
                     for b in t.bytes() { mix(b); }
                 }
+                for v in [&pv.appearance.body,
+                          &pv.appearance.skin,
+                          &pv.appearance.hair,
+                          &pv.appearance.hair_color,
+                          &pv.appearance.clothing_style,
+                          &pv.appearance.clothing_color,
+                          &pv.appearance.hat] {
+                    for b in v.bytes() { mix(b); }
+                    mix(0);
+                }
+                mix(pv.appearance.custom as u8);
             }
         }
         for r in &self.resources {
@@ -10370,6 +11527,7 @@ impl Sim {
             for b in e.seed.to_le_bytes() { mix(b); }
             for b in e.depart_tick.to_le_bytes() { mix(b); }
             for b in e.biome.bytes() { mix(b); }
+            for b in e.river_feature.bytes() { mix(b); }
             if let Some(t) = e.recall_tick {
                 for b in t.to_le_bytes() { mix(b); }
             }
@@ -10440,6 +11598,7 @@ impl Sim {
             for b in m.world_y.to_le_bytes() { mix(b); }
             for b in m.kind.bytes() { mix(b); }
             for b in m.danger.to_le_bytes() { mix(b); }
+            for b in m.river_feature.bytes() { mix(b); }
         }
         for b in self.next_event_tick.to_le_bytes() { mix(b); }
         for b in self.event_seq.to_le_bytes() { mix(b); }
@@ -12921,6 +14080,7 @@ impl Sim {
         serde_json::json!({
             "id": p.id, "name": p.name,
             "char_index": p.char_index, "char_id": p.char_id,
+            "appearance": p.appearance.to_json(),
             "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
             "background": p.attr.as_ref().map(|a| a.background.clone()),
             "origin_source": p.attr.as_ref().map(|a| a.origin_source.clone()),
@@ -13117,6 +14277,7 @@ impl Sim {
             "stock": self.stock_map(),
             "pawns": self.pawns_snapshot(),
             "character_pool": self.character_pool_snapshot(),
+            "appearance_defs": appearance_defs_snapshot(),
             "research": self.research_snapshot(),
             "power": self.power_snapshot_with(&networks),
             "wires": wires_snapshot,
@@ -13207,7 +14368,15 @@ impl Sim {
                 || i.status == "pending"
                 || (i.kind == "refugee"
                     && i.phase == "leaving"))
-            .map(|i| serde_json::to_value(i).unwrap_or(serde_json::Value::Null))
+            .map(|i| {
+                let mut v = serde_json::to_value(i)
+                    .unwrap_or(serde_json::Value::Null);
+                if let Some(pv) = &i.preview {
+                    v["preview"]["appearance"] =
+                        pv.appearance.to_json();
+                }
+                v
+            })
             .collect()
     }
 
@@ -13901,6 +15070,267 @@ mod tests {
                 before);
             assert_eq!(sim.character_pool.len(), 8);
         }
+    }
+
+    #[test]
+    fn appearance_presets_map_eight_characters() {
+        // T-ART-10: opening cast wears its preset (custom=false,
+        // preset=char_id, char_index mapping unchanged) and the
+        // snapshot carries ids + resolved hex for tinting.
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters(CHARACTERS).unwrap();
+        assert_eq!(sim.pawns.len(), 8);
+        for (i, p) in sim.pawns.iter().enumerate() {
+            assert_eq!(p.char_index, Some(i as u32));
+            assert_eq!(p.appearance,
+                appearance_preset(i as u32).unwrap(),
+                "pawn {i}");
+            assert!(!p.appearance.custom);
+            assert_eq!(p.appearance.preset.as_deref(),
+                p.char_id.as_deref());
+        }
+        let snap = sim.snapshot();
+        let a = &snap["pawns"][6]["appearance"];
+        for k in ["body", "skin", "skin_hex", "hair",
+                  "hair_color", "hair_hex", "clothing_style",
+                  "clothing_color", "clothing_hex", "hat",
+                  "custom", "preset"] {
+            assert!(!a[k].is_null(), "missing {k}: {a}");
+        }
+        assert_eq!(a["preset"], "elena_voss");
+        assert_eq!(a["custom"], false);
+        assert!(a["skin_hex"].as_str().unwrap()
+            .starts_with('#'));
+        // defs ride the full snapshot for the inspector, and
+        // every name_key resolves in both core locales
+        let defs = &snap["appearance_defs"];
+        assert_eq!(defs["presets"].as_array().unwrap().len(), 8);
+        assert!(!defs["hair_styles"].as_array().unwrap()
+            .is_empty());
+        let zh: BTreeMap<String, String> = serde_json::from_str(
+            include_str!("../locales/zh-Hant.json")).unwrap();
+        let en: BTreeMap<String, String> = serde_json::from_str(
+            include_str!("../locales/en.json")).unwrap();
+        let d = appearance_defs();
+        for opts in [&d.body_types, &d.skin_tones,
+                     &d.hair_styles, &d.hair_colors,
+                     &d.clothing_styles, &d.clothing_colors,
+                     &d.hats] {
+            for o in opts {
+                assert!(zh.contains_key(&o.name_key),
+                    "zh missing {}", o.name_key);
+                assert!(en.contains_key(&o.name_key),
+                    "en missing {}", o.name_key);
+            }
+        }
+        // generated opening trio: custom, no preset impersonation
+        let gen = Sim::new_with_size(42, 100, 100);
+        for p in &gen.pawns {
+            assert!(p.appearance.custom);
+            assert!(p.appearance.preset.is_none());
+            assert!(!p.appearance.is_empty());
+        }
+    }
+
+    #[test]
+    fn appearance_generation_deterministic_and_coherent() {
+        let mk = |seed: u64, source: &str, bg: &str| {
+            generate_appearance(&mut Rng::new(seed), source, bg)
+        };
+        assert_eq!(mk(7, "native", "farmer"),
+                   mk(7, "native", "farmer"));
+        assert_ne!(mk(7, "native", "farmer"),
+                   mk(8, "native", "farmer"));
+        // native pools stay warm / braided-or-tied; cryopod
+        // pools stay cool / capped-or-short, across many seeds
+        for seed in 0..64u64 {
+            let n = mk(seed, "native", "");
+            assert!(n.custom && n.preset.is_none());
+            assert!(["rust", "ochre", "olive", "sand",
+                      "brown", "crimson"]
+                .contains(&n.clothing_color.as_str()), "{n:?}");
+            assert!(["braid", "ponytail", "long", "short",
+                      "bun"].contains(&n.hair.as_str()),
+                "{n:?}");
+            let c = mk(seed, "cryopod", "");
+            assert!(["slate", "navy", "teal", "charcoal",
+                      "cream", "sage"]
+                .contains(&c.clothing_color.as_str()), "{c:?}");
+            assert!(["buzz", "short", "bob", "ponytail",
+                      "messy"].contains(&c.hair.as_str()),
+                "{c:?}");
+            assert!(["porcelain", "light", "tan"]
+                .contains(&c.skin.as_str()), "{c:?}");
+        }
+        // background narrows further: farmers get sun hats
+        for seed in 0..32u64 {
+            let f = mk(seed, "native", "farmer");
+            assert!(["wide_brim", "headscarf", "none"]
+                .contains(&f.hat.as_str()), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn refugee_appearance_preview_matches_accept() {
+        for chance in [0.0f32, 1.0] {
+            let mut sim = Sim::new_with_size(42, 100, 100);
+            sim.params.events.refugee_cryopod_chance = chance;
+            let id = sim.spawn_refugee();
+            let pv = sim.incidents.iter()
+                .find(|i| i.id == id).unwrap()
+                .preview.clone().unwrap();
+            assert!(pv.appearance.custom);
+            assert!(pv.appearance.preset.is_none());
+            assert!(!pv.appearance.is_empty());
+            // snapshot incident preview carries the same shape
+            let snap = sim.snapshot();
+            let inc = snap["incidents"].as_array().unwrap()
+                .iter().find(|i| i["id"] == id).unwrap();
+            assert_eq!(inc["preview"]["appearance"]["hair"],
+                pv.appearance.hair.as_str());
+            assert!(inc["preview"]["appearance"]["skin_hex"]
+                .as_str().unwrap().starts_with('#'));
+            // deterministic: same seed -> same preview look
+            let mut sim2 = Sim::new_with_size(42, 100, 100);
+            sim2.params.events.refugee_cryopod_chance = chance;
+            let id2 = sim2.spawn_refugee();
+            assert_eq!(sim2.incidents.iter()
+                .find(|i| i.id == id2).unwrap()
+                .preview.as_ref().unwrap().appearance,
+                pv.appearance);
+            // accept copies it verbatim, char_index stays None
+            let r = sim.apply_incident_cmd(&serde_json::json!(
+                {"op": "accept_refugee", "id": id})).unwrap();
+            let pid = r["pawn_id"].as_u64().unwrap() as u32;
+            let p = sim.pawns.iter()
+                .find(|p| p.id == pid).unwrap();
+            assert_eq!(p.char_index, None);
+            assert_eq!(p.appearance, pv.appearance);
+        }
+    }
+
+    #[test]
+    fn appearance_old_save_backfill() {
+        // preset cast + one accepted refugee, then strip every
+        // appearance (pre-T-ART-10 save shape)
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters(CHARACTERS).unwrap();
+        let id = sim.spawn_refugee();
+        sim.apply_incident_cmd(&serde_json::json!(
+            {"op": "accept_refugee", "id": id})).unwrap();
+        let mut v: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        for pawn in v["pawns"].as_array_mut().unwrap() {
+            pawn.as_object_mut().unwrap()
+                .remove("appearance");
+        }
+        let load = |v: &serde_json::Value| {
+            let mut s = sim_with_char_locale(7);
+            s.load_json(&v.to_string()).unwrap();
+            s
+        };
+        let loaded = load(&v);
+        for (i, p) in loaded.pawns[..8].iter().enumerate() {
+            assert_eq!(p.appearance,
+                appearance_preset(i as u32).unwrap(),
+                "preset pawn {i}");
+        }
+        let refugee = loaded.pawns.last().unwrap();
+        assert_eq!(refugee.char_index, None);
+        assert!(refugee.appearance.custom);
+        assert!(refugee.appearance.preset.is_none());
+        assert!(!refugee.appearance.is_empty());
+        // deterministic: loading the same old save twice agrees
+        assert_eq!(load(&v).pawns.last().unwrap().appearance,
+                   refugee.appearance);
+        // even older: no char_index/char_id either -> id%8
+        // backfill runs first, then the matching preset
+        let mut v2 = v.clone();
+        for pawn in v2["pawns"].as_array_mut().unwrap()
+            .iter_mut().take(8) {
+            let o = pawn.as_object_mut().unwrap();
+            o.remove("char_index");
+            o.remove("char_id");
+        }
+        let loaded2 = load(&v2);
+        assert_eq!(loaded2.pawns[6].char_index, Some(6));
+        assert_eq!(loaded2.pawns[6].appearance.preset
+            .as_deref(), Some("elena_voss"));
+        // old refugee preview without appearance backfills too
+        let mut sim3 = Sim::new_with_size(42, 100, 100);
+        let id3 = sim3.spawn_refugee();
+        let mut v3: serde_json::Value =
+            serde_json::from_str(&sim3.save_json()).unwrap();
+        for inc in v3["incidents"].as_array_mut().unwrap() {
+            if let Some(pv) = inc["preview"].as_object_mut() {
+                pv.remove("appearance");
+            }
+        }
+        let mut loaded3 = Sim::new_with_size(7, 100, 100);
+        loaded3.load_json(&v3.to_string()).unwrap();
+        let pv = loaded3.incidents.iter()
+            .find(|i| i.id == id3).unwrap()
+            .preview.as_ref().unwrap();
+        assert!(!pv.appearance.is_empty());
+        assert!(pv.appearance.custom);
+    }
+
+    #[test]
+    fn set_appearance_command_validates() {
+        let mut sim = sim_with_char_locale(42);
+        sim.load_characters(CHARACTERS).unwrap();
+        let hash0 = sim.state_hash();
+        let r = sim.apply_pawn_cmd(&serde_json::json!(
+            {"op": "set_appearance", "pawn_id": 6,
+             "field": "hair", "value": "braid"})).unwrap();
+        assert_eq!(r["appearance"]["hair"], "braid");
+        // editing a preset flips custom, keeps preset origin
+        assert_eq!(r["appearance"]["custom"], true);
+        assert_eq!(r["appearance"]["preset"], "elena_voss");
+        assert_ne!(sim.state_hash(), hash0);
+        // hat clears with null
+        let r = sim.apply_pawn_cmd(&serde_json::json!(
+            {"op": "set_appearance", "pawn_id": 3,
+             "field": "hat", "value": null})).unwrap();
+        assert_eq!(r["appearance"]["hat"], "none");
+        // invalid value / field / pawn: Err, state untouched
+        let before = sim.pawns[6].appearance.clone();
+        for bad in [
+            serde_json::json!({"op": "set_appearance",
+                "pawn_id": 6, "field": "hair",
+                "value": "rainbow_mohawk_xl"}),
+            serde_json::json!({"op": "set_appearance",
+                "pawn_id": 6, "field": "shoes",
+                "value": "boots"}),
+            serde_json::json!({"op": "set_appearance",
+                "pawn_id": 999, "field": "hair",
+                "value": "bun"}),
+            serde_json::json!({"op": "set_appearance",
+                "pawn_id": 6, "field": "hair"}),
+        ] {
+            assert!(sim.apply_pawn_cmd(&bad).is_err(), "{bad}");
+            assert_eq!(sim.pawns[6].appearance, before);
+        }
+        // batch object form is atomic on validation failure
+        assert!(sim.apply_pawn_cmd(&serde_json::json!(
+            {"op": "set_appearance", "pawn_id": 6,
+             "appearance": {"hair": "long",
+                            "skin": "green"}})).is_err());
+        assert_eq!(sim.pawns[6].appearance, before);
+        let r = sim.apply_pawn_cmd(&serde_json::json!(
+            {"op": "set_appearance", "pawn_id": 6,
+             "appearance": {"hair": "long",
+                            "clothing_color": "crimson"}}))
+            .unwrap();
+        assert_eq!(r["appearance"]["hair"], "long");
+        assert_eq!(r["appearance"]["clothing_hex"], "#9e3440");
+        // edited look survives save/load
+        let saved = sim.save_json();
+        let mut loaded = sim_with_char_locale(7);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.pawns[6].appearance,
+                   sim.pawns[6].appearance);
+        assert_eq!(loaded.state_hash(), sim.state_hash());
     }
 
     #[test]
@@ -20282,6 +21712,456 @@ mod tests {
     }
 
     #[test]
+    fn world_rivers_features_and_sites() {
+        // T-WEB-112: deterministic network, every RW
+        // feature appears across seeds, sites land on
+        // feature tiles with water resources
+        let p = Params::default().expedition;
+        let mut seen: std::collections::BTreeSet<String>
+            = Default::default();
+        for seed in [1u64, 7, 42, 99, 12345, 2027] {
+            let rivers = world_rivers(seed, &p);
+            assert!(!rivers.is_empty(), "seed {seed}");
+            assert_eq!(rivers, world_rivers(seed, &p),
+                "deterministic seed {seed}");
+            for r in &rivers {
+                assert!(matches!(r.feature.as_str(),
+                    "river" | "confluence" | "delta"
+                    | "source" | "island" | "glacier"
+                    | "canyon"), "{}", r.feature);
+                assert!(r.width > 0.0 && r.width <= 3.8);
+                seen.insert(r.feature.clone());
+            }
+        }
+        for f in ["river", "confluence", "delta", "source",
+                  "island", "glacier", "canyon"] {
+            assert!(seen.contains(f),
+                "feature {f} never generated: {seen:?}");
+        }
+        // feature sites guaranteed when reachable
+        let maps = generate_world_maps(42, "plains", &p);
+        let rivers = world_rivers(42, &p);
+        for f in ["confluence", "delta", "source",
+                  "glacier", "canyon", "island"] {
+            if rivers.iter().any(|r| r.feature == f) {
+                assert!(maps.iter().any(|m|
+                    m.river_feature == f
+                    && m.status != "home"),
+                    "no site on {f}: {:?}",
+                    maps.iter().map(|m|
+                        &m.river_feature).collect::<Vec<_>>());
+            }
+        }
+        for m in &maps {
+            if !m.river_feature.is_empty()
+                && m.status != "home" {
+                assert!(m.known_resources.iter()
+                    .any(|r| r == "raw_water"),
+                    "{} site lacks raw_water", m.river_feature);
+                assert_eq!(river_feature_at(&rivers,
+                    m.world_x, m.world_y), m.river_feature,
+                    "site feature matches its world tile");
+            }
+        }
+        // home feature by map type
+        for (mt, want) in [("coast", "delta"),
+                ("snow", "glacier"), ("mountain", "canyon"),
+                ("river", "confluence"), ("desert", "")] {
+            let maps = generate_world_maps(42, mt, &p);
+            assert_eq!(maps[0].river_feature, want, "{mt}");
+        }
+        // snapshot contract
+        let sim = Sim::new_with_size(42, 100, 100);
+        let snap = sim.snapshot();
+        assert!(!snap["world_map"]["rivers"].as_array()
+            .unwrap().is_empty());
+        assert!(snap["world_map"]["home"]
+            .get("river_feature").is_some());
+        assert!(snap["maps"][0].get("river_feature")
+            .is_some());
+        let r0 = &snap["world_map"]["rivers"][0];
+        assert!(r0.get("x").is_some()
+            && r0.get("feature").is_some()
+            && r0.get("width").is_some());
+    }
+
+    #[test]
+    fn local_river_wide_profile_ford_and_features() {
+        // river map: 8-12 water cells, deep centre,
+        // shallow band, fertile riverbank, tributary
+        let sim = Sim::new_with_options(42, 250, "river");
+        let (cx, cy) = (125, 125);
+        let count_row = |sim: &Sim, y: i32,
+                         kinds: &[Terrain]| {
+            (cx - 40..cx).filter(|&x|
+                kinds.contains(&sim.terrain_at(x, y)))
+                .count()
+        };
+        let water = count_row(&sim, cy - 40,
+            &[Terrain::DeepWater, Terrain::ShallowWater]);
+        let deep = count_row(&sim, cy - 40,
+            &[Terrain::DeepWater]);
+        assert!((8..=14).contains(&water),
+            "river water width {water}");
+        assert!(deep >= 5, "deep centre width {deep}");
+        assert!(count_row(&sim, cy - 40,
+            &[Terrain::Riverbank]) >= 1,
+            "riverbank band present");
+        // tributary water northwest of camp
+        let trib = (cy - 70..cy - 20).flat_map(|y|
+            (0..cx - 22).map(move |x| (x, y)))
+            .filter(|&(x, y)| matches!(
+                sim.terrain_at(x, y),
+                Terrain::DeepWater
+                | Terrain::ShallowWater)).count();
+        assert!(trib > 40, "confluence tributary {trib}");
+        // camp dry, fetchable water, nothing stands in
+        // deep/shallow water
+        assert!(!matches!(sim.terrain_at(cx, cy),
+            Terrain::DeepWater | Terrain::ShallowWater));
+        assert!(sim.find_water_source((cx, cy), 0).is_some());
+        for y in 0..sim.h { for x in 0..sim.w {
+            if matches!(sim.terrain_at(x, y),
+                Terrain::DeepWater
+                | Terrain::ShallowWater) {
+                assert!(sim.object_at(x, y).is_none(),
+                    "object in water at {x},{y}");
+            }
+        }}
+        // ford by camp: no deep water on the ford row
+        // west of camp, and a walkable path crosses
+        assert_eq!((cx - 24..cx - 6).filter(|&x|
+            sim.terrain_at(x, cy - 1)
+                == Terrain::DeepWater).count(), 0,
+            "ford shoals deep centre");
+        // dual-grid terrain code contract 0..9
+        for (t, code) in [(Terrain::Grass, 0),
+                (Terrain::Dirt, 1), (Terrain::Floor, 2),
+                (Terrain::Road, 3), (Terrain::Sand, 4),
+                (Terrain::ShallowWater, 5),
+                (Terrain::DeepWater, 6),
+                (Terrain::Snow, 7), (Terrain::Rock, 8),
+                (Terrain::Riverbank, 9)] {
+            assert_eq!(t.code(), code);
+            assert_eq!(Terrain::from_code(code as u64), t);
+        }
+        let mut seen: std::collections::BTreeSet<(i32, i32)>
+            = [(cx, cy)].into_iter().collect();
+        let mut frontier = vec![(cx, cy)];
+        while let Some((x, y)) = frontier.pop() {
+            for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < cx - 30 || nx > cx + 5
+                    || ny < cy - 15 || ny > cy + 15 {
+                    continue;
+                }
+                if sim.walkable_at(nx, ny)
+                    && seen.insert((nx, ny)) {
+                    frontier.push((nx, ny));
+                }
+            }
+        }
+        assert!(seen.iter().any(|&(x, _)| x <= cx - 25),
+            "ford crosses to the west bank");
+        // plains river still wide with riverbank shore
+        let plains = Sim::new_with_options(42, 250,
+                                           "plains");
+        assert!(count_row(&plains, cy - 40,
+            &[Terrain::DeepWater]) >= 3);
+        assert!(count_row(&plains, cy - 40,
+            &[Terrain::DeepWater,
+              Terrain::ShallowWater]) >= 5);
+        // snow: riverbank shore survives snow conversion
+        let snow = Sim::new_with_options(42, 250, "snow");
+        let banks = (0..snow.h).flat_map(|y|
+            (0..snow.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| snow.terrain_at(x, y)
+                == Terrain::Riverbank).count();
+        assert!(banks > 100, "snow riverbanks {banks}");
+        // mountain canyon: rock walls hug the channel
+        let mtn = Sim::new_with_options(42, 250,
+                                        "mountain");
+        let rock_bank = (0..mtn.h).flat_map(|y|
+            (0..mtn.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| mtn.terrain_at(x, y)
+                == Terrain::Rock
+                && [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                    .any(|(dx, dy)| matches!(
+                        mtn.terrain_at(x + dx, y + dy),
+                        Terrain::ShallowWater
+                        | Terrain::DeepWater))).count();
+        assert!(rock_bank > 20,
+            "canyon rock banks {rock_bank}");
+        // coast delta: distributary water east of camp
+        let coast = Sim::new_with_options(42, 250,
+                                          "coast");
+        let dist = (cy + 8..cy + 48).flat_map(|y|
+            (cx + 15..cx + 85).map(move |x| (x, y)))
+            .filter(|&(x, y)| matches!(
+                coast.terrain_at(x, y),
+                Terrain::DeepWater
+                | Terrain::ShallowWater)).count();
+        assert!(dist > 40, "delta distributary {dist}");
+        // dual-grid contact pairs: desert oasis ellipse
+        // (deep centre + shallow + dirt/grass fringe on
+        // sand) and mountain rock against riverbank
+        let desert = Sim::new_with_options(42, 250,
+                                           "desert");
+        let dcnt = |kind: Terrain| (0..desert.h)
+            .flat_map(|y| (0..desert.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| desert.terrain_at(x, y)
+                == kind).count();
+        assert!(dcnt(Terrain::DeepWater) > 0,
+            "oasis deep centre");
+        assert!(dcnt(Terrain::ShallowWater) > 10);
+        assert!(dcnt(Terrain::Dirt) > 0
+            && dcnt(Terrain::Grass) > 0,
+            "oasis fertile fringe");
+        assert_eq!(dcnt(Terrain::Riverbank), 0,
+            "desert oasis keeps soil logic, no riverbank");
+        let rock_bank_pair = (0..mtn.h).flat_map(|y|
+            (0..mtn.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| mtn.terrain_at(x, y)
+                == Terrain::Rock
+                && [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                    .any(|(dx, dy)| matches!(
+                        mtn.terrain_at(x + dx, y + dy),
+                        Terrain::Riverbank
+                        | Terrain::Grass
+                        | Terrain::Snow))).count();
+        assert!(rock_bank_pair > 20,
+            "mountain contact pairs {rock_bank_pair}");
+    }
+
+    #[test]
+    fn riverbank_fertility_speed_and_bridge() {
+        let mut sim = Sim::new_with_options(42, 100,
+                                            "plains");
+        // find a riverbank + a deep cell
+        let mut bank = None;
+        let mut deep = None;
+        for y in 0..sim.h { for x in 0..sim.w {
+            if bank.is_none() && sim.terrain_at(x, y)
+                == Terrain::Riverbank { bank = Some((x, y)); }
+            if deep.is_none() && sim.terrain_at(x, y)
+                == Terrain::DeepWater { deep = Some((x, y)); }
+        }}
+        let (bx, by) = bank.expect("riverbank exists");
+        assert_eq!(Terrain::Riverbank.code(), 9);
+        assert_eq!(Terrain::from_code(9),
+                   Terrain::Riverbank);
+        assert!((sim.fertility_at(bx, by) - 1.4).abs()
+            < 0.001, "riverbank fertility 140%");
+        // clear any tree/bush so move cost is terrain-only
+        sim.set_object(bx, by, None);
+        assert!((sim.move_cost_at(bx, by).unwrap() - 1.32)
+            .abs() < 0.001, "riverbank walk cost 1.32");
+        // growing zone sows on riverbank (fertility gate)
+        assert!(sim.place_blueprint("growing", bx, by)
+            .is_ok());
+        // bridge: land rejected, water accepted
+        assert!(BUILDABLE.contains(&"bridge"));
+        assert_eq!(blueprint_category("bridge"),
+                   "structure");
+        assert_eq!(blueprint_cost("bridge", false)["plank"],
+                   3);
+        assert_eq!(blueprint_work("bridge"), 60);
+        assert_eq!(structure_kind("bridge"),
+                   Some(ObjKind::Bridge));
+        assert_eq!(kind_structure(ObjKind::Bridge),
+                   "bridge");
+        assert_eq!(ObjKind::Bridge.code(), 42);
+        assert_eq!(ObjKind::from_code(42),
+                   Some(ObjKind::Bridge));
+        let err = sim.place_blueprint("bridge", 50, 50)
+            .unwrap_err();
+        assert!(err.contains("bridge must be placed"),
+            "{err}");
+        let (dx, dy) = deep.expect("deep water exists");
+        assert_eq!(sim.move_cost_at(dx, dy), None);
+        // build a bridge row across the deep channel at
+        // a non-ford row, then path over it; demolish
+        // restores impassable water (terrain unchanged)
+        let y = 30;
+        let mut bridged = vec![];
+        for x in 0..sim.w {
+            if matches!(sim.terrain_at(x, y),
+                Terrain::DeepWater
+                | Terrain::ShallowWater) {
+                sim.set_object(x, y, Some(ObjKind::Bridge));
+                bridged.push(x);
+            }
+        }
+        assert!(!bridged.is_empty());
+        for &x in &bridged {
+            assert!((sim.move_cost_at(x, y).unwrap()
+                - sim.params.terrain.bridge).abs() < 0.001);
+            assert!(matches!(sim.terrain_at(x, y),
+                Terrain::DeepWater
+                | Terrain::ShallowWater),
+                "terrain stays water under bridge");
+        }
+        // A* crosses: next step from east bank heads west
+        // and a full walkable path exists over the deck
+        let east = *bridged.last().unwrap() + 2;
+        let west = *bridged.first().unwrap() - 2;
+        assert!(sim.walkable_at(east, y)
+            && sim.walkable_at(west, y));
+        let mut seen: std::collections::BTreeSet<(i32, i32)>
+            = [(east, y)].into_iter().collect();
+        let mut frontier = vec![(east, y)];
+        while let Some((x, yy)) = frontier.pop() {
+            for (ddx, ddy) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                let (nx, ny) = (x + ddx, yy + ddy);
+                if nx < west - 2 || nx > east + 2
+                    || ny < y - 3 || ny > y + 3 {
+                    continue;
+                }
+                if sim.walkable_at(nx, ny)
+                    && seen.insert((nx, ny)) {
+                    frontier.push((nx, ny));
+                }
+            }
+        }
+        assert!(seen.contains(&(west, y)),
+            "bridge path crosses deep water");
+        // blueprint placement on deep water is accepted
+        // and construction from the bank completes it
+        let mut sim2 = Sim::new_with_options(42, 100,
+                                             "plains");
+        seed_stock(&mut sim2);
+        sim2.spawn_item("plank", 10, 50, 50);
+        let (dx2, dy2) = (0..sim2.h).flat_map(|yy|
+            (0..sim2.w).map(move |x| (x, yy)))
+            .find(|&(x, yy)| sim2.terrain_at(x, yy)
+                == Terrain::DeepWater
+                && [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                    .any(|(ddx, ddy)|
+                        sim2.walkable_at(x + ddx,
+                                         yy + ddy)))
+            .expect("deep cell with walkable bank");
+        let bid = sim2.place_blueprint("bridge", dx2, dy2)
+            .unwrap();
+        for _ in 0..3000 {
+            if sim2.blueprints[bid as usize].done { break; }
+            sim2.step();
+        }
+        assert!(sim2.blueprints[bid as usize].done,
+            "bridge built from the bank");
+        assert_eq!(sim2.object_at(dx2, dy2),
+                   Some(ObjKind::Bridge));
+        assert!(sim2.move_cost_at(dx2, dy2).is_some());
+        // demolish: deck goes, water impassable again
+        sim2.designate("demolish", dx2, dy2).unwrap();
+        for _ in 0..3000 {
+            if sim2.object_at(dx2, dy2).is_none() { break; }
+            sim2.step();
+        }
+        assert_eq!(sim2.object_at(dx2, dy2), None,
+            "bridge demolished");
+        assert_eq!(sim2.terrain_at(dx2, dy2),
+                   Terrain::DeepWater);
+        assert_eq!(sim2.move_cost_at(dx2, dy2), None);
+    }
+
+    #[test]
+    fn expedition_river_feature_terrain() {
+        let count = |terrain: &[Terrain], kind: Terrain| {
+            terrain.iter().filter(|t| **t == kind).count()
+        };
+        let mut deep_counts = BTreeMap::new();
+        for feature in ["river", "confluence", "delta",
+                        "source", "island", "glacier",
+                        "canyon"] {
+            let biome = match feature {
+                "glacier" => "tundra",
+                "canyon" => "highlands",
+                "delta" => "coast",
+                _ => "wetlands",
+            };
+            let (terrain, _) = Sim::expedition_terrain(
+                7, feature, biome);
+            assert_eq!(terrain.len(), 1600);
+            let deep = count(&terrain,
+                             Terrain::DeepWater);
+            deep_counts.insert(feature, deep);
+            assert!(deep > 10, "{feature} deep {deep}");
+            assert!(count(&terrain,
+                          Terrain::ShallowWater) > 10,
+                "{feature} shallow band");
+            match feature {
+                "canyon" => assert!(
+                    count(&terrain, Terrain::Rock) > 40,
+                    "canyon rock walls"),
+                "glacier" => assert!(
+                    count(&terrain, Terrain::Snow) > 100,
+                    "glacier snow banks"),
+                "delta" => assert!(
+                    count(&terrain, Terrain::Sand) > 20,
+                    "delta sand strips"),
+                _ => assert!(
+                    count(&terrain, Terrain::Riverbank)
+                        > 10, "{feature} riverbank"),
+            }
+            // deterministic
+            let (again, _) = Sim::expedition_terrain(
+                7, feature, biome);
+            assert_eq!(terrain, again);
+        }
+        // confluence carries more water than a plain
+        // river; source tapers north -> south
+        assert!(deep_counts["confluence"]
+            > deep_counts["river"],
+            "{deep_counts:?}");
+        let (src, _) = Sim::expedition_terrain(
+            7, "source", "wetlands");
+        let north = src[..40 * 10].iter()
+            .filter(|t| **t == Terrain::DeepWater).count();
+        let south = src[40 * 30..].iter()
+            .filter(|t| **t == Terrain::DeepWater).count();
+        assert!(south > north,
+            "source widens south {north} -> {south}");
+        // nodes never in deep water / rock
+        let sim = Sim::new_with_size(42, 100, 100);
+        for feature in ["confluence", "canyon", "delta"] {
+            let kinds = vec!["raw_water".to_string(),
+                             "food".to_string(),
+                             "stone".to_string()];
+            let nodes = sim.expedition_generated_nodes(
+                7, &kinds, feature, "wetlands");
+            assert!(!nodes.is_empty());
+            let (terrain, _) = Sim::expedition_terrain(
+                7, feature, "wetlands");
+            for n in &nodes {
+                assert!(!matches!(
+                    terrain[(n.y * 40 + n.x) as usize],
+                    Terrain::DeepWater | Terrain::Rock),
+                    "node in deep/rock {feature}");
+            }
+        }
+        // launch to a feature site carries the feature
+        // into the expedition + map_preview
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        sim.spawn_item("food", 30, 50, 50);
+        sim.spawn_item("clean_water", 30, 50, 50);
+        let site = sim.maps.iter()
+            .find(|m| m.status != "home"
+                && !m.river_feature.is_empty())
+            .expect("feature site exists").clone();
+        sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [1],
+             "site_id": site.id})).unwrap();
+        assert_eq!(sim.expeditions[0].river_feature,
+                   site.river_feature);
+        let snap = sim.snapshot();
+        assert_eq!(snap["expeditions"][0]["map_preview"]
+            ["river_feature"], site.river_feature);
+        assert_eq!(snap["expeditions"][0]
+            ["river_feature"], site.river_feature);
+    }
+
+    #[test]
     fn combat_equip_drafted_attack_chase_and_loot() {
         let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         // weapon recipes at the crafting bench: wood / planks
@@ -22169,6 +24049,12 @@ impl Sim {
             self.pawns.push(Pawn {
                 id: i as u32, char_index: Some(pool_idx as u32),
                 char_id: Some(d.id.clone()),
+                appearance: appearance_preset_by_id(&d.id)
+                    .unwrap_or_else(|| {
+                        let mut arng = Rng::new(
+                            0xA99E_0000 ^ pool_idx as u64);
+                        generate_appearance(&mut arng, "", "")
+                    }),
                 name: self.locale.tr(&d.name_key),
                 x: (self.w / 2 - 3) + (i as i32 % 8), y: (self.h / 2 - 1) + (i as i32 / 8),
                 hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0, job: None, alive: true, direction: None, knowledge: Default::default(), known_stock: Default::default(),
@@ -22231,6 +24117,8 @@ impl Sim {
                     "curiosity": d.personality.curiosity,
                     "summary": d.personality.summary()},
                 "traits": d.traits,
+                "appearance": appearance_preset_by_id(&d.id)
+                    .map(|a| a.to_json()),
             })
         }).collect()
     }
@@ -22576,6 +24464,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
             "wire" => m(&[("wire_metal", 1)]),
+            "bridge" => m(&[("plank", 3)]),
             "wash_basin" => m(&[("plank", 3)]),
             "shower" => m(&[("parts", 2), ("plank", 2)]),
             "toilet" => m(&[("plank", 2), ("stone_block", 2)]),
@@ -22629,6 +24518,7 @@ pub fn blueprint_cost(structure: &str, prefab: bool) -> BTreeMap<String, i64> {
             "auto_door" => m(&[("parts", 1), ("steel", 2)]),
             "machining_bench" => m(&[("parts", 3), ("steel", 3)]),
         "wire" => m(&[("wire_metal", 1)]),
+        "bridge" => m(&[("plank", 3)]),
         "stockpile" | "growing" | "dumping" => m(&[]),
         "wall" | "wall_wood" => m(&[("wood", 2)]),
         "wall_stone" => m(&[("stone_block", 2)]),
@@ -22641,6 +24531,7 @@ pub fn blueprint_work(structure: &str) -> u32 {
         "stockpile" | "growing" | "dumping" => 10, "floor" | "road" => 30, "chair" => 40,
         "lamp" => 40, "table" => 60, "door" => 60,
         "campfire" => 40, "chess_table" => 60,
+        "bridge" => 60,
         "wall" | "wall_wood" => 60, "wall_metal" => 75, "wall_stone" => 90,
         "bed" => 80, "sleeping_bag" => 30, "heater" => 80, "water_tank" => 80, "stove" => 80,
         "wash_basin" => 60, "shower" => 100, "toilet" => 80,
@@ -22666,7 +24557,7 @@ fn blueprint_layer(structure: &str) -> &'static str {
 }
 /// Structures the player can place as single blueprints (Architect).
 pub const BUILDABLE: &[&str] = &["wall_wood", "wall_stone", "wall_metal",
-    "floor", "road", "door", "terminal",
+    "floor", "road", "bridge", "door", "terminal",
     "workbench", "research_bench", "stove", "crafting_bench",
     "bed", "sleeping_bag", "table", "chair", "lamp", "heater", "water_tank", "well",
     "campfire", "chess_table", "wash_basin", "shower", "toilet",
@@ -22712,6 +24603,7 @@ pub fn structure_kind(structure: &str) -> Option<ObjKind> {
         "tent" => Some(ObjKind::Tent),
         "auto_door" => Some(ObjKind::AutoDoor),
         "machining_bench" => Some(ObjKind::MachiningBench),
+        "bridge" => Some(ObjKind::Bridge),
         _ => None,
     }
 }
@@ -22749,6 +24641,7 @@ pub fn kind_structure(kind: ObjKind) -> &'static str {
         ObjKind::Tent => "tent",
         ObjKind::AutoDoor => "auto_door",
         ObjKind::MachiningBench => "machining_bench",
+        ObjKind::Bridge => "bridge",
     }
 }
 /// Furniture that can be relocated as-is (not trees/walls/doors).
@@ -22770,7 +24663,7 @@ pub fn is_movable(kind: ObjKind) -> bool {
 pub fn blueprint_category(structure: &str) -> &'static str {
     match structure {
         "wall_wood" | "wall_stone" | "wall_metal" | "door"
-        | "floor" | "road" => "structure",
+        | "floor" | "road" | "bridge" => "structure",
         "bed" | "sleeping_bag" | "tent" | "table" | "chair"
         | "wash_basin" | "shower" | "toilet" => "furniture",
         "campfire" | "chess_table" => "recreation",
@@ -23089,6 +24982,22 @@ impl Sim {
             if self.object_at(x, y) == Some(kind) {
                 return Ok(false);
             }
+        }
+        if structure == "bridge" {
+            // bridge deck only spans water (T-WEB-112);
+            // construction/delivery stop on the adjacent
+            // bank or finished bridge cell, like every
+            // other work job (adjacent arrival)
+            if !matches!(self.terrain_at(x, y),
+                Terrain::ShallowWater | Terrain::DeepWater) {
+                return Err("bridge must be placed on \
+                    shallow or deep water".into());
+            }
+            return match self.object_at(x, y) {
+                None => Ok(true),
+                _ => Err("blueprint needs a cell without \
+                    an object".into()),
+            };
         }
         if self.terrain_at(x, y) == Terrain::DeepWater {
             return Err("cannot build on deep water".into());
@@ -23676,6 +25585,57 @@ impl Sim {
                 Ok(serde_json::json!({"pawn_id": pawn_id,
                                       "drafted": drafted}))
             }
+            "set_appearance" => {
+                // T-ART-10 inspector dress-up:
+                // {op:"set_appearance", pawn_id, field, value}
+                // (value null clears the hat to "none"); an
+                // "appearance" object applies several fields
+                // atomically. Values validate against the
+                // appearance defs; editing flips custom=true.
+                let pi = self.pawns.iter().position(|p|
+                    p.id == pawn_id && p.alive)
+                    .ok_or_else(|| format!(
+                        "pawn {pawn_id} not available"))?;
+                let mut next = self.pawns[pi].appearance.clone();
+                if next.is_empty() {
+                    next = generate_appearance(
+                        &mut Rng::new(self.world_seed
+                            ^ 0xA99E_0000 ^ pawn_id as u64),
+                        "", "");
+                }
+                if let Some(obj) = v["appearance"].as_object() {
+                    if obj.is_empty() {
+                        return Err(
+                            "appearance object is empty".into());
+                    }
+                    for (field, value) in obj {
+                        let value = match value.as_str() {
+                            Some(v) => v,
+                            None if value.is_null()
+                                && field == "hat" => "none",
+                            None => return Err(format!(
+                                "appearance {field} value \
+                                 must be a string")),
+                        };
+                        next.set_field(field, value)?;
+                    }
+                } else {
+                    let field = v["field"].as_str()
+                        .ok_or("field required")?;
+                    let value = match v["value"].as_str() {
+                        Some(v) => v,
+                        None if v["value"].is_null()
+                            && field == "hat" => "none",
+                        None => return Err(
+                            "value required".into()),
+                    };
+                    next.set_field(field, value)?;
+                }
+                self.pawns[pi].appearance = next;
+                Ok(serde_json::json!({"pawn_id": pawn_id,
+                    "appearance":
+                        self.pawns[pi].appearance.to_json()}))
+            }
             "medical_policy" => {
                 let policy = v["policy"].as_str()
                     .ok_or("policy required")?;
@@ -24044,9 +26004,19 @@ impl Sim {
             "build" => self.blueprints.iter()
                 .any(|b| !b.done && b.x == x && b.y == y),
             "fetch_water" => self.is_water_source(x, y),
+            // maintain/repair only while actually damaged
+            // or due: a repaired object must drop the
+            // designation, else pawns re-repair it forever
+            // and starve blueprint construction
             "maintain" | "repair" => self.object_at(x, y)
                 .map_or(false, |k| k != ObjKind::Tree
-                    && k != ObjKind::BerryBush),
+                    && k != ObjKind::BerryBush)
+                && self.object_state_at(x, y).map_or(false,
+                    |st| st.broken
+                        || st.durability < st.max_durability
+                        || st.uses_since_maintenance
+                            >= (self.params.events
+                                .auto_maintain_uses / 2).max(1)),
             "extinguish" => self.object_state_at(x, y)
                 .map_or(false, |st| st.burning),
             "scavenge" => self.ruin_at(x, y)
@@ -25339,6 +27309,8 @@ impl Sim {
                 if !self.in_bounds(x, y) { continue; }
                 // ruins never pave over mountain rock, water, or
                 // a mineral node embedded in the rock face
+                // riverbank paves to ruin floor (a ruin
+                // may sit on the bank; water/rock may not)
                 if matches!(self.terrain_at(x, y), Terrain::Rock
                         | Terrain::ShallowWater
                         | Terrain::DeepWater)
@@ -28302,6 +30274,8 @@ impl Sim {
             } else {
                 add(&mut gear, "herb", 2);
             }
+            let appearance = generate_appearance(
+                &mut rng, &source, &attr.background);
             RefugeePreview {
                 name: name.clone(),
                 background: attr.background.clone(),
@@ -28313,7 +30287,7 @@ impl Sim {
                 personality_scores: attr.personality,
                 source, origin, reason, journey, goal,
                 story_days,
-                clothing, weapon, ammo, gear,
+                clothing, weapon, ammo, gear, appearance,
             }
         };
         let edge = self.edge_cell(0x9EF0_0000, id as u64, 0);
@@ -28464,9 +30438,32 @@ impl Sim {
                     None => (Some("clothing".into()), None, 0,
                         BTreeMap::new()),
                 };
+                // T-ART-10: the accepted pawn wears exactly
+                // the preview look; old previews without one
+                // generate deterministically from source +
+                // background (never a preset impersonation).
+                let pv_appearance = match &self.incidents[idx]
+                    .preview {
+                    Some(pv) if !pv.appearance.is_empty() =>
+                        pv.appearance.clone().sanitized(),
+                    Some(pv) => {
+                        let mut arng = Rng::new(self.world_seed
+                            ^ 0xA99E_0000
+                            ^ (id as u64)
+                                .wrapping_mul(0x9E37_79B9));
+                        generate_appearance(&mut arng,
+                            &pv.source, &pv.background)
+                    }
+                    None => {
+                        let mut arng = Rng::new(self.world_seed
+                            ^ 0xA99E_0000 ^ pid as u64);
+                        generate_appearance(&mut arng, "",
+                            &attr.background)
+                    }
+                };
                 let seeded = seeded_work_priorities(&attr.skills);
                 self.pawns.push(Pawn {
-                    id: pid, char_index: None, char_id: None, name: name.clone(), x: rx, y: ry,
+                    id: pid, char_index: None, char_id: None, appearance: pv_appearance, name: name.clone(), x: rx, y: ry,
                     hunger: 55.0, sleep: 70.0, belonging: 45.0,
                     entertainment: 50.0, hygiene: 60.0,
                     safety: 55.0, mood: 55.0, job: None,
@@ -28967,6 +30964,7 @@ impl Sim {
                 "kind": if m.kind.is_empty() {
                     "ruins" } else { &m.kind },
                 "danger": m.danger,
+                "river_feature": m.river_feature,
                 "distance": dist.map(|d|
                     ((d * 10.0).round() / 10.0) as f64),
                 "travel_ticks": one_way,
@@ -28990,9 +30988,22 @@ impl Sim {
                 world_tile(self.world_seed, x, y, w, h).0))
             .collect();
         let home = self.home_world_tile();
+        let rivers = world_rivers(self.world_seed, p);
+        let home_feature = self.maps.iter()
+            .find(|m| m.status == "home")
+            .map(|m| m.river_feature.clone())
+            .filter(|f| !f.is_empty())
+            .unwrap_or_else(|| home_river_feature(
+                &self.map_type,
+                river_feature_at(&rivers, home.0, home.1)));
         serde_json::json!({
             "width": w, "height": h, "tiles": tiles,
-            "home": {"x": home.0, "y": home.1},
+            "home": {"x": home.0, "y": home.1,
+                     "river_feature": home_feature},
+            "rivers": rivers.iter().map(|r| serde_json::json!({
+                "x": r.x, "y": r.y,
+                "feature": r.feature, "width": r.width }))
+                .collect::<Vec<_>>(),
             "sites": self.maps_snapshot(),
         })
     }
@@ -29245,6 +31256,14 @@ impl Sim {
                     _ => vec!["herb", "raw_water", "food"],
                 }.iter().map(|t| t.to_string())
                     .collect::<Vec<_>>());
+                // river feature rides from the site into
+                // the expedition + destination terrain
+                let river_feature = target_site.as_ref()
+                    .map(|site| site.river_feature.clone())
+                    .unwrap_or_else(|| if biome
+                        == "riverlands" {
+                        "river".into()
+                    } else { String::new() });
                 let map_id = if let Some(site) = &target_site {
                     site.id
                 } else {
@@ -29260,7 +31279,8 @@ impl Sim {
                         kind: if target_settlement.is_some() {
                             "settlement".into()
                         } else { "ruins".into() },
-                        danger: 0 });
+                        danger: 0,
+                        river_feature: river_feature.clone() });
                     mid
                 };
                 let id = self.next_expedition_id;
@@ -29274,7 +31294,8 @@ impl Sim {
                 // (same stream as map_preview resources) and a
                 // party starting at the west edge
                 let mut nodes = self
-                    .expedition_generated_nodes(seed, &known);
+                    .expedition_generated_nodes(seed, &known,
+                        &river_feature, &biome);
                 if let Some(site) = &target_site {
                     // farther / more dangerous sites pay more
                     for n in &mut nodes {
@@ -29306,7 +31327,8 @@ impl Sim {
                     world_x: dest_tile.0,
                     world_y: dest_tile.1,
                     travel_ticks: one_way * 2,
-                    path: route_path });
+                    path: route_path,
+                    river_feature: river_feature.clone() });
                 // Border departure (T-CORE-12): members stay
                 // on the home map, visible, and walk to an
                 // edge cell; away / destination map starts
@@ -30040,7 +32062,9 @@ impl Sim {
             serde_json::json!({
                 "id": e.id, "name": e.name, "map_id": e.map_id,
                 "destination": e.destination, "seed": e.seed,
-                "biome": e.biome, "member_ids": e.member_ids,
+                "biome": e.biome,
+                "river_feature": e.river_feature,
+                "member_ids": e.member_ids,
             "settlement_id": e.settlement_id,
             "intent": e.intent,
                 "supplies": e.supplies,
@@ -30727,6 +32751,40 @@ impl Sim {
                 }
             }
         }
+        // T-ART-10 appearance backfill: old saves lack the
+        // field (empty sentinel). Opening characters get their
+        // preset by char_id / char_index (face unchanged);
+        // generated / refugee pawns (char_index None) get a
+        // deterministic generated look from world seed + pawn
+        // id + origin/background -- never a preset lookalike.
+        // Present appearances are sanitised against the defs.
+        {
+            let seed = v["world_seed"].as_u64().unwrap_or(42);
+            for p in &mut self.pawns {
+                if p.appearance.is_empty() {
+                    p.appearance = p.char_id.as_deref()
+                        .and_then(appearance_preset_by_id)
+                        .or_else(|| p.char_index
+                            .and_then(appearance_preset))
+                        .unwrap_or_else(|| {
+                            let (source, background) =
+                                p.attr.as_ref().map(|a| (
+                                    a.origin_source.as_str(),
+                                    a.background.as_str()))
+                                    .unwrap_or(("", ""));
+                            let mut arng = Rng::new(seed
+                                ^ 0xA99E_0000
+                                ^ (p.id as u64)
+                                    .wrapping_mul(0x9E37_79B9));
+                            generate_appearance(&mut arng,
+                                source, background)
+                        });
+                } else {
+                    p.appearance =
+                        p.appearance.clone().sanitized();
+                }
+            }
+        }
         // T-CORE-10: pre-T-CORE-08 saves carry sleep jobs
         // capped at 60 ticks; extend to the 1200-tick cap so
         // autoloaded pawns do not wake minutes after lying down.
@@ -30956,6 +33014,28 @@ impl Sim {
             v["incidents"].clone()).unwrap_or_default();
         self.next_incident_id = v["next_incident_id"].as_u64()
             .unwrap_or(self.incidents.len() as u64) as u32;
+        // T-ART-10: old refugee previews have no appearance;
+        // backfill deterministically from source/background so
+        // the card and the accepted pawn agree after load.
+        {
+            let seed = v["world_seed"].as_u64().unwrap_or(42);
+            for inc in &mut self.incidents {
+                if let Some(pv) = &mut inc.preview {
+                    if pv.appearance.is_empty() {
+                        let mut arng = Rng::new(seed
+                            ^ 0xA99E_0000
+                            ^ (inc.id as u64)
+                                .wrapping_mul(0x9E37_79B9));
+                        pv.appearance = generate_appearance(
+                            &mut arng, &pv.source,
+                            &pv.background);
+                    } else {
+                        pv.appearance =
+                            pv.appearance.clone().sanitized();
+                    }
+                }
+            }
+        }
         self.missions = serde_json::from_value(
             v["missions"].clone()).unwrap_or_default();
         self.next_mission_id = v["next_mission_id"].as_u64()
@@ -31080,7 +33160,8 @@ impl Sim {
                 seed: 42, biome: "temperate".into(),
                 known_resources: vec!["wood".into()],
                 status: "home".into(), world_x: 0,
-                world_y: 0, kind: String::new(), danger: 0 });
+                world_y: 0, kind: String::new(), danger: 0,
+                river_feature: String::new() });
         }
         self.next_map_id = v["next_map_id"].as_u64()
             .unwrap_or(self.maps.len() as u64) as u32;
@@ -31141,6 +33222,38 @@ impl Sim {
                 g.id = self.next_map_id;
                 self.next_map_id += 1;
                 self.maps.push(g);
+            }
+        }
+        // T-WEB-112 migration: pre-river-feature saves
+        // backfill site features from the deterministic
+        // network; expeditions inherit their site's.
+        {
+            let rivers = world_rivers(self.world_seed,
+                &self.params.expedition);
+            let map_type = self.map_type.clone();
+            for m in &mut self.maps {
+                if m.river_feature.is_empty() {
+                    m.river_feature = if m.status == "home" {
+                        home_river_feature(&map_type,
+                            river_feature_at(&rivers,
+                                m.world_x, m.world_y))
+                    } else {
+                        river_feature_at(&rivers,
+                            m.world_x, m.world_y).to_string()
+                    };
+                }
+            }
+            let site_features: BTreeMap<u32, String> =
+                self.maps.iter()
+                    .map(|m| (m.id, m.river_feature.clone()))
+                    .collect();
+            for e in &mut self.expeditions {
+                if e.river_feature.is_empty() {
+                    if let Some(f) =
+                        site_features.get(&e.map_id) {
+                        e.river_feature = f.clone();
+                    }
+                }
             }
         }
         self.hostiles = serde_json::from_value(
@@ -31262,7 +33375,7 @@ impl Sim {
                     .unwrap_or_default();
                 self.expeditions[ei].nodes =
                     self.expedition_generated_nodes(e.seed,
-                        &kinds);
+                        &kinds, &e.river_feature, &e.biome);
             }
             if e.party.is_empty() && !e.member_ids.is_empty() {
                 let mut party = self.build_expedition_party(
@@ -31598,6 +33711,7 @@ impl Sim {
             | ObjKind::Hydroponics | ObjKind::Tent
             | ObjKind::AutoDoor | ObjKind::MachiningBench
             | ObjKind::Door => c.cover_furniture,
+            ObjKind::Bridge => 0.0,
         }
     }
     /// Cover protecting a target at (tx,ty) from an attacker at
@@ -31899,8 +34013,11 @@ impl Sim {
                 ^ (h.id as u64) << 8 ^ self.tick);
             let attr = generate_attributes(&mut rng,
                 Species::Human);
+            let appearance = generate_appearance(
+                &mut rng, "", &attr.background);
             self.pawns.push(Pawn {
                 id: pid, char_index: None, char_id: None,
+                appearance,
                 name: format!("俘虜{}", h.id + 1),
                 x: h.x, y: h.y, hunger: 55.0, sleep: 60.0,
                 belonging: 25.0, entertainment: 40.0,
@@ -32873,11 +34990,24 @@ impl Sim {
     }
     /// Deterministic 40x40 destination terrain + the RNG
     /// stream position after terrain generation, so node
-    /// generation and map_preview resources share one stream.
-    fn expedition_terrain(seed: u64) -> (Vec<Terrain>, Rng) {
+    /// generation and map_preview resources share one
+    /// stream. River feature (T-WEB-112) shapes the
+    /// channel: confluence tributary, delta distributaries,
+    /// source/glacier taper, island sandbar, canyon rock
+    /// walls, plain wide river; "" keeps dry biome ground.
+    /// A gradient ford at the camp path row keeps the
+    /// west->east crossing wadeable.
+    fn expedition_terrain(seed: u64, feature: &str,
+                          biome: &str)
+        -> (Vec<Terrain>, Rng) {
         let (w, h) = (40i32, 40i32);
         let mut rng = Rng::new(seed ^ 0xE9E0_5EED);
-        let mut terrain = vec![Terrain::Grass; (w * h) as usize];
+        let base = match biome {
+            "desert" => Terrain::Sand,
+            "tundra" => Terrain::Snow,
+            _ => Terrain::Grass,
+        };
+        let mut terrain = vec![base; (w * h) as usize];
         let blob = |terrain: &mut Vec<Terrain>, rng: &mut Rng,
                     kind: Terrain, n: usize| {
             for _ in 0..n {
@@ -32894,11 +35024,191 @@ impl Sim {
         };
         blob(&mut terrain, &mut rng, Terrain::Dirt, 10);
         blob(&mut terrain, &mut rng, Terrain::Sand, 3);
-        blob(&mut terrain, &mut rng, Terrain::ShallowWater, 3);
-        blob(&mut terrain, &mut rng, Terrain::DeepWater, 1);
+        if biome == "highlands" {
+            blob(&mut terrain, &mut rng, Terrain::Rock, 5);
+        }
+        if feature.is_empty() {
+            // dry destination: ponds only, as before
+            blob(&mut terrain, &mut rng,
+                 Terrain::ShallowWater, 3);
+            blob(&mut terrain, &mut rng,
+                 Terrain::DeepWater, 1);
+        } else {
+            let phase = (seed % 628) as f32 / 100.0;
+            let camp_y = Self::expedition_path_y(seed, 35)
+                .clamp(0, 39) as f32;
+            let cx_at = |yf: f32| -> f32 {
+                14.0 + 2.2 * (yf * 0.14 + phase).sin()
+                    + 0.9 * (yf * 0.31 + phase * 1.7).cos()
+            };
+            let base_deep = match feature {
+                "confluence" => 2.8,
+                "island" => 3.0,
+                "delta" => 2.4,
+                "canyon" => 1.15,
+                _ => 2.6,
+            };
+            let join_y = camp_y - 6.0;
+            let mut rank: Vec<i8> = vec![-1; (w * h) as usize];
+            let mut protected:
+                std::collections::BTreeSet<(i32, i32)>
+                = Default::default();
+            if feature == "confluence" {
+                let (jx, jy) = (cx_at(join_y), join_y);
+                let mut pts = vec![];
+                for k in 0..=20 {
+                    let t = k as f32 / 20.0;
+                    let ford = (-((t - 0.45) / 0.08)
+                        .powi(2)).exp();
+                    pts.push((-3.0 + (jx + 3.0) * t
+                        + 2.0 * (t * 3.1 + phase).sin()
+                            * (1.0 - t),
+                        (jy - 22.0) + 22.0 * t,
+                        (1.3 + 0.9 * t)
+                            * (1.0 - ford).powf(1.4),
+                        ford));
+                }
+                paint_river_channel(&mut terrain, &mut rank,
+                    &mut protected, w, h, &pts, 1.4, 0.0,
+                    1.0, Terrain::Riverbank, None);
+            }
+            if feature == "delta" {
+                for (y0, y1) in [(camp_y - 12.0, 6.0f32),
+                                 (camp_y + 8.0, 34.0f32)] {
+                    let (sx, sy) = (cx_at(y0), y0);
+                    let mut pts = vec![];
+                    for k in 0..=24 {
+                        let t = k as f32 / 24.0;
+                        let x = sx + (43.0 - sx) * t;
+                        let ford = (-((x - 26.0) / 3.0)
+                            .powi(2)).exp();
+                        pts.push((x,
+                            sy + (y1 - sy) * t
+                                + 2.5 * (t * 5.0 + phase)
+                                    .sin() * t * (1.0 - t),
+                            (1.3 + 0.5 * t)
+                                * (1.0 - ford).powf(1.4),
+                            ford));
+                    }
+                    paint_river_channel(&mut terrain,
+                        &mut rank, &mut protected, w, h,
+                        &pts, 1.4, 0.8, 1.0,
+                        Terrain::Riverbank, None);
+                }
+            }
+            let mut pts = vec![];
+            let mut yf = -3.0f32;
+            while yf <= 43.0 {
+                let t = (yf / 40.0).clamp(0.0, 1.0);
+                let smooth = t * t * (3.0 - 2.0 * t);
+                let mut deep = base_deep
+                    * (1.0 + 0.15 * (yf * 0.17
+                            + phase * 0.6).sin());
+                match feature {
+                    "source" =>
+                        deep *= 0.35 + 0.85 * smooth,
+                    "glacier" =>
+                        deep *= 0.5 + 0.65 * smooth,
+                    "confluence" => deep *= 1.0 + 0.4
+                        * (-((yf - join_y) / 6.0).powi(2))
+                            .exp(),
+                    "delta" => deep *= 1.0 + 0.2 * smooth,
+                    _ => {}
+                }
+                let ford = (-((yf - camp_y) / 2.8)
+                    .powi(2)).exp();
+                pts.push((cx_at(yf), yf,
+                    deep * (1.0 - ford).powf(1.4), ford));
+                yf += 2.0;
+            }
+            let (sand_strip, bank_band, bank_kind, outer) =
+                match feature {
+                    "canyon" => (0.0, 2.2, Terrain::Rock,
+                                 None),
+                    "delta" => (0.8, 1.0,
+                                Terrain::Riverbank, None),
+                    "glacier" => (0.0, 1.0,
+                        Terrain::Riverbank,
+                        Some((1.8, Terrain::Snow))),
+                    _ => (0.0, 1.0, Terrain::Riverbank,
+                          None),
+                };
+            paint_river_channel(&mut terrain, &mut rank,
+                &mut protected, w, h, &pts, 1.4,
+                sand_strip, bank_band, bank_kind, outer);
+            // island / sandbar clear of the ford row
+            let islands: &[(f32, f32, f32)] = match feature {
+                "island" => &[(-11.0, 6.0, 1.6),
+                              (12.0, 6.5, 1.7)],
+                "river" | "confluence" | "delta" =>
+                    &[(13.0, 5.0, 1.3)],
+                _ => &[],
+            };
+            for &(dy, half_len, half_wid) in islands {
+                let cy = camp_y + dy;
+                for y in (cy - half_len - 1.0) as i32
+                    ..=(cy + half_len + 1.0) as i32 {
+                    for x in 0..w {
+                        if y < 0 || y >= h { continue; }
+                        let lx = x as f32 + 0.5
+                            - cx_at(y as f32);
+                        let ly = y as f32 + 0.5 - cy;
+                        let d = ((lx / half_wid).powi(2)
+                            + (ly / half_len).powi(2))
+                            .sqrt();
+                        if d <= 1.0 {
+                            terrain[(y * w + x) as usize] =
+                                if d <= 0.55 {
+                                    Terrain::Grass
+                                } else { Terrain::Sand };
+                            protected.insert((x, y));
+                        }
+                    }
+                }
+            }
+            // riverbank outer ring (ponds/shore cells the
+            // profile missed); protected sand/rock stays
+            if biome != "desert" {
+                let mut bank_cells = vec![];
+                for y in 0..h { for x in 0..w {
+                    let i = (y * w + x) as usize;
+                    if protected.contains(&(x, y)) {
+                        continue;
+                    }
+                    if !matches!(terrain[i],
+                        Terrain::Grass | Terrain::Dirt
+                        | Terrain::Sand | Terrain::Snow) {
+                        continue;
+                    }
+                    if [(1,0),(-1,0),(0,1),(0,-1)].iter()
+                        .any(|(dx, dy)| {
+                            let (nx, ny) = (x + dx, y + dy);
+                            nx >= 0 && nx < w && ny >= 0
+                                && ny < h
+                                && matches!(terrain[(ny * w
+                                        + nx) as usize],
+                                    Terrain::ShallowWater
+                                    | Terrain::DeepWater)
+                        }) {
+                        bank_cells.push(i);
+                    }
+                }}
+                for i in bank_cells {
+                    terrain[i] = Terrain::Riverbank;
+                }
+            }
+        }
+        // west->east path on land only; the ford row
+        // already shoals the channel where it crosses
         for x in 0..w {
-            let y = Self::expedition_path_y(seed, x).clamp(0, h - 1);
-            terrain[(y * w + x) as usize] = Terrain::Dirt;
+            let y = Self::expedition_path_y(seed, x)
+                .clamp(0, h - 1);
+            let i = (y * w + x) as usize;
+            if matches!(terrain[i], Terrain::Grass
+                    | Terrain::Dirt | Terrain::Sand
+                    | Terrain::Snow) {
+                terrain[i] = Terrain::Dirt;
+            }
         }
         (terrain, rng)
     }
@@ -32906,10 +35216,13 @@ impl Sim {
     /// markers map_preview has always drawn (same stream),
     /// now with quantity and gathered for real.
     pub fn expedition_generated_nodes(&self, seed: u64,
-                                      kinds: &[String])
+                                      kinds: &[String],
+                                      feature: &str,
+                                      biome: &str)
         -> Vec<ExpeditionNode> {
         let (w, h) = (40i32, 40i32);
-        let (terrain, mut rng) = Self::expedition_terrain(seed);
+        let (terrain, mut rng) =
+            Self::expedition_terrain(seed, feature, biome);
         let kinds: Vec<String> = if kinds.is_empty() {
             vec!["wood".into(), "food".into(),
                  "stone".into(), "herb".into()]
@@ -32917,14 +35230,22 @@ impl Sim {
         let want = self.params.expedition.node_count;
         let mut nodes = vec![];
         let mut guard = 0;
-        while nodes.len() < want && guard < 400 {
+        while nodes.len() < want && guard < 1200 {
             guard += 1;
             let x = rng.below(w as u64) as i32;
             let y = rng.below(h as u64) as i32;
-            if terrain[(y * w + x) as usize]
-                == Terrain::DeepWater { continue; }
             let kind = kinds[(rng.below(kinds.len() as u64))
                 as usize].clone();
+            // nodes never sit in deep water or canyon
+            // rock; only raw_water nodes sit in shallows
+            match terrain[(y * w + x) as usize] {
+                Terrain::DeepWater | Terrain::Rock => {
+                    continue;
+                }
+                Terrain::ShallowWater
+                    if kind != "raw_water" => continue,
+                _ => {}
+            }
             nodes.push(ExpeditionNode {
                 id: nodes.len() as u32, kind, x, y,
                 quantity: self.params.expedition.node_quantity,
@@ -32938,13 +35259,22 @@ impl Sim {
     pub fn expedition_map_preview(&self, e: &Expedition)
         -> serde_json::Value {
         let (w, h) = (40i32, 40i32);
-        let (terrain, _rng) = Self::expedition_terrain(e.seed);
+        // old expeditions without a feature inherit the
+        // destination site's
+        let feature = if e.river_feature.is_empty() {
+            self.maps.iter().find(|m| m.id == e.map_id)
+                .map(|m| m.river_feature.clone())
+                .unwrap_or_default()
+        } else { e.river_feature.clone() };
+        let (terrain, _rng) = Self::expedition_terrain(
+            e.seed, &feature, &e.biome);
         let nodes = if e.nodes.is_empty() {
             let kinds = self.maps.iter()
                 .find(|m| m.id == e.map_id)
                 .map(|m| m.known_resources.clone())
                 .unwrap_or_default();
-            self.expedition_generated_nodes(e.seed, &kinds)
+            self.expedition_generated_nodes(e.seed, &kinds,
+                &feature, &e.biome)
         } else { e.nodes.clone() };
         let resources: Vec<serde_json::Value> = nodes.iter()
             .map(|n| serde_json::json!({
@@ -32974,6 +35304,7 @@ impl Sim {
                 "y": Self::expedition_path_y(e.seed, w - 1)
                     .clamp(0, h - 1)},
             "biome": e.biome, "seed": e.seed,
+            "river_feature": feature,
             "phase": if e.phase.is_empty() {
                 self.expedition_phase_at(e)
             } else { e.phase.clone() },
@@ -34695,7 +37026,54 @@ pub struct ExpeditionParams {
     pub world_site_count: usize,
     #[serde(default = "default_ticks_per_world_tile")]
     pub ticks_per_world_tile: u64,
+    /// World river network (T-WEB-112, RW river features):
+    /// main rivers traced source -> coast on the world map,
+    /// each may grow a tributary (confluence), plain river
+    /// cells may become islands, cold sources are glaciers
+    /// and high-elevation reaches are canyons.
+    #[serde(default = "default_river_count")]
+    pub river_count: usize,
+    #[serde(default = "default_river_tributary_chance")]
+    pub river_tributary_chance: f32,
+    #[serde(default = "default_river_island_chance")]
+    pub river_island_chance: f32,
+    /// Source at/below this world temperature (0..1) is a
+    /// glacier source instead of a plain source.
+    #[serde(default = "default_river_glacier_temp_max")]
+    pub river_glacier_temp_max: f32,
+    /// River cells at/above this elevation (0..1) may be
+    /// canyon reaches (hash-gated by river_canyon_chance).
+    #[serde(default = "default_river_canyon_elev_min")]
+    pub river_canyon_elev_min: f32,
+    #[serde(default = "default_river_canyon_chance")]
+    pub river_canyon_chance: f32,
+    /// Local river profile (half-widths in cells, continuous
+    /// distance bands): deep centre, shallow band beyond it,
+    /// riverbank band beyond that. River maps are wider
+    /// (RW main river reads 8-12 cells of water).
+    #[serde(default = "default_river_deep_half_width")]
+    pub river_deep_half_width: f32,
+    #[serde(default = "default_river_deep_half_width_river_map")]
+    pub river_deep_half_width_river_map: f32,
+    #[serde(default = "default_river_shallow_band")]
+    pub river_shallow_band: f32,
+    #[serde(default = "default_river_bank_band")]
+    pub river_bank_band: f32,
+    /// Rows between shallow fords (one ford by camp too).
+    #[serde(default = "default_river_ford_interval")]
+    pub river_ford_interval: i32,
 }
+fn default_river_count() -> usize { 7 }
+fn default_river_tributary_chance() -> f32 { 0.65 }
+fn default_river_island_chance() -> f32 { 0.07 }
+fn default_river_glacier_temp_max() -> f32 { 0.34 }
+fn default_river_canyon_elev_min() -> f32 { 0.66 }
+fn default_river_canyon_chance() -> f32 { 0.75 }
+fn default_river_deep_half_width() -> f32 { 1.9 }
+fn default_river_deep_half_width_river_map() -> f32 { 3.4 }
+fn default_river_shallow_band() -> f32 { 1.6 }
+fn default_river_bank_band() -> f32 { 1.1 }
+fn default_river_ford_interval() -> i32 { 24 }
 fn default_world_width() -> i32 { 56 }
 fn default_world_height() -> i32 { 36 }
 fn default_world_site_count() -> usize { 18 }
@@ -34716,7 +37094,16 @@ impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
     departure_timeout_ticks: 7200,
     world_width: 56, world_height: 36,
     world_site_count: 18,
-    ticks_per_world_tile: 420 } } }
+    ticks_per_world_tile: 420,
+    river_count: 7, river_tributary_chance: 0.65,
+    river_island_chance: 0.07,
+    river_glacier_temp_max: 0.34,
+    river_canyon_elev_min: 0.66,
+    river_canyon_chance: 0.75,
+    river_deep_half_width: 1.9,
+    river_deep_half_width_river_map: 3.4,
+    river_shallow_band: 1.6, river_bank_band: 1.1,
+    river_ford_interval: 24 } } }
 /// Skill XP (params.json "skills"): XP per work tick by passion,
 /// level threshold curve, daily XP decay (no de-levelling).
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
@@ -35137,6 +37524,9 @@ pub struct AgricultureParams {
     #[serde(default)] pub fertility_deep_water: f32,
     #[serde(default = "default_fertility_snow")] pub fertility_snow: f32,
     #[serde(default)] pub fertility_rock: f32,
+    /// RW Riverbank fertility 140% (T-WEB-112).
+    #[serde(default = "default_fertility_riverbank")]
+    pub fertility_riverbank: f32,
     #[serde(default = "default_irrigation_work")]
     pub irrigation_work: u32,
     #[serde(default = "default_irrigation_cost")]
@@ -35168,12 +37558,14 @@ fn default_irrigation_bonus() -> f32 { 0.6 }
 fn default_dry_factor() -> f32 { 0.55 }
 fn default_irrigation_reserve() -> i64 { 4 }
 fn default_fertility_snow() -> f32 { 0.15 }
+fn default_fertility_riverbank() -> f32 { 1.4 }
 impl Default for AgricultureParams { fn default() -> Self { AgricultureParams {
     days_per_season: 15, sow_work: 30, harvest_work: 30,
     fertility_grass: 0.7, fertility_dirt: 1.0, fertility_floor: 0.0,
     fertility_road: 0.0, fertility_sand: 0.25,
     fertility_shallow_water: 0.9, fertility_deep_water: 0.0,
     fertility_snow: 0.15, fertility_rock: 0.0,
+    fertility_riverbank: 1.4,
     irrigation_work: 30, irrigation_water_cost: 1,
     irrigation_radius: 2, moisture_decay_per_day: 0.55,
     irrigation_growth_bonus: 0.6, dry_growth_factor: 0.55,
@@ -35221,10 +37613,19 @@ impl Default for DayNightParams { fn default() -> Self { DayNightParams {
     night_sleep_threshold: 55.0, night_sleep_decay_multiplier: 1.6 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct TerrainParams { pub grass: f32, pub dirt: f32, pub floor: f32,
-    pub road: f32, pub sand: f32, pub shallow_water: f32, pub snow: f32 }
+    pub road: f32, pub sand: f32, pub shallow_water: f32, pub snow: f32,
+    /// RW Riverbank walk cost 1.32 (76% speed, T-WEB-112).
+    #[serde(default = "default_terrain_riverbank")]
+    pub riverbank: f32,
+    /// Bridge deck move cost over water (road-like).
+    #[serde(default = "default_terrain_bridge")]
+    pub bridge: f32 }
+fn default_terrain_riverbank() -> f32 { 1.32 }
+fn default_terrain_bridge() -> f32 { 0.85 }
 impl Default for TerrainParams { fn default() -> Self { TerrainParams {
     grass: 1.0, dirt: 1.0, floor: 0.9, road: 0.75, sand: 1.3,
-    shallow_water: 1.6, snow: 1.35 } } }
+    shallow_water: 1.6, snow: 1.35,
+    riverbank: 1.32, bridge: 0.85 } } }
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct NeedParams { pub hunger_decay: f32,
     /// Hunger decays slower asleep (T-CORE-09 audit: full-rate

@@ -1,0 +1,798 @@
+{
+  "body_types": [
+    {
+      "height": 1.0,
+      "id": "slim",
+      "name_key": "appearance.body.slim",
+      "width": 0.86
+    },
+    {
+      "height": 1.0,
+      "id": "average",
+      "name_key": "appearance.body.average",
+      "width": 1.0
+    },
+    {
+      "height": 0.98,
+      "id": "sturdy",
+      "name_key": "appearance.body.sturdy",
+      "width": 1.12
+    },
+    {
+      "height": 1.02,
+      "id": "broad",
+      "name_key": "appearance.body.broad",
+      "width": 1.24
+    }
+  ],
+  "clothing_colors": [
+    {
+      "hex": "#b5542d",
+      "id": "rust",
+      "name_key": "appearance.clothing_color.rust"
+    },
+    {
+      "hex": "#c9932f",
+      "id": "ochre",
+      "name_key": "appearance.clothing_color.ochre"
+    },
+    {
+      "hex": "#6b7a3f",
+      "id": "olive",
+      "name_key": "appearance.clothing_color.olive"
+    },
+    {
+      "hex": "#cbb489",
+      "id": "sand",
+      "name_key": "appearance.clothing_color.sand"
+    },
+    {
+      "hex": "#7a5230",
+      "id": "brown",
+      "name_key": "appearance.clothing_color.brown"
+    },
+    {
+      "hex": "#9e3440",
+      "id": "crimson",
+      "name_key": "appearance.clothing_color.crimson"
+    },
+    {
+      "hex": "#2e7d7b",
+      "id": "teal",
+      "name_key": "appearance.clothing_color.teal"
+    },
+    {
+      "hex": "#93a58a",
+      "id": "sage",
+      "name_key": "appearance.clothing_color.sage"
+    },
+    {
+      "hex": "#5a6b7a",
+      "id": "slate",
+      "name_key": "appearance.clothing_color.slate"
+    },
+    {
+      "hex": "#2f4460",
+      "id": "navy",
+      "name_key": "appearance.clothing_color.navy"
+    },
+    {
+      "hex": "#3a3a3c",
+      "id": "charcoal",
+      "name_key": "appearance.clothing_color.charcoal"
+    },
+    {
+      "hex": "#e6dcc4",
+      "id": "cream",
+      "name_key": "appearance.clothing_color.cream"
+    },
+    {
+      "hex": "#6e4460",
+      "id": "plum",
+      "name_key": "appearance.clothing_color.plum"
+    }
+  ],
+  "clothing_styles": [
+    {
+      "id": "tunic",
+      "name_key": "appearance.clothing_style.tunic"
+    },
+    {
+      "id": "jacket",
+      "name_key": "appearance.clothing_style.jacket"
+    },
+    {
+      "id": "vest",
+      "name_key": "appearance.clothing_style.vest"
+    },
+    {
+      "id": "coat",
+      "name_key": "appearance.clothing_style.coat"
+    },
+    {
+      "id": "robe",
+      "name_key": "appearance.clothing_style.robe"
+    },
+    {
+      "id": "poncho",
+      "name_key": "appearance.clothing_style.poncho"
+    },
+    {
+      "id": "workwear",
+      "name_key": "appearance.clothing_style.workwear"
+    },
+    {
+      "id": "uniform",
+      "name_key": "appearance.clothing_style.uniform"
+    }
+  ],
+  "generation": {
+    "ai_keeper": {
+      "body": [
+        "slim",
+        "average"
+      ],
+      "clothing_color": [
+        "cream",
+        "teal",
+        "sage",
+        "plum"
+      ],
+      "clothing_style": [
+        "robe",
+        "coat",
+        "uniform"
+      ],
+      "hair": [
+        "bob",
+        "bun",
+        "long",
+        "short"
+      ],
+      "hair_color": [
+        "black",
+        "brown",
+        "teal",
+        "white"
+      ],
+      "hat": [
+        "none",
+        "none",
+        "headband"
+      ],
+      "skin": [
+        "porcelain",
+        "light",
+        "tan"
+      ]
+    },
+    "cryopod": {
+      "body": [
+        "slim",
+        "average",
+        "average",
+        "sturdy"
+      ],
+      "clothing_color": [
+        "slate",
+        "navy",
+        "teal",
+        "charcoal",
+        "cream",
+        "sage"
+      ],
+      "clothing_style": [
+        "uniform",
+        "jacket",
+        "workwear",
+        "coat"
+      ],
+      "hair": [
+        "buzz",
+        "short",
+        "short",
+        "bob",
+        "ponytail",
+        "messy"
+      ],
+      "hair_color": [
+        "black",
+        "dark_brown",
+        "brown",
+        "blonde",
+        "gray",
+        "teal",
+        "blue"
+      ],
+      "hat": [
+        "none",
+        "none",
+        "cap",
+        "beanie",
+        "hood"
+      ],
+      "skin": [
+        "porcelain",
+        "porcelain",
+        "light",
+        "light",
+        "tan"
+      ]
+    },
+    "default": {
+      "body": [
+        "slim",
+        "average",
+        "average",
+        "sturdy",
+        "broad"
+      ],
+      "clothing_color": [
+        "rust",
+        "olive",
+        "sand",
+        "teal",
+        "slate",
+        "navy",
+        "cream"
+      ],
+      "clothing_style": [
+        "tunic",
+        "jacket",
+        "vest",
+        "coat",
+        "workwear"
+      ],
+      "hair": [
+        "buzz",
+        "short",
+        "messy",
+        "bob",
+        "long",
+        "ponytail",
+        "braid",
+        "bun"
+      ],
+      "hair_color": [
+        "black",
+        "dark_brown",
+        "brown",
+        "auburn",
+        "blonde",
+        "gray"
+      ],
+      "hat": [
+        "none",
+        "none",
+        "none",
+        "cap",
+        "headband"
+      ],
+      "skin": [
+        "porcelain",
+        "light",
+        "tan",
+        "brown",
+        "deep"
+      ]
+    },
+    "drifter": {
+      "body": [
+        "slim",
+        "average",
+        "average"
+      ],
+      "clothing_color": [
+        "sand",
+        "rust",
+        "olive",
+        "plum"
+      ],
+      "clothing_style": [
+        "poncho",
+        "robe",
+        "tunic",
+        "coat"
+      ],
+      "hair": [
+        "long",
+        "braid",
+        "messy",
+        "ponytail"
+      ],
+      "hair_color": [
+        "dark_brown",
+        "black",
+        "auburn",
+        "gray"
+      ],
+      "hat": [
+        "wide_brim",
+        "hood",
+        "none",
+        "headband"
+      ],
+      "skin": [
+        "light",
+        "tan",
+        "brown"
+      ]
+    },
+    "farmer": {
+      "body": [
+        "average",
+        "sturdy",
+        "broad",
+        "average"
+      ],
+      "clothing_color": [
+        "olive",
+        "sand",
+        "ochre",
+        "brown"
+      ],
+      "clothing_style": [
+        "tunic",
+        "vest",
+        "poncho"
+      ],
+      "hair": [
+        "braid",
+        "short",
+        "ponytail",
+        "bun"
+      ],
+      "hair_color": [
+        "black",
+        "dark_brown",
+        "brown"
+      ],
+      "hat": [
+        "wide_brim",
+        "wide_brim",
+        "headscarf",
+        "none"
+      ],
+      "skin": [
+        "tan",
+        "tan",
+        "brown",
+        "light"
+      ]
+    },
+    "native": {
+      "body": [
+        "slim",
+        "average",
+        "average",
+        "sturdy",
+        "broad"
+      ],
+      "clothing_color": [
+        "rust",
+        "ochre",
+        "olive",
+        "sand",
+        "brown",
+        "crimson"
+      ],
+      "clothing_style": [
+        "tunic",
+        "poncho",
+        "vest",
+        "robe",
+        "tunic"
+      ],
+      "hair": [
+        "braid",
+        "braid",
+        "ponytail",
+        "long",
+        "short",
+        "bun"
+      ],
+      "hair_color": [
+        "black",
+        "black",
+        "dark_brown",
+        "dark_brown",
+        "brown",
+        "auburn"
+      ],
+      "hat": [
+        "none",
+        "none",
+        "headscarf",
+        "wide_brim",
+        "headband"
+      ],
+      "skin": [
+        "light",
+        "tan",
+        "tan",
+        "brown",
+        "brown",
+        "deep"
+      ]
+    },
+    "old_world_engineer": {
+      "body": [
+        "slim",
+        "average",
+        "sturdy"
+      ],
+      "clothing_color": [
+        "slate",
+        "teal",
+        "charcoal",
+        "ochre"
+      ],
+      "clothing_style": [
+        "workwear",
+        "jacket"
+      ],
+      "hair": [
+        "short",
+        "buzz",
+        "ponytail",
+        "bob"
+      ],
+      "hair_color": [
+        "brown",
+        "dark_brown",
+        "blonde",
+        "gray"
+      ],
+      "hat": [
+        "cap",
+        "cap",
+        "none",
+        "beanie"
+      ],
+      "skin": [
+        "porcelain",
+        "light",
+        "tan"
+      ]
+    },
+    "scavenger": {
+      "body": [
+        "slim",
+        "average",
+        "sturdy"
+      ],
+      "clothing_color": [
+        "brown",
+        "rust",
+        "olive",
+        "charcoal"
+      ],
+      "clothing_style": [
+        "vest",
+        "jacket",
+        "poncho"
+      ],
+      "hair": [
+        "messy",
+        "braid",
+        "short",
+        "mohawk"
+      ],
+      "hair_color": [
+        "black",
+        "dark_brown",
+        "rust_red",
+        "brown"
+      ],
+      "hat": [
+        "hood",
+        "headscarf",
+        "none",
+        "cap"
+      ],
+      "skin": [
+        "tan",
+        "brown",
+        "light",
+        "deep"
+      ]
+    },
+    "soldier": {
+      "body": [
+        "sturdy",
+        "broad",
+        "average"
+      ],
+      "clothing_color": [
+        "olive",
+        "charcoal",
+        "navy",
+        "slate"
+      ],
+      "clothing_style": [
+        "uniform",
+        "jacket",
+        "vest"
+      ],
+      "hair": [
+        "buzz",
+        "buzz",
+        "short",
+        "ponytail"
+      ],
+      "hair_color": [
+        "black",
+        "dark_brown",
+        "brown",
+        "blonde"
+      ],
+      "hat": [
+        "cap",
+        "helmet",
+        "none",
+        "beanie"
+      ],
+      "skin": [
+        "porcelain",
+        "light",
+        "tan",
+        "brown"
+      ]
+    }
+  },
+  "hair_colors": [
+    {
+      "hex": "#23201e",
+      "id": "black",
+      "name_key": "appearance.hair_color.black"
+    },
+    {
+      "hex": "#4a3226",
+      "id": "dark_brown",
+      "name_key": "appearance.hair_color.dark_brown"
+    },
+    {
+      "hex": "#7a5230",
+      "id": "brown",
+      "name_key": "appearance.hair_color.brown"
+    },
+    {
+      "hex": "#9c4a2f",
+      "id": "auburn",
+      "name_key": "appearance.hair_color.auburn"
+    },
+    {
+      "hex": "#b0402e",
+      "id": "rust_red",
+      "name_key": "appearance.hair_color.rust_red"
+    },
+    {
+      "hex": "#d9b36c",
+      "id": "blonde",
+      "name_key": "appearance.hair_color.blonde"
+    },
+    {
+      "hex": "#b8b8b4",
+      "id": "gray",
+      "name_key": "appearance.hair_color.gray"
+    },
+    {
+      "hex": "#eceae4",
+      "id": "white",
+      "name_key": "appearance.hair_color.white"
+    },
+    {
+      "hex": "#2e8b8b",
+      "id": "teal",
+      "name_key": "appearance.hair_color.teal"
+    },
+    {
+      "hex": "#3a5f9e",
+      "id": "blue",
+      "name_key": "appearance.hair_color.blue"
+    }
+  ],
+  "hair_styles": [
+    {
+      "id": "bald",
+      "name_key": "appearance.hair.bald"
+    },
+    {
+      "id": "buzz",
+      "name_key": "appearance.hair.buzz"
+    },
+    {
+      "id": "short",
+      "name_key": "appearance.hair.short"
+    },
+    {
+      "id": "messy",
+      "name_key": "appearance.hair.messy"
+    },
+    {
+      "id": "bob",
+      "name_key": "appearance.hair.bob"
+    },
+    {
+      "id": "long",
+      "name_key": "appearance.hair.long"
+    },
+    {
+      "id": "ponytail",
+      "name_key": "appearance.hair.ponytail"
+    },
+    {
+      "id": "braid",
+      "name_key": "appearance.hair.braid"
+    },
+    {
+      "id": "bun",
+      "name_key": "appearance.hair.bun"
+    },
+    {
+      "id": "mohawk",
+      "name_key": "appearance.hair.mohawk"
+    }
+  ],
+  "hats": [
+    {
+      "id": "none",
+      "name_key": "appearance.hat.none"
+    },
+    {
+      "id": "cap",
+      "name_key": "appearance.hat.cap"
+    },
+    {
+      "id": "beanie",
+      "name_key": "appearance.hat.beanie"
+    },
+    {
+      "id": "hood",
+      "name_key": "appearance.hat.hood"
+    },
+    {
+      "id": "headscarf",
+      "name_key": "appearance.hat.headscarf"
+    },
+    {
+      "id": "headband",
+      "name_key": "appearance.hat.headband"
+    },
+    {
+      "id": "wide_brim",
+      "name_key": "appearance.hat.wide_brim"
+    },
+    {
+      "id": "helmet",
+      "name_key": "appearance.hat.helmet"
+    }
+  ],
+  "presets": [
+    {
+      "body": "sturdy",
+      "char_id": "rody_santos",
+      "char_index": 0,
+      "clothing_color": "navy",
+      "clothing_style": "jacket",
+      "hair": "short",
+      "hair_color": "gray",
+      "hat": "none",
+      "skin": "tan"
+    },
+    {
+      "body": "broad",
+      "char_id": "barry_okafor",
+      "char_index": 1,
+      "clothing_color": "slate",
+      "clothing_style": "coat",
+      "hair": "buzz",
+      "hair_color": "black",
+      "hat": "none",
+      "skin": "deep"
+    },
+    {
+      "body": "slim",
+      "char_id": "old_mao",
+      "char_index": 2,
+      "clothing_color": "olive",
+      "clothing_style": "robe",
+      "hair": "bun",
+      "hair_color": "gray",
+      "hat": "none",
+      "skin": "light"
+    },
+    {
+      "body": "average",
+      "char_id": "vince_marlowe",
+      "char_index": 3,
+      "clothing_color": "rust",
+      "clothing_style": "jacket",
+      "hair": "messy",
+      "hair_color": "dark_brown",
+      "hat": "cap",
+      "skin": "tan"
+    },
+    {
+      "body": "slim",
+      "char_id": "awa",
+      "char_index": 4,
+      "clothing_color": "teal",
+      "clothing_style": "robe",
+      "hair": "bob",
+      "hair_color": "white",
+      "hat": "none",
+      "skin": "chassis_white"
+    },
+    {
+      "body": "average",
+      "char_id": "major_sable",
+      "char_index": 5,
+      "clothing_color": "charcoal",
+      "clothing_style": "uniform",
+      "hair": "ponytail",
+      "hair_color": "black",
+      "hat": "none",
+      "skin": "porcelain"
+    },
+    {
+      "body": "average",
+      "char_id": "elena_voss",
+      "char_index": 6,
+      "clothing_color": "sage",
+      "clothing_style": "coat",
+      "hair": "bun",
+      "hair_color": "auburn",
+      "hat": "none",
+      "skin": "porcelain"
+    },
+    {
+      "body": "sturdy",
+      "char_id": "bea_unit_b_2",
+      "char_index": 7,
+      "clothing_color": "navy",
+      "clothing_style": "uniform",
+      "hair": "bob",
+      "hair_color": "teal",
+      "hat": "headband",
+      "skin": "chassis_graphite"
+    }
+  ],
+  "skin_tones": [
+    {
+      "hex": "#f2d7c4",
+      "id": "porcelain",
+      "name_key": "appearance.skin.porcelain"
+    },
+    {
+      "hex": "#e8bfa3",
+      "id": "light",
+      "name_key": "appearance.skin.light"
+    },
+    {
+      "hex": "#c98d64",
+      "id": "tan",
+      "name_key": "appearance.skin.tan"
+    },
+    {
+      "hex": "#9c6642",
+      "id": "brown",
+      "name_key": "appearance.skin.brown"
+    },
+    {
+      "hex": "#6f452a",
+      "id": "deep",
+      "name_key": "appearance.skin.deep"
+    },
+    {
+      "hex": "#e8ecef",
+      "id": "chassis_white",
+      "name_key": "appearance.skin.chassis_white"
+    },
+    {
+      "hex": "#565d66",
+      "id": "chassis_graphite",
+      "name_key": "appearance.skin.chassis_graphite"
+    }
+  ]
+}

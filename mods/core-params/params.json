@@ -125,7 +125,9 @@
   "road": 0.75,
   "sand": 1.3,
   "shallow_water": 1.6,
-  "snow": 1.35
+  "snow": 1.35,
+  "riverbank": 1.32,
+  "bridge": 0.85
  },
  "daynight": {
   "ticks_per_day": 3600,
@@ -156,7 +158,8 @@
   "sprinkler_interval_ticks": 300,
   "sprinkler_water_cost": 1,
   "fertility_snow": 0.15,
-  "fertility_rock": 0.0
+  "fertility_rock": 0.0,
+  "fertility_riverbank": 1.4
  },
  "ai": {
   "direction_target_multiplier": 4,
@@ -428,7 +431,18 @@
   "social_interval_ticks": 300,
   "log_cap": 30,
   "departure_move_interval_ticks": 2,
-  "departure_timeout_ticks": 7200
+  "departure_timeout_ticks": 7200,
+  "river_count": 7,
+  "river_tributary_chance": 0.65,
+  "river_island_chance": 0.07,
+  "river_glacier_temp_max": 0.34,
+  "river_canyon_elev_min": 0.66,
+  "river_canyon_chance": 0.75,
+  "river_deep_half_width": 1.9,
+  "river_deep_half_width_river_map": 3.4,
+  "river_shallow_band": 1.6,
+  "river_bank_band": 1.1,
+  "river_ford_interval": 24
  },
  "settlements": {
   "count": 6,
