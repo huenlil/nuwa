@@ -2700,7 +2700,7 @@ func _setup_hud() -> void:
 	insp_outer.add_child(insp_tab_row)
 	insp_tab_btns.clear()
 	insp_tab_pages.clear()
-	for td in [["status", tr_key("ui.s0016")], ["gear", tr_key("ui.s0017")], ["skills", tr_key("ui.s0018")], ["ai", "AI"]]:
+	for td in [["status", tr_key("ui.s0016")], ["gear", tr_key("ui.s0017")], ["skills", tr_key("ui.s0018")], ["ai", tr_key("ui.hud.tab_action")]]:
 		var tid: String = td[0]
 		var tb := Button.new()
 		tb.custom_minimum_size = Vector2(0, 30)
@@ -10741,6 +10741,11 @@ func _refresh_tile_info() -> void:
 			break
 	lbl_tile_info.text = "\n".join(parts)
 
+func _l3_enabled() -> bool: # T-WEB-110 L3 off: hide direction/AI items
+	var ai_obj = snap.get("ai", null)
+	return ai_obj is Dictionary and ai_obj.get("config") is Dictionary \
+		and bool(ai_obj["config"].get("enabled", false))
+
 func _refresh_pawn_inspector() -> void:
 	var sel_p := _find_pawn(selected)
 	if sel_p.is_empty():
@@ -10772,6 +10777,12 @@ func _refresh_pawn_inspector() -> void:
 	if btn_ai_pawn: btn_ai_pawn.disabled = not live_connected or not sel_alive
 	if btn_clear_dir: btn_clear_dir.disabled = not live_connected or not sel_alive
 	if btn_cancel_job: btn_cancel_job.disabled = not live_connected or not sel_alive
+	var l3_on := _l3_enabled()
+	if btn_ai_pawn: btn_ai_pawn.visible = l3_on
+	if btn_clear_dir: btn_clear_dir.visible = l3_on
+	if lbl_sel_dir: lbl_sel_dir.visible = l3_on
+	if lbl_sel_dir_meta: lbl_sel_dir_meta.visible = l3_on
+	if btn_dir_chip: btn_dir_chip.visible = l3_on
 
 	var pname := str(sel_p.get("name", "?"))
 	var sp_raw := str(sel_p.get("species", ""))
@@ -14226,12 +14237,14 @@ func _on_world_right_click(screen_pos: Vector2, wpos: Vector2, queue: bool) -> v
 	if best_pid >= 0:
 		var has_job := hit_pawn.get("job", null) != null and str(hit_pawn.get("job", "")) != ""
 		var has_dir := hit_pawn.get("direction", null) is Dictionary
-		_show_ctx_menu(str(hit_pawn.get("name", "?")), [
+		var pawn_items: Array = [
 			{"label": tr_key("ui.s0706"), "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); hud_dirty = true; queue_redraw()},
 			{"label": tr_key("ui.s0707"), "fn": func() -> void: selected = best_pid; selected_animal_id = -1; inspect_cell = Vector2i(-1, -1); follow_selected = true; hud_dirty = true; queue_redraw()},
 			{"label": tr_key("ui.s0708"), "disabled": not has_job, "fn": func() -> void: _send_json_line({"type": "cancel_job", "pawn_id": best_pid})},
-			{"label": tr_key("ui.s0709"), "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})},
-		], screen_pos)
+		]
+		if _l3_enabled():
+			pawn_items.append({"label": tr_key("ui.s0709"), "disabled": not has_dir, "fn": func() -> void: _send_json_line({"type": "clear_direction", "pawn_id": best_pid})})
+		_show_ctx_menu(str(hit_pawn.get("name", "?")), pawn_items, screen_pos)
 		return
 
 	# 2b. Animal hit
