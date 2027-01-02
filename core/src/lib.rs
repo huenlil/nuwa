@@ -1973,7 +1973,7 @@ impl Sim {
         }}
         while let Some((x, y)) = queue.pop_front() {
             let d = dist[(y * w + x) as usize];
-            if d >= 3 { continue; }
+            if d >= 4 { continue; }
             for dy in -1..=1 { for dx in -1..=1 {
                 let (nx, ny) = (x + dx, y + dy);
                 if nx < 0 || ny < 0 || nx >= w || ny >= h { continue; }
@@ -2000,7 +2000,10 @@ impl Sim {
                         terrain[i] = Terrain::Dirt;
                     }
                 }
-                3 => {
+                3 | 4 => {
+                    // T-WEB-97: wider green fringe so the oasis
+                    // reads as an oasis from the opening view,
+                    // not a blue dot in sand (Hu screenshot)
                     if terrain[i] == Terrain::Sand {
                         terrain[i] = Terrain::Grass;
                     }
@@ -2326,51 +2329,53 @@ impl Sim {
                 }
             }
         }
+        // T-WEB-97 (Hu: new desert map, no oasis in sight):
+        // the main oasis is ALWAYS carved close to camp
+        // (Chebyshev 14-16, inside the opening view) and big
+        // enough to read -- a random pond 30 cells away with a
+        // 1-cell shore was invisible. Least-rocky direction;
+        // rock inside the oasis bowl is cleared to sand.
+        let mut oasis_center: Option<(i32, i32)> = None;
         if map_type == "desert" {
-            // T-CORE-35: guarantee an oasis within reach of camp
-            // (random ponds can all land far away, and sand alone
-            // cannot be sown). If no shallow water is within 32
-            // cells, carve a small irregular pond ~20-28 cells
-            // out in the least rocky direction; then every pond
-            // gets its fertile Dirt shore + Grass fringe.
-            let near_water = (0..h).any(|y| (0..w).any(|x|
-                terrain[(y * w + x) as usize]
-                    == Terrain::ShallowWater
-                && (x - camp_x).abs().max((y - camp_y).abs()) <= 32));
-            if !near_water {
-                let dirs = [(1, 0), (1, 1), (0, 1), (-1, 1),
-                            (-1, 0), (-1, -1), (0, -1), (1, -1)];
-                let start = (seed % 8) as usize;
-                let mut best: Option<(usize, i32, i32)> = None;
-                for k in 0..8 {
-                    let (dx, dy) = dirs[(start + k) % 8];
-                    for reach in [20, 24, 28] {
-                        let (cx, cy) = (camp_x + dx * reach,
-                                        camp_y + dy * reach);
-                        if cx < 6 || cy < 6 || cx >= w - 6
-                            || cy >= h - 6 { continue; }
-                        let rocks = (-5..=5).flat_map(|oy|
-                            (-5..=5).map(move |ox| (ox, oy)))
-                            .filter(|&(ox, oy)|
-                                terrain[((cy + oy) * w + cx + ox)
-                                    as usize] == Terrain::Rock)
-                            .count();
-                        if best.map_or(true, |(b, _, _)| rocks < b) {
-                            best = Some((rocks, cx, cy));
-                        }
+            let dirs = [(1, 0), (1, 1), (0, 1), (-1, 1),
+                        (-1, 0), (-1, -1), (0, -1), (1, -1)];
+            let start = (seed % 8) as usize;
+            let mut best: Option<(usize, i32, i32)> = None;
+            for k in 0..8 {
+                let (dx, dy) = dirs[(start + k) % 8];
+                for reach in [14, 16] {
+                    let (cx, cy) = (camp_x + dx * reach,
+                                    camp_y + dy * reach);
+                    if cx < 10 || cy < 10 || cx >= w - 10
+                        || cy >= h - 10 { continue; }
+                    let rocks = (-8..=8).flat_map(|oy|
+                        (-8..=8).map(move |ox| (ox, oy)))
+                        .filter(|&(ox, oy)|
+                            terrain[((cy + oy) * w + cx + ox)
+                                as usize] == Terrain::Rock)
+                        .count();
+                    if best.map_or(true, |(b, _, _)| rocks < b) {
+                        best = Some((rocks, cx, cy));
                     }
                 }
-                if let Some((_, cx, cy)) = best {
-                    for dy in -2..=2 { for dx in -2..=2 {
-                        let d2 = dx * dx + dy * dy;
-                        let edge = ((cx + dx) * 31 + (cy + dy) * 17
-                            + seed as i32).rem_euclid(5);
-                        if d2 <= 4 || (d2 == 5 && edge < 2) {
-                            terrain[((cy + dy) * w + cx + dx)
-                                as usize] = Terrain::ShallowWater;
-                        }
-                    }}
-                }
+            }
+            if let Some((_, cx, cy)) = best {
+                oasis_center = Some((cx, cy));
+                for dy in -8..=8 { for dx in -8..=8 {
+                    let i = ((cy + dy) * w + cx + dx) as usize;
+                    if terrain[i] == Terrain::Rock {
+                        terrain[i] = Terrain::Sand;
+                    }
+                }}
+                for dy in -4..=4 { for dx in -4..=4 {
+                    let d2 = dx * dx + dy * dy;
+                    let edge = ((cx + dx) * 31 + (cy + dy) * 17
+                        + seed as i32).rem_euclid(5);
+                    if d2 <= 10 || (d2 <= 13 && edge < 2) {
+                        terrain[((cy + dy) * w + cx + dx)
+                            as usize] = Terrain::ShallowWater;
+                    }
+                }}
             }
             Self::desert_oasis_soil(&mut terrain, w, h,
                                     &Default::default());
@@ -2408,6 +2413,30 @@ impl Sim {
                         Terrain::ShallowWater | Terrain::DeepWater
                         | Terrain::Rock) {
                 objects[i] = None;
+            }
+        }
+        // T-WEB-97: oasis vegetation cluster -- a ring of
+        // trees + berry bushes on the green fringe so the
+        // oasis is unmistakable at opening zoom (Hu).
+        if let Some((cx, cy)) = oasis_center {
+            for (dx, dy) in [(-6,-3),(-5,-5),(-2,-6),(2,-6),
+                    (5,-5),(6,-2),(6,2),(5,5),(2,6),(-2,6),
+                    (-5,5),(-6,2)] {
+                let (x, y) = (cx + dx, cy + dy);
+                let i = (y * w + x) as usize;
+                if matches!(terrain[i],
+                        Terrain::Grass | Terrain::Dirt) {
+                    objects[i] = Some(ObjKind::Tree);
+                }
+            }
+            for (dx, dy) in [(-5,0),(0,-5),(5,0),(0,5),
+                    (-4,-4),(4,4)] {
+                let (x, y) = (cx + dx, cy + dy);
+                let i = (y * w + x) as usize;
+                if objects[i].is_none() && matches!(terrain[i],
+                        Terrain::Grass | Terrain::Dirt) {
+                    objects[i] = Some(ObjKind::BerryBush);
+                }
             }
         }
         let zones = vec![None; area_cells];
@@ -14183,7 +14212,7 @@ mod tests {
             "grass is oasis fringe only: {grass_cells}");
         for y in 0..200 { for x in 0..200 {
             if desert.terrain_at(x, y) == Terrain::Grass {
-                let near_water = (-3..=3).any(|dy| (-3..=3).any(|dx|
+                let near_water = (-4..=4).any(|dy| (-4..=4).any(|dx|
                     desert.terrain_at(x + dx, y + dy)
                         == Terrain::ShallowWater));
                 assert!(near_water,
@@ -14206,8 +14235,30 @@ mod tests {
             .unwrap();
         assert!(desert.fertility_at(ox, oy) >= 0.5,
             "oasis soil grows every crop");
-        assert!(desert.fertility_at(100, 92) < 0.3,
-            "open sand near camp stays unsowable");
+        // T-WEB-97: main oasis sits 14-16 from camp and is
+        // unmistakable: sizable pond + green fringe + trees
+        let near_water_cells = (0..200).flat_map(|y|
+            (0..200).map(move |x| (x, y)))
+            .filter(|&(x, y)| desert.terrain_at(x, y)
+                == Terrain::ShallowWater
+                && (x - 100).abs().max((y - 100).abs()) <= 20)
+            .count();
+        assert!(near_water_cells >= 25,
+            "main oasis pond near camp: {near_water_cells}");
+        let near_grass = (0..200).flat_map(|y|
+            (0..200).map(move |x| (x, y)))
+            .filter(|&(x, y)| desert.terrain_at(x, y)
+                == Terrain::Grass
+                && (x - 100).abs().max((y - 100).abs()) <= 24)
+            .count();
+        assert!(near_grass >= 40,
+            "oasis green fringe visible: {near_grass}");
+        let (sx, sy) = (0..200).flat_map(|y|
+            (0..200).map(move |x| (x, y)))
+            .find(|&(x, y)| desert.terrain_at(x, y)
+                == Terrain::Sand).unwrap();
+        assert!(desert.fertility_at(sx, sy) < 0.3,
+            "open sand stays unsowable");
         let desert_trees = desert.objects.iter()
             .filter(|o| **o == Some(ObjKind::Tree)).count();
         let plains_trees = Sim::new_with_options(7, 200, "plains")
@@ -14264,7 +14315,7 @@ mod tests {
         assert!(dirt >= 12, "oasis dirt shore: {dirt}");
         for y in 0..200 { for x in 0..200 {
             if loaded.terrain_at(x, y) == Terrain::Grass {
-                let near_water = (-3..=3).any(|dy| (-3..=3).any(|dx|
+                let near_water = (-4..=4).any(|dy| (-4..=4).any(|dx|
                     loaded.terrain_at(x + dx, y + dy)
                         == Terrain::ShallowWater));
                 assert!(near_water,
