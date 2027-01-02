@@ -12051,100 +12051,38 @@ func _draw_ellipse_shadow_on(canvas: Node2D, center: Vector2, rx: float, alpha: 
 func _draw_resource(res_node: Dictionary) -> void:
 	_draw_resource_on(self, res_node, true)
 
-# T-WEB-92: mountain ore reads as a mineral vein in the rock face,
-# not a standalone boulder sprite + drop shadow on flat ground.
-# Flush inside the tile: rock facet planes, ore pocket,
-# half-sunk angular nuggets (socket shadow + top facet), cracks.
+# T-WEB-94: ore IS the rock (RimWorld reference: a mineable ore
+# tile is a natural wall tile, same rock texture, ore colour
+# flecked through the stone, vein = cluster of tiles). No centred
+# pocket medallion, no socket shadow, no outline, no glint.
+# Flecks keyed by global coords so the pattern continues across
+# neighbouring ore tiles; same-kind neighbours bridged at edges.
 func _draw_ore_vein_on(canvas: Node2D, res_node: Dictionary) -> void:
 	var rxi := int(floor(float(res_node.get("x", 0.0))))
 	var ryi := int(floor(float(res_node.get("y", 0.0))))
 	var kind := str(res_node.get("kind", "stone"))
 	var cfg: Array = ORE_VEIN_COLORS.get(kind, ORE_VEIN_COLORS["stone"])
-	var o := Vector2(float(rxi), float(ryi)) * TILE
-	var c := o + Vector2(TILE * 0.5, TILE * 0.5)
-	var fh := _tile_hash(rxi, ryi)
-	# rock facet planes spanning the whole tile (massif palette)
-	var plane := PackedVector2Array([
-		o + Vector2(0, TILE * (0.25 + fh * 0.3)),
-		o + Vector2(TILE * (0.45 + fh * 0.3), 0),
-		o + Vector2(TILE, 0),
-		o + Vector2(TILE, TILE * (0.3 + fh * 0.35)),
-		o + Vector2(TILE * (0.55 - fh * 0.25), TILE),
-		o + Vector2(0, TILE)])
-	canvas.draw_colored_polygon(plane,
-		Color(0.36, 0.32, 0.28, 0.55) if fh < 0.5 else Color(0.49, 0.44, 0.38, 0.5))
-	var shade := PackedVector2Array([
-		o + Vector2(0, TILE),
-		o + Vector2(TILE * (0.55 - fh * 0.25), TILE),
-		o + Vector2(TILE * (0.7 - fh * 0.2), TILE * 0.55),
-		o + Vector2(TILE * 0.3, TILE * 0.8)])
-	canvas.draw_colored_polygon(shade, Color(0.20, 0.17, 0.14, 0.28))
-	# ore pocket: irregular socket blob sunk into the rock face
-	for blob in [[0.0, 0.0, 0.44, 0.47], [0.16, -0.1, 0.3, 0.35], [-0.18, 0.12, 0.28, 0.35]]:
-		var bpts := PackedVector2Array()
-		for j in range(10):
-			var ba := float(j) / 10.0 * TAU + fh
-			var brad := TILE * float(blob[2]) * (0.8 + _tile_hash(rxi + j, ryi + j) * 0.4)
-			bpts.append(c + Vector2(float(blob[0]) * TILE + cos(ba) * brad,
-				float(blob[1]) * TILE + sin(ba) * brad * 0.85))
-		var bcol: Color = cfg[2]
-		bcol.a = float(blob[3])
-		canvas.draw_colored_polygon(bpts, bcol)
-	# cracks radiating from the pocket into the rock
-	for i in range(5):
-		var ca := _tile_hash(rxi + i * 17, ryi + i * 19) * TAU
-		var sp := c + Vector2(cos(ca) * TILE * 0.34, sin(ca) * TILE * 0.3)
-		canvas.draw_polyline(PackedVector2Array([sp,
-			sp + Vector2(cos(ca + 0.4) * TILE * 0.2, sin(ca + 0.4) * TILE * 0.18),
-			sp + Vector2(cos(ca) * TILE * 0.34, sin(ca) * TILE * 0.3)]),
-			Color(0.16, 0.13, 0.09, 0.45), maxf(1.0, TILE * 0.03), true)
-	# half-sunk nuggets clustered in the pocket (golden-angle spiral,
-	# centre largest); count follows remaining node
 	var frac := 1.0
 	var max_dur := float(res_node.get("max_durability", 0.0))
 	if max_dur > 0.0 and res_node.has("durability"):
 		frac = clampf(float(res_node.get("durability", max_dur)) / max_dur, 0.25, 1.0)
-	var n := int(round(5.0 + 3.0 * frac))
-	for i in range(n):
-		var na := float(i) * 2.39996 + fh * 3.0
-		var dist := 0.0 if i == 0 else TILE * 0.30 * sqrt(float(i) / float(n))
-		var bc := c + Vector2(cos(na) * dist
-			+ (_tile_hash(rxi + i * 23, ryi + i * 29) - 0.5) * TILE * 0.08,
-			sin(na) * dist * 0.85
-			+ (_tile_hash(rxi + i * 31, ryi + i * 37) - 0.5) * TILE * 0.08)
-		var r := TILE * (0.16 - 0.06 * float(i) / float(n)
-			+ _tile_hash(rxi + i * 41, ryi + i * 43) * 0.045)
-		var rot := _tile_hash(rxi + i * 47, ryi + i * 53) * PI
-		var pts := PackedVector2Array()
-		for j in range(7):
-			var a := rot + float(j) / 7.0 * TAU
-			var rr := r * (0.75 + _tile_hash(rxi * 3 + j, ryi * 3 + i) * 0.45)
-			pts.append(bc + Vector2(cos(a) * rr, sin(a) * rr * 0.82))
-		# socket shadow: nugget sits IN the rock, not on it
-		var sock := PackedVector2Array()
-		for q in pts:
-			sock.append(q + Vector2(r * 0.16, r * 0.3))
-		canvas.draw_colored_polygon(sock, Color(0.12, 0.09, 0.07, 0.55))
-		canvas.draw_colored_polygon(pts, cfg[0])
-		canvas.draw_polyline(pts + PackedVector2Array([pts[0]]), cfg[2],
-			maxf(1.0, TILE * 0.028), true)
-		var facet := PackedVector2Array([
-			bc + Vector2(-r * 0.55, -r * 0.1), bc + Vector2(-r * 0.1, -r * 0.62),
-			bc + Vector2(r * 0.45, -r * 0.35), bc + Vector2(r * 0.1, r * 0.05),
-			bc + Vector2(-r * 0.3, r * 0.02)])
-		canvas.draw_colored_polygon(facet, cfg[1])
-	# mineral speckles trailing into the rock
-	for i in range(10):
-		var sa := _tile_hash(rxi + i * 59, ryi + i * 61) * TAU
-		var sdist := TILE * (0.3 + _tile_hash(rxi + i * 67, ryi + i * 71) * 0.16)
-		canvas.draw_circle(c + Vector2(cos(sa) * sdist, sin(sa) * sdist * 0.85),
-			maxf(1.0, TILE * 0.028), cfg[1])
-	# strata highlight, same light as the massif rim
-	canvas.draw_polyline(PackedVector2Array([
-		o + Vector2(0, TILE * (0.2 + fh * 0.25)),
-		o + Vector2(TILE * (0.5 + fh * 0.2), TILE * (0.12 + fh * 0.2)),
-		o + Vector2(TILE, TILE * (0.24 + fh * 0.25))]),
-		Color(0.89, 0.84, 0.76, 0.30), maxf(1.0, TILE * 0.035), true)
+	for gy in range(4):
+		for gx in range(4):
+			var h := _tile_hash(rxi * 4 + gx, ryi * 4 + gy)
+			if h > 0.18 + 0.78 * frac:
+				continue
+			var fx := float(rxi) + (float(gx) + 0.12 + _tile_hash(rxi * 4 + gx + 101, ryi * 4 + gy) * 0.76) / 4.0
+			var fy := float(ryi) + (float(gy) + 0.12 + _tile_hash(rxi * 4 + gx, ryi * 4 + gy + 103) * 0.76) / 4.0
+			var r := TILE * (0.065 + _tile_hash(rxi * 4 + gx + 107, ryi * 4 + gy) * 0.09)
+			var rot := _tile_hash(rxi * 4 + gx, ryi * 4 + gy + 109) * PI
+			var pts := PackedVector2Array()
+			for j in range(6):
+				var a := rot + float(j) / 6.0 * TAU
+				var rr := r * (0.7 + _tile_hash(rxi * 4 + gx + j * 13, ryi * 4 + gy) * 0.55)
+				pts.append(Vector2(fx * TILE + cos(a) * rr, fy * TILE + sin(a) * rr * 0.8))
+			var col: Color = cfg[1] if h < 0.16 else cfg[0]
+			col.a = 0.92
+			canvas.draw_colored_polygon(pts, col)
 
 func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = true) -> void:
 	var rxi := int(floor(float(res_node.get("x", 0.0))))
@@ -12152,15 +12090,13 @@ func _draw_resource_on(canvas: Node2D, res_node: Dictionary, draw_glint: bool = 
 	var kind := str(res_node.get("kind", "scrap"))
 	var col: Color = RESOURCE_COLORS.get(kind, Color(0.6, 0.6, 0.6))
 	var c := Vector2(float(rxi) + 0.5, float(ryi) + 0.5) * TILE
-	# T-WEB-92: ore in rock terrain (code 8) = vein in the mountain,
-	# no boulder sprite / ground shadow / floating name label.
+	# T-WEB-94: ore in rock terrain (code 8) is the rock itself:
+	# flecked texture only, no sprite/shadow/label/glint.
 	if ORE_VEIN_COLORS.has(kind):
 		var terr: Array = snap.get("terrain", [])
 		var tw := int(snap.get("w", 0))
 		if tw > 0 and _terrain_at(terr, tw, int(snap.get("h", 0)), rxi, ryi, 0) == 8:
 			_draw_ore_vein_on(canvas, res_node)
-			if draw_glint:
-				_draw_resource_glint(res_node)
 			return
 	_draw_ellipse_shadow_on(canvas, c + Vector2(0, TILE * 0.34), TILE * 0.44, 0.30)
 	if res_textures.has(kind):
