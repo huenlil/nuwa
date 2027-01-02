@@ -334,3 +334,17 @@
 - T-WEB-100（2027-01-02，Muse，未 push）：Hu 沙漠截圖綠洲方框/圓點。根因三層：core desert_oasis_soil 用 Chebyshev BFS 距離、泥土/草緣天生方環；web tc1 泥土逐格橢圓點；草緣 tc0 在沙漠沙底上根本沒畫（地形迴圈跳過 tc0），只剩深棕泥土框。修：chamfer Euclidean 距離變換+sin 平滑波動邊界（泥土 d<=2.25、草緣 d<=4.05）、泥土無縫濕土+稀疏跨格斑+提亮、tc0 沙漠補繪綠緣、feather 加寬降淡、綠洲樹環 seed jitter、小地圖泥土/漿果降噪。web 兩版同步。驗證 cargo 171/171、harness 平原兩版 229 ALL OK、沙漠 seed7 真快照綠洲有機形狀（沙57612/草379/泥土263）。待 Hu push 批准+iPad 驗（舊沙漠存檔載入會重套地表、新形狀生效）。
 
 - T-WEB-101 認領（2027-01-02）：Hu 沙漠第2天截圖自審，勿 push。
+
+- T-WEB-102 認領（2027-01-02）：Hu「商隊的駝獸不符合尺寸跟運貨」，勿 push。
+
+- T-WEB-101（2027-01-02，Muse，未 push）：Hu 沙漠第2天截圖。統一地圖標籤（上限13px）修「睡覺」巨大標籤蓋頭、商隊/遺跡標籤不一致；遺跡瓦礫改地面層不印睡袋、真牆不疊假牆；商隊貨箱落背＋綁帶；記憶話題「聊起承諾」移出警示 tracker；沙漠漿果乾黃＋尺寸變化；小地圖綠方塊降飽和。harness 平原兩版 230 ALL OK。待 Hu push 批准+iPad 驗。
+
+- T-CORE-38/T-WEB-103 認領（2027-01-02）：Hu「小人應該可以修復遺跡居住，另外點擊切換同一格上的物件」，勿 push。
+
+- T-WEB-104 認領（2027-01-02）：Hu「溫度完全找不到顯示」，勿 push。
+
+- T-WEB-104（2027-01-02，Muse，未 push）：Hu「溫度完全找不到顯示」。根因溫度只藏時鐘 hover title（iPad 觸控無 hover）與 popup。web 兩版 topbar 時鐘 pill 常駐天氣＋室外溫度（weatherShort，極端溫框色警示 ≥38 朱紅/≤0 藍）；popup 環境區室內改顯示房間溫度 room.temp、室外顯示室外溫度。harness 平原真快照兩版各 232 checks ALL OK。待 Hu push 批准+iPad 驗。
+
+- T-WEB-102（2027-01-02，Muse，未 push）：Hu「商隊的駝獸不符合尺寸跟運貨」。根因 web 用 1.05T 小山羊+兩只小貨箱浮背（T-WEB-101 只落背加綁帶仍太小），正確馱驢素材 obj_caravan（鞍袋/貨箱/被捲）早已打包 OBJSPRITES.caravan 卻未用。修 web 兩版 drawCaravan：馱驢 1.65T（內容約1.38T長、貨頂約1.44T）與商人1.5T並行，選取範圍 fx -1.0..+1.9、影子/標籤同步；fallback 山羊1.35T+側掛鞍袋+背帶。Godot main 補商人（pawn_textures[0] 1.5T）+馱驢1.65T，world_25d 1.45→1.65+影子放大。驗證 harness 平原真快照兩版 232 ok ALL OK（T-WEB-41/101 斷言同步、新增 T-WEB-102）、Godot check-only main/world_25d 通過、離線比例圖 your_files/nuwa-caravan-102.png（非真機）。待 Hu push 批准+iPad 驗。
+
+- T-CORE-38/T-WEB-103（2027-01-02，Muse，未 push）：Hu「小人應該可以修復遺跡居住，另外點擊切換同一格上的物件」。core restore_ruin_at 整組修復藍圖（補牆缺口木牆補丁/既有牆 maintain/門/地板/睡袋x3+桌椅、params 可調）、place_prefab ruin_restore 通道、restored/habitable/restoring snapshot+事件 locales、自主遮蔽優先近遺跡不疊帳篷；web 兩版遺跡 popup 修復居住按鈕+狀態、pickStack 同格逐層點擊切換（小人>動物>藍圖>物件>礦物>物品>遺跡>區域>地形，越過最後關閉）+popup 同格 n/N 按鈕。驗證 cargo 172/172、harness 平原兩版 233 ALL OK、HTTP 修復下單 11 格實測。Godot 遺跡選取 UI 未接。待 Hu push 批准+iPad 驗。

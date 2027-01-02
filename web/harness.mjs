@@ -368,7 +368,10 @@ const weatherUi = vm.runInContext(`
   const snowMode = wxFx.mode;
   wxFxFrame(2000);
   updateWeatherFx({kind:'clear',temperature_c:20,precipitation:0});
-  ({wt, rainMode, rainParts, snowMode, afterClear: wxFx.mode});
+  const ws=[weatherShort({kind:'clear',temperature_c:32.4}),
+    weatherShort({kind:'snow',temperature_c:-3.6}),
+    weatherShort(null), weatherShort({})];
+  ({wt, ws, rainMode, rainParts, snowMode, afterClear: wxFx.mode});
 `, sandbox);
 
 // Medical/trade/animals/skill XP/faction demands (2026-12-29):
@@ -1238,6 +1241,38 @@ const histTest = vm.runInContext(`(()=>{
   const toggledClosed=w.style.display==='none';
   return {opened,dedup,decShown,toggledClosed};
 })()`, sandbox);
+const pickTest = vm.runInContext(`(()=>{
+  const p0=snap.pawns[0], ox=p0.x, oy=p0.y;
+  p0.x=44;p0.y=44;p0.away=false;
+  snap.objects.push({x:44,y:44,kind:3});
+  snap.blueprints.push({id:9999,x:44,y:44,structure:'wall_wood',
+    needs:{plank:2},delivered:{},work_left:60,work_total:60,done:false});
+  snap.items.push({id:9998,x:44,y:44,item:'wood',count:2});
+  const stack=pickStack(44,44,44.5,44.5);
+  const types=stack.map(c=>c.type);
+  selectPick(stack[0],stack,44,44,400,300,false);
+  const firstPawn=sel===p0.id;
+  cyclePick();
+  const secondBp=selObj&&selObj.type==='blueprint';
+  cyclePick();
+  const thirdObj=selObj&&selObj.type==='object';
+  const acts=document.getElementById('objacts').innerHTML;
+  if(!snap.ruins||!snap.ruins.length)
+    snap.ruins=[{id:0,x:60,y:60,w:6,h:5,kind:'house',
+      domain:'industry',charges:4,discovered:true}];
+  const ruin=snap.ruins[0];
+  let ruinActs='';
+  if(ruin){selObj={type:'ruin',x:ruin.x+1,y:ruin.y+1,
+    kind:ruin.kind,id:ruin.id};pickCycle=null;
+    renderObjActs();renderObjInfo();
+    ruinActs=document.getElementById('objacts').innerHTML
+      +document.getElementById('objinfo').innerHTML;}
+  p0.x=ox;p0.y=oy;
+  snap.objects.pop();snap.blueprints.pop();snap.items.pop();
+  pickCycle=null;closeObjPopup();
+  return {types,firstPawn,secondBp,thirdObj,
+    stackBtn:acts.includes('同格'),ruinActs};
+})()`, sandbox);
 const checks = [
   ['clock: HH:MM + phase + day resident, no tick/season/weather',
     /^\d{2}:\d{2} /.test(tick) && /(清晨|白天|黃昏|夜晚)/.test(tick)
@@ -1396,13 +1431,13 @@ const checks = [
   ['T-WEB-07 terrain/object info is click popup, no resident bar',
     !html.includes('terraininfo')
     && html.includes('id="objpopup"')
-    && html.includes('id="objpopupx" onclick="closeObjPopup()"')
+    && html.includes('id="objpopupx" onclick="closeObjPopup(true)"')
     && html.includes('#objpopup{display:none;z-index:18;width:min(320px,92vw)')
     && html.includes('function showObjPopup(x,y,sx,sy)')
-    && html.includes('function closeObjPopup()')
+    && html.includes('function closeObjPopup(resetCycle)')
     && html.includes("document.getElementById('objinfo')")
     && html.includes("document.getElementById('objacts')")
-    && html.includes('closeObjPopup();return;} // click same target')
+    && html.includes('pickCycle=null;closeObjPopup();') // T-WEB-103 cycle past last closes
     && html.includes('if(selObj||selHostile!=null){closeObjPopup();return;}')
     && popupTest.open && popupTest.nearClick && popupTest.clamped
     && popupTest.closed && popupTest.cleared
@@ -1531,16 +1566,20 @@ const checks = [
     && html.includes('const vx=ix>0?0')],
   ['T-WEB-39 blueprint colour+icon, label hover/select only; caravan pill avoids blueprint',
     html.includes('BP_STYLE') && html.includes('showLabel')
-    && html.includes('bpNear') && html.includes("ctx.fillText('商隊',lx,ly)")],
+    && html.includes('bpNear') && html.includes("drawMapLabel('商隊',cx")],
   ['T-WEB-40 sleep aspect no squash; cedar sprite, bamboo muted',
     html.includes('let len=maxLen,wid=len*ar') && !html.includes('wid=len/ar')
     && html.includes("cedar:'pine'") && html.includes('#4a6b3a')],
-  ['T-WEB-41 caravan merchant+pack goat, no lone camel',
+  ['T-WEB-41 caravan merchant+pack animal, no lone camel',
     html.includes('function drawCaravan(c)')
-    && html.includes("animalSprite('goat','idle')")
     && html.includes('SPRITES.male')
     && html.includes('fn:()=>drawCaravan(c)')
     && !html.includes('駱駝')],
+  ['T-WEB-102 pack donkey full size with strapped cargo, not small goat+floating crates',
+    html.includes('OBJSPRITES.caravan') && html.includes('const s=T*1.65')
+    && html.includes('panniers hang on the flanks')
+    && html.includes('fx>=c.x-1.0&&fx<=c.x+1.9')
+    && html.includes('full-size pack')],
   ['T-WEB-42 sleep presentation: bed-aligned blanket+Zzz, core-arrived lying',
     html.includes('blanket sheet over lower body (T-WEB-57), bed only')
     && html.includes("ctx.fillText('Z',cx+bedW*0.32")
@@ -1708,7 +1747,7 @@ const checks = [
     && html.includes('.restab:hover{background:#E7DCC8!important;color:#4A4238!important')
     && html.includes('outline:0}')],
   ['T-WEB-53 screenshot audit: popup dup move/close, resource title, trend, bubble panels',
-    html.includes('id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉"></button>')
+    html.includes('id="objpopupx" onclick="closeObjPopup(true)" title="關閉" aria-label="關閉"></button>')
     && !html.includes("extra='<div>'+TERRAIN_INFO[o.kind].move")
     && !html.includes('<h4>所有資源</h4>')
     && !surv.resHtml.includes('所有資源')
@@ -2690,6 +2729,43 @@ const checks = [
     && html.includes('隨身裝備：')
     && html.includes('背包物資：')
     && html.includes("BG_ZH[bgRaw]||bgRaw")],
+  ['T-WEB-101 screenshot labels/ruin/caravan/tracker/berry',
+    html.includes('function drawMapLabel(text,cx,topY,border)')
+    && html.includes('capped pill beside the')
+    && !html.includes("Math.max(11,T*0.55)+'px sans-serif';\n   const w=ctx.measureText(text).width+10")
+    && html.includes('ruin rubble is GROUND')
+    && html.includes('never on furniture/pawns')
+    && html.includes('overlay segs doubled the grey walls')
+    && html.includes('OBJSPRITES.caravan') // T-WEB-102 superseded goat crates
+    && html.includes('memory-topic mention is info, not an alert')
+    && html.includes('desert berry dry')
+    && html.includes('bushes not identical clones')],
+  ['T-WEB-104 resident temperature in clock pill + room temp popup',
+    html.includes('function weatherShort(w)')
+    && html.includes("const wxShort=weatherShort(snap.weather)")
+    && html.includes("(wxShort?'　'+wxShort:'')")
+    && html.includes("outTemp>=38?'#C85A44'")
+    && html.includes('室內（')
+    && html.includes("room.temp.toFixed(0)+'°C'")
+    && !html.includes('室外溫度：')
+    && weatherUi.ws[0]==='晴 32°C' && weatherUi.ws[1]==='雪 -4°C'
+    && typeof weatherUi.ws[2]==='string' && typeof weatherUi.ws[3]==='string'],
+  ['T-CORE-38/T-WEB-103 ruin repair-to-live + same-cell click cycling',
+    html.includes("prefab:'ruin_restore'")
+    && html.includes('修復居住（補牆／門／睡袋）')
+    && html.includes('function pickStack(x,y,fx,fy)')
+    && html.includes('function cyclePick()')
+    && pickTest.types[0]==='pawn'
+    && pickTest.types[1]==='blueprint'
+    && pickTest.types[2]==='object'
+    && pickTest.types.includes('item')
+    && pickTest.types.includes('zone')
+    && pickTest.types[pickTest.types.length-1]==='terrain'
+    && pickTest.firstPawn && pickTest.secondBp && pickTest.thirdObj
+    && pickTest.stackBtn
+    && (pickTest.ruinActs.includes('修復居住')
+      || pickTest.ruinActs.includes('已修復')
+      || pickTest.ruinActs.includes('修復施工中'))],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
