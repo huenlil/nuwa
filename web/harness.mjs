@@ -2613,9 +2613,24 @@ const checks = [
     && !html.includes('ruins: dashed outline + label')],
   ['T-WEB-97 oasis visible + camera never past border',
     html.includes('function clampCam()')
-    && html.includes('snap.w<=hw*2?snap.w/2:Math.max(hw,Math.min(snap.w-hw,camX))')
-    && html.includes('clampCam(); // T-WEB-97')
+    && html.includes('clampCam(); // T-WEB-97/99')
     && !html.includes('camX=Math.max(0,Math.min(snap?snap.w:100,camX))')],
+  ['T-WEB-99 scroll background margin past border',
+    html.includes('const MAP_MARGIN=4')
+    && html.includes('Math.max(hw-MAP_MARGIN,Math.min(snap.w-hw+MAP_MARGIN,camX))')
+    && html.includes('function drawScrollMargin()')
+    && html.includes('drawScrollMargin(); // T-WEB-99')
+    && html.includes('function drawScrollFrame()')
+    && html.includes('drawScrollFrame(); // T-WEB-99')],
+  ['T-WEB-98 desert screenshot rock square/rain/sand arcs/popup rule',
+    html.includes('T-WEB-98 small-hill square truncation')
+    && html.includes('if(F[y*w+x]<0.015)continue;')
+    && !html.includes('if(F[y*w+x]<0.06)continue;')
+    && html.includes('T-WEB-98 dune ripples were 3-tile scratch arcs')
+    && html.includes('T-WEB-98 no dangling vermillion rule')
+    && !html.includes('#objpopup .objsel{border-bottom:2px')
+    && html.includes('T-WEB-98 desert canopy dry tint')
+    && html.includes('T-WEB-98 minimap rock not black blotches')],
   ['T-CORE-34 desert surface is sand not green',
     html.includes('T-CORE-34 sand surface (desert)')
     && html.includes("const desertMap=snap.map_type==='desert'")
