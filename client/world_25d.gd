@@ -52,6 +52,7 @@ var warm_light_tex: ImageTexture
 
 # Shared materials
 var terrain_mat: ShaderMaterial
+var terrain_mode_val := "dual" # T-WEB-113
 var billboard_mat: ShaderMaterial
 var prop_mat: ShaderMaterial
 var shadow_mat: StandardMaterial3D
@@ -92,6 +93,7 @@ var mm_dyn_shadows: MultiMeshInstance3D
 # Dynamic pools
 var dyn_sprites_root: Node3D
 var pawn_sprites: Dictionary = {}     # int pid -> Sprite3D
+var app_tex_cache: Dictionary = {}    # T-ART-10 composite appearance textures
 var pawn_carry_sprites: Dictionary = {} # int pid -> Sprite3D (static_atlas)
 var animal_sprites: Dictionary = {}   # String key -> Sprite3D
 var hostile_sprites: Dictionary = {}  # String key -> Sprite3D
@@ -361,6 +363,11 @@ func set_pitch_deg(deg: float) -> void:
 		billboard_mat.set_shader_parameter("inv_cos_pitch", inv_cos_pitch)
 
 
+func set_terrain_mode(m: String) -> void: # T-WEB-113
+	terrain_mode_val = m if m in ["dual", "edge"] else "dual"
+	if terrain_mat:
+		terrain_mat.set_shader_parameter("terrain_mode",
+			1.0 if terrain_mode_val == "edge" else 0.0)
 func mark_terrain_dirty() -> void:
 	terrain_dirty = true
 
@@ -467,6 +474,8 @@ func _rebuild_terrain_chunks(w: int, h: int) -> void:
 	terrain_mat.set_shader_parameter("water_field_map", water_field_tex)
 	terrain_mat.set_shader_parameter("zone_map", zone_tex)
 	terrain_mat.set_shader_parameter("map_size", Vector2(float(w), float(h)))
+	terrain_mat.set_shader_parameter("desert_map", 1.0 if str(cached_snap.get("map_type", "")) == "desert" else 0.0) # T-WEB-111 dual-grid priority
+	terrain_mat.set_shader_parameter("terrain_mode", 1.0 if terrain_mode_val == "edge" else 0.0) # T-WEB-113
 
 	var cy := 0
 	while cy < h:
@@ -538,7 +547,7 @@ func _upload_water_field(data: PackedByteArray, w: int, h: int) -> void:
 
 	for i in range(n):
 		var c := int(data[i])
-		if c >= 5:
+		if c in [5, 6]:
 			water_f[i] = 1.0
 		if c == 6:
 			deep_f[i] = 1.0
@@ -551,16 +560,16 @@ func _upload_water_field(data: PackedByteArray, w: int, h: int) -> void:
 		for x in range(1, w - 1):
 			var i := row + x
 			var c := int(data[i])
-			if c >= 5 or c == 2:
+			if c in [5, 6] or c == 2:
 				continue
-			var wn := int(data[i - w]) >= 5
-			var ws := int(data[i + w]) >= 5
-			var ww := int(data[i - 1]) >= 5
-			var we := int(data[i + 1]) >= 5
-			var wne := int(data[i - w + 1]) >= 5
-			var wse := int(data[i + w + 1]) >= 5
-			var wsw := int(data[i + w - 1]) >= 5
-			var wnw := int(data[i - w - 1]) >= 5
+			var wn := int(data[i - w]) in [5, 6]
+			var ws := int(data[i + w]) in [5, 6]
+			var ww := int(data[i - 1]) in [5, 6]
+			var we := int(data[i + 1]) in [5, 6]
+			var wne := int(data[i - w + 1]) in [5, 6]
+			var wse := int(data[i + w + 1]) in [5, 6]
+			var wsw := int(data[i + w - 1]) in [5, 6]
+			var wnw := int(data[i - w - 1]) in [5, 6]
 			if (wn and we and not wne) or (we and ws and not wse) or (ws and ww and not wsw) or (ww and wn and not wnw):
 				water_f[i] = 0.55
 
@@ -571,8 +580,8 @@ func _upload_water_field(data: PackedByteArray, w: int, h: int) -> void:
 			var i := row + x
 			if int(data[i]) != 5:
 				continue
-			var opp_ew := int(data[i - 1]) >= 5 and int(data[i + 1]) >= 5
-			var opp_ns := int(data[i - w]) >= 5 and int(data[i + w]) >= 5
+			var opp_ew := int(data[i - 1]) in [5, 6] and int(data[i + 1]) in [5, 6]
+			var opp_ns := int(data[i - w]) in [5, 6] and int(data[i + w]) in [5, 6]
 			if not (opp_ew or opp_ns):
 				continue
 			var near_deep := false
@@ -690,10 +699,13 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 
 	var objs = snap.get("objects", [])
 	var wall_cells: Dictionary = {}
+	var bridge_cells: Dictionary = {}  # T-WEB-112 bridge axis
 	if objs is Array:
 		for wo in objs:
 			if wo is Dictionary and int(wo.get("kind", 0)) in [2, 8]:
 				wall_cells[Vector2i(int(wo.get("x", 0)), int(wo.get("y", 0)))] = true
+			if wo is Dictionary and int(wo.get("kind", 0)) == 42:
+				bridge_cells[Vector2i(int(wo.get("x", 0)), int(wo.get("y", 0)))] = true
 	if objs is Array:
 		for o in objs:
 			if not (o is Dictionary):
@@ -970,6 +982,48 @@ func _rebuild_static_layers(snap: Dictionary) -> void:
 					_add_shadow(sh_xforms, sh_cols, cx, cz, 2.2, 2.0, 0.3)
 				40: # Auto door
 					_add_box(box_xforms, box_cols, Vector3(cx, 0.5, cz), Vector3(0.9, 1.0, 0.18), Color(0.42, 0.50, 0.58))
+				42: # T-WEB-112 bridge: plank deck + rails over water
+					var ew := 0
+					var ns := 0
+					if bridge_cells.has(Vector2i(ox - 1, oy)): ew += 2
+					if bridge_cells.has(Vector2i(ox + 1, oy)): ew += 2
+					if bridge_cells.has(Vector2i(ox, oy - 1)): ns += 2
+					if bridge_cells.has(Vector2i(ox, oy + 1)): ns += 2
+					var terr_b: Array = snap.get("terrain", []) \
+						if snap.get("terrain") is Array else []
+					var bw := int(snap.get("w", 0))
+					for d in [Vector2i(-1, 0), Vector2i(1, 0),
+							Vector2i(0, -1), Vector2i(0, 1)]:
+						var nx: int = ox + d.x
+						var ny: int = oy + d.y
+						var nc := 0
+						if bw > 0 and nx >= 0 and ny >= 0 \
+								and ny * bw + nx < terr_b.size():
+							nc = int(terr_b[ny * bw + nx])
+						if nc not in [5, 6]:
+							if d.x != 0: ew += 1
+							else: ns += 1
+					var horiz := ew >= ns
+					var deck_sz := Vector3(1.04, 0.08, 0.72) if horiz \
+						else Vector3(0.72, 0.08, 1.04)
+					_add_box(box_xforms, box_cols,
+						Vector3(cx, 0.10, cz), deck_sz,
+						Color(0.60, 0.46, 0.28))
+					for sgn in [-1.0, 1.0]:
+						var rail_pos := Vector3(cx, 0.24,
+							cz + sgn * 0.44) if horiz else \
+							Vector3(cx + sgn * 0.44, 0.24, cz)
+						var rail_sz := Vector3(1.04, 0.06, 0.06) \
+							if horiz else Vector3(0.06, 0.06, 1.04)
+						_add_box(box_xforms, box_cols, rail_pos,
+							rail_sz, Color(0.42, 0.31, 0.16))
+						for u in [-0.46, 0.0, 0.46]:
+							var post_pos := Vector3(cx + u, 0.17,
+								cz + sgn * 0.44) if horiz else \
+								Vector3(cx + sgn * 0.44, 0.17, cz + u)
+							_add_box(box_xforms, box_cols, post_pos,
+								Vector3(0.07, 0.20, 0.07),
+								Color(0.36, 0.26, 0.15))
 				41: # Machining bench
 					_add_box(box_xforms, box_cols, Vector3(cx, 0.3, cz), Vector3(0.9, 0.6, 0.7), Color(0.38, 0.42, 0.46))
 					_add_box(box_xforms, box_cols, Vector3(cx, 0.66, cz), Vector3(0.5, 0.12, 0.3), Color(0.65, 0.68, 0.70))
@@ -1460,6 +1514,9 @@ func _apply_sprite_frame(sp: Sprite3D, frame_key: String, r: Rect2i, sz: Vector2
 	var prev_pitch: float = float(sp.get_meta("_inv_cos", -1.0))
 
 	if prev_key != frame_key or prev_sleep != is_sleep:
+		if prev_key.begins_with("app_"):
+			sp.texture = entity_atlas.get("texture", null)
+			sp.region_enabled = true
 		sp.region_rect = Rect2(r.position, r.size)
 		if is_sleep:
 			sp.centered = true
@@ -1484,6 +1541,80 @@ func _apply_sprite_frame(sp: Sprite3D, frame_key: String, r: Rect2i, sz: Vector2
 		sp.flip_h = flip_h
 		sp.set_meta("_flip_h", flip_h)
 
+
+
+func _appearance_texture(p: Dictionary, frame_name: String) -> Texture2D:
+	# T-ART-10: composite base+hair+clothing+hat+held with tint,
+	# cached per appearance+frame (2.5D atlas bypass for custom).
+	var a = p.get("appearance", null)
+	if not (a is Dictionary) or not bool(a.get("custom", false)):
+		return null
+	var d := "front"
+	var pose := frame_name
+	if frame_name.ends_with("_side"):
+		d = "side"
+		pose = frame_name.trim_suffix("_side")
+	elif frame_name == "work_back":
+		d = "back"
+		pose = "work"
+	if pose not in ["idle", "walk1", "walk2", "work", "carry", "talk"]:
+		return null
+	var ckey := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [str(a.get("body","")), str(a.get("skin_hex","")), str(a.get("hair","")), str(a.get("hair_hex","")), str(a.get("clothing_style","")), str(a.get("clothing_hex","")), str(a.get("hat","")), str(p.get("weapon","")), d, pose]
+	if app_tex_cache.has(ckey):
+		return app_tex_cache[ckey]
+	var layers: Array = []
+	var body: Texture2D = host.app_textures.get("body_base_%s_%s" % [d, pose], null)
+	if body == null:
+		body = host.app_textures.get("body_base_%s_idle" % d, null)
+	if body == null:
+		return null
+	layers.append([body, str(a.get("skin_hex", ""))])
+	var cloth: Texture2D = host.app_textures.get("clothing_%s_%s_%s" % [host._app_style(str(a.get("clothing_style", "tunic"))), d, pose], null)
+	if cloth == null:
+		cloth = host.app_textures.get("clothing_%s_%s_idle" % [host._app_style(str(a.get("clothing_style", "tunic"))), d], null)
+	if cloth != null and str(p.get("clothing", "")) != "":
+		layers.append([cloth, str(a.get("clothing_hex", ""))])
+	var hair: Texture2D = host.app_textures.get("hair_%s_%s_%s" % [host._app_style(str(a.get("hair", "short"))), d, pose], null)
+	if hair == null:
+		hair = host.app_textures.get("hair_%s_%s_idle" % [host._app_style(str(a.get("hair", "short"))), d], null)
+	if hair != null:
+		layers.append([hair, str(a.get("hair_hex", ""))])
+	var hat_id: String = host._app_style(str(a.get("hat", "none")))
+	if hat_id != "none" and hat_id != "":
+		var hat: Texture2D = host.app_textures.get("hat_%s_%s_%s" % [hat_id, d, pose], null)
+		if hat == null:
+			hat = host.app_textures.get("hat_%s_%s_idle" % [hat_id, d], null)
+		if hat != null:
+			layers.append([hat, ""])
+	var weapon := str(p.get("weapon", ""))
+	if weapon != "" and weapon != "<null>":
+		var hd := "side" if d == "back" else d
+		var held: Texture2D = host.app_textures.get("held_%s_%s_%s" % [weapon, hd, pose], null)
+		if held == null:
+			held = host.app_textures.get("held_%s_%s_idle" % [weapon, hd], null)
+		if held != null:
+			layers.append([held, ""])
+	var img := Image.create(120, 160, false, Image.FORMAT_RGBA8)
+	for layer in layers:
+		var limg: Image = (layer[0] as Texture2D).get_image()
+		if limg == null:
+			continue
+		if limg.get_format() != Image.FORMAT_RGBA8:
+			limg.convert(Image.FORMAT_RGBA8)
+		var hex := str(layer[1])
+		if hex != "":
+			var tint := Color.html(hex)
+			for yy in range(limg.get_height()):
+				for xx in range(limg.get_width()):
+					var px := limg.get_pixel(xx, yy)
+					if px.a > 0.0:
+						limg.set_pixel(xx, yy, Color(px.r * tint.r, px.g * tint.g, px.b * tint.b, px.a))
+		img.blend_rect(limg, Rect2i(0, 0, limg.get_width(), limg.get_height()), Vector2i.ZERO)
+	var tex := ImageTexture.create_from_image(img)
+	if app_tex_cache.size() > 256:
+		app_tex_cache.clear()
+	app_tex_cache[ckey] = tex
+	return tex
 
 func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) -> void:
 	var rects: Dictionary = entity_atlas.get("rects", {})
@@ -1562,6 +1693,15 @@ func _update_dynamic_entities(vx0: float, vz0: float, vx1: float, vz1: float) ->
 		else:
 			var bob := absf(sin(cur_elapsed * 7.5 + float(pid))) * 0.045 if (moving and alive) else 0.0
 			_apply_sprite_frame(sp, key, r, sz, 1.50, flip, false, 0.0)
+			var app_tex := _appearance_texture(p, frame_name)
+			if app_tex != null:
+				sp.texture = app_tex
+				sp.region_enabled = false
+				sp.centered = false
+				sp.offset = Vector2(-60.0, 0.0)
+				sp.pixel_size = 1.50 / 160.0
+				sp.scale = Vector3(1.0, inv_cos_pitch, 1.0)
+				sp.set_meta("_frame_key", "app_" + frame_name)
 			sp.position = Vector3(tx, 0.02 + bob, tz + 0.22 + z_bias)
 			dsh_xforms.append(Transform3D(Basis.from_scale(Vector3(0.82, 1.0, 0.44)), Vector3(tx, 0.02, tz + 0.22)))
 			dsh_cols.append(Color(1, 1, 1, 0.12 if away else 0.40))

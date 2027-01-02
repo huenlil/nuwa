@@ -189,11 +189,12 @@ const TERRAIN_COLORS := {
 	1: Color(0.38, 0.30, 0.21),  # Dirt
 	2: Color(0.62, 0.52, 0.40),  # Floor (wood)
 	3: Color(0.55, 0.50, 0.44),  # Road (stone)
-	4: Color(0.66, 0.59, 0.42),  # Sand
-	5: Color(0.24, 0.46, 0.62),  # ShallowWater
-	6: Color(0.10, 0.22, 0.38),  # DeepWater
-	7: Color(0.90, 0.93, 0.96),  # Snow (T-CORE-15)
+	4: Color(0.79, 0.68, 0.49),  # Sand (T-WEB-112 dimmer, no bright bank stroke)
+	5: Color(0.37, 0.53, 0.60),  # ShallowWater #5f8699
+	6: Color(0.24, 0.35, 0.43),  # DeepWater #3d5a6e
+	7: Color(0.90, 0.93, 0.96),  # Snow #e6edf4 (T-CORE-15)
 	8: Color(0.45, 0.40, 0.36),  # Rock mountain (T-CORE-23)
+	9: Color(0.54, 0.48, 0.32),  # Riverbank #8a7a52 (T-WEB-112)
 }
 
 const RESOURCE_COLORS := {
@@ -693,8 +694,9 @@ var smoke_pool: Dictionary = {}
 var particle_texture: GradientTexture2D
 var pawn_textures: Dictionary = {}  # pawn id 0..7 -> idle Texture2D (legacy)
 var pawn_frames: Dictionary = {}    # pawn id -> {frame_name: Texture2D}
-const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back"]
-const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired", "eat": "idle", "attack": "work", "downed": "sleep", "sit": "happy", "work_back": "work"}
+var app_textures: Dictionary = {}   # T-ART-10 appearance layers app_*.png
+const FRAME_NAMES: Array[String] = ["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back", "idle_side", "walk_side1", "walk_side2", "work_side", "carry_side", "talk_side"] # T-ART-09 side profile (faces right, mirrored for left)
+const FRAME_FALLBACK := {"blink": "idle", "happy": "talk", "angry": "tired", "sad": "tired", "eat": "idle", "attack": "work", "downed": "sleep", "sit": "happy", "work_back": "work", "idle_side": "idle", "walk_side1": "walk1", "walk_side2": "walk2", "work_side": "work", "carry_side": "carry", "talk_side": "talk"}
 # T-ART-07: station jobs face a facility; back-to-player frame unless
 # the facility is south of the pawn (pawn then faces the player).
 # char{N}_work_back.png pending Hu upload to client/assets/; until then
@@ -704,6 +706,7 @@ const STATION_JOBS: Array[String] = ["core:bill", "core:research", "core:repair_
 	"example.survival_workshop:preserve_food",
 	"example.survival_workshop:repair_machine"]
 var pawn_facing: Dictionary = {}    # pawn id -> 1.0 / -1.0
+var pawn_dir: Dictionary = {}       # pawn id -> Vector2 last move dir (T-ART-09)
 var cam_tween: Tween
 var redraw_timer := 0.0
 # Perf counters (--perf): frame/draw/HUD ms EMA, printed every 5s.
@@ -722,6 +725,7 @@ var world_25d: Node3D
 var render_mode_override := ""
 var pitch_override := -1.0
 var terrain_chunks: Array = []
+var terrain_cache_mode := "dual" # T-WEB-113
 var terrain_cache: Array = []
 var terrain_cache_has := false
 var terrain_cache_snow := -1.0
@@ -775,6 +779,7 @@ func _ready() -> void:
 	_setup_daynight()
 	_setup_particles()
 	_load_pawn_sprites()
+	_load_appearance_sprites()
 	_load_animal_sprites()
 	_load_world_sprites()
 	world_25d = World25DScript.new()
@@ -1828,6 +1833,84 @@ func _load_pawn_sprites() -> void:
 # eat/sleep in client/assets/animal_<species>_<frame>.png; wolf
 # frames serve hostile wolves. Missing PNGs (not yet committed by
 # Hu) fall back to the shape drawing. ----
+func _load_appearance_sprites() -> void:
+	# T-ART-10 base humanoid + dressing layers; PNGs pending Hu
+	# manual upload fall back to preset frames when absent.
+	var dir := DirAccess.open("res://assets")
+	if dir == null:
+		return
+	for fname in dir.get_files():
+		if fname.begins_with("app_") and fname.ends_with(".png"):
+			var tex = load("res://assets/" + fname)
+			if tex is Texture2D:
+				app_textures[fname.trim_prefix("app_").trim_suffix(".png")] = tex
+
+func _app_style(v: String) -> String:
+	# core defs are richer than sprite set; alias to nearest layer
+	return str({"buzz":"short","messy":"short","bob":"long","braid":"ponytail","coat":"jacket","poncho":"robe","workwear":"tunic","uniform":"jacket","beanie":"cap","headscarf":"hood","headband":"cap","wide_brim":"cap","helmet":"goggles"}.get(v, v))
+
+func _app_tex(key: String) -> Texture2D:
+	return app_textures.get(key, null)
+
+func _draw_appearance_layers(p: Dictionary, c: Vector2, frame_name: String, away: bool, alive: bool) -> bool:
+	var a = p.get("appearance", null)
+	if not (a is Dictionary) or not bool(a.get("custom", false)):
+		return false
+	var d := "front"
+	var pose := frame_name
+	if frame_name.ends_with("_side"):
+		d = "side"
+		pose = frame_name.trim_suffix("_side")
+	elif frame_name == "work_back":
+		d = "back"
+		pose = "work"
+	if pose not in ["idle", "walk1", "walk2", "work", "carry", "talk"]:
+		pose = "idle"
+	var body := _app_tex("body_base_%s_%s" % [d, pose])
+	if body == null:
+		body = _app_tex("body_base_%s_idle" % d)
+	if body == null:
+		return false
+	var h_px := TILE * 1.5
+	var w_px := h_px * 120.0 / 160.0
+	var base_y := c.y + TILE * 0.42
+	var rect := Rect2(c.x - w_px * 0.5, base_y - h_px, w_px, h_px)
+	var facing := float(pawn_facing.get(int(p.get("id", -1)), 1.0))
+	if facing < 0.0:
+		rect = Rect2(rect.end.x, rect.position.y, -rect.size.x, rect.size.y)
+	var alpha := 0.32 if away else (1.0 if alive else 0.9)
+	var tint := func(hex: String) -> Color:
+		var col := Color.html(hex) if hex != "" else Color.WHITE
+		col.a = alpha
+		return col
+	draw_texture_rect(body, rect, false, tint.call(str(a.get("skin_hex", ""))))
+	var cloth := _app_tex("clothing_%s_%s_%s" % [_app_style(str(a.get("clothing_style", "tunic"))), d, pose])
+	if cloth == null:
+		cloth = _app_tex("clothing_%s_%s_idle" % [_app_style(str(a.get("clothing_style", "tunic"))), d])
+	if cloth != null and str(p.get("clothing", "")) != "":
+		draw_texture_rect(cloth, rect, false, tint.call(str(a.get("clothing_hex", ""))))
+	var hair := _app_tex("hair_%s_%s_%s" % [_app_style(str(a.get("hair", "short"))), d, pose])
+	if hair == null:
+		hair = _app_tex("hair_%s_%s_idle" % [_app_style(str(a.get("hair", "short"))), d])
+	if hair != null:
+		draw_texture_rect(hair, rect, false, tint.call(str(a.get("hair_hex", ""))))
+	var hat_id := _app_style(str(a.get("hat", "none")))
+	if hat_id != "none" and hat_id != "":
+		var hat := _app_tex("hat_%s_%s_%s" % [hat_id, d, pose])
+		if hat == null:
+			hat = _app_tex("hat_%s_%s_idle" % [hat_id, d])
+		if hat != null:
+			draw_texture_rect(hat, rect, false, Color(1, 1, 1, alpha))
+	var weapon := str(p.get("weapon", ""))
+	if weapon != "" and weapon != "<null>":
+		var hd := "side" if d == "back" else d
+		var held := _app_tex("held_%s_%s_%s" % [weapon, hd, pose])
+		if held == null:
+			held = _app_tex("held_%s_%s_idle" % [weapon, hd])
+		if held != null:
+			draw_texture_rect(held, rect, false, Color(1, 1, 1, alpha))
+	return true
+
 func _load_animal_sprites() -> void:
 	for sp in ANIMAL_SPECIES:
 		var frames := {}
@@ -2044,6 +2127,40 @@ func _draw_sparks(cx: float, cy: float, seed: float) -> void:
 			+ Vector2(0, TILE * 0.1 * ph),
 			Color(1.0, 0.77, 0.31, 1.0 - ph), 1.4)
 
+# T-ART-09: dominant horizontal axis -> side profile (mirrored left).
+func _pawn_dir_kind(dir: Vector2) -> String:
+	if dir == Vector2.ZERO:
+		return "front"
+	if absf(dir.x) > absf(dir.y) * 1.2:
+		return "left" if dir.x < 0.0 else "right"
+	return "back" if dir.y < 0.0 else "front"
+
+func _pawn_look_dir(p: Dictionary) -> Vector2:
+	# Social: face the conversation partner so talkers face each
+	# other instead of both facing the player (Hu 2027-01-02).
+	var lid := -1
+	var speech = p.get("speech", null)
+	if speech is Dictionary and speech.get("listener_id", null) != null:
+		lid = int(speech.get("listener_id"))
+	if lid < 0:
+		var focus = p.get("social_focus", null)
+		if focus is Dictionary and focus.get("id", null) != null:
+			lid = int(focus.get("id"))
+	if lid >= 0:
+		for q in snap.get("pawns", []):
+			if q is Dictionary and int(q.get("id", -2)) == lid:
+				return Vector2(float(q.get("x", 0)) - float(p.get("x", 0)),
+					float(q.get("y", 0)) - float(p.get("y", 0)))
+	# Listener faces the speaker too.
+	for q in snap.get("pawns", []):
+		if q is Dictionary:
+			var qs = q.get("speech", null)
+			if qs is Dictionary and qs.get("listener_id", null) != null \
+					and int(qs.get("listener_id")) == int(p.get("id", -2)):
+				return Vector2(float(q.get("x", 0)) - float(p.get("x", 0)),
+					float(q.get("y", 0)) - float(p.get("y", 0)))
+	return Vector2.ZERO
+
 func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 	var pid := int(p.get("id", -1))
 	var jt = p.get("job_target", null)
@@ -2060,20 +2177,35 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 		return "eat"
 	if not moving and (job_raw == "core:attack" or job_raw.contains("shoot")):
 		return "attack"
+	var dir: Vector2 = pawn_dir.get(pid, Vector2.ZERO)
+	var dk := _pawn_dir_kind(dir)
 	var carrying = p.get("carrying", null)
 	if (carrying != null and str(carrying) != "") or job_raw in ["core:haul", "core:deliver", "core:move_object"]:
-		return "carry"
+		return "carry_side" if moving and dk in ["left", "right"] else "carry"
 	if moving:
-		return "walk1" if fmod(elapsed_total / 0.26 + float(pid), 2.0) < 1.0 else "walk2"
+		var step := "1" if fmod(elapsed_total / 0.26 + float(pid), 2.0) < 1.0 else "2"
+		return "walk_side" + step if dk in ["left", "right"] else "walk" + step
 	if arrived and job_raw in STATION_JOBS:
-		if jt is Dictionary and float(jt.get("y", 0)) > float(p.get("y", 0)):
-			return "work"
+		if jt is Dictionary:
+			var fx := float(jt.get("x", 0)) - float(p.get("x", 0))
+			var fy := float(jt.get("y", 0)) - float(p.get("y", 0))
+			if absf(fx) > absf(fy) * 1.2:
+				pawn_facing[pid] = 1.0 if fx > 0.0 else -1.0
+				return "work_side"
+			return "work" if fy > 0.0 else "work_back"
 		return "work_back"
 	if arrived and job_raw in ["core:chop", "core:mine", "core:build_blueprint", "core:build_wall", "core:sow", "core:harvest", "core:tame", "core:hunt", "core:slaughter", "core:treat", "core:demolish", "core:fetch_water"]:
+		if jt is Dictionary and absf(float(jt.get("x", 0)) - float(p.get("x", 0))) > absf(float(jt.get("y", 0)) - float(p.get("y", 0))) * 1.2:
+			pawn_facing[pid] = 1.0 if float(jt.get("x", 0)) > float(p.get("x", 0)) else -1.0
+			return "work_side"
 		return "work"
 	var speech = p.get("speech", null)
 	if job_raw == "core:socialize" or (speech is Dictionary and str(speech.get("text", "")) != ""):
-		return "talk"
+		var look := _pawn_look_dir(p)
+		var lk := _pawn_dir_kind(look if look != Vector2.ZERO else dir)
+		if look != Vector2.ZERO and absf(look.x) > 0.05:
+			pawn_facing[pid] = 1.0 if look.x > 0.0 else -1.0
+		return "talk_side" if lk in ["left", "right"] else "talk"
 	if float(p.get("defiance", 0.0)) > 40.0:
 		return "angry"
 	if float(p.get("sleep", 100.0)) < 22.0:
@@ -2084,6 +2216,12 @@ func _pawn_frame_name(p: Dictionary, job_raw: String, moving: bool) -> String:
 		return "sit"
 	if float(p.get("mood", 60.0)) > 78.0:
 		return "happy"
+	var look2 := _pawn_look_dir(p)
+	if look2 != Vector2.ZERO and _pawn_dir_kind(look2) in ["left", "right"]:
+		pawn_facing[pid] = 1.0 if look2.x > 0.0 else -1.0
+		return "idle_side"
+	if dk in ["left", "right"]:
+		return "idle_side"
 	# Blink: closed-eye frame ~140ms every ~3.4s, per-pawn phase.
 	if fmod(elapsed_total + float(pid) * 0.977, 3.4) < 0.14:
 		return "blink"
@@ -5321,6 +5459,16 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			if int(m.get("danger", 0)) > 0:
 				info_parts.append(tr_key("ui.world.danger")
 					% str(int(m.get("danger", 0))))
+			# T-WEB-112 river feature (maps[].river_feature;
+			# home falls back to world_map.home.river_feature)
+			var river_feat := str(m.get("river_feature", ""))
+			if river_feat == "" and mstatus == "home":
+				var wm_home: Dictionary = snap.get("world_map", {}) \
+					.get("home", {}) if snap.get("world_map") is Dictionary else {}
+				river_feat = str(wm_home.get("river_feature", ""))
+			if river_feat in ["river", "confluence", "delta",
+					"source", "island", "glacier", "canyon"]:
+				info_parts.append(tr_key("ui.world.river." + river_feat))
 			if str(m.get("detail", "")) not in ["", "<null>"]:
 				info_parts.append(str(m.get("detail", "")))
 			var cap_mid = mid
@@ -5334,7 +5482,13 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			], false, m_idx)
 			m_idx += 1
 			if m.get("map_preview", null) != null:
-				map_previews.append([m.get("map_preview"), tr_key("ui.s0226") % mname])
+				var mp_title := tr_key("ui.s0226") % mname
+				var mp_feat := str(m.get("map_preview", {}).get("river_feature", "")) \
+					if m.get("map_preview") is Dictionary else ""
+				if mp_feat in ["river", "confluence", "delta",
+						"source", "island", "glacier", "canyon"]:
+					mp_title += "・" + tr_key("ui.world.river." + mp_feat)
+				map_previews.append([m.get("map_preview"), mp_title])
 		sys_box.add_child(mtbl[0])
 		for mp in map_previews:
 			_add_map_preview_row(mp[0], mp[1])
@@ -7166,6 +7320,7 @@ func _settings_defaults() -> Dictionary:
 	return {
 		"resolution": "1920x1080", "window_mode": "windowed", "vsync": true,
 		"render_mode": "2.5d", "camera_pitch": 60, "render_scale": 1.0,
+		"terrain_mode": "dual", # T-WEB-113 dual|edge
 		"particle_density": 1.0, "paper_alpha": 0.08,
 		"master_volume": 0.8, "ambient_volume": 0.7,
 		"bgm_volume": 0.6, "ui_volume": 0.8,
@@ -7264,6 +7419,12 @@ func _apply_settings(persist: bool) -> void:
 		paper_mat.set_shader_parameter("noise_alpha",
 			clampf(float(settings.get("paper_alpha", 0.08)), 0.0, 0.2))
 	_apply_render_mode()
+	# T-WEB-113 terrain render mode: instant switch, no reload
+	if world_25d:
+		world_25d.set_terrain_mode(_terrain_mode())
+	if _terrain_mode() != terrain_cache_mode:
+		terrain_cache = []
+		_sync_terrain_chunks()
 	var auto_val := str(settings.get("autosave", "daily"))
 	if auto_val == "half":
 		auto_val = "half_daily"
@@ -7524,6 +7685,9 @@ func _setup_menu_window(root: Control) -> void:
 	_add_set_option(video, "render_mode", tr_key("ui.s0371"),
 		[tr_key("ui.s0372"), tr_key("ui.s0373")],
 		["2.5d", "2d"])
+	_add_set_option(video, "terrain_mode", tr_key("ui.terrain_mode"),
+		[tr_key("ui.terrain_mode.dual"), tr_key("ui.terrain_mode.edge")],
+		["dual", "edge"]) # T-WEB-113
 	_add_set_option(video, "camera_pitch", tr_key("ui.s0374"),
 		[tr_key("ui.s0375"), tr_key("ui.s0376"), tr_key("ui.s0377")],
 		[55, 60, 65])
@@ -9865,6 +10029,8 @@ func _process(delta: float) -> void:
 		pawn_vis_pos[pid] = next_pos
 		if absf(next_pos.x - prev_pos.x) > 0.4:
 			pawn_facing[pid] = 1.0 if next_pos.x > prev_pos.x else -1.0
+		if next_pos.distance_to(prev_pos) > 0.4:
+			pawn_dir[pid] = next_pos - prev_pos
 		any_pawn_moved = true
 	if any_pawn_moved:
 		queue_redraw()
@@ -12294,7 +12460,9 @@ func _draw_pawn(p: Dictionary) -> void:
 		tex = frames.get(FRAME_FALLBACK[frame_name], null)
 	if tex == null:
 		tex = frames.get("idle", pawn_textures.get(sp_pid, null))
-	if tex:
+	if _draw_appearance_layers(p, c, frame_name, away, alive):
+		pass
+	elif tex:
 		# Real character sprite, original aspect, 1.5 tiles tall, feet at
 		# the tile base. Breathing is a LOCAL motion only (Hu 2026-12-29:
 		# 呼吸不應該變形): the upper slice (head/shoulders) shifts by at
@@ -12488,6 +12656,281 @@ func _corner_fan(x: int, y: int, cx: int, cy: int,
 		pts.append(corner + Vector2(cos(ang), sin(ang)) * radius * (0.7 + hv * 0.6))
 	return pts
 
+# T-WEB-111 full dual-grid terrain contact transitions (Hu
+# decision 2027-01-02; same mechanism/table as web stampDualGrid
+# and the 2.5D shader): render grid offset half a tile, each
+# dual cell's corners are logic-tile centres, terrain shapes are
+# the 16 dual-grid masks generated once from a corner kernel at
+# feather/mid/body/inner thresholds, stamped per terrain layer
+# in priority order. Replaces per-terrain edge strips.
+var _dual_shapes_cache: Array = []
+var _dual_shapes_water_cache: Array = []  # T-WEB-112 water shape set
+func _dual_kernel(mask: int, u: float, v: float) -> float:
+	var f := 0.0
+	var cs := [[0.0, 0.0, 1], [1.0, 0.0, 2], [0.0, 1.0, 4], [1.0, 1.0, 8]]
+	for c in cs:
+		if mask & int(c[2]) == 0:
+			continue
+		var dx := u - float(c[0])
+		var dy := v - float(c[1])
+		var d2 := dx * dx + dy * dy
+		if d2 < 0.81:
+			var t := 1.0 - d2 / 0.81
+			f += t * t
+	return f
+# T-WEB-112 shape-table extension: water codes 5/6 use the
+# narrower feather set [0.28, 0.42, 0.5, 0.68] (feather hugs
+# the shoreline, inner/deep colour earlier); land keeps
+# [0.16, 0.32, 0.5, 0.78]. Both polygonised once, cached.
+func _dual_shapes(water: bool = false) -> Array:
+	if water and not _dual_shapes_water_cache.is_empty():
+		return _dual_shapes_water_cache
+	if not water and not _dual_shapes_cache.is_empty():
+		return _dual_shapes_cache
+	var ths := [0.28, 0.42, 0.5, 0.68] if water else [0.16, 0.32, 0.5, 0.78]
+	var built: Array = []
+	var sub := 6
+	for mask in range(16):
+		var by_th: Array = []
+		for _i in range(ths.size()):
+			by_th.append([])
+		if mask == 15:
+			for i in range(ths.size()):
+				by_th[i].append(PackedVector2Array(
+					[Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]))
+		elif mask != 0:
+			for sy in range(sub):
+				for sx in range(sub):
+					var x0 := -0.25 + float(sx) * (1.5 / sub)
+					var y0 := -0.25 + float(sy) * (1.5 / sub)
+					var x1 := -0.25 + float(sx + 1) * (1.5 / sub)
+					var y1 := -0.25 + float(sy + 1) * (1.5 / sub)
+					var quad := [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+					var vals: Array = []
+					var vmax := 0.0
+					for q in quad:
+						var fv := _dual_kernel(mask, q[0], q[1])
+						vals.append(fv)
+						vmax = maxf(vmax, fv)
+					for ti in range(ths.size()):
+						var th := float(ths[ti])
+						if vmax < th:
+							continue
+						var pts := PackedVector2Array()
+						for i in range(4):
+							var a: Array = quad[i]
+							var b: Array = quad[(i + 1) % 4]
+							var va := float(vals[i])
+							var vb := float(vals[(i + 1) % 4])
+							if va >= th:
+								pts.append(Vector2(a[0], a[1]))
+							if (va >= th) != (vb >= th):
+								var t := (th - va) / (vb - va)
+								pts.append(Vector2(
+									a[0] + (b[0] - a[0]) * t,
+									a[1] + (b[1] - a[1]) * t))
+						if pts.size() >= 3:
+							by_th[ti].append(pts)
+		built.append(by_th)
+	if water:
+		_dual_shapes_water_cache = built
+		return built
+	_dual_shapes_cache = built
+	return built
+func _dual_stamp(ci: RID, terrain: Array, w: int, h: int,
+		x0: int, y0: int, x1: int, y1: int) -> void:
+	var desert := str(snap.get("map_type", "")) == "desert"
+	var snow_map := str(snap.get("map_type", "")) == "snow"
+	# [code, body, feather, inner] priority low->high (web table)
+	# T-WEB-112: deep blue-grey water, dimmer sand/snow, code 9
+	# riverbank under shallow water over sand/grass (web table)
+	var layers: Array = [
+		[4, Color(0.79, 0.68, 0.49), Color(0.83, 0.73, 0.54), Color(0, 0, 0, 0)],
+		[0, Color(0.40, 0.45, 0.29), Color(0.49, 0.54, 0.35), Color(0, 0, 0, 0)],
+		[1, Color(0.66, 0.55, 0.38), Color(0.72, 0.60, 0.43), Color(0, 0, 0, 0)],
+		[9, Color(0.54, 0.48, 0.32), Color(0.63, 0.55, 0.37), Color(0, 0, 0, 0)],
+		[5, Color(0.37, 0.53, 0.60), Color(0.53, 0.66, 0.71), Color(0.29, 0.44, 0.51)],
+		[6, Color(0.24, 0.35, 0.43), Color(0.33, 0.47, 0.55), Color(0.18, 0.28, 0.35)],
+		[8, Color(0.53, 0.47, 0.37), Color(0.69, 0.60, 0.46), Color(0.61, 0.54, 0.42)],
+	] if desert else [
+		[0, Color(0.40, 0.45, 0.29), Color(0.49, 0.54, 0.35), Color(0, 0, 0, 0)],
+		[1, Color(0.66, 0.55, 0.38), Color(0.72, 0.60, 0.43), Color(0, 0, 0, 0)],
+		[4, Color(0.79, 0.68, 0.49), Color(0.83, 0.73, 0.54), Color(0, 0, 0, 0)],
+		[7, Color(0.90, 0.93, 0.96), Color(0.93, 0.95, 0.97), Color(0, 0, 0, 0)],
+		[9, Color(0.54, 0.48, 0.32), Color(0.63, 0.55, 0.37), Color(0, 0, 0, 0)],
+		[5, Color(0.37, 0.53, 0.60), Color(0.53, 0.66, 0.71), Color(0.29, 0.44, 0.51)],
+		[6, Color(0.24, 0.35, 0.43), Color(0.33, 0.47, 0.55), Color(0.18, 0.28, 0.35)],
+		[8, Color(0.47, 0.42, 0.36), Color(0.63, 0.56, 0.45), Color(0.55, 0.50, 0.42)],
+	]
+	var base_code := 4 if desert else 0
+	var shapes_land := _dual_shapes()
+	var shapes_water := _dual_shapes(true)  # T-WEB-112
+	# base surface
+	RenderingServer.canvas_item_add_rect(ci,
+		Rect2(x0 * TILE, y0 * TILE, (x1 - x0 + 1) * TILE, (y1 - y0 + 1) * TILE),
+		layers[0][1])
+	for li in range(1, layers.size()):
+		var code := int(layers[li][0])
+		var shapes: Array = shapes_water if code in [5, 6] else shapes_land
+		var passes := [[0, layers[li][2], 0.30], [1, layers[li][2], 0.55],
+			[2, layers[li][1], 1.0]]
+		if (layers[li][3] as Color).a > 0.0:
+			var inner: Color = layers[li][3]
+			if code == 8 and snow_map:
+				inner = Color(0.87, 0.91, 0.94)
+			passes.append([3, inner, 1.0])
+		for ps in passes:
+			var col: Color = ps[1]
+			col.a = float(ps[2])
+			for y in range(y0 - 1, y1 + 1):
+				for x in range(x0 - 1, x1 + 1):
+					var mask := 0
+					var corners := [[x, y, 1], [x + 1, y, 2],
+						[x, y + 1, 4], [x + 1, y + 1, 8]]
+					for cn in corners:
+						var cc := _terrain_at(terrain, w, h,
+							clampi(cn[0], 0, w - 1), clampi(cn[1], 0, h - 1), base_code)
+						if cc == 2 or cc == 3:
+							cc = base_code
+						if cc == code:
+							mask |= int(cn[2])
+					if mask == 0 or (mask == 15 and int(ps[0]) < 2):
+						continue
+					var origin := Vector2(x + 0.5, y + 0.5) * TILE
+					for poly in shapes[mask][int(ps[0])]:
+						var pts := PackedVector2Array()
+						for p in poly:
+							pts.append(origin + p * TILE)
+						RenderingServer.canvas_item_add_polygon(ci, pts,
+							PackedColorArray([col]))
+
+# T-WEB-113 terrain render modes (Hu: 做成兩套, 設定切換):
+# dual = dual-grid above (default); edge = RW-style edge fade
+# (per-tile fill in pass 1 + neighbour alpha-gradient contact
+# fade + continuous water depth field + rock strata/scree).
+# Same core terrain data, client-only, instant switch.
+func _terrain_mode() -> String:
+	var m := str(settings.get("terrain_mode", "dual"))
+	return m if m in ["dual", "edge"] else "dual"
+func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
+		x0: int, y0: int, x1: int, y1: int) -> void:
+	var desert := str(snap.get("map_type", "")) == "desert"
+	var base_code := 4 if desert else 0
+	var body := {0: Color(0.40, 0.45, 0.29), 1: Color(0.66, 0.55, 0.38),
+		4: Color(0.79, 0.68, 0.49), 7: Color(0.90, 0.93, 0.96),
+		9: Color(0.54, 0.48, 0.32), 5: Color(0.37, 0.53, 0.60),
+		6: Color(0.24, 0.35, 0.43), 8: Color(0.47, 0.42, 0.36)}
+	var code_at := func(x: int, y: int) -> int:
+		var c := _terrain_at(terrain, w, h, clampi(x, 0, w - 1),
+			clampi(y, 0, h - 1), base_code)
+		return base_code if c == 2 or c == 3 else c
+	# land contact fade: neighbour colour gradient into this tile
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var c: int = code_at.call(x, y)
+			for d in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
+				var nc: int = code_at.call(x + d[0], y + d[1])
+				if nc == c or c in [5, 6] or nc in [5, 6]:
+					continue
+				var strong: bool = nc == 8 or c == 8 # rock foot scree
+				var col: Color = body.get(nc, body[base_code])
+				var a_edge := 0.75 if strong else 0.55
+				var depth := TILE * (0.62 if strong else 0.45)
+				var ex := (x + 0.5 + d[0] * 0.5) * TILE
+				var ey := (y + 0.5 + d[1] * 0.5) * TILE
+				var pts := PackedVector2Array()
+				var cols := PackedColorArray()
+				var c_edge := Color(col, a_edge)
+				var c_in := Color(col, 0.0)
+				if d[0] != 0:
+					pts = PackedVector2Array([Vector2(ex, y * TILE),
+						Vector2(ex, (y + 1) * TILE),
+						Vector2(ex - d[0] * depth, (y + 1) * TILE),
+						Vector2(ex - d[0] * depth, y * TILE)])
+				else:
+					pts = PackedVector2Array([Vector2(x * TILE, ey),
+						Vector2((x + 1) * TILE, ey),
+						Vector2((x + 1) * TILE, ey - d[1] * depth),
+						Vector2(x * TILE, ey - d[1] * depth)])
+				cols = PackedColorArray([c_edge, c_edge, c_in, c_in])
+				RenderingServer.canvas_item_add_polygon(ci, pts, cols)
+	# rock strata
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			if code_at.call(x, y) != 8:
+				continue
+			for f in [0.3, 0.58, 0.84]:
+				RenderingServer.canvas_item_add_line(ci,
+					Vector2(x * TILE, (y + f) * TILE),
+					Vector2((x + 1) * TILE, (y + f - 0.08) * TILE),
+					Color(0.20, 0.17, 0.14, 0.35), 1.2, true)
+	# continuous water depth field, contour bands
+	var depth_val := func(c: int) -> float:
+		return 1.0 if c == 6 else 0.62 if c == 5 else 0.30 if c == 9 else 0.16 if c == 4 else 0.0
+	var field_at := func(px: float, py: float) -> float:
+		var warp := sin(px * 1.7 + py * 2.3) * 0.09 + sin(px * 0.6 - py * 1.1) * 0.12
+		var qx := px + warp
+		var qy := py + cos(px * 1.3 - py * 1.9) * 0.09
+		var ix := int(floor(qx - 0.5))
+		var iy := int(floor(qy - 0.5))
+		var fx := qx - 0.5 - ix
+		var fy := qy - 0.5 - iy
+		var sx := fx * fx * (3.0 - 2.0 * fx)
+		var sy := fy * fy * (3.0 - 2.0 * fy)
+		var va: float = depth_val.call(code_at.call(ix, iy))
+		var vb: float = depth_val.call(code_at.call(ix + 1, iy))
+		var vc: float = depth_val.call(code_at.call(ix, iy + 1))
+		var vd: float = depth_val.call(code_at.call(ix + 1, iy + 1))
+		return va * (1 - sx) * (1 - sy) + vb * sx * (1 - sy) \
+			+ vc * (1 - sx) * sy + vd * sx * sy
+	var bands := [[0.14, Color(0.63, 0.55, 0.37, 0.55)],
+		[0.32, Color(0.53, 0.66, 0.71, 0.85)],
+		[0.50, Color(0.37, 0.53, 0.60, 1.0)],
+		[0.76, Color(0.24, 0.35, 0.43, 1.0)],
+		[0.92, Color(0.18, 0.28, 0.35, 1.0)]]
+	var sub := 3
+	for band in bands:
+		var th := float(band[0])
+		var col: Color = band[1]
+		for y in range(y0 - 1, y1 + 1):
+			for x in range(x0 - 1, x1 + 1):
+				var near := false
+				for dy in range(2):
+					for dx in range(2):
+						if depth_val.call(code_at.call(x + dx, y + dy)) > 0.0:
+							near = true
+				if not near:
+					continue
+				for sy2 in range(sub):
+					for sx2 in range(sub):
+						var qx := x + float(sx2) / sub
+						var qy := y + float(sy2) / sub
+						var qx1 := x + float(sx2 + 1) / sub
+						var qy1 := y + float(sy2 + 1) / sub
+						var quad := [[qx, qy], [qx1, qy], [qx1, qy1], [qx, qy1]]
+						var vals: Array = []
+						var vmax := 0.0
+						for q in quad:
+							var fv: float = field_at.call(q[0], q[1])
+							vals.append(fv)
+							vmax = maxf(vmax, fv)
+						if vmax < th:
+							continue
+						var pts := PackedVector2Array()
+						for i in range(4):
+							var a: Array = quad[i]
+							var b: Array = quad[(i + 1) % 4]
+							var va := float(vals[i])
+							var vb := float(vals[(i + 1) % 4])
+							if va >= th:
+								pts.append(Vector2(a[0], a[1]) * TILE)
+							if (va >= th) != (vb >= th):
+								var t := (th - va) / (vb - va)
+								pts.append(Vector2(a[0] + (b[0] - a[0]) * t,
+									a[1] + (b[1] - a[1]) * t) * TILE)
+						if pts.size() >= 3:
+							RenderingServer.canvas_item_add_polygon(ci, pts,
+								PackedColorArray([col]))
 func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 		w: int, h: int, x0: int, y0: int, x1: int, y1: int,
 		snow_cover: float) -> void:
@@ -12513,6 +12956,8 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 		for x in range(x0, x1 + 1):
 			var code := _terrain_at(terrain, w, h, x, y, 0) if has_terrain else 0
 			var base_col: Color = TERRAIN_COLORS.get(code, TERRAIN_COLORS[0])
+			if _terrain_mode() == "edge" and (code == 5 or code == 6):
+				base_col = Color(0.63, 0.55, 0.37) # T-WEB-113 wet shore underlay
 			var nv := _vnoise(float(x) * 0.32, float(y) * 0.32)
 			var nv2 := _vnoise(float(x) * 0.09 + 40.0, float(y) * 0.09 + 9.0)
 			var shade := (nv - 0.5) * 0.10 + (nv2 - 0.5) * 0.12
@@ -12632,7 +13077,7 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							var sx := off + float(seg) * 14.0
 							d_line.call(rect.position + Vector2(sx, wy),
 								rect.position + Vector2(sx + 8.0, wy - 1.5),
-								Color(0.42, 0.62, 0.84, 0.55), 1.2)
+								Color(0.67, 0.80, 0.87, 0.30), 1.2)
 				5:  # ShallowWater flow shimmer drifting downstream + ford stepping stones
 					var so := sin(0.0 * 2.0 + float(x + y * 2)) * 1.2
 					var soff := fmod(0.0 * 5.5 + dh * 16.0, 16.0)
@@ -12640,7 +13085,7 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 						var sx2 := soff + float(seg) * 16.0
 						d_line.call(rect.position + Vector2(sx2, 14.0 + so),
 							rect.position + Vector2(sx2 + 9.0, 12.8 + so),
-							Color(0.72, 0.86, 0.96, 0.5), 1.1)
+							Color(0.84, 0.92, 0.95, 0.26), 1.1)
 					if has_terrain:
 						var w_w := _terrain_at(terrain, w, h, x - 1, y, 0) in [5, 6]
 						var w_e := _terrain_at(terrain, w, h, x + 1, y, 0) in [5, 6]
@@ -12654,8 +13099,14 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							d_circle.call(rect.position + Vector2(TILE * 0.30, TILE * 0.42), 2.8, Color(0.62, 0.60, 0.52, 0.82))
 							d_circle.call(rect.position + Vector2(TILE * 0.66, TILE * 0.58), 3.1, Color(0.58, 0.56, 0.48, 0.80))
 							d_circle.call(rect.position + Vector2(TILE * 0.48, TILE * 0.25), 2.2, Color(0.66, 0.64, 0.56, 0.72))
-	# Pass 2: edge / corner blending, shoreline, road arms.
+	# Pass 2: T-WEB-111 full dual-grid contact transitions for
+	# every natural terrain pair (replaces edge strips/corner
+	# fans), then shoreline foam/wet + road arms decoration.
 	if has_terrain:
+		if _terrain_mode() == "edge":
+			_edge_fade_stamp(ci, terrain, w, h, x0, y0, x1, y1)
+		else:
+			_dual_stamp(ci, terrain, w, h, x0, y0, x1, y1)
 		var dirs4 := [[0, -1], [0, 1], [-1, 0], [1, 0]]
 		for y in range(y0, y1 + 1):
 			for x in range(x0, x1 + 1):
@@ -12665,17 +13116,10 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 						x + dirs4[di][0], y + dirs4[di][1], code)
 					if nc == code:
 						continue
-					var ncol: Color = TERRAIN_COLORS.get(nc, TERRAIN_COLORS[0])
-					# Two-layer wavy gradient of the neighbour colour.
-					var wide := ncol
-					wide.a = 0.20
-					d_poly.call(_edge_strip(x, y, di, 11.0), wide)
-					var near := ncol
-					near.a = 0.42
-					d_poly.call(_edge_strip(x, y, di, 5.5), near)
 					# Shoreline: foam line on water, wet sand on land.
 					if _is_water(code) and not _is_water(nc):
-						var foam_a := 0.35 + 0.20 * sin(0.0 * 1.6
+						# T-WEB-112: faint foam only, no white shore outline
+						var foam_a := 0.16 + 0.08 * sin(0.0 * 1.6
 							+ float(x + y) * 0.7)
 						var strip := _edge_strip(x, y, di, 3.2)
 						var line_pts := PackedVector2Array()
@@ -12683,32 +13127,11 @@ func _draw_terrain_into(ci: RID, terrain: Array, has_terrain: bool,
 							line_pts.append(strip[i])
 						if line_pts.size() >= 2:
 							d_polyline.call(line_pts,
-								Color(0.92, 0.97, 1.0, foam_a), 1.6, true)
+								Color(0.90, 0.94, 0.96, foam_a), 1.2, true)
 					elif not _is_water(code) and _is_water(nc) and code != 2:
 						var wet := (Color(0.78, 0.86, 0.94) if code == 7 else (TERRAIN_COLORS[4] as Color).darkened(0.18))
-						wet.a = 0.45
-						d_poly.call(_edge_strip(x, y, di, 4.5), wet)
-				# Diagonal-only difference: corner fan.
-				for cyi in range(2):
-					for cxi in range(2):
-						var dx := 1 if cxi == 1 else -1
-						var dy := 1 if cyi == 1 else -1
-						var dc := _terrain_at(terrain, w, h, x + dx, y + dy, code)
-						if dc == code:
-							continue
-						if _terrain_at(terrain, w, h, x + dx, y, code) != code:
-							continue
-						if _terrain_at(terrain, w, h, x, y + dy, code) != code:
-							continue
-						var dcol: Color = TERRAIN_COLORS.get(dc, TERRAIN_COLORS[0])
-						var fan_wide := dcol
-						fan_wide.a = 0.18
-						d_poly.call(
-							_corner_fan(x, y, cxi, cyi, 15.0), fan_wide)
-						var fan_near := dcol
-						fan_near.a = 0.40
-						d_poly.call(
-							_corner_fan(x, y, cxi, cyi, 9.0), fan_near)
+						wet.a = 0.32
+						d_poly.call(_edge_strip(x, y, di, 3.0), wet)
 				# Road arms joining road/floor neighbours, rounded caps.
 				if code == 3:
 					var centre := Vector2(x + 0.5, y + 0.5) * TILE
@@ -12803,6 +13226,7 @@ func _sync_terrain_chunks() -> void:
 			ch.snow_cover = snow_bucket
 			ch.bake()
 	terrain_cache = terrain.duplicate()
+	terrain_cache_mode = _terrain_mode()
 	terrain_cache_has = has_terrain
 	terrain_cache_snow = snow_bucket
 	_update_chunk_visibility()
@@ -12920,8 +13344,51 @@ func _update_chunk_visibility() -> void:
 
 # Animated water crests over the static terrain chunks (iterates cached
 # water_cells only instead of scanning the entire viewport grid).
-func _draw_water_anim(_terrain: Array, has_terrain: bool, _w: int,
-		_h: int, x0: int, y0: int, x1: int, y1: int) -> void:
+# T-WEB-112 channel tangent from water connectivity structure
+# tensor (same as web waterTangent); ZERO when isolated.
+func _water_tangent(terrain: Array, w: int, h: int,
+		x: int, y: int) -> Vector2:
+	var xx2 := 0.0
+	var xy2 := 0.0
+	var yy2 := 0.0
+	var sv := Vector2.ZERO
+	var n := 0
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if dx == 0 and dy == 0:
+				continue
+			if not _is_water(_terrain_at(terrain, w, h,
+					x + dx, y + dy, 0)):
+				continue
+			var wgt := 0.5 if dx != 0 and dy != 0 else 1.0
+			n += 1
+			xx2 += dx * dx * wgt
+			xy2 += dx * dy * wgt
+			yy2 += dy * dy * wgt
+			sv += Vector2(dx, dy)
+	if n == 0:
+		return Vector2.ZERO
+	var trace := xx2 + yy2
+	var diff := xx2 - yy2
+	var aniso := sqrt(diff * diff + 4.0 * xy2 * xy2) / maxf(trace, 1.0)
+	var tan: Vector2
+	if aniso >= 0.25:
+		var th := 0.5 * atan2(2.0 * xy2, diff)
+		tan = Vector2(cos(th), sin(th))
+	elif sv != Vector2.ZERO:
+		tan = sv.normalized()
+	else:
+		var th2 := _tile_hash(x * 31, y * 17) * PI
+		tan = Vector2(cos(th2), sin(th2))
+	if tan.x < -0.01 or (absf(tan.x) <= 0.01 and tan.y < 0.0):
+		tan = -tan
+	return tan
+
+func _draw_water_anim(terrain: Array, has_terrain: bool, w: int,
+		h: int, x0: int, y0: int, x1: int, y1: int) -> void:
+	# T-WEB-112: elongated streaks along the channel tangent,
+	# phase drifting downstream, hash-sparse (not per-tile rows);
+	# short foam arcs along the shore tangent.
 	if not has_terrain or water_cells.is_empty():
 		return
 	for wc in water_cells:
@@ -12931,27 +13398,47 @@ func _draw_water_anim(_terrain: Array, has_terrain: bool, _w: int,
 			continue
 		var code := wc.z
 		var dh := _tile_hash(x * 3 + 11, y * 5 + 7)
-		var rect := Rect2(x * TILE, y * TILE, TILE, TILE)
-		if code == 6:
-			for row_i in range(3):
-				var wy := 7.0 + float(row_i) * 8.0 \
-					+ sin(elapsed_total * 2.0 + float(x) * 0.8 \
-					+ float(y) * 1.3 + float(row_i) * 2.2) * 1.2
-				var off := fmod(elapsed_total * 7.0 + dh * 14.0 \
-					+ float(row_i) * 9.0, 14.0)
-				for seg in range(-1, 2):
-					var sx := off + float(seg) * 14.0
-					draw_line(rect.position + Vector2(sx, wy),
-						rect.position + Vector2(sx + 8.0, wy - 1.5),
-						Color(0.42, 0.62, 0.84, 0.55), 1.2)
-		else:
-			var so := sin(elapsed_total * 2.0 + float(x + y * 2)) * 1.2
-			var soff := fmod(elapsed_total * 5.5 + dh * 16.0, 16.0)
-			for seg in range(-1, 2):
-				var sx2 := soff + float(seg) * 16.0
-				draw_line(rect.position + Vector2(sx2, 14.0 + so),
-					rect.position + Vector2(sx2 + 9.0, 12.8 + so),
-					Color(0.72, 0.86, 0.96, 0.5), 1.1)
+		var shore := false
+		var land_dir := Vector2.ZERO
+		for d in [Vector2i(1, 0), Vector2i(-1, 0),
+				Vector2i(0, 1), Vector2i(0, -1)]:
+			if not _is_water(_terrain_at(terrain, w, h,
+					x + d.x, y + d.y, code)):
+				shore = true
+				land_dir += Vector2(d)
+		if dh > 0.38 and not (shore and dh < 0.72):
+			continue
+		var tan := _water_tangent(terrain, w, h, x, y)
+		if tan == Vector2.ZERO:
+			continue
+		var perp := Vector2(-tan.y, tan.x)
+		var centre := Vector2(x + 0.5, y + 0.5) * TILE
+		var dh2 := _tile_hash(x * 7 + 3, y * 11 + 5)
+		if dh <= 0.38:
+			var ph := (fmod(elapsed_total * 0.25 + dh * 7.0, 1.0)
+				- 0.5) * 0.7
+			var off := (dh2 - 0.5) * 0.55
+			var len := (0.55 + dh2 * 0.4) * TILE
+			var cc := centre + (perp * off + tan * ph) * TILE
+			var bend := sin(elapsed_total / 0.9 + dh * 9.0) * 0.05
+			var col := Color(0.67, 0.80, 0.87, 0.28) if code == 6 \
+				else Color(0.84, 0.92, 0.95, 0.26)
+			draw_line(cc - tan * len * 0.5,
+				cc + perp * bend * TILE, col, 1.3, true)
+			draw_line(cc + perp * bend * TILE,
+				cc + tan * len * 0.5, col, 1.3, true)
+		if shore and dh >= 0.38:
+			var ld := land_dir.normalized() \
+				if land_dir != Vector2.ZERO else perp
+			var ph2 := (fmod(elapsed_total * 0.17 + dh2 * 5.0, 1.0)
+				- 0.5) * 0.4
+			var cc2 := centre + (ld * 0.34 + tan * ph2) * TILE
+			var len2 := (0.34 + dh2 * 0.2) * TILE
+			var fcol := Color(0.92, 0.96, 0.97, 0.32)
+			draw_line(cc2 - tan * len2 * 0.5,
+				cc2 + ld * 0.05 * TILE, fcol, 1.0, true)
+			draw_line(cc2 + ld * 0.05 * TILE,
+				cc2 + tan * len2 * 0.5, fcol, 1.0, true)
 
 func _draw() -> void:
 	if _is_25d():
@@ -13597,6 +14084,19 @@ func _tree_name(obj: Dictionary) -> String:
 		return tr_key("ui.s0697") + nm + "（2×2）"
 	return nm
 
+var _bridge_set_cache: Dictionary = {}
+var _bridge_set_tick: int = -1
+func _bridge_cells() -> Dictionary:  # T-WEB-112, rebuilt per tick
+	var tick := int(snap.get("tick", -2))
+	if tick != _bridge_set_tick:
+		_bridge_set_tick = tick
+		_bridge_set_cache = {}
+		for o in snap.get("objects", []):
+			if o is Dictionary and int(o.get("kind", 0)) == 42:
+				_bridge_set_cache[Vector2i(int(o.get("x", 0)),
+					int(o.get("y", 0)))] = true
+	return _bridge_set_cache
+
 func _draw_object(ox: int, oy: int, obj: Dictionary) -> void:
 	_draw_object_on(self, ox, oy, obj, false)
 
@@ -13604,7 +14104,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 	var kind := int(obj.get("kind", 0))
 	var r := Rect2(ox * TILE, oy * TILE, TILE, TILE)
 	var c := r.position + r.size * 0.5
-	if kind not in [2, 5, 8]:
+	if kind not in [2, 5, 8, 42]:  # T-WEB-112 bridge has deck shadow
 		if kind == 1 and int(obj.get("footprint", 1)) >= 2:
 			_draw_ellipse_shadow_on(canvas, Vector2((ox + 1) * TILE,
 				(oy + 2) * TILE - TILE * 0.12), TILE * 0.9, 0.30)
@@ -14118,6 +14618,52 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 			canvas.draw_rect(r.grow(-TILE * 0.14), fm_col)
 			canvas.draw_rect(r.grow(-TILE * 0.14),
 				Color(0.16, 0.14, 0.12, 0.6), false, 1.5)
+		42:  # T-WEB-112 bridge: plank deck + rails, axis from
+			# neighbouring bridge/land connectivity; deck narrower
+			# than the tile so water shows underneath at the sides
+			var bset := _bridge_cells()
+			var terr: Array = snap.get("terrain", []) \
+				if snap.get("terrain") is Array else []
+			var mw := int(snap.get("w", 0))
+			var mh := int(snap.get("h", 0))
+			var ew := 0
+			var ns := 0
+			if bset.has(Vector2i(ox - 1, oy)): ew += 2
+			if bset.has(Vector2i(ox + 1, oy)): ew += 2
+			if bset.has(Vector2i(ox, oy - 1)): ns += 2
+			if bset.has(Vector2i(ox, oy + 1)): ns += 2
+			for d in [Vector2i(-1, 0), Vector2i(1, 0),
+					Vector2i(0, -1), Vector2i(0, 1)]:
+				if not _is_water(_terrain_at(terr, mw, mh,
+						ox + d.x, oy + d.y, 0)):
+					if d.x != 0: ew += 1
+					else: ns += 1
+			var axis := Vector2.RIGHT if ew >= ns else Vector2.DOWN
+			var perp := Vector2(-axis.y, axis.x)
+			var pt := func(u: float, v: float) -> Vector2:
+				return c + (axis * u + perp * v) * TILE
+			canvas.draw_colored_polygon(PackedVector2Array([
+				pt.call(-0.52, -0.23), pt.call(0.52, -0.23),
+				pt.call(0.52, 0.43), pt.call(-0.52, 0.43)]),
+				Color(0.08, 0.12, 0.15, 0.35))
+			canvas.draw_colored_polygon(PackedVector2Array([
+				pt.call(-0.52, -0.36), pt.call(0.52, -0.36),
+				pt.call(0.52, 0.36), pt.call(-0.52, 0.36)]),
+				Color(0.60, 0.46, 0.28))
+			for i in range(-2, 3):
+				var u := float(i) * 0.21
+				canvas.draw_line(pt.call(u, -0.36), pt.call(u, 0.36),
+					Color(0.35, 0.25, 0.14, 0.75),
+					maxf(1.0, TILE * 0.035))
+			for v in [-0.365, 0.365]:
+				canvas.draw_line(pt.call(-0.52, v), pt.call(0.52, v),
+					Color(0.49, 0.36, 0.20), maxf(1.5, TILE * 0.07))
+			for v in [-0.44, 0.44]:
+				canvas.draw_line(pt.call(-0.52, v), pt.call(0.52, v),
+					Color(0.42, 0.31, 0.16), maxf(1.4, TILE * 0.06), true)
+				for u in [-0.46, -0.16, 0.16, 0.46]:
+					canvas.draw_circle(pt.call(u, v),
+						maxf(1.4, TILE * 0.055), Color(0.36, 0.26, 0.15))
 		_:
 			canvas.draw_rect(r.grow(-4.0), Color(0.62, 0.56, 0.48))
 

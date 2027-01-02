@@ -7,6 +7,8 @@ uniform sampler2D zone_map : filter_nearest, repeat_disable;
 uniform vec2 map_size = vec2(100.0, 100.0);
 uniform vec3 day_tint = vec3(1.0, 0.965, 0.91);
 uniform float snow_cover = 0.0;
+uniform float desert_map = 0.0; // T-WEB-111 dual-grid priority
+uniform float terrain_mode = 0.0; // T-WEB-113 0=dual-grid 1=edge fade
 
 varying vec2 world_xz;
 
@@ -74,19 +76,161 @@ vec3 terrain_base_color(int code, vec2 wxz) {
 		float cobble = vnoise(wxz * 3.8);
 		return c + vec3((cobble - 0.5) * 0.075);
 	} else if (code == 4) {
-		c = vec3(0.66, 0.59, 0.42); // Sand
+		c = vec3(0.79, 0.68, 0.49); // Sand (T-WEB-112 dimmer)
 	} else if (code == 5) {
-		c = vec3(0.24, 0.46, 0.62); // Shallow water
+		c = vec3(0.37, 0.53, 0.60); // Shallow water #5f8699
 	} else if (code == 6) {
-		c = vec3(0.10, 0.22, 0.38); // Deep water
+		c = vec3(0.24, 0.35, 0.43); // Deep water #3d5a6e
+	} else if (code == 9) {
+		c = vec3(0.54, 0.48, 0.32); // Riverbank #8a7a52 (T-WEB-112)
 	} else if (code == 7) {
-		c = vec3(0.90, 0.93, 0.96); // Snow surface (T-CORE-15)
+		c = vec3(0.90, 0.93, 0.96); // Snow #e6edf4 (T-CORE-15)
 	} else if (code == 8) {
 		c = vec3(0.45, 0.40, 0.36); // Mountain rock (T-CORE-23)
 		float strata = 0.92 + 0.08 * sin(wxz.y * 9.0 + n2 * 4.0);
 		return c * strata;
 	}
 	return c + vec3(drift * 0.95, drift * 0.85, drift * 0.55);
+}
+
+
+// T-WEB-111 full dual-grid contact transitions (same mechanism,
+// kernel, thresholds and layer priority as web stampDualGrid
+// and Godot 2D _dual_stamp): dual cell corners are logic-tile
+// centres; each terrain layer's coverage is the corner-kernel
+// field of its 16-mask shape, feather/mid/body/inner bands.
+float dual_kernel_at(vec2 f, vec2 corner) {
+	vec2 d = f - corner;
+	float d2 = dot(d, d);
+	if (d2 >= 0.81) return 0.0;
+	float t = 1.0 - d2 / 0.81;
+	return t * t;
+}
+int dual_code_at(vec2 tc) {
+	int c = terrain_code_at(tc);
+	if (c == 2 || c == 3) return desert_map > 0.5 ? 4 : 0;
+	return c;
+}
+float dual_field(int code, vec2 i, vec2 f) {
+	float v = 0.0;
+	if (dual_code_at(i) == code) v += dual_kernel_at(f, vec2(0.0, 0.0));
+	if (dual_code_at(i + vec2(1.0, 0.0)) == code) v += dual_kernel_at(f, vec2(1.0, 0.0));
+	if (dual_code_at(i + vec2(0.0, 1.0)) == code) v += dual_kernel_at(f, vec2(0.0, 1.0));
+	if (dual_code_at(i + vec2(1.0, 1.0)) == code) v += dual_kernel_at(f, vec2(1.0, 1.0));
+	return v;
+}
+vec3 dual_body(int code) {
+	if (code == 0) return vec3(0.40, 0.45, 0.29);
+	if (code == 1) return vec3(0.66, 0.55, 0.38);
+	if (code == 4) return vec3(0.79, 0.68, 0.49);
+	if (code == 7) return vec3(0.90, 0.93, 0.96);
+	if (code == 9) return vec3(0.54, 0.48, 0.32); // riverbank
+	if (code == 5) return vec3(0.37, 0.53, 0.60);
+	if (code == 6) return vec3(0.24, 0.35, 0.43);
+	return vec3(0.47, 0.42, 0.36); // rock
+}
+vec3 dual_feather(int code) {
+	if (code == 0) return vec3(0.49, 0.54, 0.35);
+	if (code == 1) return vec3(0.72, 0.60, 0.43);
+	if (code == 4) return vec3(0.83, 0.73, 0.54);
+	if (code == 7) return vec3(0.93, 0.95, 0.97);
+	if (code == 9) return vec3(0.63, 0.55, 0.37);
+	if (code == 5) return vec3(0.53, 0.66, 0.71);
+	if (code == 6) return vec3(0.33, 0.47, 0.55);
+	return vec3(0.63, 0.56, 0.45);
+}
+vec3 dual_inner(int code) {
+	if (code == 5) return vec3(0.29, 0.44, 0.51);
+	if (code == 6) return vec3(0.18, 0.28, 0.35);
+	if (code == 8) return vec3(0.55, 0.50, 0.42);
+	return vec3(0.0);
+}
+vec3 dual_layer(vec3 col, int code, vec2 i, vec2 f) {
+	float v = dual_field(code, i, f);
+	if (v <= 0.001) return col;
+	// T-WEB-112: water (5/6) narrower feather band (thresholds
+	// 0.28/0.42/0.5/0.68 in web/Godot shape tables), inner deep
+	// colour earlier; no wide pale shoreline outline.
+	if (code == 5 || code == 6) {
+		col = mix(col, dual_feather(code), smoothstep(0.22, 0.32, v) * 0.30);
+		col = mix(col, dual_feather(code), smoothstep(0.36, 0.46, v) * 0.55);
+		col = mix(col, dual_body(code), smoothstep(0.46, 0.54, v));
+		col = mix(col, dual_inner(code), smoothstep(0.60, 0.72, v));
+		return col;
+	}
+	col = mix(col, dual_feather(code), smoothstep(0.10, 0.20, v) * 0.30);
+	col = mix(col, dual_feather(code), smoothstep(0.26, 0.38, v) * 0.55);
+	col = mix(col, dual_body(code), smoothstep(0.44, 0.56, v));
+	if (code == 8)
+		col = mix(col, dual_inner(code), smoothstep(0.72, 0.84, v));
+	return col;
+}
+
+
+// T-WEB-113 edge-fade mode (RW-style): per-tile colour +
+// neighbour alpha fade across contact edges + continuous
+// water depth field. Same data, client-only switch.
+float depth_val(int c) {
+	if (c == 6) return 1.0;
+	if (c == 5) return 0.62;
+	if (c == 9) return 0.30;
+	if (c == 4) return 0.16;
+	return 0.0;
+}
+float depth_field(vec2 wxz) {
+	vec2 warp = vec2(sin(wxz.x * 1.7 + wxz.y * 2.3) * 0.09
+		+ sin(wxz.x * 0.6 - wxz.y * 1.1) * 0.12,
+		cos(wxz.x * 1.3 - wxz.y * 1.9) * 0.09);
+	vec2 p = wxz + warp - vec2(0.5);
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = depth_val(dual_code_at(i));
+	float b = depth_val(dual_code_at(i + vec2(1.0, 0.0)));
+	float c = depth_val(dual_code_at(i + vec2(0.0, 1.0)));
+	float d = depth_val(dual_code_at(i + vec2(1.0, 1.0)));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+vec3 edge_fade_color(vec2 wxz, int c_exact, out float is_water) {
+	vec2 tc = floor(wxz);
+	vec2 f = fract(wxz);
+	int own = dual_code_at(tc);
+	vec3 col = (own == 5 || own == 6) ? vec3(0.63, 0.55, 0.37)
+		: dual_body(own);
+	// neighbour colour bleeding across each contact edge
+	int nbs[4];
+	nbs[0] = dual_code_at(tc + vec2(-1.0, 0.0));
+	nbs[1] = dual_code_at(tc + vec2(1.0, 0.0));
+	nbs[2] = dual_code_at(tc + vec2(0.0, -1.0));
+	nbs[3] = dual_code_at(tc + vec2(0.0, 1.0));
+	float dists[4];
+	dists[0] = f.x; dists[1] = 1.0 - f.x;
+	dists[2] = f.y; dists[3] = 1.0 - f.y;
+	for (int i = 0; i < 4; i++) {
+		int nc = nbs[i];
+		if (nc == own || nc == 5 || nc == 6 || own == 5 || own == 6)
+			continue;
+		float strong = (nc == 8 || own == 8) ? 1.0 : 0.0;
+		float wdt = mix(0.45, 0.62, strong);
+		float a = (1.0 - smoothstep(0.0, wdt, dists[i]))
+			* mix(0.55, 0.75, strong);
+		col = mix(col, dual_body(nc), a);
+	}
+	if (own == 8) { // rock strata
+		col *= 0.92 + 0.08 * sin(wxz.y * 9.0 + vnoise(wxz * 0.95 + 17.3) * 4.0);
+	}
+	// continuous depth bands curve the shoreline
+	float dv = depth_field(wxz);
+	col = mix(col, vec3(0.63, 0.55, 0.37), smoothstep(0.10, 0.18, dv) * 0.55);
+	col = mix(col, vec3(0.53, 0.66, 0.71), smoothstep(0.28, 0.36, dv) * 0.85);
+	col = mix(col, vec3(0.37, 0.53, 0.60), smoothstep(0.46, 0.54, dv));
+	col = mix(col, vec3(0.24, 0.35, 0.43), smoothstep(0.72, 0.80, dv));
+	col = mix(col, vec3(0.18, 0.28, 0.35), smoothstep(0.88, 0.96, dv));
+	is_water = smoothstep(0.46, 0.54, dv);
+	float shimmer = smoothstep(0.66, 0.92,
+		vnoise(wxz * vec2(1.1, 2.6) + vec2(0.0, -TIME * 0.55)));
+	col = mix(col, vec3(0.67, 0.80, 0.87), is_water * shimmer * 0.16);
+	return col;
 }
 
 vec3 srgb_to_linear(vec3 c) {
@@ -107,106 +251,41 @@ void fragment() {
 	if (c_exact == 2) {
 		// Keep man-made wood floors crisp & aligned with 3D walls.
 		col = terrain_base_color(2, world_xz);
+	} else if (terrain_mode > 0.5) {
+		col = edge_fade_color(world_xz, c_exact, is_water); // T-WEB-113
+		float drift = (vnoise(world_xz * 0.22) - 0.5) * 0.07;
+		col += vec3(drift);
 	} else {
-		// Soft domain warp on precomputed smooth water_field_map:
-		// melts 90-degree riverbank staircases and keeps thin diagonal creeks connected.
-		vec2 river_warp = vec2(
-			vnoise(world_xz * 0.42 + vec2(3.1, 7.4)) - 0.5,
-			vnoise(world_xz * 0.42 + vec2(19.7, 2.3)) - 0.5
-		) * 0.28 + vec2(
-			vnoise(world_xz * 1.15 + vec2(11.3, 5.1)) - 0.5,
-			vnoise(world_xz * 1.15 + vec2(4.7, 23.9)) - 0.5
-		) * 0.10;
-
-		vec2 wuv = clamp((world_xz + river_warp) / map_size, vec2(0.001), vec2(0.999));
-		vec4 wf = texture(water_field_map, wuv);
-		float water_val = wf.r;
-		float deep_val = wf.g;
-		float ford_val = wf.b;
-		float sand_val = wf.a;
-
-		// Smooth local shoreline gradient -> local downstream tangent vector.
-		vec2 eps = vec2(0.65) / map_size;
-		float wx_p = texture(water_field_map, clamp(wuv + vec2(eps.x, 0.0), vec2(0.001), vec2(0.999))).r;
-		float wx_m = texture(water_field_map, clamp(wuv - vec2(eps.x, 0.0), vec2(0.001), vec2(0.999))).r;
-		float wy_p = texture(water_field_map, clamp(wuv + vec2(0.0, eps.y), vec2(0.001), vec2(0.999))).r;
-		float wy_m = texture(water_field_map, clamp(wuv - vec2(0.0, eps.y), vec2(0.001), vec2(0.999))).r;
-		vec2 grad = vec2(wx_p - wx_m, wy_p - wy_m);
-		float g_len = length(grad);
-		vec2 flow_dir = vec2(0.0, 1.0);
-		if (g_len > 0.015) {
-			vec2 tang = vec2(-grad.y, grad.x) / g_len;
-			if (tang.y < 0.0) tang = -tang;
-			flow_dir = normalize(mix(vec2(0.0, 1.0), tang, clamp(g_len * 2.2, 0.0, 0.72)));
+		// T-WEB-111 dual-grid layers in priority order
+		vec2 p = world_xz - vec2(0.5);
+		vec2 di = floor(p);
+		vec2 df = p - di;
+		if (desert_map > 0.5) {
+			col = dual_body(4);
+			col = dual_layer(col, 0, di, df);
+			col = dual_layer(col, 1, di, df);
+		} else {
+			col = dual_body(0);
+			col = dual_layer(col, 1, di, df);
+			col = dual_layer(col, 4, di, df);
+			col = dual_layer(col, 7, di, df);
 		}
-
-		// Base land color (never borrow square water tiles directly
-		// on land edges). T-CORE-34: sand (4) keeps its own base --
-		// desert surface is all sand, not grass tinted by bank mix.
-		int land_code = (c_exact >= 5 && c_exact != 7) ? 0 : c_exact;
-		vec3 land_col = terrain_base_color(land_code, world_xz);
-		// T-CORE-28: scree -> cliff -> body -> peak contour bands
-		float rv = rock_field(world_xz);
-		if (rv > 0.10) {
-			vec3 rock_col = vec3(0.62, 0.55, 0.45); // scree apron
-			rock_col = mix(rock_col, vec3(0.34, 0.29, 0.24),
-				smoothstep(0.30, 0.42, rv)); // cliff shadow
-			rock_col = mix(rock_col, vec3(0.47, 0.42, 0.37),
-				smoothstep(0.42, 0.55, rv)); // body
-			rock_col = mix(rock_col, vec3(0.60, 0.55, 0.47),
-				smoothstep(0.68, 0.85, rv)); // peak light
-			float strata = 0.94 + 0.06 * sin(world_xz.y * 7.0
-				+ vnoise(world_xz * 0.9) * 5.0);
-			land_col = mix(land_col, rock_col * strata,
-				smoothstep(0.10, 0.30, rv));
-		}
-		float bank_sand = max(sand_val * 0.85, smoothstep(0.14, 0.38, water_val));
-		vec3 sand_col = (c_exact == 7) ? vec3(0.93, 0.95, 0.98)
-			: terrain_base_color(4, world_xz); // snow bank, not sand
-		land_col = mix(land_col, sand_col, clamp(bank_sand * 0.88, 0.0, 0.92));
-		float wet = smoothstep(0.24, 0.39, water_val);
-		land_col = mix(land_col, (c_exact == 7) ? vec3(0.74, 0.83, 0.92) : vec3(0.42, 0.36, 0.25), wet * 0.48);
-
-		// Smooth shallow -> deep gradient (no blocky blotches or horizontal ford bars).
-		float depth = smoothstep(0.42, 0.84, water_val) * mix(0.25, 1.0, smoothstep(0.08, 0.62, deep_val));
-		depth *= (1.0 - ford_val * 0.55);
-		vec3 shallow_c = vec3(0.25, 0.52, 0.67);
-		vec3 ford_c = vec3(0.32, 0.56, 0.62);
-		vec3 deep_c = vec3(0.09, 0.22, 0.39);
-		vec3 water_col = mix(shallow_c, deep_c, depth);
-		water_col = mix(water_col, ford_c, clamp(ford_val * 0.65, 0.0, 0.65));
-
-		// Flow-aligned longitudinal current shimmer & organic caustics.
-		vec2 cross_dir = vec2(-flow_dir.y, flow_dir.x);
-		float along = dot(world_xz, flow_dir);
-		float across = dot(world_xz, cross_dir);
-		float warp_f = vnoise(world_xz * 0.55 - flow_dir * TIME * 0.25) - 0.5;
-		float streak1 = vnoise(vec2(across * 2.1 + warp_f * 1.4, along * 0.65 - TIME * 0.55));
-		float streak2 = vnoise(vec2(across * 3.4 - warp_f * 1.1, along * 0.92 - TIME * 0.82 + 7.3));
-		float shimmer = smoothstep(0.56, 0.88, streak1 * 0.62 + streak2 * 0.38);
-		vec3 crest_c = mix(vec3(0.46, 0.71, 0.85), vec3(0.21, 0.40, 0.60), depth);
-		water_col = mix(water_col, crest_c, shimmer * 0.30);
-
-		// Visible stepping stones & pale gravel bed across walkable river fords.
-		is_water = smoothstep(0.35, 0.43, water_val);
-		if (ford_val > 0.22 && is_water > 0.25) {
-			vec2 cell_p = floor(world_xz * 1.9);
-			vec2 local_p = fract(world_xz * 1.9) - 0.5;
-			float h_s = hash21(cell_p + vec2(3.7, 9.1));
-			vec2 stone_off = vec2(hash21(cell_p + vec2(1.3, 4.7)) - 0.5, hash21(cell_p + vec2(8.2, 2.1)) - 0.5) * 0.36;
-			float stone_d = length((local_p - stone_off) * vec2(1.0, 1.25));
-			float stone_mask = step(0.56, h_s) * (1.0 - smoothstep(0.14, 0.24, stone_d));
-			water_col = mix(water_col, vec3(0.44, 0.50, 0.44), ford_val * 0.24);
-			water_col = mix(water_col, vec3(0.62, 0.60, 0.52), stone_mask * clamp(ford_val * 1.35, 0.0, 0.90));
-		}
-
-		col = mix(land_col, water_col, is_water);
-
-		// Broken organic shoreline foam right inside the curved water edge.
-		float shore_band = smoothstep(0.38, 0.43, water_val) * (1.0 - smoothstep(0.44, 0.52, water_val));
-		float foam_n = vnoise(vec2(across * 2.4, along * 1.6 - TIME * 0.65));
-		float foam_mask = smoothstep(0.32, 0.72, foam_n) * (1.0 - ford_val * 0.5);
-		col = mix(col, vec3(0.80, 0.90, 0.96), shore_band * foam_mask * 0.48);
+		col = dual_layer(col, 9, di, df); // T-WEB-112 riverbank under water
+		col = dual_layer(col, 5, di, df);
+		col = dual_layer(col, 6, di, df);
+		col = dual_layer(col, 8, di, df);
+		// texture drift + water shimmer over the dual shapes
+		float drift = (vnoise(world_xz * 0.22) - 0.5) * 0.07
+			+ (vnoise(world_xz * 0.95 + 17.3) - 0.5) * 0.03;
+		col += vec3(drift);
+		float wv = max(dual_field(5, di, df), dual_field(6, di, df));
+		is_water = smoothstep(0.46, 0.54, wv);
+		// T-WEB-112: shimmer/foam narrower and fainter
+		float shimmer = smoothstep(0.66, 0.92,
+			vnoise(world_xz * vec2(1.1, 2.6) + vec2(0.0, -TIME * 0.55)));
+		col = mix(col, vec3(0.67, 0.80, 0.87), is_water * shimmer * 0.16);
+		float shore = smoothstep(0.36, 0.46, wv) * (1.0 - smoothstep(0.46, 0.54, wv));
+		col = mix(col, vec3(0.85, 0.91, 0.94), shore * 0.16);
 	}
 
 	// Subtle washi grain (eliminates flat digital look).
