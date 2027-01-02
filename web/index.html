@@ -439,7 +439,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 
 </div>
 <div class="hud" id="menuwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:340px;max-width:92vw"><div id="menusettings"></div><button onclick="resetMenuLayout()">恢復預設</button></div>
-<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button></div><div id="displaytab" style="display:none"><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div id="helplist" style="font-size:12px;max-height:46vh;overflow:auto;margin-top:8px"></div></div></div>
+<div class="hud" id="settingswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">設定</h3><div class="settabs" id="settabs"></div><div id="settingsbody"></div><div id="gametab" style="display:none"><div><b>Nuwa（女媧）</b> <span id="ver" style="opacity:.7;font-size:12px"></span></div><div>新聚落／重新開始</div><button onclick="confirmNewGame()">新聚落（選人重新開始）</button></div><div id="displaytab" style="display:none"><div>地形渲染</div><button data-tmode="dual" onclick="setTerrainMode('dual')">Dual-grid</button><button data-tmode="edge" onclick="setTerrainMode('edge')">邊緣淡化</button><div>介面字級</div><button onclick="setUiScale(0.9)">小</button><button onclick="setUiScale(1)">標準</button><button onclick="setUiScale(1.15)">大</button><button onclick="setUiScale(1.3)">特大</button></div><div id="controlstab" style="display:none"><div>操作</div><div style="font-size:12px;opacity:.9">拖曳平移／滾輪或雙指縮放／WASD 移動鏡頭／Home 回營地／空白暫停／1·2·3 速度／Esc 關閉面板／長按或右鍵選單／點小地圖跳轉</div></div><div id="tutorialtab" style="display:none"><button onclick="openTutorial()">開啟教學面板</button><div id="helplist" style="font-size:12px;max-height:46vh;overflow:auto;margin-top:8px"></div></div></div>
 <div class="hud" id="workwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:94vw;overflow:auto"><h3 style="margin:4px 0">工作優先級（1 最先 → 4 最後， 禁用）</h3><div id="workgrid"></div></div>
 <div class="hud" id="schedwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">作息（點格循環：睡眠→工作→娛樂→任意）</h3><div id="schedgrid"></div></div>
 <div class="hud" id="assignwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);max-width:96vw;overflow:auto"><h3 style="margin:4px 0">指派（床位／服裝／飲食／允許區）</h3><div id="assigngrid"></div></div>
@@ -491,6 +491,7 @@ API Key <input id="aikey" type="password" placeholder="本地模型可留空"><b
 <script src="assets-js/char-frames-1.js"></script>
 <script src="assets-js/char-frames-2.js"></script>
 <script src="assets-js/char-frames-3.js"></script>
+<script src="assets-js/appearance-sprites.js"></script>
 <script>
 const VERSION='__NUWA_VERSION__';document.getElementById('ver').textContent=VERSION.startsWith('__')?'dev':VERSION;
 // Field-level snapshot diff merge (core snapshot_diff_from format):
@@ -703,9 +704,9 @@ function oreFlecks(d){ // global-coord flecks, harness-testable
    hi:h<0.16,rot:oreHash(d.x*4+gx,d.y*4+gy,11)*Math.PI});}
  return out;}
 function drawOreFleck(cfg,f,clipRock=true){
- // clip by the massif body contour (drawRockField 0.43 layer):
+ // clip by the dual-grid rock shape (T-WEB-111):
  // flecks outside the organic silhouette are not rock at all
- if(clipRock&&_rockCache&&_rockCache.fieldAt&&_rockCache.fieldAt(f.x,f.y)<0.40)return;
+ if(clipRock&&dualFieldAt(f.x,f.y,8)<0.5)return; // T-WEB-111 dual-grid rock shape
  const cx=f.x*T,cy=f.y*T,r=f.r*T;
  ctx.fillStyle=cfg[f.hi?1:0];ctx.globalAlpha=0.92;ctx.beginPath();
  for(let j=0;j<6;j++){const a=f.rot+j/6*Math.PI*2;
@@ -726,7 +727,7 @@ function drawOreVein(d,oreSet){
     y:d.y+0.5+dy*0.5+(dx?(t-0.5):0),
     r:0.07+oreHash(d.x,d.y,40+i)*0.06,hi:i===1,rot:i});}}
  return true;}
-function drawOreVeins(){ // rock pass, right after drawRockField
+function drawOreVeins(){ // rock pass, right after dual-grid terrain
  const all=decorNow(),oreSet=new Map();
  for(const d of all)if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8)
   oreSet.set(d.x+','+d.y,d.k);
@@ -912,7 +913,7 @@ function drawCaravan(c){
   drawMapLabel('商隊',cx,baseY-T*1.78-(bpNear?T*0.9:0)-20);} // T-WEB-101 unified label
 
 // FRAMES/SPRITES images: web/assets-js/frames-sprites.js (T-WEB-01)
-const FRAME_NAMES=["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back"];
+const FRAME_NAMES=["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back", "idle_side", "walk_side1", "walk_side2", "work_side", "carry_side", "talk_side"]; // T-ART-09 side profile (faces right, mirrored for left)
 // CHARFRAMES images: web/assets-js/char-frames-{0..3}.js (T-WEB-01)
 const CHARSPRITES=CHARFRAMES.map(r=>r[0]);
 // ---- central i18n table: every command/skill/item/structure name goes
@@ -1358,11 +1359,11 @@ function previewHtml(i){
 // Expedition destination minimap: terrain cells + resource dots +
 // party marker on a small canvas inside the expedition panel.
 const EXP_TERRAIN_COLORS={0:'#55663f',1:'#6a5638',2:'#9a7a52',
- 3:'#7d7668',4:'#cdb680',5:'#4678a0',6:'#1e4a6e',grass:'#55663f',
- dirt:'#6a5638',floor:'#9a7a52',road:'#7d7668',sand:'#cdb680',
- shallow_water:'#4678a0',deep_water:'#1e4a6e',water:'#4678a0',
+ 3:'#7d7668',4:'#c9ae7d',5:'#5f8699',6:'#3d5a6e',9:'#8a7a52',grass:'#55663f',
+ dirt:'#6a5638',floor:'#9a7a52',road:'#7d7668',sand:'#c9ae7d',
+ shallow_water:'#5f8699',deep_water:'#3d5a6e',water:'#5f8699',riverbank:'#8a7a52',
  forest:'#2c4a2c',mountain:'#888888',snow:'#e8e8ee',
- desert:'#cdb680',swamp:'#4a6e5a'};
+ desert:'#c9ae7d',swamp:'#4a6e5a'};
 function expPreviewResources(mp){
  const r=mp&&mp.resources;
  if(Array.isArray(r))
@@ -1384,7 +1385,7 @@ function mapPreviewHtml(e){
    +((r.quantity??r.count)!=null?'×'+(r.quantity??r.count):'')
    ).join('、')
   :'（無標記資源）';
- return `<div style="margin:6px 0"><div style="font-size:12px;font-weight:bold">目的地小地圖</div>`
+ return `<div style="margin:6px 0"><div style="font-size:12px;font-weight:bold">目的地小地圖${mp.river_feature&&RIVER_FEATURE_ZH[mp.river_feature]?'・'+RIVER_FEATURE_ZH[mp.river_feature]:''}</div>`
   +`<canvas class="expminimap" data-exp="${esc(String(e.id))}" width="180" height="140" style="position:static;width:180px;height:140px;display:block;background:#2e4630;border:2px solid var(--wood);border-radius:var(--radius-sm)"></canvas>`
   +`<div style="font-size:12px">資源：${resText}</div></div>`;}
 function drawExpPreview(cv,mp,exp){
@@ -2287,7 +2288,8 @@ const OBJ_INFO={
  38:{name:'水耕槽',desc:'水耕種植，肥力加成。',move:'不可穿越'},
  39:{name:'帳篷',desc:'早期遮蔽物：帳篷周圍算室內，可睡 2 人過渡到小屋。',move:'移動成本 ×1.1（可穿越）'},
  40:{name:'自動門',desc:'供電自動開關，封房保溫。',move:'移動成本 ×1.1（可穿越）'},
- 41:{name:'加工台',desc:'加工零件的工作站。',move:'不可穿越'}};
+ 41:{name:'加工台',desc:'加工零件的工作站。',move:'不可穿越'},
+ 42:{name:'橋樑',desc:'木板橋面跨越河流：可在深水上通行，橋下仍是河水。',move:'可穿越（橋面）'}}; // T-WEB-112 bridge
 const TREE_ZH={pine:'松樹',cedar:'杉木',bamboo:'竹叢',broadleaf:'闊葉樹',oak:'橡樹',birch:'樺樹',dead:'枯樹'};
 // three layers: terrain (ground) / objects / zones -- wall and floor separate
 const TERRAIN_INFO={
@@ -2299,7 +2301,8 @@ const TERRAIN_INFO={
  5:{name:'淺水（河岸）',desc:'河流淺水岸／池塘：可涉水通過但很慢。站在水邊可取生水（指定取水，或缺淨水時小人自動取水→爐灶淨化）。',move:'移動成本 ×1.6'},
  7:{name:'雪地',desc:'雪原地表積雪：移動較慢，肥力低。',move:'移動成本 ×1.35'},
  8:{name:'山岩',desc:'山脈岩層：不可通行、不可建造（電線可穿岩）。石材與金屬礦脈嵌在岩壁，站在旁邊指定採礦。',move:'不可穿越'},
- 6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'}};
+ 6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造（橋樑可跨越）。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'},
+ 9:{name:'河岸',desc:'河流兩岸的沖積泥岸：肥力 140%，適合種植；地面潮濕鬆軟，移動較慢。',move:'移動速度 76%'}}; // T-WEB-112 riverbank
 // T-CORE-35 desert oasis naming: dirt/grass in a desert only
 // exists as the fertile oasis shore, so name it that instead
 // of generic dirt/grassland (Hu: 沙漠還是顯示草地)
@@ -2552,7 +2555,7 @@ function durBar(dur,max){if(dur==null||!max||dur>=max)return'';const pc=Math.max
  return `<div>耐久 ${dur}/${max} <span style="display:inline-block;width:84px;background:var(--track);vertical-align:middle"><span style="display:block;height:8px;width:${pc}%;background:${pc<30?'var(--vermillion-ink)':'var(--moss-ink)'}"></span></span></div>`;}
 function objEnvHtml(o){
  const tc=(snap.terrain||[])[o.y*snap.w+o.x]??0;
- const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[tc]??0;
+ const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0,9:1.4}[tc]??0;
  const ob=(snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
  const room=(snap.rooms||[]).find(r=>o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
  const parts=[];
@@ -2604,7 +2607,7 @@ function renderObjInfo(){
  }else if(o.type==='terrain'){
   const items=(snap.items||[]).filter(i=>i.x===o.x&&i.y===o.y);
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
-   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[o.kind]??0;
+   const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0,9:1.4}[o.kind]??0;
    extra='<div>'+(fert>0?'肥力：'+Math.round(fert*100)+'%':'')
    +((snap.map_type==='desert'&&o.kind===4)?'（不可播種，至綠洲沃土種植）'
      :(snap.map_type==='desert'&&(o.kind===0||o.kind===1))?'（綠洲可種植）':'')
@@ -2952,423 +2955,405 @@ function drawSparks(cx,cy,seed){
 // with smooth shoreline, irregular natural sand width (value noise in
 // the field) and a depth colour gradient. Cached; rebuilt only when
 // the terrain checksum changes.
-let _riverCache=null;
-function buildRiverField(){
- const w=snap.w,h=snap.h,ter=snap.terrain||[];
- let F=new Float32Array(w*h);
- // T-CORE-34: desert surface is all sand; sand only feeds the
- // river field near water (shore), else the whole desert would
- // polygonise as wet-sand contour blotches (and build huge polys)
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;
-  if(ter[i]===6)F[i]=1;else if(ter[i]===5)F[i]=0.62;
-  else if(ter[i]===4){let near=false;
-   for(let dy=-2;dy<=2&&!near;dy++)for(let dx=-2;dx<=2;dx++){
-    const nx=x+dx,ny=y+dy;
-    if(nx>=0&&ny>=0&&nx<w&&ny<h&&(ter[ny*w+nx]===5||ter[ny*w+nx]===6)){near=true;break;}}
-   F[i]=near?0.30:0;}}
- const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
-    +src[y*w+Math.min(w-1,x+1)])/4;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
-    +tmp[Math.min(h-1,y+1)*w+x])/4;
-  return out;};
- F=blur(blur(F));
- const fieldAt=(x,y)=>{ // bilinear over cell-centre values + smooth noise
-  const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
-        gy=Math.max(0,Math.min(h-1.001,y-0.5));
-  const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
-  const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
-  const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
-         +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
-  return v+0.028*Math.sin(x*1.7+Math.sin(y*1.25)*2.1)
-          +0.017*Math.sin(y*2.9+x*0.7+1.7);};
- const snowMap=snap.map_type==='snow';
- const desertMap=snap.map_type==='desert'; // T-WEB-98 warm scree
- const layers=[ // [threshold, colour] outer -> inner = depth gradient
-  // T-WEB-91: narrower sand + closer depth steps; the old 9
-  // hard bands read as concentric topographic stripes.
-  [0.20,snowMap?'rgba(238,243,248,0.88)':'rgba(205,182,128,0.88)'], // dry sand / snow bank
-  [0.30,snowMap?'rgba(198,216,235,0.95)':'rgba(182,158,110,0.95)'], // wet sand / ice edge
-  [0.40,'rgba(116,164,190,0.95)'],    // shoreline shallows
-  [0.45,'rgba(104,154,184,0.96)'],
-  [0.50,'rgba(92,144,176,0.96)'],
-  [0.55,'rgba(82,134,168,0.97)'],     // shallow
-  [0.60,'rgba(73,125,160,0.97)'],
-  [0.65,'rgba(65,116,152,0.98)'],
-  [0.70,'rgba(57,107,144,0.98)'],     // mid depth
-  [0.75,'rgba(50,99,136,0.98)'],
-  [0.80,'rgba(44,91,128,0.99)']];     // deep channel
- const polys=layers.map(()=>[]),foam=[];
- const clip=(pts,th)=>{ // Sutherland-Hodgman vs field>=th, pts [x,y,v]
-  const out=[];
+// T-WEB-111 FULL dual-grid terrain contact transitions (Hu
+// decision 2027-01-02: traditional autotile/dual-grid mechanism
+// for ALL natural terrain contacts, replacing the per-terrain
+// scalar-field contour fields T-WEB-49/105/109 -- bespoke
+// contour layers kept regressing to square frames because tile
+// fills painted over them; one mechanism, one shape table, one
+// acceptance sheet: docs/contact-transition-spec.md).
+//
+// Mechanism: render grid offset half a tile. Each dual cell's
+// four corners are logic-tile centres; a terrain's shape in the
+// cell is one of 16 masks (5 unique shapes by symmetry, the
+// classic dual-grid tileset). Shapes are generated once from a
+// corner kernel at three thresholds (feather/mid/body = the
+// transition band), then stamped per terrain layer in priority
+// order. No per-terrain drawing code: adding a terrain = one
+// priority + colour entry. Built floor/road are NOT dual-grid
+// (artificial straight contact, drawn after, paveJunction).
+// Whole-map result is pre-rendered once per terrain hash into
+// an offscreen canvas (same pattern as the base terrain
+// prerender); per frame is one drawImage, never a full recompute.
+// T-WEB-112 river fix (Hu: 河流還要修正; RW river reference,
+// design only): deep blue-grey water (dark centre, pale edge
+// band, no white shoreline outline), dimmer sand/snow so the
+// bank stops reading as a bright stroke, code 9 riverbank
+// (muddy olive-brown) under shallow water, over sand/grass.
+const DUAL_LAYERS = { // [code, body, feather, inner] priority low->high
+ normal: [[0,'#66744a','#7d8a58',null],[1,'#a88c61','#b89a6e',null],
+  [4,'#c9ae7d','#d3ba8a',null],[7,'#e6edf4','#eef3f8',null],
+  [9,'#8a7a52','#a08c5e',null],
+  [5,'#5f8699','#87a9b5','#4a6f83'],[6,'#3d5a6e','#55788c','#2e4759'],
+  [8,'#776b5c','#a08e72','#8d7f6c']],
+ desert: [[4,'#c9ae7d','#d3ba8a',null],[0,'#66744a','#7d8a58',null],
+  [1,'#a88c61','#b89a6e',null],[9,'#8a7a52','#a08c5e',null],
+  [5,'#5f8699','#87a9b5','#4a6f83'],
+  [6,'#3d5a6e','#55788c','#2e4759'],[8,'#88785e','#b09a76','#9c8a6c']]};
+function dualLayers(){return snap.map_type==='desert'
+ ?DUAL_LAYERS.desert:DUAL_LAYERS.normal;}
+function dualBaseCode(){return snap.map_type==='desert'?4:0;}
+// corner kernel field of one dual cell at unit coords (u,v):
+// corners NW(0,0) NE(1,0) SW(0,1) SE(1,1) = tile centres.
+function dualKernel(mask,u,v){
+ let f=0;
+ const cs=[[0,0,1],[1,0,2],[0,1,4],[1,1,8]];
+ for(const [cx,cy,bit] of cs){if(!(mask&bit))continue;
+  const dx=u-cx,dy=v-cy,d2=dx*dx+dy*dy;
+  if(d2<0.81){const t=1-d2/0.81;f+=t*t;}}
+ return f;}
+let _dualShapes=null,_dualShapesWater=null;
+// T-WEB-112 dual-grid shape-table extension: water codes 5/6
+// use a narrower feather threshold set [0.28,0.42,0.5,0.68]
+// (feather band hugs the shoreline instead of a wide pale
+// outline; inner/deep colour arrives earlier so the channel
+// centre reads deep). Other terrain keeps [0.16,0.32,0.5,0.78].
+// Both sets polygonised once and cached; chunk cache unchanged.
+function dualShapes(water){ // 16 masks x thresholds, polygonised once
+ if(water&&_dualShapesWater)return _dualShapesWater;
+ if(!water&&_dualShapes)return _dualShapes;
+ const TH=water?[0.28,0.42,0.5,0.68]:[0.16,0.32,0.5,0.78],SUB=6;
+ const clip=(pts,th)=>{const out=[];
   for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
    if(a[2]>=th)out.push(a);
    if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
     out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
   return out;};
- const SUB=3; // sub-tile quads: contour resolution 1/3 tile
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  if(F[y*w+x]<0.10)continue; // far from water/sand: nothing to draw
-  for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
-   const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
+ const built=[];
+ for(let mask=0;mask<16;mask++){
+  const byTh=TH.map(()=>[]);
+  if(mask===15){TH.forEach((_,i)=>byTh[i].push(
+   [[0,0],[1,0],[1,1],[0,1]]));}
+  else if(mask)for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
+   // sample slightly beyond the cell so feather spills over
+   // the boundary into the neighbouring ground (transition
+   // band straddles the actual contact, not inside one side)
+   const x0=sx/SUB,y0=sy/SUB,x1=(sx+1)/SUB,y1=(sy+1)/SUB; // dual cell domain only: feather alpha must not overlap neighbour cells (triangular facets)
    const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
-    .map(([qx,qy])=>[qx,qy,fieldAt(qx,qy)]);
+    .map(([qx,qy])=>[qx,qy,dualKernel(mask,qx,qy)]);
    const vmax=Math.max(...quad.map(p=>p[2]));
-   layers.forEach(([th],li)=>{
-    if(vmax<th)return;
+   TH.forEach((th,i)=>{if(vmax<th)return;
     const p=clip(quad,th);
-    if(p.length>=3)polys[li].push(p);});
-   // foam: contour segment where the quad edges cross the waterline
-   const cross=[];
-   for(let i=0;i<4;i++){const a=quad[i],b=quad[(i+1)%4];
-    if((a[2]>=0.40)!==(b[2]>=0.40)){const t=(0.40-a[2])/(b[2]-a[2]);
-     cross.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}
-   if(cross.length===2)foam.push(cross);}}
- const crests=[],speckles=[];
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  const c=ter[y*w+x],hs=((x*31+y*17)%97)/97;
-  if((c===5||c===6)&&hs<0.45)crests.push([x+0.25+hs,y+0.3+hs*0.4,hs]);
-  if(c===4&&hs<0.7)speckles.push([x+0.2+hs*0.6,y+0.25+((hs*7)%1)*0.5]);}
- return {layers,polys,foam,crests,speckles};}
-function drawWaterField(){ // continuous river, drawn once under terrain tiles
- if(!snap.terrain)return;
- let sum=snap.w*100000+snap.h;
- for(let i=0;i<snap.terrain.length;i++)
-  sum=(sum*31+snap.terrain[i])>>>0;
- if(!_riverCache||_riverCache.sum!==sum)
-  _riverCache={sum,...buildRiverField()};
- const {layers,polys,foam,crests,speckles}=_riverCache;
- const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
- layers.forEach(([,col],li)=>{
-  ctx.fillStyle=col;ctx.beginPath();
-  for(const p of polys[li]){
-   if(!inV(p[0][0],p[0][1]))continue;
-   ctx.moveTo(p[0][0]*T,p[0][1]*T);
-   for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
-   ctx.closePath();}
-  ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
- ctx.fillStyle='rgba(150,124,78,0.55)'; // sand speckle
- for(const [x,y] of speckles){if(!inV(x,y))continue;
-  ctx.beginPath();ctx.arc(x*T,y*T,Math.max(1,T*0.045),0,7);ctx.fill();}
- ctx.strokeStyle='rgba(238,250,255,0.65)'; // foam along the shoreline
- ctx.lineWidth=Math.max(1,T*0.05);ctx.lineCap='round';ctx.beginPath();
- for(const [a,b] of foam){if(!inV(a[0],a[1]))continue;
-  ctx.moveTo(a[0]*T,a[1]*T);ctx.lineTo(b[0]*T,b[1]*T);}
- ctx.stroke();
- const flow=performance.now()/900; // drifting current crests
- ctx.strokeStyle='rgba(190,226,248,0.5)';ctx.lineWidth=1.2;ctx.beginPath();
- for(const [x,y,hs] of crests){if(!inV(x,y))continue;
-  const dx=Math.sin(flow+hs*9)*0.08,dy=Math.cos(flow*0.8+hs*7)*0.04;
-  ctx.moveTo((x+dx)*T,(y+dy)*T);
-  ctx.quadraticCurveTo((x+dx+0.16)*T,(y+dy-0.07)*T,(x+dx+0.34)*T,(y+dy)*T);}
- ctx.stroke();
- // T-ART-08 caustics + rain ripples (pseudo-3d pipeline step 05)
- const ct=performance.now()/700;
- ctx.strokeStyle='rgba(220,245,255,0.35)';ctx.lineWidth=1;
- for(const [x,y,hs] of crests){if(!inV(x,y))continue;
-  const ph=(ct+hs*3)%1,r=T*(0.08+ph*0.22);
-  ctx.globalAlpha=0.5*(1-ph);ctx.beginPath();
-  ctx.ellipse(x*T,y*T,r,r*0.38,0,0,7);ctx.stroke();}
- ctx.globalAlpha=1;
- if(weatherFxKind(snap.weather)==='rain'){
-  ctx.strokeStyle='rgba(200,230,255,0.55)';
-  for(const [x,y,hs] of crests){if(!inV(x,y))continue;
-   const ph=(ct*1.6+hs*7)%1,r=T*(0.05+ph*0.3);
-   ctx.globalAlpha=0.7*(1-ph);ctx.beginPath();
-   ctx.ellipse((x+0.3)*T,(y+0.2)*T,r,r*0.4,0,0,7);ctx.stroke();}
-  ctx.globalAlpha=1;}}
+    if(p.length>=3)byTh[i].push(p.map(q=>[q[0],q[1]]));});}
+  built.push(byTh);}
+ if(water)return _dualShapesWater=built;
+ return _dualShapes=built;}
+function dualCodeAt(x,y){ // built paving counts as base ground
+ const c=terrainAt(Math.max(0,Math.min(snap.w-1,x)),
+                   Math.max(0,Math.min(snap.h-1,y)));
+ return (c===2||c===3)?dualBaseCode():c;}
+function dualFieldAt(px,py,code){ // ore fleck clip, same kernel
+ const x=Math.floor(px-0.5),y=Math.floor(py-0.5);
+ let mask=0;
+ if(dualCodeAt(x,y)===code)mask|=1;
+ if(dualCodeAt(x+1,y)===code)mask|=2;
+ if(dualCodeAt(x,y+1)===code)mask|=4;
+ if(dualCodeAt(x+1,y+1)===code)mask|=8;
+ return dualKernel(mask,px-0.5-x,py-0.5-y);}
+// Stamp dual-grid terrain into ctx2 over tile region
+// [x0..x1]x[y0..y1] at scale px/tile, origin offset (ox,oy) px.
+// Used for the full-map prerender and the contact-sheet crops.
+function stampDualGrid(ctx2,x0,y0,x1,y1,scale,ox,oy){
+ // Perf (T-WEB-111 real-Chromium hang): code grid + per-layer
+ // mask grid computed once, interior runs merged to fillRect,
+ // boundary paths flushed in chunks -- never one giant path
+ // over a 5000x5000 prerender, never per-pass terrainAt.
+ const shapeSets={land:dualShapes(),water:dualShapes(true)},layers=dualLayers(); // T-WEB-112
+ const base=layers[0];
+ ctx2.fillStyle=base[1];
+ ctx2.fillRect(ox+x0*scale,oy+y0*scale,(x1-x0+1)*scale,(y1-y0+1)*scale);
+ const gw=x1-x0+3,gh=y1-y0+3,codes=new Uint8Array(gw*gh);
+ for(let y=0;y<gh;y++)for(let x=0;x<gw;x++)
+  codes[y*gw+x]=dualCodeAt(x0-1+x,y0-1+y);
+ const masks=new Uint8Array((gw-1)*(gh-1));
+ for(let li=1;li<layers.length;li++){
+  const [code,body,feather,inner]=layers[li];
+  const shapes=(code===5||code===6)?shapeSets.water:shapeSets.land;
+  for(let y=0;y<gh-1;y++)for(let x=0;x<gw-1;x++){
+   let m=0;
+   if(codes[y*gw+x]===code)m|=1;
+   if(codes[y*gw+x+1]===code)m|=2;
+   if(codes[(y+1)*gw+x]===code)m|=4;
+   if(codes[(y+1)*gw+x+1]===code)m|=8;
+   masks[y*(gw-1)+x]=m;}
+  const passes=[[0,feather,0.30],[1,feather,0.55],[2,body,1]];
+  if(inner)passes.push([3,(code===8&&snap.map_type==='snow')?'#dde7f0':inner,1]); // snow cap
+  for(const [thIdx,col,alpha] of passes){
+   ctx2.fillStyle=col;ctx2.globalAlpha=alpha;
+   if(thIdx>=2){ // interior: merged horizontal runs
+    for(let y=0;y<gh-1;y++){let run=-1;
+     for(let x=0;x<=gw-1;x++){
+      const full=x<gw-1&&masks[y*(gw-1)+x]===15;
+      if(full&&run<0)run=x;
+      if(!full&&run>=0){
+       ctx2.fillRect(ox+(x0-1+run+0.5)*scale,oy+(y0-1+y+0.5)*scale,
+        (x-run)*scale,scale);run=-1;}}}}
+   ctx2.beginPath();let polys=0;
+   for(let y=0;y<gh-1;y++)for(let x=0;x<gw-1;x++){
+    const mask=masks[y*(gw-1)+x];
+    if(!mask||mask===15)continue;
+    const dx=ox+(x0-1+x+0.5)*scale,dy=oy+(y0-1+y+0.5)*scale;
+    for(const poly of shapes[mask][thIdx]){
+     ctx2.moveTo(dx+poly[0][0]*scale,dy+poly[0][1]*scale);
+     for(let k=1;k<poly.length;k++)
+      ctx2.lineTo(dx+poly[k][0]*scale,dy+poly[k][1]*scale);
+     ctx2.closePath();
+     if(++polys>=1200){ctx2.fill();ctx2.beginPath();polys=0;}}}
+   ctx2.fill();}
+  ctx2.globalAlpha=1;}
+ // texture speckles batched by colour (organic, cross-boundary,
+ // alpha only -- never a per-tile pattern re-squaring contact)
+ const spk={};
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+  const c=codes[(y-y0+1)*gw+(x-x0+1)],hv=Math.sin(x*127.1+y*311.7)*43758.5453,hs=hv-Math.floor(hv);
+  if(hs>0.18)continue;
+  const col={0:'rgba(140,156,96,0.20)',1:'rgba(96,76,50,0.16)',
+   4:'rgba(150,124,78,0.18)',5:'rgba(200,225,235,0.16)',
+   6:'rgba(160,195,215,0.14)',7:'rgba(255,255,255,0.35)',
+   8:'rgba(52,44,36,0.14)',9:'rgba(70,60,38,0.18)'}[c]; // T-WEB-112 water speckle alpha down
+  if(!col)continue;
+  (spk[col]=spk[col]||[]).push([x,y,hs]);}
+ for(const col in spk){ctx2.fillStyle=col;ctx2.beginPath();
+  for(const [x,y,hs] of spk[col]){
+   const ex=ox+(x+0.15+hs*1.4)*scale,ey=oy+(y+0.2+hs)*scale,
+    erx=scale*(0.14+hs*0.3);
+   ctx2.moveTo(ex+erx,ey); // batched ellipse without moveTo
+   // connects subpaths into giant triangles (real-shot bug)
+   ctx2.ellipse(ex,ey,erx,scale*0.07,hs*2,0,7);}
+  ctx2.fill();}}
+let _terrainChunks={dual:new Map(),edge:new Map()},_terrainKeys={dual:'',edge:''};
+// T-WEB-113 terrain render modes (Hu 2027-01-02: 做成兩套,
+// 設定切換): 'dual' = dual-grid above (default); 'edge' =
+// RW-style edge fade -- per-tile terrain fill, neighbour
+// colour alpha-gradient bleeding across each contact edge,
+// water as a continuous depth scalar field (blurred, noise-
+// warped, contour-polygonised so banks curve), rock strata
+// + scree foot fade. Same core terrain data; client-only.
+// Persisted in localStorage; switching is instant (chunk
+// caches kept per mode, no map reload).
+let terrainRenderMode='dual';
+try{const _tm=localStorage.getItem('nuwa_terrain_mode');
+ if(_tm==='edge'||_tm==='dual')terrainRenderMode=_tm;}catch(e){}
+function syncTerrainModeBtns(){
+ document.querySelectorAll('[data-tmode]').forEach(b=>
+  b.classList.toggle('on',b.dataset.tmode===terrainRenderMode));}
+function setTerrainMode(m){
+ if(m!=='dual'&&m!=='edge')return;
+ terrainRenderMode=m;
+ try{localStorage.setItem('nuwa_terrain_mode',m);}catch(e){}
+ syncTerrainModeBtns();}
+function _hexA(hex,a){const n=parseInt(hex.slice(1),16);
+ return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;}
+function stampEdgeFade(ctx2,x0,y0,x1,y1,scale,ox,oy){
+ const layers=dualLayers(),byCode={};
+ for(const L of layers)byCode[L[0]]=L;
+ const base=layers[0];
+ ctx2.fillStyle=base[1];
+ ctx2.fillRect(ox+x0*scale,oy+y0*scale,(x1-x0+1)*scale,(y1-y0+1)*scale);
+ const gw=x1-x0+3,gh=y1-y0+3,codes=new Uint8Array(gw*gh);
+ for(let y=0;y<gh;y++)for(let x=0;x<gw;x++)
+  codes[y*gw+x]=dualCodeAt(x0-1+x,y0-1+y);
+ const codeAt=(x,y)=>codes[(y-y0+1)*gw+(x-x0+1)];
+ // per-tile fill (runs merged); water underlay = wet shore tone
+ // so the curved depth field never shows square gaps
+ for(let y=y0;y<=y1;y++){let run=-1,rc=-1;
+  for(let x=x0;x<=x1+1;x++){
+   const c=x<=x1?codeAt(x,y):-1;
+   if(c!==rc){if(run>=0&&byCode[rc]){
+     ctx2.fillStyle=(rc===5||rc===6)?'#a08c5e':byCode[rc][1];
+     ctx2.fillRect(ox+run*scale,oy+y*scale,(x-run)*scale,scale);}
+    run=x;rc=c;}}}
+ // land edge fade: neighbour colour gradient across the contact
+ const fadeEdge=(x,y,dx,dy,nc,strong)=>{
+  const col=byCode[nc]?byCode[nc][1]:base[1];
+  const ex=ox+(x+0.5+dx*0.5)*scale,ey=oy+(y+0.5+dy*0.5)*scale;
+  const wdt=scale*(strong?0.62:0.45);
+  const g=ctx2.createLinearGradient(ex,ey,ex-dx*wdt,ey-dy*wdt);
+  g.addColorStop(0,_hexA(col,strong?0.75:0.55));
+  g.addColorStop(1,_hexA(col,0));
+  ctx2.fillStyle=g;
+  const rx=dx?Math.min(ex,ex-dx*wdt):ox+x*scale;
+  const ry=dy?Math.min(ey,ey-dy*wdt):oy+y*scale;
+  ctx2.fillRect(rx,ry,dx?wdt:scale,dy?wdt:scale);};
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+  const c=codeAt(x,y);
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const nc=codeAt(x+dx,y+dy);
+   if(nc===c)continue;
+   const cW=c===5||c===6,nW=nc===5||nc===6;
+   if(cW||nW)continue; // water handled by depth field
+   fadeEdge(x,y,dx,dy,nc,nc===8||c===8);}} // rock foot scree stronger
+ // rock strata (linked-wall feel) inside rock tiles
+ ctx2.strokeStyle='rgba(52,44,36,0.35)';ctx2.lineWidth=Math.max(1,scale*0.04);
+ ctx2.beginPath();
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+  if(codeAt(x,y)!==8)continue;
+  const hs=((x*31+y*17)%97)/97;
+  for(const f of [0.3,0.58,0.84]){
+   ctx2.moveTo(ox+x*scale,oy+(y+f)*scale);
+   ctx2.lineTo(ox+(x+1)*scale,oy+(y+f-0.08+hs*0.05)*scale);}}
+ ctx2.stroke();
+ // continuous water depth field: tile-centre values, bilinear
+ // + value-noise domain warp, contour bands polygonised
+ const depthVal=c=>c===6?1:c===5?0.62:c===9?0.30:c===4?0.16:0;
+ const fieldAt=(px,py)=>{
+  const warp=Math.sin(px*1.7+py*2.3)*0.09+Math.sin(px*0.6-py*1.1)*0.12;
+  const qx=px+warp,qy=py+Math.cos(px*1.3-py*1.9)*0.09;
+  const ix=Math.floor(qx-0.5),iy=Math.floor(qy-0.5);
+  const fx=qx-0.5-ix,fy=qy-0.5-iy;
+  const sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
+  const v=(xx,yy)=>depthVal(dualCodeAt(
+   Math.max(0,Math.min(snap.w-1,xx)),Math.max(0,Math.min(snap.h-1,yy))));
+  return v(ix,iy)*(1-sx)*(1-sy)+v(ix+1,iy)*sx*(1-sy)
+   +v(ix,iy+1)*(1-sx)*sy+v(ix+1,iy+1)*sx*sy;};
+ const bands=[[0.14,'#a08c5e',0.55],[0.32,'#87a9b5',0.85],
+  [0.50,'#5f8699',1],[0.76,'#3d5a6e',1],[0.92,'#2e4759',1]];
+ const SUB=3;
+ for(const [th,col,alpha] of bands){
+  ctx2.fillStyle=col;ctx2.globalAlpha=alpha;
+  ctx2.beginPath();let polys=0;
+  for(let y=y0-1;y<=y1;y++)for(let x=x0-1;x<=x1;x++){
+   // skip tiles far from water
+   let near=false;
+   for(let dy=0;dy<=1&&!near;dy++)for(let dx=0;dx<=1;dx++)
+    if(depthVal(codeAt(x+dx,y+dy))>0)near=true;
+   if(!near)continue;
+   for(let sy2=0;sy2<SUB;sy2++)for(let sx2=0;sx2<SUB;sx2++){
+    const qx=x+sx2/SUB,qy=y+sy2/SUB,qx1=x+(sx2+1)/SUB,qy1=y+(sy2+1)/SUB;
+    const quad=[[qx,qy],[qx1,qy],[qx1,qy1],[qx,qy1]]
+     .map(([a,b])=>[a,b,fieldAt(a,b)]);
+    if(Math.max(...quad.map(p=>p[2]))<th)continue;
+    const out=[];
+    for(let i=0;i<4;i++){const a=quad[i],b=quad[(i+1)%4];
+     if(a[2]>=th)out.push(a);
+     if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+      out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+    if(out.length<3)continue;
+    ctx2.moveTo(ox+out[0][0]*scale,oy+out[0][1]*scale);
+    for(let k=1;k<out.length;k++)
+     ctx2.lineTo(ox+out[k][0]*scale,oy+out[k][1]*scale);
+    ctx2.closePath();
+    if(++polys>=1200){ctx2.fill();ctx2.beginPath();polys=0;}}}
+  ctx2.fill();}
+ ctx2.globalAlpha=1;
+ // speckles (same organic batch as dual-grid)
+ const spk={};
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+  const c=codeAt(x,y),hv=Math.sin(x*127.1+y*311.7)*43758.5453,hs=hv-Math.floor(hv);
+  if(hs>0.18)continue;
+  const col={0:'rgba(140,156,96,0.20)',1:'rgba(96,76,50,0.16)',
+   4:'rgba(150,124,78,0.18)',5:'rgba(200,225,235,0.16)',
+   6:'rgba(160,195,215,0.14)',7:'rgba(255,255,255,0.35)',
+   8:'rgba(52,44,36,0.14)',9:'rgba(70,60,38,0.18)'}[c];
+  if(!col)continue;
+  (spk[col]=spk[col]||[]).push([x,y,hs]);}
+ for(const col in spk){ctx2.fillStyle=col;ctx2.beginPath();
+  for(const [x,y,hs] of spk[col]){
+   const ex=ox+(x+0.15+hs*1.4)*scale,ey=oy+(y+0.2+hs)*scale,
+    erx=scale*(0.14+hs*0.3);
+   ctx2.moveTo(ex+erx,ey);
+   ctx2.ellipse(ex,ey,erx,scale*0.07,hs*2,0,7);}
+  ctx2.fill();}}
 
-// T-CORE-28 mountain silhouette (Hu: mountains must not be
-// square): rock terrain is NOT drawn per tile any more. Same
-// scalar-field contour technique as the river -- rock=1 blurred
-// twice, noise-perturbed, polygonised into scree apron -> cliff
-// shadow -> body -> peak layers, so massif edges curve, taper
-// and fork instead of stepping in axis-aligned squares.
-let _rockCache=null;
-function buildRockField(){
- const w=snap.w,h=snap.h,ter=snap.terrain||[];
- let F=new Float32Array(w*h);
- for(let i=0;i<w*h;i++)F[i]=ter[i]===8?1:0;
- const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
-    +src[y*w+Math.min(w-1,x+1)])/4;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
-    +tmp[Math.min(h-1,y+1)*w+x])/4;
-  return out;};
- F=blur(blur(F));
- const fieldAt=(x,y)=>{
-  const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
-        gy=Math.max(0,Math.min(h-1.001,y-0.5));
-  const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
-  const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
-  const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
-         +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
-  return v+0.075*Math.sin(x*1.55+Math.sin(y*1.35)*2.5) // T-WEB-109 edge tuck: stronger breakup, no straight row edge
-          +0.05*Math.sin(y*2.3+x*0.95+1.3)
-          +0.028*Math.sin((x+y)*3.9);};
- const snowMap=snap.map_type==='snow';
- const desertMap=snap.map_type==='desert'; // T-WEB-98 warm scree
- // T-WEB-95 snow mountain (Hu screenshot): mid layers were
- // near-white, so the massif interior matched the snowfield and
- // only the cliff rim showed -- a brown ribbon outline. Snow
- // belongs on the cap only; slopes stay grey-brown rock.
- const layers=[ // T-WEB-109 two outer feather steps: apron tapers into ground, no hard cut
-  [0.045,snowMap?'rgba(150,140,128,0.14)':desertMap?'rgba(190,168,128,0.16)':'rgba(172,154,126,0.18)'],
-  [0.085,snowMap?'rgba(150,140,128,0.28)':desertMap?'rgba(190,168,128,0.30)':'rgba(172,154,126,0.34)'],
-  [0.13,snowMap?'rgba(150,140,128,0.42)':desertMap?'rgba(190,168,128,0.45)':'rgba(172,154,126,0.50)'], // scree apron feather
-  [0.23,snowMap?'rgba(128,118,106,0.72)':desertMap?'rgba(170,148,112,0.72)':'rgba(148,130,106,0.78)'], // scree
-  [0.33,desertMap?'rgba(104,88,68,0.88)':'rgba(76,64,52,0.88)'], // cliff shadow rim, softened T-WEB-109
-  [0.43,desertMap?'rgba(136,120,98,0.99)':'rgba(119,107,94,0.99)'],  // rock body
-  [0.57,snowMap?'rgba(146,142,138,0.99)':'rgba(124,112,98,0.99)'],
-  [0.71,snowMap?'rgba(176,180,182,0.99)':'rgba(138,126,110,0.99)'],
-  [0.84,snowMap?'rgba(234,240,246,0.99)':'rgba(152,140,122,0.99)']]; // snow cap only
- const polys=layers.map(()=>[]),speckles=[];
- const clip=(pts,th)=>{
-  const out=[];
-  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
-   if(a[2]>=th)out.push(a);
-   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
-    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
-  return out;};
- const SUB=4; // T-WEB-109 finer contour facets
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  // T-WEB-98 small-hill square truncation (Hu screenshot): cells
-  // with F<0.06 were skipped, so the scree apron was cut at the
-  // rock cells' bounding rectangle (straight top/sides, notch).
-  // fieldAt noise can lift F~0.04 over the 0.13 apron threshold,
-  // so process down to 0.015 and let the contour close itself.
-  if(F[y*w+x]<0.015)continue;
-  const hs=((x*37+y*19)%97)/97;
-  if(F[y*w+x]<0.38&&hs<0.55)
-   speckles.push([x+0.2+hs*0.6,y+0.25+((hs*7)%1)*0.5,hs]);
-  for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
-   const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
-   const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
-    .map(([qx,qy])=>[qx,qy,fieldAt(qx,qy)]);
-   const vmax=Math.max(...quad.map(p=>p[2]));
-   layers.forEach(([th],li)=>{
-    if(vmax<th)return;
-    const p=clip(quad,th);
-    if(p.length>=3)polys[li].push(p);});}}
- return {layers,polys,speckles,fieldAt};} // T-WEB-94 ore clip
-function drawRockField(){
- if(!snap.terrain)return;
- let sum=snap.w*100000+snap.h;
- for(let i=0;i<snap.terrain.length;i++)
-  sum=(sum*31+snap.terrain[i])>>>0;
- if(!_rockCache||_rockCache.sum!==sum)
-  _rockCache={sum,...buildRockField()};
- const {layers,polys,speckles}=_rockCache;
- const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
- layers.forEach(([,col],li)=>{
-  ctx.fillStyle=col;ctx.beginPath();
-  for(const p of polys[li]){
-   if(!inV(p[0][0],p[0][1]))continue;
-   ctx.moveTo(p[0][0]*T,p[0][1]*T);
-   for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
-   ctx.closePath();}
-  ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
- ctx.fillStyle='rgba(96,82,66,0.6)'; // scree stones on the apron
- for(const [x,y,hs] of speckles){if(!inV(x,y))continue;
-  ctx.beginPath();
-  ctx.ellipse(x*T,y*T,Math.max(1,T*(0.05+hs*0.06)),
-   Math.max(0.7,T*0.04),hs*3,0,7);ctx.fill();}}
-
-// T-WEB-105 oasis organic shore (Hu screenshot: green rectangle +
-// dirt rectangle frame around the pond, again). Per-tile fillRect
-// for tc0/tc1 can only ever step in axis-aligned squares however
-// organic the core distance field is. Same scalar-field contour
-// as rock/water: blurred membership + noise, polygonised into
-// feather layers -- grass fringe outer, moist dirt inner, edges
-// curve and taper into the sand. Desert only; other maps keep
-// tile dirt (fertile soil patches there are player-made).
-let _oasisCache=null;
-function buildOasisField(){
- const w=snap.w,h=snap.h,ter=snap.terrain||[];
- const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
-    +src[y*w+Math.min(w-1,x+1)])/4;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
-    +tmp[Math.min(h-1,y+1)*w+x])/4;
-  return out;};
- const mkField=test=>{let F=new Float32Array(w*h);
-  for(let i=0;i<w*h;i++)F[i]=test(ter[i])?1:0;
-  F=blur(blur(F));
-  const at=(x,y)=>{
-   const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
-         gy=Math.max(0,Math.min(h-1.001,y-0.5));
-   const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
-   const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
-   const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
-          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
-   return v+0.075*Math.sin(x*1.55+Math.sin(y*1.3)*2.6) // T-WEB-109 edge tuck
-           +0.05*Math.sin(y*2.2+x*1.05+0.7)
-           +0.028*Math.sin((x-y)*3.7);};
-  return {F,at};}; // T-WEB-109 raw F gates cells: noise alone must not paint feather speckles far from the oasis
- const groups=[
-  {...mkField(tc=>tc===0||tc===1), // grass fringe + dirt
-   layers:[[0.07,'rgba(102,116,74,0.15)'], // T-WEB-109 outer feather
-           [0.16,'rgba(102,116,74,0.38)'],
-           [0.30,'rgba(102,116,74,0.72)'],
-           [0.44,'#66744a']]},
-  {...mkField(tc=>tc===1), // moist dirt shore
-   layers:[[0.07,'rgba(150,122,84,0.16)'], // T-WEB-109 outer feather
-           [0.16,'rgba(150,122,84,0.42)'],
-           [0.30,'rgba(158,130,90,0.80)'],
-           [0.44,'#a88c61']]}];
- const clip=(pts,th)=>{
-  const out=[];
-  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
-   if(a[2]>=th)out.push(a);
-   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
-    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
-  return out;};
- const SUB=3,speckles=[];
- for(const g of groups){
-  g.polys=g.layers.map(()=>[]);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-   const tc=ter[y*w+x];
-   if(g===groups[0]&&tc===0&&((x*23+y*29)%7===0))
-    speckles.push([x+0.2+((x*31+y*17)%60)/100,
-                   y+0.3+((x*13+y*41)%50)/100,0]);
-   if(g===groups[1]&&tc===1&&((x*17+y*31)%9===0))
-    speckles.push([x+0.25+((x*19+y*23)%55)/100,
-                   y+0.35+((x*29+y*11)%45)/100,1]);
-   if(g.F[y*w+x]<0.015)continue; // T-WEB-109 raw membership gate
-   for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
-    const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
-    const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
-     .map(([qx,qy])=>[qx,qy,g.at(qx,qy)]);
-    const vmax=Math.max(...quad.map(p=>p[2]));
-    g.layers.forEach(([th],li)=>{
-     if(vmax<th)return;
-     const p=clip(quad,th);
-     if(p.length>=3)g.polys[li].push(p);});}}}
- return {groups,speckles};}
-function drawOasisField(){ // T-WEB-105 desert oasis contour shore
- if(!snap.terrain||snap.map_type!=='desert')return;
- let sum=snap.w*100000+snap.h;
- for(let i=0;i<snap.terrain.length;i++)
-  sum=(sum*31+snap.terrain[i])>>>0;
- if(!_oasisCache||_oasisCache.sum!==sum)
-  _oasisCache={sum,...buildOasisField()};
- const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
- for(const g of _oasisCache.groups)
-  g.layers.forEach(([,col],li)=>{
-   ctx.fillStyle=col;ctx.beginPath();
-   for(const p of g.polys[li]){
-    if(!inV(p[0][0],p[0][1]))continue;
-    ctx.moveTo(p[0][0]*T,p[0][1]*T);
-    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
-    ctx.closePath();}
-   ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();}); // T-WEB-109 seal alpha seams
- for(const [x,y,kind] of _oasisCache.speckles){
-  if(!inV(x,y))continue;
-  ctx.fillStyle=kind?'rgba(96,76,50,0.20)':'rgba(140,156,96,0.35)';
-  ctx.beginPath();
-  ctx.ellipse(x*T,y*T,T*0.42,T*0.16,0.4,0,7);ctx.fill();}}
-
-// T-WEB-109 edge tuck (Hu: mountain/oasis/every edge not tucked
-// in): natural terrain that still tile-filled (snow 7, sand 4 and
-// dirt 1 off-desert) stepped in axis-aligned squares at every
-// boundary. Same scalar-field contour as rock/oasis, but only
-// boundary cells are polygonised (interior keeps tile fill, so a
-// full snowfield costs perimeter polys, not 62k cells): feather
-// layers taper into the neighbouring ground, top layer replaces
-// the square edge cell. Built floor/road keep square trim --
-// paving is supposed to end straight.
-let _softEdgeCache=null;
-function buildSoftEdges(){
- const w=snap.w,h=snap.h,ter=snap.terrain||[];
- const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
-    +src[y*w+Math.min(w-1,x+1)])/4;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-   out[y*w+x]=(tmp[Math.max(0,y-1)*w+x]+2*tmp[y*w+x]
-    +tmp[Math.min(h-1,y+1)*w+x])/4;
-  return out;};
- const mkField=code=>{let F=new Float32Array(w*h);
-  for(let i=0;i<w*h;i++)F[i]=ter[i]===code?1:0;
-  F=blur(blur(F));
-  const at=(x,y)=>{
-   const gx=Math.max(0,Math.min(w-1.001,x-0.5)),
-         gy=Math.max(0,Math.min(h-1.001,y-0.5));
-   const x0=Math.floor(gx),y0=Math.floor(gy),fx=gx-x0,fy=gy-y0;
-   const x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1);
-   const v=(F[y0*w+x0]*(1-fx)+F[y0*w+x1]*fx)*(1-fy)
-          +(F[y1*w+x0]*(1-fx)+F[y1*w+x1]*fx)*fy;
-   return v+0.07*Math.sin(x*1.6+Math.sin(y*1.35)*2.5)
-           +0.045*Math.sin(y*2.4+x*1.0+0.9)
-           +0.025*Math.sin((x+y)*3.9);};
-  return {F,at};};
- const desert=snap.map_type==='desert';
- const groups=[
-  {code:7,layers:[[0.08,'rgba(233,239,246,0.30)'],
-                  [0.20,'rgba(237,242,248,0.62)'],
-                  [0.34,'rgba(237,242,248,0.88)'],
-                  [0.44,'#edf2f8']]},
-  ...(desert?[]:[
-  {code:4,layers:[[0.08,'rgba(205,182,128,0.30)'],
-                  [0.20,'rgba(205,182,128,0.62)'],
-                  [0.34,'rgba(205,182,128,0.88)'],
-                  [0.44,'#cdb680']]},
-  {code:1,layers:[[0.08,'rgba(168,140,97,0.30)'],
-                  [0.20,'rgba(168,140,97,0.62)'],
-                  [0.34,'rgba(168,140,97,0.88)'],
-                  [0.44,'#a88c61']]}])];
- const clip=(pts,th)=>{
-  const out=[];
-  for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
-   if(a[2]>=th)out.push(a);
-   if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
-    out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
-  return out;};
- const SUB=4;
- for(const g of groups){
-  const {F,at}=mkField(g.code);
-  g.polys=g.layers.map(()=>[]);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-   const f=F[y*w+x];
-   if(f<0.015||f>0.985)continue; // boundary band only
-   for(let sy=0;sy<SUB;sy++)for(let sx=0;sx<SUB;sx++){
-    const x0=x+sx/SUB,y0=y+sy/SUB,x1=x+(sx+1)/SUB,y1=y+(sy+1)/SUB;
-    const quad=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
-     .map(([qx,qy])=>[qx,qy,at(qx,qy)]);
-    const vmax=Math.max(...quad.map(p=>p[2]));
-    g.layers.forEach(([th],li)=>{
-     if(vmax<th)return;
-     const p=clip(quad,th);
-     if(p.length>=3)g.polys[li].push(p);});}}}
- return {groups};}
-function isSoftEdgeCell(x,y,tc){ // T-WEB-109 boundary cell: contour, not square fill
- if(tc!==7&&tc!==1&&tc!==4)return false;
- if(snap.map_type==='desert'&&(tc===1||tc===4))return false;
- return terrainAt(x-1,y)!==tc||terrainAt(x+1,y)!==tc
-     ||terrainAt(x,y-1)!==tc||terrainAt(x,y+1)!==tc;}
-function drawSoftNaturalEdges(){ // T-WEB-109 snow/sand/dirt contour tuck
+function drawDualGridTerrain(){ // T-WEB-111 all natural contacts
+ // Chunked prerender (25x25 tiles/chunk, visible chunks only,
+ // cached by terrain hash): a single 5000x5000 canvas stamp
+ // hung real Chromium >85s and split diagonally when scaled.
  if(!snap.terrain)return;
  let sum=snap.w*100000+snap.h+(snap.map_type==='desert'?7:0);
  for(let i=0;i<snap.terrain.length;i++)
   sum=(sum*31+snap.terrain[i])>>>0;
- if(!_softEdgeCache||_softEdgeCache.sum!==sum)
-  _softEdgeCache={sum,...buildSoftEdges()};
- const inV=(x,y)=>x>=_view.x0-1&&x<=_view.x1+1&&y>=_view.y0-1&&y<=_view.y1+1;
- for(const g of _softEdgeCache.groups)
-  g.layers.forEach(([,col],li)=>{
-   ctx.fillStyle=col;ctx.beginPath();
-   for(const p of g.polys[li]){
-    if(!inV(p[0][0],p[0][1]))continue;
-    ctx.moveTo(p[0][0]*T,p[0][1]*T);
-    for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0]*T,p[i][1]*T);
-    ctx.closePath();}
-   ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke();});} // T-WEB-109 seal alpha seams
+ const key=sum+'/'+snap.map_type;
+ const _chunks=_terrainChunks[terrainRenderMode];
+ if(_terrainKeys[terrainRenderMode]!==key){
+  _terrainKeys[terrainRenderMode]=key;_chunks.clear();}
+ const CH=25;
+ const cx0=Math.max(0,Math.floor(_view.x0/CH)),cx1=Math.min(Math.ceil(snap.w/CH)-1,Math.floor(_view.x1/CH));
+ const cy0=Math.max(0,Math.floor(_view.y0/CH)),cy1=Math.min(Math.ceil(snap.h/CH)-1,Math.floor(_view.y1/CH));
+ for(let cy=cy0;cy<=cy1;cy++)for(let cx=cx0;cx<=cx1;cx++){
+  const ck=cx+','+cy;let c=_chunks.get(ck);
+  if(!c){c=document.createElement('canvas');
+   c.width=CH*TILE;c.height=CH*TILE;
+   (terrainRenderMode==='edge'?stampEdgeFade:stampDualGrid)(
+    c.getContext('2d'),cx*CH,cy*CH,
+    Math.min(snap.w-1,cx*CH+CH-1),Math.min(snap.h-1,cy*CH+CH-1),
+    TILE,-cx*CH*TILE,-cy*CH*TILE);
+   _chunks.set(ck,c);}
+  ctx.drawImage(c,cx*CH*T,cy*CH*T,CH*T,CH*T);}
+ drawWaterFx();}
+// T-WEB-112 flow direction: channel tangent from the water
+// connectivity structure tensor (principal axis of water
+// neighbours); bends fall back to the neighbour sum, still
+// ponds to a hash angle. Sign canonicalised so the animated
+// phase drifts one way along the channel.
+function waterTangent(x,y){
+ const W=snap.w,H=snap.h,terr=snap.terrain;
+ const isW=(xx,yy)=>xx>=0&&yy>=0&&xx<W&&yy<H
+  &&(terr[yy*W+xx]===5||terr[yy*W+xx]===6);
+ let xx2=0,xy2=0,yy2=0,sx=0,sy=0,n=0;
+ for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+  if(!dx&&!dy)continue;
+  if(!isW(x+dx,y+dy))continue;
+  const wgt=(dx&&dy)?0.5:1;n++;
+  xx2+=dx*dx*wgt;xy2+=dx*dy*wgt;yy2+=dy*dy*wgt;
+  sx+=dx;sy+=dy;}
+ if(!n)return null;
+ const trace=xx2+yy2,diff=xx2-yy2;
+ const aniso=Math.sqrt(diff*diff+4*xy2*xy2)/(trace||1);
+ let tx,ty;
+ if(aniso>=0.25){const th=0.5*Math.atan2(2*xy2,diff);
+  tx=Math.cos(th);ty=Math.sin(th);}
+ else if(sx||sy){const m=Math.hypot(sx,sy);tx=sx/m;ty=sy/m;}
+ else{const th=((x*31+y*17)%97)/97*Math.PI;
+  tx=Math.cos(th);ty=Math.sin(th);}
+ if(tx<-0.01||(Math.abs(tx)<=0.01&&ty<0)){tx=-tx;ty=-ty;}
+ return [tx,ty];}
+function drawWaterFx(){ // T-WEB-112 tangent flow streaks, hash-sparse
+ const flow=performance.now()/900;
+ const groups={shallow:[],deep:[],foam:[]};
+ for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
+  for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
+   const c=snap.terrain[y*snap.w+x];
+   if(c!==5&&c!==6)continue;
+   const hs=((x*31+y*17)%97)/97;
+   const shore=(terrainAt(x-1,y)!==5&&terrainAt(x-1,y)!==6)
+    ||(terrainAt(x+1,y)!==5&&terrainAt(x+1,y)!==6)
+    ||(terrainAt(x,y-1)!==5&&terrainAt(x,y-1)!==6)
+    ||(terrainAt(x,y+1)!==5&&terrainAt(x,y+1)!==6);
+   if(hs>0.38&&!(shore&&hs<0.72))continue; // sparse, not per-tile array
+   const tan=waterTangent(x,y);if(!tan)continue;
+   const [tx,ty]=tan,px=-ty,py=tx;
+   const hs2=((x*57+y*23)%89)/89;
+   if(hs<=0.38){ // elongated streak along the tangent
+    const ph=((flow*0.22+hs*7)%1-0.5)*0.7;
+    const off=(hs2-0.5)*0.55,len=0.55+hs2*0.4;
+    const cx=x+0.5+px*off+tx*ph,cy=y+0.5+py*off+ty*ph;
+    const bend=Math.sin(flow+hs*9)*0.05;
+    groups[c===6?'deep':'shallow'].push(
+     [(cx-tx*len/2)*T,(cy-ty*len/2)*T,
+      (cx+px*bend)*T,(cy+py*bend)*T,
+      (cx+tx*len/2)*T,(cy+ty*len/2)*T]);}
+   if(shore&&hs>=0.38){ // short foam arc along the shore tangent
+    let lx=0,ly=0;
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+     const nc=terrainAt(x+dx,y+dy);
+     if(nc!==5&&nc!==6){lx+=dx;ly+=dy;}}
+    const lm=Math.hypot(lx,ly)||1;lx/=lm;ly/=lm;
+    const ph=((flow*0.15+hs2*5)%1-0.5)*0.4;
+    const cx=x+0.5+lx*0.34+tx*ph,cy=y+0.5+ly*0.34+ty*ph;
+    const len=0.34+hs2*0.2;
+    groups.foam.push([(cx-tx*len/2)*T,(cy-ty*len/2)*T,
+     (cx+lx*0.05)*T,(cy+ly*0.05)*T,
+     (cx+tx*len/2)*T,(cy+ty*len/2)*T]);}}
+ const styles={shallow:['rgba(215,235,242,0.26)',1.2],
+  deep:['rgba(170,205,222,0.28)',1.3],
+  foam:['rgba(235,245,248,0.32)',1.0]};
+ for(const k in groups){if(!groups[k].length)continue;
+  ctx.strokeStyle=styles[k][0];ctx.lineWidth=styles[k][1];
+  ctx.lineCap='round';ctx.beginPath();
+  for(const s of groups[k]){ctx.moveTo(s[0],s[1]);
+   ctx.quadraticCurveTo(s[2],s[3],s[4],s[5]);}
+  ctx.stroke();}}
 function terrainAt(x,y){if(!snap||!snap.terrain)return 0;
  return (x>=0&&y>=0&&x<snap.w&&y<snap.h)?snap.terrain[y*snap.w+x]:0;}
 function wallDoorAt(x,y){const set=window._wallDoorSet;
@@ -3480,7 +3465,7 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  else if(tc===7){ // T-WEB-89 snow seamless (Hu screenshot grid
   // of ovals): uniform base, sparse multi-tile drifts keyed by
   // 4x3 blocks (overflow cell, no per-tile pattern), rare sparkle
-  ctx.fillStyle='#edf2f8';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-90 overdraw: fractional tile seams showed as grid lines
+  ctx.fillStyle='#e6edf4';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-90 overdraw (T-WEB-112 dimmer snow) overdraw: fractional tile seams showed as grid lines
   if(x%5===0&&y%4===0&&((x*7+y*11)%3!==0)){const bh=((x*13+y*29)%89)/89;
    ctx.fillStyle='rgba(175,195,220,0.05)'; // T-WEB-95 drifts were grey ovals
    ctx.beginPath();ctx.ellipse(px+T*(0.5+bh),py+T*(0.4+bh*0.8),
@@ -3488,7 +3473,7 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   if(hsh<0.16){ctx.fillStyle='rgba(255,255,255,0.9)';
    ctx.beginPath();ctx.arc(px+T*(0.2+hsh*3),py+T*(0.25+hsh*2),
     Math.max(1,T*0.035),0,7);ctx.fill();}}
- else if(tc===8){ // T-CORE-28 silhouette by drawRockField
+ else if(tc===8){ // rock interior texture over dual-grid body
   // contour layers; per-tile pass only adds interior texture
   // (multi-tile blotches + cracks), never a square fill or
   // straight rim -- edges come from the field, not the grid
@@ -3530,7 +3515,7 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  else if(tc===4){ // T-CORE-34 sand surface (desert): seamless
   // fill + sparse hash-jittered dune ripples spanning tiles,
   // no per-tile pattern/oval array (T-WEB-96 lesson)
-  ctx.fillStyle='#cdb680';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  ctx.fillStyle='#c9ae7d';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-112
   if(x%4===0&&y%3===0){const bh=((x*19+y*23)%89)/89;
    // T-WEB-98 dune ripples were 3-tile scratch arcs at high zoom
    if(bh<0.66){ctx.strokeStyle=bh<0.33?'rgba(150,124,78,0.11)':'rgba(232,214,170,0.16)';
@@ -3542,7 +3527,7 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   if(hsh<0.12){ctx.fillStyle='rgba(150,124,78,0.35)';
    ctx.beginPath();ctx.arc(px+T*(0.2+hsh*4),py+T*(0.3+hsh*3),
     Math.max(1,T*0.04),0,7);ctx.fill();}}
- // tc 5/6 water: drawn by drawWaterField (continuous field);
+ // tc 5/6 water: drawn by dual-grid terrain (T-WEB-111);
  // shore sand still gets its contour there, tile fill under it
  if(!raw&&(tc===1||tc===2||tc===3))paveJunction(x,y,tc);
 }
@@ -3587,6 +3572,50 @@ const OBJ_KIND={3:'bed',19:'sleeping_bag',9:'table',10:'chair',26:'campfire',
  33:'turret',34:'cooler',35:'passive_cooler',36:'vent',37:'drying_rack',
  38:'hydroponics',39:'tent',40:'auto_door',41:'machining_bench'};
 const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:2.0,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
+// T-WEB-112 bridge (kind 42): plank deck + side rails; axis
+// from neighbouring bridge/land connectivity (E-W vs N-S), deck
+// narrower than the tile so water shows underneath at the sides.
+function drawBridge(x,y){
+ const bridgeSet=new Set((snap.objects||[])
+  .filter(o=>o.kind===42).map(o=>o.x+','+o.y));
+ const land=(xx,yy)=>{const c=terrainAt(xx,yy);
+  return c!==5&&c!==6;};
+ let ew=0,ns=0;
+ if(bridgeSet.has((x-1)+','+y))ew+=2;
+ if(bridgeSet.has((x+1)+','+y))ew+=2;
+ if(bridgeSet.has(x+','+(y-1)))ns+=2;
+ if(bridgeSet.has(x+','+(y+1)))ns+=2;
+ if(land(x-1,y))ew++;if(land(x+1,y))ew++;
+ if(land(x,y-1))ns++;if(land(x,y+1))ns++;
+ const horiz=ew!==ns?ew>ns
+  :!((terrainAt(x-1,y)===5||terrainAt(x-1,y)===6)
+    &&(terrainAt(x+1,y)===5||terrainAt(x+1,y)===6));
+ ctx.save();
+ ctx.translate(x*T+T/2,y*T+T/2);
+ if(!horiz)ctx.transform(0,1,-1,0,0,0); // N-S deck axis
+ ctx.fillStyle='rgba(20,30,38,0.35)'; // shadow on the water
+ ctx.fillRect(-T*0.52,-T*0.30+T*0.07,T*1.04,T*0.66);
+ ctx.fillStyle='#9a7648'; // plank deck
+ ctx.fillRect(-T*0.52,-T*0.36,T*1.04,T*0.72);
+ ctx.strokeStyle='rgba(90,64,36,0.75)';ctx.lineWidth=Math.max(1,T*0.035);
+ ctx.beginPath();
+ for(let i=-2;i<=2;i++){const px2=i*T*0.21;
+  ctx.moveTo(px2,-T*0.36);ctx.lineTo(px2,T*0.36);}
+ ctx.stroke();
+ ctx.fillStyle='#7d5c34'; // edge beams
+ ctx.fillRect(-T*0.52,-T*0.40,T*1.04,T*0.07);
+ ctx.fillRect(-T*0.52,T*0.33,T*1.04,T*0.07);
+ ctx.strokeStyle='#6b4e2a';ctx.lineWidth=Math.max(1.4,T*0.06);
+ ctx.lineCap='round';ctx.beginPath(); // rails both sides
+ ctx.moveTo(-T*0.52,-T*0.44);ctx.lineTo(T*0.52,-T*0.44);
+ ctx.moveTo(-T*0.52,T*0.44);ctx.lineTo(T*0.52,T*0.44);
+ ctx.stroke();
+ ctx.fillStyle='#5d4225'; // rail posts
+ for(const px2 of [-0.46,-0.16,0.16,0.46])
+  for(const py2 of [-0.44,0.44]){
+   ctx.beginPath();ctx.arc(px2*T,py2*T,Math.max(1.4,T*0.055),0,7);
+   ctx.fill();}
+ ctx.restore();}
 function drawObjSprite(x,y,t){
  const img=(typeof OBJSPRITES!=='undefined')?OBJSPRITES[OBJ_KIND[t]]:null;
  if(!img||!img.complete||!img.naturalWidth)return false;
@@ -4146,8 +4175,8 @@ function drawWell(x,y){const px=x*T,py=y*T; // stone ring + dark water + plank f
  ctx.moveTo(px+T*0.5,py+T*0.15);ctx.lineTo(px+T*0.5,py+T*0.44);ctx.stroke();
  ctx.fillStyle='#8a6a44';rr(px+T*0.43,py+T*0.4,T*0.14,T*0.12,T*0.02);ctx.fill();}
 // ---- prefab preview + production queue UI ----
-const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣','mood.expectation':'期望值','mood.nutrient_paste':'吃了營養膏','mood.fine_meal':'吃了精緻餐','mood.lavish_meal':'吃了豪華餐'};
-const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',dumping:'傾倒區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌',cooler:'冷氣機',passive_cooler:'被動冷卻器',vent:'通風口',drying_rack:'晾曬架',hydroponics:'水耕槽',tent:'帳篷',auto_door:'自動門',machining_bench:'加工台'};
+const MOOD_ZH={'mood.needs':'需求基礎','mood.own_bed':'專用床位','mood.own_sleeping_bag':'專用睡袋（非床）','mood.no_dedicated_bed':'無專用床位','mood.bedroom_room':'臥室房間','mood.slept_outdoors':'睡在室外','mood.slept_indoors':'睡在室內','mood.indoor_comfort':'室內舒適','mood.outdoor_activity':'室外活動','mood.room_purpose':'房間用途加成','mood.temp_discomfort':'溫度不適','mood.water_shortage':'缺飲水','mood.water_low':'飲水不足','mood.food_shortage':'缺食物','mood.food_low':'食物不足','mood.resource_crisis':'資源危機','mood.fire_nearby':'附近火災','mood.mission_completed':'任務完成','mood.social_status':'社會地位','mood.jealousy':'嫉妒','mood.pain':'疼痛','mood.faction_demand_met':'派系訴求獲滿足','mood.faction_demand_fulfilled':'派系訴求獲滿足','mood.faction_demand_refused':'派系訴求被拒','mood.weather':'戶外天氣惡劣','mood.expectation':'期望值','mood.nutrient_paste':'吃了營養膏','mood.fine_meal':'吃了精緻餐','mood.lavish_meal':'吃了豪華餐','mood.assignment_refused':'拒絕分工','mood.clothing':'穿著衣物','mood.cyborg_charged':'以充電替代進食','mood.leader_assignment':'組長分工','mood.low_power':'電力不足','mood.neural_implant':'神經植入','mood.pet_slaughtered':'寵物被宰殺','mood.power_outage':'停電','mood.prosthetic':'義肢','mood.refugees_accepted':'接納難民','mood.refugees_refused':'拒絕難民'};
+const BP_ZH={wall:'木牆',wall_wood:'木牆',wall_stone:'石牆',wall_metal:'金屬牆',floor:'地板',road:'道路',door:'門',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖爐',water_tank:'水缸',wash_basin:'洗手台',shower:'淋浴間',toilet:'廁所',well:'井',stockpile:'儲物區',growing:'種植區',dumping:'傾倒區',terminal:'終端',workbench:'工作台',research_bench:'研究台',stove:'爐灶',crafting_bench:'加工台',sleeping_bag:'睡袋',solar_panel:'太陽能板',wind_turbine:'風車',wood_generator:'燃木發電機',battery:'電池',relay:'通訊中繼',sprinkler:'灑水器',wire:'電線',sandbag:'沙包',trap:'陷阱',turret:'砲塔',campfire:'營火',chess_table:'棋桌',cooler:'冷氣機',passive_cooler:'被動冷卻器',vent:'通風口',drying_rack:'晾曬架',hydroponics:'水耕槽',tent:'帳篷',auto_door:'自動門',machining_bench:'加工台',bridge:'橋樑'}; // T-WEB-112
 const BP_ICON={wall:'牆',wall_wood:'牆',wall_stone:'牆',wall_metal:'牆',floor:'▦',road:'═',door:'門',wire:'電',stockpile:'儲',growing:'種',dumping:'傾',bed:'床',table:'桌',chair:'椅',lamp:'燈',heater:'暖',water_tank:'缸',stove:'爐',workbench:'台',research_bench:'研',crafting_bench:'加',terminal:'端',well:'井',solar_panel:'陽',battery:'電',relay:'繼',sprinkler:'灑',sandbag:'沙',trap:'陷',turret:'砲',campfire:'火',chess_table:'棋',sleeping_bag:'袋',wash_basin:'洗',shower:'淋',toilet:'廁',wind_turbine:'風',wood_generator:'發',cooler:'冷',passive_cooler:'涼',vent:'風',drying_rack:'曬',hydroponics:'耕',tent:'帳',auto_door:'門',machining_bench:'機'};
 const ROOM_ZH={'room.cabin':'小木屋','room.bedroom':'臥室','room.workshop':'工坊','room.kitchen':'廚房','room.dining':'餐廳','room.storage':'倉庫','room.room':'房間'};
 function bpLayer(st){return st==='floor'||st==='road'?'terrain':['stockpile','growing','dumping'].includes(st)?'zone':'object'}
@@ -4583,7 +4612,7 @@ function spriteAspect(img){
  if(img.naturalWidth&&img.naturalHeight)
   return img._ar=img.naturalWidth/img.naturalHeight;
  return 0.45;}
-const FRAME_FALLBACK={blink:'idle',happy:'talk',angry:'tired',sad:'tired',eat:'idle',attack:'work',downed:'sleep',sit:'happy',work_back:'work'};
+const FRAME_FALLBACK={blink:'idle',happy:'talk',angry:'tired',sad:'tired',eat:'idle',attack:'work',downed:'sleep',sit:'happy',work_back:'work',idle_side:'idle',walk_side1:'walk1',walk_side2:'walk2',work_side:'work',carry_side:'carry',talk_side:'talk'};
 // T-ART-07: station jobs face a facility (workbench/crafting/stove/
 // research/machining benches, repair): back-to-player frame, unless
 // the facility is south of the pawn (then the pawn faces the player).
@@ -4598,7 +4627,22 @@ const WORK_JOBS=new Set(['core:chop','core:mine','core:build_blueprint',
  'example.survival_workshop:purify_water',
  'example.survival_workshop:preserve_food',
  'example.survival_workshop:repair_machine']);
-function pawnFrameName(p,moving,now){
+// T-ART-09: facing direction -> side/front/back frame. dir={x,y} is
+// the pawn's movement (or look-at) vector; dominant horizontal axis
+// uses the side-profile frame (mirrored when heading left).
+function pawnDirKind(dir){
+ if(!dir||(!dir.x&&!dir.y))return 'front';
+ if(Math.abs(dir.x)>Math.abs(dir.y)*1.2)return dir.x<0?'left':'right';
+ return dir.y<0?'back':'front';}
+function pawnLookDir(p){
+ // Social: face the conversation partner (speech listener, else
+ // social focus) so talkers actually face each other (Hu 22:06).
+ const lid=(p.speech&&p.speech.listener_id)??(p.social_focus&&p.social_focus.id);
+ if(lid!=null&&typeof snap!=='undefined'&&snap&&snap.pawns){
+  const q=snap.pawns.find(o=>o.id===lid);
+  if(q)return{x:q.x-p.x,y:q.y-p.y};}
+ return null;}
+function pawnFrameName(p,moving,now,dir){
  const job=p.job||'',jt=p.job_target;
  const arrived=!jt||Math.hypot(p.x-jt.x,p.y-jt.y)<=1.6;
  if(p.alive===false||(p.health&&p.health.downed))return 'downed';
@@ -4608,24 +4652,98 @@ function pawnFrameName(p,moving,now){
  if(job==='core:sleep'&&arrived&&!moving)return 'sleep';
  if(arrived&&!moving&&(job==='core:eat'||job==='core:drink_water'))return 'eat';
  if(!moving&&(job==='core:attack'||job.includes('shoot')))return 'attack';
+ const dk=pawnDirKind(dir);
  if(p.carrying||job==='core:haul'||job==='core:deliver'
-   ||job==='core:move_object')return 'carry';
- if(moving)return ((now/260+p.id)%2<1)?'walk1':'walk2';
- if(STATION_JOBS.has(job)&&arrived)return (jt&&jt.y>p.y)?'work':'work_back'; // T-ART-07
- if(WORK_JOBS.has(job)&&arrived)return 'work';
- if(job==='core:socialize'||(p.speech&&p.speech.text))return 'talk';
+   ||job==='core:move_object')
+  return (moving&&(dk==='left'||dk==='right'))?'carry_side':'carry';
+ if(moving){
+  const step=((now/260+p.id)%2<1)?'1':'2';
+  return (dk==='left'||dk==='right')?'walk_side'+step:'walk'+step;}
+ if(STATION_JOBS.has(job)&&arrived){
+  // Face the facility: side profile when it is east/west of the
+  // pawn, front when south, back when north (T-ART-07/09).
+  if(jt){const fx=jt.x-p.x,fy=jt.y-p.y;
+   if(Math.abs(fx)>Math.abs(fy)*1.2)return 'work_side';
+   return fy>0?'work':'work_back';}
+  return 'work_back';}
+ if(WORK_JOBS.has(job)&&arrived){
+  if(jt&&Math.abs(jt.x-p.x)>Math.abs(jt.y-p.y)*1.2)return 'work_side';
+  return 'work';}
+ if(job==='core:socialize'||(p.speech&&p.speech.text)){
+  const lk=pawnDirKind(pawnLookDir(p)||dir);
+  return (lk==='left'||lk==='right')?'talk_side':'talk';}
  if((p.defiance||0)>40)return 'angry';
  if((p.sleep??100)<22)return 'tired';
  if((p.mood??60)<28)return 'sad';
  if(job.includes('relax'))return 'sit';
  if((p.mood??60)>78)return 'happy';
+ if(dk==='left'||dk==='right')return 'idle_side';
  // Blink: closed-eye frame ~140ms every ~3.4s, per-pawn phase.
  if(((now+p.id*977)%3400)<140)return 'blink';
  return 'idle';}
-function pawnSprite(p,moving){
+
+// T-ART-10 base humanoid + appearance layers (Hu: besides the 8
+// presets there should be a base body + dressing system; head
+// ratio unified 2.5 heads, chin y64/160). Custom pawns composite
+// body/hair/clothing/hat/held layers with tint; presets keep
+// their whole-frame art, scaled so head height aligns to spec.
+const APP_CHIN=[64,63,72,68,85,72,78,72]; // measured chin y per preset
+const APP_ZH={short:'短髮',long:'長髮',ponytail:'馬尾',bun:'髮髻',mohawk:'龐克頭',bald:'光頭',tunic:'束腰衣',jacket:'夾克',vest:'背心',robe:'長袍',cap:'鴨舌帽',hood:'兜帽',goggles:'護目鏡',none:'無',standard:'標準',average:'標準',slim:'纖細',sturdy:'壯碩',broad:'寬厚',buzz:'平頭',messy:'亂髮',bob:'鮑伯頭',braid:'辮子',coat:'大衣',poncho:'斗篷',workwear:'工作服',uniform:'制服',beanie:'毛帽',headscarf:'頭巾',headband:'頭帶',wide_brim:'寬簷帽',helmet:'帽盔',porcelain:'瓷白',light:'淺膚',tan:'小麥',brown:'棕膚',deep:'深膚',black:'黑',dark_brown:'深棕',auburn:'赤褐',rust_red:'鏽紅',blonde:'金髮',gray:'灰髮',white:'白髮',teal:'青綠',blue:'藍',rust:'鏽色',ochre:'赭黃',olive:'橄欖',sand:'沙色',crimson:'深紅',sage:'鼠尾草',slate:'石板灰',navy:'藏青',charcoal:'炭灰',cream:'奶油',plum:'梅紫'};
+const APP_OPTS={hair:['bald','buzz','short','messy','bob','long','ponytail','braid','bun','mohawk'],hair_color:['black','dark_brown','brown','auburn','rust_red','blonde','gray','white','teal','blue'],clothing_style:['tunic','jacket','vest','coat','robe','poncho','workwear','uniform'],clothing_color:['rust','ochre','olive','sand','brown','crimson','teal','sage','slate','navy','charcoal','cream','plum'],hat:['none','cap','beanie','hood','headscarf','headband','wide_brim','helmet'],skin:['porcelain','light','tan','brown','deep']};
+const APP_ALIAS={buzz:'short',messy:'short',bob:'long',braid:'ponytail',coat:'jacket',poncho:'robe',workwear:'tunic',uniform:'jacket',beanie:'cap',headscarf:'hood',headband:'cap',wide_brim:'cap',helmet:'goggles'};
+const appStyle=v=>APP_ALIAS[v]||v;
+const APP_HEX={black:'#2b2320',brown:'#5a3d28',auburn:'#8a4a2b',blond:'#d9b36c',gray:'#9a958c',white:'#e8e2d4',blue:'#4a6a9e',pink:'#d98aa6',moss:'#6B8E63',vermillion:'#C85A44',indigo:'#3e4a6b',sand:'#c9a86a',charcoal:'#3a3632',cream:'#e6dcc4',teal:'#3f7d7a',plum:'#6e4a63',porcelain:'#f2d7c4',fair:'#eec39f',tan:'#d9a066',bronze:'#b07a4a',deep:'#7d5233'};
+let _appImgs=null;const _appCache=new Map();
+function appImg(key){if(typeof APPEARANCE_SPRITES==='undefined')return null;
+ if(!_appImgs){_appImgs={};for(const k in APPEARANCE_SPRITES){const im=new Image();im.src=APPEARANCE_SPRITES[k];_appImgs[k]=im;}}
+ const im=_appImgs[key];return (im&&im.complete&&im.naturalWidth)?im:null;}
+function tintedLayer(img,hex){if(!hex)return img;const key=img.src.slice(-24)+hex;
+ if(_appCache.has(key))return _appCache.get(key);
+ const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
+ const g=c.getContext('2d');g.drawImage(img,0,0);
+ g.globalCompositeOperation='multiply';g.fillStyle=hex;g.fillRect(0,0,c.width,c.height);
+ g.globalCompositeOperation='destination-in';g.drawImage(img,0,0);
+ if(_appCache.size>400)_appCache.clear();_appCache.set(key,c);return c;}
+function appearanceSprite(p,moving,dir){
+ const a=p.appearance;if(!a||!a.custom)return null;
+ const name=pawnFrameName(p,!!moving,performance.now(),dir);
+ const dk=pawnDirKind(dir);
+ let d='front',pose=name;
+ if(name.endsWith('_side')){d='side';pose=name.replace('_side','');}
+ else if(name==='work_back'){d='back';pose='work';}
+ else if(dk==='left'||dk==='right'){d='side';pose='idle';}
+ if(!['idle','walk1','walk2','work','carry','talk'].includes(pose))pose='idle';
+ const body=appImg('body_base_'+d+'_'+pose)||appImg('body_base_front_idle');
+ if(!body)return null;
+ const key=[a.body,a.skin_hex,a.hair,a.hair_hex,a.clothing_style,a.clothing_hex,a.hat,p.weapon,p.clothing,d,pose].join('|');
+ if(_appCache.has(key))return _appCache.get(key);
+ const c=document.createElement('canvas');c.width=120;c.height=160;const g=c.getContext('2d');
+ const draw=(img,hex)=>{if(img)g.drawImage(tintedLayer(img,hex),0,0,120,160);};
+ draw(body,a.skin_hex||APP_HEX[a.skin]);
+ if(p.clothing||a.clothing_style)draw(appImg('clothing_'+appStyle(a.clothing_style||'tunic')+'_'+d+'_'+pose)||appImg('clothing_'+appStyle(a.clothing_style||'tunic')+'_'+d+'_idle'),a.clothing_hex||APP_HEX[a.clothing_color]);
+ draw(appImg('hair_'+appStyle(a.hair||'short')+'_'+d+'_'+pose)||appImg('hair_'+appStyle(a.hair||'short')+'_'+d+'_idle'),a.hair_hex||APP_HEX[a.hair_color]);
+ if(a.hat&&a.hat!=='none')draw(appImg('hat_'+appStyle(a.hat)+'_'+d+'_'+pose)||appImg('hat_'+appStyle(a.hat)+'_'+d+'_idle'),null);
+ const held=p.weapon||null;
+ if(held)draw(appImg('held_'+held+'_'+(d==='back'?'side':d)+'_'+pose)||appImg('held_'+held+'_'+(d==='back'?'side':d)+'_idle'),null);
+ if(_appCache.size>400)_appCache.clear();_appCache.set(key,c);return c;}
+async function cycleAppearance(pawnId,field){
+ const p=(snap.pawns||[]).find(o=>o.id===pawnId);if(!p||!p.appearance)return;
+ const opts=APP_OPTS[field];if(!opts)return;
+ const cur=p.appearance[field];const next=opts[(opts.indexOf(cur)+1)%opts.length];
+ const r=await postJson('/pawn',{op:'set_appearance',pawn_id:pawnId,field,value:next});
+ if(r&&r.ok===false)uiToast('妝扮更換失敗：'+(r.error||'未知錯誤'));renderActs();return r;}
+function appearanceHtml(p){const a=p.appearance;if(!a)return'';
+ const nm=v=>APP_ZH[v]||v||'無';
+ const row=(label,field,val)=>`<div style="display:flex;justify-content:space-between;gap:6px"><span>${label}：${esc(nm(val))}</span>${a.custom?`<button onclick="cycleAppearance(${p.id},'${field}')">更換</button>`:''}</div>`;
+ return '<div style="margin-top:8px;border-top:1px solid rgba(90,74,58,.35);padding-top:5px"><b style="color:var(--vermillion-ink)">妝扮</b>'+row('髮型','hair',a.hair)+row('髮色','hair_color',a.hair_color)
+  +row('服裝','clothing_style',a.clothing_style)+row('服色','clothing_color',a.clothing_color)
+  +row('帽子','hat',a.hat)+row('膚色','skin',a.skin)
+  +(a.custom?'':'<div style="font-size:11px;opacity:.8">固定角色預設妝扮</div>')+'</div>';}
+function pawnSprite(p,moving,dir){
+ const _app=appearanceSprite(p,moving,dir);if(_app)return _app;
  const frames=CHARFRAMES[p.char_index!=null?p.char_index:p.id]; // T-UI-10: selected character's own frames; id fallback for old snapshots
  if(frames){
-  let name=pawnFrameName(p,!!moving,performance.now());
+  let name=pawnFrameName(p,!!moving,performance.now(),dir);
   let img=frames[FRAME_NAMES.indexOf(name)];
   if(!img)img=frames[FRAME_NAMES.indexOf(FRAME_FALLBACK[name]||'idle')];
   if(!img)img=frames[0];
@@ -4893,7 +5011,7 @@ async function loopOnce(){
     const tc=document.createElement('canvas');tc.width=snap.w*TILE;tc.height=snap.h*TILE;
     const g=tc.getContext('2d');
     const desertMap=snap.map_type==='desert'; // T-CORE-34 base is sand, not grass
-    g.fillStyle=desertMap?'#cdb680':'#55663f';g.fillRect(0,0,tc.width,tc.height);
+    g.fillStyle=desertMap?'#c9ae7d':'#55663f';g.fillRect(0,0,tc.width,tc.height);
     const rnd=(a,b)=>{let v=Math.sin(a*127.1+b*311.7)*43758.5453;return v-Math.floor(v)};
     for(let i=0;i<9000;i++){ // grass/dirt blotches
       const x=rnd(i,1)*tc.width,y=rnd(i,2)*tc.height,r=6+rnd(i,3)*26;
@@ -4916,20 +5034,16 @@ async function loopOnce(){
   drawScrollMargin(); // T-WEB-99 scroll background past the border
   ctx.drawImage(window._terrain,0,0,snap.w*T,snap.h*T);
   drawScrollFrame(); // T-WEB-99 ink frame on the map edge
-  if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
-    for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++)
-    if(snap.terrain[y*snap.w+x]===7&&!isSoftEdgeCell(x,y,7))drawTerrainTile(x,y,7); // snow interior; edge by contour T-WEB-109
-  // T-WEB-109 snow edge by drawSoftNaturalEdges contour (dual-grid pilot superseded)
-  drawOasisField(); // T-WEB-105 oasis contour under water shore
-  drawSoftNaturalEdges(); // T-WEB-109 snow/sand/dirt edges tucked, under water/rock
-  drawWaterField(); // continuous river/sand under terrain tiles
-  drawRockField(); // T-CORE-28 organic mountain silhouette
-  drawOreVeins(); // T-WEB-94 ore flecked into the rock, same pass
   window._wallDoorSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8||o.kind===40).map(o=>o.x+','+o.y)); // T-WEB-69 junction lookup
-  // layer 1: terrain tiles (floor/road/dirt over grass base)
+  // T-WEB-111 full dual-grid: every natural contact transition
+  // from the one mechanism (prerendered, cached by terrain hash)
+  drawDualGridTerrain();
+  drawOreVeins(); // ore flecked into rock, clipped by dual kernel
+  // layer 1: built paving + rock interior texture only (straight
+  // artificial contact; natural ground already filled below)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
-    const tc=snap.terrain[y*snap.w+x]; if(tc&&tc!==7&&!isSoftEdgeCell(x,y,tc)&&!(snap.map_type==='desert'&&(tc===0||tc===1)))drawTerrainTile(x,y,tc);} // T-WEB-105/109 natural edges by contour, not square tiles
+    const tc=snap.terrain[y*snap.w+x]; if(tc===2||tc===3||tc===8)drawTerrainTile(x,y,tc);} // T-WEB-111
   // layer 2: zones on the ground (stockpile frame), under items/pawns
   const stockSet=new Set((snap.zones||[]).filter(z=>z.kind===5).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===5&&inView(z.x,z.y))drawStockpile(z.x,z.y,stockSet);
@@ -5007,10 +5121,11 @@ async function loopOnce(){
     if(t===17)ti=ASSETS['berry']||ti;
     // sort bands: door=flat, bed/table/chair/lamp=low furniture
     // (pawn on/over them), berry=mid, wall/tree/stations=tall
-    drawables.push({y:y+((o.footprint||1)>=2?2:0)+(t===8?0.2:[3,19,9,10,11].includes(t)?0.45
+    drawables.push({y:y+((o.footprint||1)>=2?2:0)+(t===8?0.2:[3,19,9,10,11,42].includes(t)?0.45
       :t===25?0.45:t===17?0.65:1),fn:()=>{
       if(t===40){floorUnderlay(x,y,0.34);drawThreshold(x,y,wallSet);} // T-WEB-69 auto-door junction under sprite
       if(OBJ_KIND[t]&&drawObjSprite(x,y,t)){objOverlay(x,y,t,o,stationActive(x,y));return;}
+      if(t===42){drawBridge(x,y);return;} // T-WEB-112 bridge deck over water
       if(t===2){drawWall(x,y,wallSet,o.material);return;}
       if(t===3){drawBed(x,y);return;}
       if(t===19){drawSleepingBag(x,y);return;}
@@ -5063,7 +5178,7 @@ async function loopOnce(){
   ctx.fillStyle='#ffd75e';
   for(const it of snap.items){if(!inView(it.x,it.y))continue;ctx.beginPath();ctx.arc(it.x*T+3,it.y*T+3,2,0,7);ctx.fill()}
   // T-WEB-39: blueprint cells use colour+icon, text only on hover/select
-  const BP_STYLE={wall:['rgba(160,110,70,0.55)','牆'],wall_wood:['rgba(160,110,70,0.55)','牆'],wall_stone:['rgba(130,130,140,0.55)','牆'],wall_metal:['rgba(110,140,170,0.55)','牆'],floor:['rgba(176,140,92,0.38)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.55)','門'],wire:['rgba(240,200,80,0.45)','電'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種'],dumping:['rgba(150,130,110,0.4)','傾']};
+  const BP_STYLE={wall:['rgba(160,110,70,0.55)','牆'],wall_wood:['rgba(160,110,70,0.55)','牆'],wall_stone:['rgba(130,130,140,0.55)','牆'],wall_metal:['rgba(110,140,170,0.55)','牆'],floor:['rgba(176,140,92,0.38)','▦'],road:['rgba(150,140,120,0.45)','═'],door:['rgba(180,130,80,0.55)','門'],wire:['rgba(240,200,80,0.45)','電'],bridge:['rgba(150,110,70,0.5)','橋'],stockpile:['rgba(214,178,94,0.35)','儲'],growing:['rgba(110,170,90,0.4)','種'],dumping:['rgba(150,130,110,0.4)','傾']};
   for(const b of snap.blueprints)if(!b.done&&inView(b.x,b.y,1)){
     const st=BP_STYLE[b.structure]||['rgba(200,150,90,0.42)','建'];
     ctx.fillStyle=st[0];
@@ -5208,11 +5323,23 @@ async function loopOnce(){
             cur.y+=Math.sign(dy)*m;step-=m;}}}
       else{cur.x=p.x;cur.y=p.y;}
     }
-    if(Math.abs(p.x-cur.x)>0.05)cur.face=p.x>cur.x?1:-1;
+    {const mdx=p.x-cur.x,mdy=p.y-cur.y;
+     if(Math.abs(mdx)>0.05||Math.abs(mdy)>0.05)cur.dir={x:mdx,y:mdy};
+     if(Math.abs(mdx)>0.05)cur.face=mdx>0?1:-1;
+     // T-ART-09: facing follows movement / look-at target so side
+     // frames mirror correctly and talkers face their partner.
+     let lk=(p.job==='core:socialize'||(p.speech&&p.speech.text))
+       ?pawnLookDir(p):null;
+     if(!lk){const sp=(snap.pawns||[]).find(o=>o.speech&&o.speech.listener_id===p.id);
+       if(sp)lk={x:sp.x-p.x,y:sp.y-p.y};} // listener faces speaker too
+     const fd=lk||cur.dir;
+     if(fd&&Math.abs(fd.x)>0.05)cur.face=fd.x>0?1:-1;
+     cur.lookDir=fd;}
     const px=cur.x,py=cur.y,face=cur.face,moving=Math.abs(p.x-cur.x)+Math.abs(p.y-cur.y)>0.08;
     drawables.push({y:py+0.9,fn:()=>{
-    const img=pawnSprite(p,moving);
-    const ph=T*1.5, ar=spriteAspect(img), pw=ph*ar;
+    const img=pawnSprite(p,moving,cur.lookDir||cur.dir);
+    const _hs=(p.char_index!=null&&!(p.appearance&&p.appearance.custom))?Math.max(0.9,Math.min(1.1,64/(APP_CHIN[p.char_index]||64))):1;
+    const ph=T*1.5*_hs, ar=spriteAspect(img), pw=ph*ar;
     const cx=px*T+T/2, baseY=py*T+T*0.8;
     if(img&&drawRestAnim(p,px,py,face,img,ph,ar,performance.now())){}
     else if(img){
@@ -5360,8 +5487,8 @@ async function loopOnce(){
         const mt=mmTree.get(x+','+y);
         g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?(tc===4?'#8a7a52':'#c04a7a') /* T-WEB-100 desert berry minimap muted */:ok===1&&tc===7?'#5a6d5e':ok===1&&tc===4?'#7a7a52' /* T-WEB-95/98 snow/desert minimap trees muted */:ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
-          :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===7?'#dfe8f2':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#8a6f4a':snap.map_type==='desert'?'#7d8a58':'#66744a'; // T-WEB-100 minimap oasis not dark square; T-WEB-101 muted, no green squares
+          :tc===6?'#3d5a6e':tc===5?'#5f8699':tc===9?'#8a7a52':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#c9ae7d'
+          :tc===7?'#e6edf4':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#8a6f4a':snap.map_type==='desert'?'#7d8a58':'#66744a'; // T-WEB-100 minimap oasis not dark square; T-WEB-101 muted, no green squares
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
         if((snap.terrain||[])[Math.floor(r.y)*snap.w+Math.floor(r.x)]===8)continue; // T-WEB-95 ore is rock on minimap too
@@ -5428,12 +5555,12 @@ async function loopOnce(){
       l3Enabled()&&p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
     ].join('');
     const relLabel=r=>r.bond==='married'?['配偶','var(--moss-ink)']:r.bond==='cohabiting'?['同居伴侶','var(--moss-ink)']:r.grudge?['憎恨','var(--vermillion-ink)']:r.fear>=30?['畏懼','var(--vermillion-ink)']:r.affection>=50&&r.intimacy>=30?['親密','var(--moss-ink)']:r.affection>=30?['友好','var(--moss-ink)']:r.affection<=-30?['敵意','var(--vermillion-ink)']:r.affection<=-10?['冷淡','var(--warn-ink)']:r.trust>=30?['信賴','var(--moss-ink)']:r.debt>=20?['虧欠','var(--warn-ink)']:['普通','inherit'];
-    const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}</b></div><div style="font-size:11px;opacity:.85">好感 ${Math.round(r.affection)}・信任 ${Math.round(r.trust)}・尊重 ${Math.round(r.respect)}・親密 ${Math.round(r.intimacy)}・恐懼 ${Math.round(r.fear)}・恩情債 ${Math.round(r.debt)}</div>`}).join('');
+    const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}</b></div><div style="font-size:11px;opacity:.85;white-space:nowrap">好感${Math.round(r.affection)} 信任${Math.round(r.trust)} 尊重${Math.round(r.respect)} 親密${Math.round(r.intimacy)} 恐懼${Math.round(r.fear)} 恩情${Math.round(r.debt)}</div>`}).join('');
     // T-CORE-30 inspector social memories: remembered history
     const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事',group_chat:'群體聊天'};
     const memRows=(p.social_memories||[]).filter(m=>m.kind!=='chat').slice(0,6).map(m=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>第 ${m.day} 天・${esc((m.other_name||'指揮官').split('（')[0])}：${MEM_ZH[m.kind]||m.kind}${m.source==='heard'?'（聽說）':''}</span><b style="color:${m.valence>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.valence>=0?'好印象':'壞印象'}</b></div>`).join('');
     // T-CORE-39 group social: faction （政黨） + work crew （工作群組）
-    const groupRows=(p.groups||[]).map(g=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>${g.kind==='faction'?'派系':'工作群組'}・${esc(g.label||g.id)}（${g.members} 人）</span><b style="color:${g.cohesion>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">凝聚力 ${Math.round(g.cohesion)}</b></div>`).join('');
+    const groupRows=(p.groups||[]).filter(g=>g.members>=2).map(g=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>${g.kind==='faction'?'派系':'工作群組'}・${esc(g.label||g.id)}（${g.members} 人）</span><b style="color:${g.cohesion>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">凝聚力 ${Math.round(g.cohesion)}</b></div>`).join('');
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id||(e.participant_ids||[]).includes(p.id)).slice(0,4);
      const expObj=p.expedition_id!=null?(snap.expeditions||[]).find(e=>e.id===p.expedition_id):null;
      const expName=expObj?(expObj.name||expObj.destination||''):'';
@@ -5441,7 +5568,7 @@ async function loopOnce(){
     const tabBtn=(id,label)=>`<button data-insptab="${id}" class="${window._inspTab===id?'on':''}" onclick="inspTab('${id}',this)">${label}</button>`;
     const panel=(id,body)=>`<div data-insppanel="${id}" style="display:${window._inspTab===id?'block':'none'}">${body}</div>`;
     document.getElementById('info').innerHTML=
-     `<b>${p.away?' ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${p.background||''}`+
+     `<b>${p.away?' ':''}${p.name}</b> ${I18N.species[p.species]||p.species||''} ${BG_ZH[p.background]||''}`+
      `<div class="insptabs">${tabBtn('status','狀態')}${tabBtn('gear','裝備')}${tabBtn('skills','技能')}${tabBtn('ai','行動')}</div>`+
      panel('status',sec('狀態',
        `<div class="inspgrid">`+bar('心情',p.mood)+bar('飢餓',p.hunger)+bar('睡眠',p.sleep)+
@@ -5453,7 +5580,7 @@ async function loopOnce(){
        (p.breakdown?`<div style="font-size:12px;color:var(--vermillion-ink)"><b>心情崩潰（${{minor:'輕微',major:'嚴重',extreme:'極端'}[p.breakdown]||p.breakdown}）</b></div>`:'')+
        (p.needs_rescue?`<div style="color:var(--vermillion-ink)"><b> 需救援</b> <button onclick="sysCmd('/rescue',{pawn_id:${p.id}})">救援</button></div>`:'')+
        `<div style="font-size:12px">${p.indoor?' 室內'+(p.room?'（'+(ROOM_ZH[p.room.label_key]||p.room.purpose)+'）':''):' 室外'}　溫度 ${(p.temp??0).toFixed(0)}°C　社交焦點：${p.social_focus?esc((p.social_focus.name||'').split('（')[0]):'（無）'}</div>`+
-       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||m.key} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+(groupRows?sec('所屬群體',groupRows):'')+(relRows?sec('對其他人的社交狀態',relRows):'')+(memRows?sec('記得的社交歷程',memRows):''))+panel('ai',sec('行動',
+       ((p.mood_sources||[]).length?`<div style="font-size:12px;opacity:.9">心情來源：<ul style="margin:2px 0 0 16px;padding:0">${p.mood_sources.map(m=>`<li>${MOOD_ZH[m.key]||'其他因素'} <span style="color:${m.value>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.value>=0?'+':''}${m.value.toFixed(0)}</span></li>`).join('')}</ul></div>`:''))+(groupRows?sec('所屬群體',groupRows):'')+(relRows?sec('對其他人的社交狀態',relRows):'')+(memRows?sec('記得的社交歷程',memRows):''))+panel('ai',sec('行動',
        `<div style="background:rgba(107,142,99,.16);border-left:3px solid var(--moss);border-radius:var(--radius-sm);padding:4px 8px">▶ 當前：<b>${p.job?jobZh(p.job):'閒置'}</b>${l3Enabled()&&p.job_target&&p.job_target.via_direction?' （方向驅動）':''}<br>預期：${expectedText(p)}<br>下一步：${p.next_action?jobZh(p.next_action):(l3Enabled()?'（依方向/需求）':'（依需求）')}</div>`+
        `<ul style="margin:4px 0 0 16px;padding:0">${decisionBullets}</ul>`+
        (social.length?`<div style="font-size:12px;opacity:.85;margin-top:4px">最近社交：<ul style="margin:2px 0 0 16px;padding:0">${social.map(e=>`<li>${esc(pawnNameById(e.pawn_id))}${e.group_kind?' → '+(e.group_kind==='faction'?factionZh(e.group_id):esc((snap.social_groups||[]).find(g=>g.kind===e.group_kind&&g.id===e.group_id)?.label||e.group_id))+'（'+(e.participant_ids||[]).length+' 人群體）':e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id)):(e.topic==='topic.player_dialogue'?' → 指揮官':'')}：${esc(e.text)}</li>`).join('')}</ul></div>`:'')))+panel('skills',sec('技能（熱情，指向看說明）',`<div class="inspgrid">${skills}</div>`)+
@@ -5464,8 +5591,7 @@ async function loopOnce(){
      panel('gear',sec('裝備',
        `<div> 衣物：${p.clothing?esc(itemZh(p.clothing)):'無'}</div>`+
        `<div> 武器：${esc(weaponLabel(pawnWeapon(p)))}${esc(weaponDetailText(p))}</div>`+
-       `<div> 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`+
-       ``));
+       `<div> 義肢／植入：${(p.prosthetics&&p.prosthetics.length)?p.prosthetics.map(x=>esc(prostheticLabel(x))).join('、'):'無'}</div>`)+appearanceHtml(p));
   }
   if(snap.tile_changes&&window._tiles){for(const [x,y,c] of snap.tile_changes)window._tiles[y*snapW+x]=c;snap.tiles=window._tiles;snap.w=snapW;snap.h=snapH;
     window._ev=(snap.new_events||[]).concat(window._ev||[]).slice(0,12);
@@ -6212,6 +6338,7 @@ function setUiScale(v){
  try{localStorage.setItem('nuwa_uiscale',String(v));}catch(e){}}
 try{const _us=parseFloat(localStorage.getItem('nuwa_uiscale'));
  if(_us>0)document.documentElement.style.setProperty('--uiscale',_us);}catch(e){}
+try{syncTerrainModeBtns();}catch(e){}
 function minimapRect(){const mw=110;
  return {mw,mh:110,mx:cv.width-mw-10,my:56};}
 
@@ -6536,6 +6663,19 @@ function renderMissions(){
 let expSelected=new Set();
 const BIOME_ZH={temperate:'溫帶',forest:'森林',desert:'沙漠',tundra:'苔原',swamp:'沼澤',wetlands:'濕地',mountain:'山地',highlands:'高地',coast:'海岸',plains:'平原',jungle:'叢林',volcanic:'火山',ruins:'廢墟',riverlands:'河岸',ocean:'海洋',home:'營地'};
 const SITE_KIND_ZH={home:'本營地',ruins:'遺跡',resource:'資源點',outpost:'哨站',cache:'補給藏匿處',settlement:'聚落'};
+// T-WEB-112 world river features (core contract: maps[].river_feature,
+// world_map.rivers[{x,y,feature,width}], world_map.home.river_feature,
+// map_preview.river_feature)
+const RIVER_FEATURE_ZH={river:'河流',confluence:'河流交匯處',delta:'河流三角洲',
+ source:'河流源頭',island:'河中島',glacier:'冰川',canyon:'峽谷'};
+const RIVER_FEATURE_COLOR={river:'#4a7d99',confluence:'#2e6b8a',delta:'#6d9a7d',
+ source:'#7fb3c8',island:'#8a9a5b',glacier:'#cfe3ee',canyon:'#a06844'};
+function riverFeatureZh(m){
+ if(!m)return '';
+ let f=m.river_feature;
+ if(!f&&m.status==='home'&&snap&&snap.world_map&&snap.world_map.home)
+  f=snap.world_map.home.river_feature;
+ return RIVER_FEATURE_ZH[f]||'';}
 const WORLD_TILE_COLORS=['#6f9db3','#d9c9a3','#a9bd7a','#5d7d4a','#e3cf9e','#e8ecec','#8a7a68','#7d9b76'];
 let expSiteId=null;
 let expTarget=null;
@@ -6628,6 +6768,26 @@ function drawWorldMap(){
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
   ctx.fillStyle=WORLD_TILE_COLORS[wm.tiles[y*W+x]]||'#999';
   ctx.fillRect(x*tw,y*th,tw+0.6,th+0.6);}
+ // T-WEB-112 world rivers: polyline through adjacent river
+ // cells, stroke width from feature width, colour by feature;
+ // non-plain features get a marker dot.
+ const rivers=Array.isArray(wm.rivers)?wm.rivers:[];
+ ctx.lineCap='round';ctx.lineJoin='round';
+ for(let i=0;i<rivers.length;i++){
+  const r=rivers[i];if(!r||r.x==null||r.y==null)continue;
+  const px=(r.x+0.5)*tw,py=(r.y+0.5)*th;
+  const col=RIVER_FEATURE_COLOR[r.feature]||RIVER_FEATURE_COLOR.river;
+  const lw=Math.max(1.5,Math.min(6,(r.width||1)*tw*0.45));
+  const nxt=rivers[i+1];
+  ctx.strokeStyle=col;ctx.globalAlpha=0.88;ctx.lineWidth=lw;
+  ctx.beginPath();ctx.moveTo(px,py);
+  if(nxt&&nxt.x!=null&&Math.hypot(nxt.x-r.x,nxt.y-r.y)<=1.5)
+   ctx.lineTo((nxt.x+0.5)*tw,(nxt.y+0.5)*th);
+  else ctx.lineTo(px+0.01,py);
+  ctx.stroke();ctx.globalAlpha=1;
+  if(r.feature&&r.feature!=='river'){
+   ctx.fillStyle=col;ctx.strokeStyle='#fff8ec';ctx.lineWidth=1;
+   ctx.beginPath();ctx.arc(px,py,2.6,0,7);ctx.fill();ctx.stroke();}}
  const sites=expSites();
  // active routes + party markers
  for(const e of (snap.expeditions||[])){
@@ -6698,7 +6858,7 @@ function renderExpeditions(){
    const trip=m.status==='home'?''
     :'　單程約 '+(m.travel_days??'?')+' 天';
    return `<div style="display:flex;gap:6px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:4px 0;font-size:13px;${sel?'background:rgba(200,90,68,.14)':''}">`
-    +`<span style="flex:1"><b>${esc(m.name||'未命名')}</b>　${SITE_KIND_ZH[m.kind]||''}・${BIOME_ZH[m.biome]||''}　${MAP_STATUS_ZH[m.status]||''}${trip}${danger}${res?'　資源：'+esc(res):''}</span>`
+    +`<span style="flex:1"><b>${esc(m.name||'未命名')}</b>　${SITE_KIND_ZH[m.kind]||''}・${BIOME_ZH[m.biome]||''}${riverFeatureZh(m)?'・'+riverFeatureZh(m):''}　${MAP_STATUS_ZH[m.status]||''}${trip}${danger}${res?'　資源：'+esc(res):''}</span>`
     +(m.status==='home'?'':activeSites.has(m.id)
       ?'<span style="font-size:12px">遠征中</span>'
       :`<button onclick="pickExpSite(${m.id})">${sel?'已選':'選為目的地'}</button>`)
@@ -6709,7 +6869,9 @@ function renderExpeditions(){
  if(infoEl)infoEl.innerHTML=selSite
   ?('目的地 <b>'+esc(selSite.name)+'</b>（'
     +(SITE_KIND_ZH[selSite.kind]||'')+'・'
-    +(BIOME_ZH[selSite.biome]||'')+'）單程約 '
+    +(BIOME_ZH[selSite.biome]||'')
+    +(riverFeatureZh(selSite)?'・'+riverFeatureZh(selSite):'')
+    +'）單程約 '
     +(selSite.travel_days??'?')+' 天，建議每人食物 '
     +(selSite.recommended_food??'?')+'／淨水 '
     +(selSite.recommended_water??'?'))
