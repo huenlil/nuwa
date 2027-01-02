@@ -2545,11 +2545,15 @@ const checks = [
     && html.includes('T-WEB-91: narrower sand')
     && html.includes('T-WEB-91 hint names the tool')
     && html.includes("scavenge:'拾荒遺跡（科技碎片）'")],
-  ['T-WEB-92 ore vein integrated into mountain',
-    html.includes('T-WEB-92 ore integrated into the mountain')
-    && html.includes('function drawOreVein(d)')
-    && html.includes('ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8')
-    && html.includes('socket shadow: nugget sits IN the rock')],
+  ['T-WEB-94 ore is the rock (RimWorld natural wall)',
+    html.includes('T-WEB-94 ore IS the rock')
+    && html.includes('function drawOreVeins()')
+    && html.includes('drawOreVeins(); // T-WEB-94 ore flecked into the rock, same pass')
+    && html.includes('oreSet.get((d.x+dx)')
+    && html.includes('_rockCache.fieldAt(f.x,f.y)<0.40')
+    && html.includes('T-WEB-94 ore is rock, not a drawable')
+    && !html.includes('ore pocket: irregular socket blob')
+    && !html.includes('half-sunk nuggets clustered')],
   ['T-CORE-28 mountain silhouette not square',
     html.includes('function drawRockField()')
     && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
