@@ -11009,7 +11009,38 @@ func _refresh_pawn_inspector() -> void:
 					pfx += " → " + tr_key("ui.hud.commander")
 				c_lines.append(pfx + "：" + str(entry.get("text", "")))
 				if c_lines.size() >= 4: break
-	lbl_social.text = tr_key("ui.hud.social_empty") if c_lines.is_empty() else "\n".join(c_lines)
+	# T-WEB-93: relationship toward every other pawn (six dims)
+	var rel_lines: Array[String] = []
+	var rels_v = sel_p.get("relationships", [])
+	if rels_v is Array and not rels_v.is_empty():
+		var rels: Array = rels_v.duplicate()
+		rels.sort_custom(func(a, b): return float(a.get("affection", 0)) + float(a.get("intimacy", 0)) > float(b.get("affection", 0)) + float(b.get("intimacy", 0)))
+		rel_lines.append(tr_key("ui.hud.rel_title"))
+		for r in rels:
+			if not (r is Dictionary): continue
+			var aff := float(r.get("affection", 0)); var tru := float(r.get("trust", 0))
+			var fea := float(r.get("fear", 0)); var inti := float(r.get("intimacy", 0)); var deb := float(r.get("debt", 0))
+			var lb := "ui.hud.rel_normal"
+			if str(r.get("bond", "")) == "married": lb = "ui.hud.rel_married"
+			elif str(r.get("bond", "")) == "cohabiting": lb = "ui.hud.rel_cohabiting"
+			elif bool(r.get("grudge", false)): lb = "ui.hud.rel_grudge"
+			elif fea >= 30: lb = "ui.hud.rel_fear"
+			elif aff >= 50 and inti >= 30: lb = "ui.hud.rel_intimate"
+			elif aff >= 30: lb = "ui.hud.rel_friendly"
+			elif aff <= -30: lb = "ui.hud.rel_hostile"
+			elif aff <= -10: lb = "ui.hud.rel_cold"
+			elif tru >= 30: lb = "ui.hud.rel_trust"
+			elif deb >= 20: lb = "ui.hud.rel_debt"
+			var nm := str(r.get("name", "")).split("（")[0]
+			if bool(r.get("is_focus", false)): nm += tr_key("ui.hud.rel_focus")
+			if bool(r.get("away", false)): nm += tr_key("ui.hud.rel_away")
+			if not bool(r.get("alive", true)): nm += tr_key("ui.hud.rel_dead")
+			rel_lines.append(nm + " " + tr_key(lb))
+			rel_lines.append(tr_key("ui.hud.rel_dims") % [int(round(aff)), int(round(tru)), int(round(float(r.get("respect", 0)))), int(round(inti)), int(round(fea)), int(round(deb))])
+	var social_text := "\n".join(rel_lines)
+	if not c_lines.is_empty():
+		social_text += ("\n" if social_text != "" else "") + "\n".join(c_lines)
+	lbl_social.text = tr_key("ui.hud.social_empty") if social_text == "" else social_text
 
 
 # ---- Health / gear / draft (core contract, graceful fallback) ----
