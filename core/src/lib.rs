@@ -601,6 +601,9 @@ pub struct Caravan {
     #[serde(default)] pub exit_y: i32,
     #[serde(default)] pub last_move_tick: u64,
     #[serde(default)] pub stock: BTreeMap<String, i64>,
+    /// T-CORE-37: home settlement this caravan came from
+    /// (None in old saves / before settlements existed).
+    #[serde(default)] pub settlement_id: Option<u32>,
     /// Buy price per unit, in standard batteries.
     #[serde(default)] pub prices: BTreeMap<String, f32>,
 }
@@ -686,12 +689,54 @@ pub struct LeaderAssignment {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapSite {
     pub id: u32,
+    /// Display name, or a locale key (world.site.*) for
+    /// generated world-map sites; snapshot resolves keys.
     pub name: String,
     pub seed: u64,
     pub biome: String,
     #[serde(default)] pub known_resources: Vec<String>,
     /// home | unexplored | explored
     pub status: String,
+    /// World-map tile coordinates (T-CORE-36). Old saves
+    /// default to (0,0) and are migrated on load.
+    #[serde(default)] pub world_x: i32,
+    #[serde(default)] pub world_y: i32,
+    /// home | ruins | settlement | resource | cache
+    #[serde(default)] pub kind: String,
+    /// 0..3, scales destination node quantity (risk/reward).
+    #[serde(default)] pub danger: u32,
+}
+/// T-CORE-37 (Hu: 各地圖的聚落才是衝突): a settlement on
+/// another map site is the actor behind conflict -- raids
+/// and caravans come FROM a settlement, expeditions go TO
+/// one (raid / trade / diplomacy), relations move with every
+/// interaction, and settlements also clash with each other.
+/// Destroyed settlements stay listed (ruin) and stop acting.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Settlement {
+    pub id: u32,
+    /// Locale key settlement.name.N (name follows UI language).
+    pub name_key: String,
+    /// raider_clan | trader_guild | native_tribe |
+    /// cryopod_enclave | farmer_commune | scavenger_band
+    pub faction: String,
+    pub biome: String,
+    #[serde(default)] pub distance_tiles: i32,
+    #[serde(default)] pub population: i64,
+    #[serde(default)] pub max_population: i64,
+    /// Military strength (defense vs expedition raids, and
+    /// what a raid on the player costs them when repelled).
+    #[serde(default)] pub strength: f32,
+    #[serde(default)] pub max_strength: f32,
+    #[serde(default)] pub wealth: i64,
+    /// -100..100 toward the player colony; stance derives:
+    /// <= hostile_threshold hostile, >= allied allied.
+    #[serde(default)] pub relation: f32,
+    #[serde(default)] pub destroyed: bool,
+    #[serde(default)] pub last_conflict_tick: u64,
+    /// World-map site (outpost) this settlement sits on, so
+    /// expeditions to it travel the real world route.
+    #[serde(default)] pub site_id: Option<u32>,
 }
 /// One expedition party member simulated on the 40x40
 /// destination map (live expedition map, Hu next batch):
@@ -760,6 +805,263 @@ pub struct Expedition {
     /// departing | travelling | exploring | returning |
     /// completed | cancelled
     #[serde(default)] pub phase: String,
+    /// T-CORE-37: target settlement + intent
+    /// (explore | raid | trade | diplomacy); resolved once
+    /// when the party reaches the exploring phase.
+    #[serde(default)] pub settlement_id: Option<u32>,
+    #[serde(default)] pub intent: String,
+    #[serde(default)] pub conflict_resolved: bool,
+    /// World-map route (T-CORE-36): site tile, round-trip
+    /// travel ticks (one-way = travel_ticks/2) and the
+    /// Dijkstra path home -> site. Old saves default empty
+    /// and fall back to params travel time.
+    #[serde(default)] pub world_x: i32,
+    #[serde(default)] pub world_y: i32,
+    #[serde(default)] pub travel_ticks: u64,
+    #[serde(default)] pub path: Vec<(i32, i32)>,
+}
+/// World map (T-CORE-36, Hu: RW has a world map, only then
+/// do expeditions mean anything): a deterministic tile grid
+/// generated from the world seed. Tiles are never stored --
+/// seed + params reproduce them; only sites (MapSite list)
+/// carry state (explored / danger). Expedition travel time
+/// is the Dijkstra path cost over these tiles, so distance
+/// and terrain (mountains, swamp, desert) actually matter.
+/// Tile codes: 0 ocean, 1 coast, 2 plains, 3 forest,
+/// 4 desert, 5 tundra, 6 highlands, 7 wetlands.
+pub fn world_tile(seed: u64, x: i32, y: i32, w: i32, h: i32)
+    -> (u8, &'static str, f32) {
+    fn lattice(seed: u64, ix: i32, iy: i32) -> f32 {
+        let mut z = seed ^ (ix as u64).wrapping_mul(
+            0x9E37_79B9_7F4A_7C15)
+            ^ (iy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn noise(seed: u64, x: f32, y: f32, scale: f32) -> f32 {
+        let (fx, fy) = (x / scale, y / scale);
+        let (ix, iy) = (fx.floor() as i32, fy.floor() as i32);
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx),
+                        ty * ty * (3.0 - 2.0 * ty));
+        let a = lattice(seed, ix, iy);
+        let b = lattice(seed, ix + 1, iy);
+        let c = lattice(seed, ix, iy + 1);
+        let d = lattice(seed, ix + 1, iy + 1);
+        a + (b - a) * sx + (c - a) * sy
+            + (a - b - c + d) * sx * sy
+    }
+    let (fx, fy) = (x as f32, y as f32);
+    // continent falloff: ocean toward the map edges
+    let edge = (x.min(w - 1 - x).min(y).min(h - 1 - y))
+        .max(0) as f32 / (w.min(h) as f32 * 0.5);
+    let elev = noise(seed ^ 0xE1E7, fx, fy, 11.0) * 0.72
+        + noise(seed ^ 0xE1E8, fx, fy, 4.5) * 0.28
+        - (1.0 - edge.min(1.0)) * 0.34;
+    let moist = noise(seed ^ 0x4015, fx, fy, 9.0) * 0.7
+        + noise(seed ^ 0x4016, fx, fy, 3.5) * 0.3;
+    let temp = 1.0 - ((fy / h.max(1) as f32) - 0.5).abs() * 2.0;
+    if elev < 0.30 { (0, "ocean", f32::INFINITY) }
+    else if elev < 0.345 { (1, "coast", 1.0) }
+    else if elev > 0.74 { (6, "highlands", 3.2) }
+    else if temp < 0.22 { (5, "tundra", 1.6) }
+    else if moist < 0.34 && temp > 0.42 {
+        (4, "desert", 1.5)
+    } else if moist > 0.70 && elev < 0.48 {
+        (7, "wetlands", 1.8)
+    } else if moist > 0.54 { (3, "forest", 1.3) }
+    else { (2, "plains", 1.0) }
+}
+/// Home tile: land near the continent centre, preferring
+/// the biome the player picked for the home map.
+pub fn world_home_tile(seed: u64, map_type: &str,
+                       p: &ExpeditionParams) -> (i32, i32) {
+    let (w, h) = (p.world_width.max(8), p.world_height.max(8));
+    let want = match map_type {
+        "desert" => "desert", "snow" => "tundra",
+        "mountain" => "highlands", "forest" => "forest",
+        "coast" => "coast", "river" => "wetlands",
+        _ => "plains",
+    };
+    let (cx, cy) = (w / 2, h / 2);
+    let mut best: Option<(f32, i32, i32)> = None;
+    for y in 0..h { for x in 0..w {
+        let (code, biome, _) = world_tile(seed, x, y, w, h);
+        if code == 0 { continue; }
+        let d = ((x - cx).pow(2) + (y - cy).pow(2)) as f32;
+        let score = d.sqrt()
+            - if biome == want { 9.0 } else { 0.0 }
+            - if code == 6 { 6.0 } else { 0.0 };
+        if best.map_or(true, |(bs, _, _)| score < bs) {
+            best = Some((score, x, y));
+        }
+    } }
+    best.map(|(_, x, y)| (x, y)).unwrap_or((cx, cy))
+}
+/// Dijkstra over world tiles from `from`: (cost, prev) per
+/// tile; ocean unreachable. 8-directional, diagonal x1.414.
+pub fn world_costs(seed: u64, p: &ExpeditionParams,
+                   from: (i32, i32))
+    -> (Vec<Option<f32>>, Vec<Option<(i32, i32)>>) {
+    let (w, h) = (p.world_width.max(8), p.world_height.max(8));
+    let n = (w * h) as usize;
+    let mut cost: Vec<Option<f32>> = vec![None; n];
+    let mut prev: Vec<Option<(i32, i32)>> = vec![None; n];
+    let idx = |x: i32, y: i32| (y * w + x) as usize;
+    // simple priority queue via sorted Vec (grid is small)
+    let mut open: Vec<(i32, i32, i32)> = vec![];
+    cost[idx(from.0, from.1)] = Some(0.0);
+    open.push((0, from.0, from.1));
+    while let Some(pos) = open.iter().enumerate()
+        .min_by_key(|(_, e)| e.0).map(|(i, _)| i) {
+        let (c100, x, y) = open.remove(pos);
+        let c = c100 as f32 / 100.0;
+        if cost[idx(x, y)].map_or(true, |k| c > k + 0.001) {
+            continue;
+        }
+        for dy in -1..=1 { for dx in -1..=1 {
+            if dx == 0 && dy == 0 { continue; }
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                continue;
+            }
+            let (_, _, tc) = world_tile(seed, nx, ny, w, h);
+            if !tc.is_finite() { continue; }
+            let step = tc * if dx != 0 && dy != 0 {
+                1.414 } else { 1.0 };
+            let nc = c + step;
+            if cost[idx(nx, ny)].map_or(true, |k| nc < k) {
+                cost[idx(nx, ny)] = Some(nc);
+                prev[idx(nx, ny)] = Some((x, y));
+                open.push(((nc * 100.0) as i32, nx, ny));
+            }
+        } }
+    }
+    (cost, prev)
+}
+/// Path home -> target on the world map with its cost in
+/// tile units; None when unreachable (ocean in between).
+pub fn world_path(seed: u64, p: &ExpeditionParams,
+                  from: (i32, i32), to: (i32, i32))
+    -> Option<(f32, Vec<(i32, i32)>)> {
+    let (w, _) = (p.world_width.max(8), p.world_height.max(8));
+    let (cost, prev) = world_costs(seed, p, from);
+    let total = cost[(to.1 * w + to.0) as usize]?;
+    let mut path = vec![to];
+    let mut cur = to;
+    while cur != from {
+        cur = prev[(cur.1 * w + cur.0) as usize]?;
+        path.push(cur);
+    }
+    path.reverse();
+    Some((total, path))
+}
+/// Known resources a site kind/biome advertises (what the
+/// destination map nodes are drawn from).
+pub fn world_site_resources(kind: &str, biome: &str)
+    -> Vec<String> {
+    let v: &[&str] = match kind {
+        "ruins" => &["parts", "scrap_metal", "steel"],
+        "cache" => &["parts", "standard_battery",
+                      "preserved_food"],
+        "outpost" => &["food", "preserved_food", "cloth",
+                       "medicine"],
+        _ => match biome {
+            "forest" => &["wood", "food", "herb"],
+            "wetlands" | "coast" =>
+                &["raw_water", "food", "herb"],
+            "highlands" => &["stone", "iron_ore", "gold_ore"],
+            "desert" => &["stone", "copper_ore", "scrap_metal"],
+            "tundra" => &["wood", "meat", "stone"],
+            _ => &["food", "wood", "stone"],
+        },
+    };
+    v.iter().map(|t| t.to_string()).collect()
+}
+/// Generate the world-map site list for a new game: home
+/// (id 0) plus reachable sites in near/mid/far bands so an
+/// early expedition is always possible and far sites are
+/// a real journey. Deterministic from the world seed.
+pub fn generate_world_maps(seed: u64, map_type: &str,
+                           p: &ExpeditionParams)
+    -> Vec<MapSite> {
+    let (w, h) = (p.world_width.max(8), p.world_height.max(8));
+    let home = world_home_tile(seed, map_type, p);
+    let (cost, _) = world_costs(seed, p, home);
+    let (_, home_biome, _) = world_tile(seed, home.0, home.1,
+                                        w, h);
+    let mut maps = vec![MapSite {
+        id: 0, name: "home".into(), seed,
+        biome: home_biome.into(),
+        known_resources: vec!["wood".into(), "food".into(),
+            "stone".into(), "raw_water".into()],
+        status: "home".into(),
+        world_x: home.0, world_y: home.1,
+        kind: "home".into(), danger: 0 }];
+    // candidates: reachable land at a real distance
+    let mut cand: Vec<(u64, i32, i32, f32, &'static str)> =
+        vec![];
+    for y in 0..h { for x in 0..w {
+        if (x, y) == home { continue; }
+        let Some(c) = cost[(y * w + x) as usize] else {
+            continue };
+        if c < 2.5 { continue; }
+        let (code, biome, _) = world_tile(seed, x, y, w, h);
+        if code == 0 { continue; }
+        let mut rng = Rng::new(seed ^ 0x517E_0000
+            ^ ((x as u64) << 32) ^ (y as u64));
+        cand.push((rng.next_u64(), x, y, c, biome));
+    } }
+    cand.sort_by_key(|e| e.0);
+    let want = p.world_site_count.max(1);
+    // distance bands: guarantee near sites first
+    let bands: [(f32, f32, usize); 3] = [
+        (2.5, 9.0, 4), (9.0, 18.0, 8), (18.0, 1e9, want)];
+    let kinds = ["ruins", "resource", "outpost", "cache"];
+    let mut kind_count: BTreeMap<&str, usize> =
+        BTreeMap::new();
+    for (lo, hi, band_want) in bands {
+        for spacing in [4i32, 3, 2] {
+            for &(_, x, y, c, biome) in &cand {
+                if maps.len() - 1 >= want
+                    || maps.len() - 1 >= band_want
+                        && hi < 1e8 {
+                    break;
+                }
+                if c < lo || c >= hi { continue; }
+                if maps.iter().any(|m|
+                    (m.world_x - x).abs().max(
+                        (m.world_y - y).abs()) < spacing) {
+                    continue;
+                }
+                let id = maps.len() as u32;
+                let kind = kinds[((seed >> (id % 24)) as usize
+                    + id as usize) % kinds.len()];
+                let ki = *kind_count.entry(kind).or_insert(0);
+                kind_count.insert(kind, ki + 1);
+                let danger = (match kind {
+                    "ruins" => 2, "cache" => 1,
+                    "resource" => 1, _ => 0 }
+                    + if c >= 18.0 { 1 } else { 0 }).min(3);
+                maps.push(MapSite {
+                    id,
+                    name: format!("world.site.{kind}.{}",
+                                  ki % 8),
+                    seed: seed ^ 0x517E_0000
+                        ^ (id as u64).wrapping_mul(
+                            0x9E37_79B9),
+                    biome: biome.into(),
+                    known_resources:
+                        world_site_resources(kind, biome),
+                    status: "unexplored".into(),
+                    world_x: x, world_y: y,
+                    kind: kind.into(), danger });
+            }
+            if maps.len() - 1 >= want { break; }
+        }
+    }
+    maps
 }
 pub fn default_medical_policy() -> String { "herbal".into() }
 pub const MEDICAL_POLICIES: &[&str] = &["none", "herbal", "advanced"];
@@ -1594,6 +1896,10 @@ pub struct Sim {
     pub map_type: String,
     pub expeditions: Vec<Expedition>,
     pub next_expedition_id: u32,
+    /// T-CORE-37 world settlements (conflict actors).
+    pub settlements: Vec<Settlement>,
+    pub next_settlement_id: u32,
+    pub settlement_clash_seq: u32,
     pub maps: Vec<MapSite>,
     pub next_map_id: u32,
     pub next_event_tick: u64,
@@ -1639,6 +1945,75 @@ impl Sim {
     pub const MAP_TYPES: &'static [&'static str] = &[
         "plains", "forest", "mountain", "desert", "snow",
         "river", "coast"];
+
+    /// T-CORE-35 (Hu: desert still read as grassland; farming
+    /// survival needs an oasis): make the desert surface agree
+    /// with its terrain codes and give oasis water a fertile
+    /// shore. Sand fertility (0.25) is below every crop minimum,
+    /// so open desert cannot be sown; within 2 cells of shallow
+    /// water the shore becomes Dirt (fertility 1.0, all crops),
+    /// at 3 cells a Grass fringe (0.7). Every other Grass/Dirt
+    /// cell becomes Sand -- this also migrates pre-T-CORE-34
+    /// desert saves whose terrain stayed Grass while the web
+    /// base layer already painted sand (popup: 草地 70%).
+    /// Player growing-zone / crop cells in `preserve` keep
+    /// fertile Dirt instead of being sanded over. Floor, road,
+    /// rock and water are never touched.
+    fn desert_oasis_soil(terrain: &mut [Terrain], w: i32, h: i32,
+                         preserve: &std::collections::BTreeSet<(i32, i32)>) {
+        // Chebyshev distance to shallow water, capped at 4
+        let mut dist = vec![i32::MAX; terrain.len()];
+        let mut queue: std::collections::VecDeque<(i32, i32)> =
+            Default::default();
+        for y in 0..h { for x in 0..w {
+            if terrain[(y * w + x) as usize] == Terrain::ShallowWater {
+                dist[(y * w + x) as usize] = 0;
+                queue.push_back((x, y));
+            }
+        }}
+        while let Some((x, y)) = queue.pop_front() {
+            let d = dist[(y * w + x) as usize];
+            if d >= 3 { continue; }
+            for dy in -1..=1 { for dx in -1..=1 {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= w || ny >= h { continue; }
+                let i = (ny * w + nx) as usize;
+                if dist[i] > d + 1 {
+                    dist[i] = d + 1;
+                    queue.push_back((nx, ny));
+                }
+            }}
+        }
+        for y in 0..h { for x in 0..w {
+            let i = (y * w + x) as usize;
+            if preserve.contains(&(x, y))
+                && matches!(terrain[i],
+                    Terrain::Grass | Terrain::Dirt | Terrain::Sand) {
+                terrain[i] = Terrain::Dirt;
+                continue;
+            }
+            match dist[i] {
+                0 => {} // the oasis water itself
+                1 | 2 => {
+                    if matches!(terrain[i],
+                        Terrain::Grass | Terrain::Sand) {
+                        terrain[i] = Terrain::Dirt;
+                    }
+                }
+                3 => {
+                    if terrain[i] == Terrain::Sand {
+                        terrain[i] = Terrain::Grass;
+                    }
+                }
+                _ => {
+                    if matches!(terrain[i],
+                        Terrain::Grass | Terrain::Dirt) {
+                        terrain[i] = Terrain::Sand;
+                    }
+                }
+            }
+        }}
+    }
     pub fn new_with_size(seed: u64, w: i32, h: i32) -> Self {
         Self::new_with_options(seed, w.max(h), "plains")
     }
@@ -1951,6 +2326,55 @@ impl Sim {
                 }
             }
         }
+        if map_type == "desert" {
+            // T-CORE-35: guarantee an oasis within reach of camp
+            // (random ponds can all land far away, and sand alone
+            // cannot be sown). If no shallow water is within 32
+            // cells, carve a small irregular pond ~20-28 cells
+            // out in the least rocky direction; then every pond
+            // gets its fertile Dirt shore + Grass fringe.
+            let near_water = (0..h).any(|y| (0..w).any(|x|
+                terrain[(y * w + x) as usize]
+                    == Terrain::ShallowWater
+                && (x - camp_x).abs().max((y - camp_y).abs()) <= 32));
+            if !near_water {
+                let dirs = [(1, 0), (1, 1), (0, 1), (-1, 1),
+                            (-1, 0), (-1, -1), (0, -1), (1, -1)];
+                let start = (seed % 8) as usize;
+                let mut best: Option<(usize, i32, i32)> = None;
+                for k in 0..8 {
+                    let (dx, dy) = dirs[(start + k) % 8];
+                    for reach in [20, 24, 28] {
+                        let (cx, cy) = (camp_x + dx * reach,
+                                        camp_y + dy * reach);
+                        if cx < 6 || cy < 6 || cx >= w - 6
+                            || cy >= h - 6 { continue; }
+                        let rocks = (-5..=5).flat_map(|oy|
+                            (-5..=5).map(move |ox| (ox, oy)))
+                            .filter(|&(ox, oy)|
+                                terrain[((cy + oy) * w + cx + ox)
+                                    as usize] == Terrain::Rock)
+                            .count();
+                        if best.map_or(true, |(b, _, _)| rocks < b) {
+                            best = Some((rocks, cx, cy));
+                        }
+                    }
+                }
+                if let Some((_, cx, cy)) = best {
+                    for dy in -2..=2 { for dx in -2..=2 {
+                        let d2 = dx * dx + dy * dy;
+                        let edge = ((cx + dx) * 31 + (cy + dy) * 17
+                            + seed as i32).rem_euclid(5);
+                        if d2 <= 4 || (d2 == 5 && edge < 2) {
+                            terrain[((cy + dy) * w + cx + dx)
+                                as usize] = Terrain::ShallowWater;
+                        }
+                    }}
+                }
+            }
+            Self::desert_oasis_soil(&mut terrain, w, h,
+                                    &Default::default());
+        }
         let mut objects = vec![None; area_cells];
         for _ in 0..scaled(880, tree_f) {
             let x = rng.below(w as u64) as i32;
@@ -2002,12 +2426,17 @@ impl Sim {
             stockpile_settings: Default::default(), pawns: vec![], stock: BTreeMap::new(),
             registry: ActionRegistry::new(), tick: 1050, rng, log: vec![], events: vec![], auto_l2: true, relationships: Default::default(), commitments: vec![], locale: Locale::new("en"), decisions: vec![], items: vec![], blueprints: vec![], demolish_orders: vec![], designations: vec![], next_designation_id: 0, bills: vec![], next_bill_id: 0, next_item_id: 0, dirty_tiles: vec![], diff_event_cursor: 0, diff_decision_cursor: 0, params: Params::default(), has_terminal: false, terminals: vec![], research_points: 0.0, research_progress: BTreeMap::new(), current_tech: None, unlocked_tech: Default::default(), object_state: Default::default(), resources: vec![], growing_crop: Default::default(), crops: vec![], power_stored: 50.0, power_gen: 0.0, power_use: 0.0, power_cap: 200.0, power_outage: false, power_solar: 0.0, power_wind: 0.0, power_wood: 0.0, ai_config: AiConfig::default(), ai_requests: vec![], ai_audit: vec![], next_ai_request_id: 0, ai_last_trigger: Default::default(), ai_offline: false, social_log: vec![], player_dialogue: vec![], player_commitments: vec![], next_dialogue_id: 0, incidents: vec![], next_incident_id: 0, room_map: vec![-1; (w*h) as usize], room_infos: vec![], rooms_dirty: true, terrain_rev: 0, terrain_log: vec![], object_rev: 0, object_log: vec![], room_rev: 0, resources_rev: 0, state_epoch: 0, save_settings: SaveSettings::default(), autosave_due: false, last_autosave_tick: 0, missions: vec![], next_mission_id: 0, leader_id: None, last_election_tick: 0, weather, animals: vec![], next_animal_id: 0, caravan: None, next_caravan_tick: 1050 + Params::default().trade.first_arrival_ticks, caravan_seq: 0, faction_demands: vec![], next_faction_demand_id: 0, last_faction_demand_tick: 0, leader_mode: "elected".into(), appointed_leader_id: None, remote_orders: vec![], next_remote_order_id: 0, couriers: vec![], ruins: vec![], next_ruin_id: 0, map_type: map_type.into(),
             expeditions: vec![], next_expedition_id: 0,
-            maps: vec![MapSite { id: 0, name: "home".into(), seed,
-                biome: "temperate".into(),
-                known_resources: vec!["wood".into(), "food".into(),
-                    "stone".into(), "raw_water".into()],
-                status: "home".into() }],
-            next_map_id: 1,
+            settlements: Self::generate_settlements(seed,
+                Params::default().settlements.count),
+            next_settlement_id: Params::default()
+                .settlements.count as u32,
+            settlement_clash_seq: 0,
+            // T-CORE-36: home + expedition sites on the
+            // generated world map (deterministic from seed)
+            maps: generate_world_maps(seed, map_type,
+                &Params::default().expedition),
+            next_map_id: Params::default().expedition
+                .world_site_count as u32 + 1,
             next_event_tick: 1050 + Params::default().events
                 .story_interval_ticks,
             event_seq: 0, last_leader_assignment_tick: 0,
@@ -6658,6 +7087,7 @@ impl Sim {
         self.tick_sprinklers();
         self.tick_story_events();
         self.tick_expeditions();
+        self.tick_settlements();
         self.tick_combat();
         self.tick_leader_assignments();
         self.tick_ambient_social();
@@ -9485,6 +9915,13 @@ impl Sim {
             }
             for b in ((e.recall_progress * 10000.0) as i64)
                 .to_le_bytes() { mix(b); }
+            for b in e.world_x.to_le_bytes() { mix(b); }
+            for b in e.world_y.to_le_bytes() { mix(b); }
+            for b in e.travel_ticks.to_le_bytes() { mix(b); }
+            for (px, py) in &e.path {
+                for b in px.to_le_bytes() { mix(b); }
+                for b in py.to_le_bytes() { mix(b); }
+            }
             for id in &e.member_ids {
                 for b in id.to_le_bytes() { mix(b); }
             }
@@ -9539,6 +9976,10 @@ impl Sim {
             for b in m.id.to_le_bytes() { mix(b); }
             for b in m.status.bytes() { mix(b); }
             for b in m.seed.to_le_bytes() { mix(b); }
+            for b in m.world_x.to_le_bytes() { mix(b); }
+            for b in m.world_y.to_le_bytes() { mix(b); }
+            for b in m.kind.bytes() { mix(b); }
+            for b in m.danger.to_le_bytes() { mix(b); }
         }
         for b in self.next_event_tick.to_le_bytes() { mix(b); }
         for b in self.event_seq.to_le_bytes() { mix(b); }
@@ -9581,6 +10022,18 @@ impl Sim {
         for b in self.next_hostile_id.to_le_bytes() { mix(b); }
         for b in self.next_raid_tick.to_le_bytes() { mix(b); }
         for b in self.raid_seq.to_le_bytes() { mix(b); }
+        for st in &self.settlements {
+            for b in st.id.to_le_bytes() { mix(b); }
+            for b in st.population.to_le_bytes() { mix(b); }
+            for b in ((st.relation * 100.0) as i64)
+                .to_le_bytes() { mix(b); }
+            for b in ((st.strength * 100.0) as i64)
+                .to_le_bytes() { mix(b); }
+            mix(st.destroyed as u8);
+        }
+        for b in self.settlement_clash_seq.to_le_bytes() {
+            mix(b);
+        }
         for d in &self.tutorial.done { mix(*d as u8); }
         mix(self.tutorial.skipped as u8);
         for b in self.tick.to_le_bytes() { mix(b); }
@@ -10956,6 +11409,12 @@ impl Sim {
         // the stay clock starts when it actually arrives
         let edge = self.edge_cell(0xCA9A_0000, seq as u64, 0);
         let dest = self.camp_cell(8, 4);
+        // T-CORE-37: caravan comes from the friendliest
+        // living settlement.
+        let caravan_source = self.caravan_source_settlement();
+        let caravan_source_name = caravan_source.as_ref()
+            .map(|st| self.settlement_name(st))
+            .unwrap_or_default();
         self.caravan = Some(Caravan { id,
             name: names[(seq as usize) % names.len()].into(),
             x: edge.0, y: edge.1, arrived_tick: self.tick,
@@ -10965,9 +11424,12 @@ impl Sim {
             dest_x: dest.0, dest_y: dest.1,
             exit_x: edge.0, exit_y: edge.1,
             last_move_tick: self.tick,
+            settlement_id: caravan_source.as_ref()
+                .map(|st| st.id),
             stock, prices });
         self.emit("caravan_arrived", None,
             &[("caravan", id.to_string()),
+              ("settlement", caravan_source_name),
               ("x", edge.0.to_string()),
               ("y", edge.1.to_string())]);
         id
@@ -11323,6 +11785,11 @@ impl Sim {
                 let (sx, sy) = self.nearest_stockpile(
                     (caravan.x, caravan.y)).unwrap_or((50, 50));
                 self.spawn_item(&item, count, sx, sy);
+                if let Some(sid) = caravan.settlement_id {
+                    let g = self.params.settlements
+                        .caravan_relation_gain;
+                    self.adjust_settlement_relation(sid, g);
+                }
                 self.emit("trade_buy", None,
                     &[("item", item.clone()),
                       ("count", count.to_string()),
@@ -11350,6 +11817,11 @@ impl Sim {
                 let (sx, sy) = self.nearest_stockpile(
                     (caravan.x, caravan.y)).unwrap_or((50, 50));
                 self.spawn_item("standard_battery", gain, sx, sy);
+                if let Some(sid) = caravan.settlement_id {
+                    let g = self.params.settlements
+                        .caravan_relation_gain;
+                    self.adjust_settlement_relation(sid, g);
+                }
                 self.emit("trade_sell", None,
                     &[("item", item.clone()),
                       ("count", count.to_string()),
@@ -12209,7 +12681,9 @@ impl Sim {
             "ai": self.ai_snapshot(),
             "incidents": self.incidents_snapshot(),
             "expeditions": self.expeditions_snapshot(),
-            "maps": self.maps,
+            "maps": self.maps_snapshot(),
+            "world_map": self.world_map_snapshot(),
+            "settlements": self.settlements_snapshot(),
             "outdoor_temp": self.outdoor_temp(),
             "event_details": self.event_details_snapshot(),
             "missions": self.missions_snapshot(),
@@ -13703,8 +14177,37 @@ mod tests {
             .filter(|t| **t == Terrain::Grass).count();
         assert!(sand_cells > 200 * 200 / 2,
             "sand covers most of the desert: {sand_cells}");
-        assert_eq!(grass_cells, 0,
-            "no grass left in the desert: {grass_cells}");
+        // T-CORE-35: grass survives only as the oasis fringe
+        // (within 3 cells of shallow water), never open desert
+        assert!(grass_cells * 20 < 200 * 200,
+            "grass is oasis fringe only: {grass_cells}");
+        for y in 0..200 { for x in 0..200 {
+            if desert.terrain_at(x, y) == Terrain::Grass {
+                let near_water = (-3..=3).any(|dy| (-3..=3).any(|dx|
+                    desert.terrain_at(x + dx, y + dy)
+                        == Terrain::ShallowWater));
+                assert!(near_water,
+                    "desert grass away from oasis at {x},{y}");
+            }
+        }}
+        // guaranteed oasis within reach of camp (100,100 on a
+        // 200 map): shallow water + fertile Dirt shore that
+        // clears every crop minimum, while open sand cannot
+        // be sown at all (fertility below potato's 0.3)
+        let oasis_dirt = (0..200).flat_map(|y| (0..200).map(move |x| (x, y)))
+            .filter(|&(x, y)| desert.terrain_at(x, y) == Terrain::Dirt
+                && (x - 100).abs().max((y - 100).abs()) <= 36)
+            .count();
+        assert!(oasis_dirt >= 12,
+            "fertile oasis shore near camp: {oasis_dirt}");
+        let (ox, oy) = (0..200).flat_map(|y| (0..200).map(move |x| (x, y)))
+            .find(|&(x, y)| desert.terrain_at(x, y) == Terrain::Dirt
+                && (x - 100).abs().max((y - 100).abs()) <= 36)
+            .unwrap();
+        assert!(desert.fertility_at(ox, oy) >= 0.5,
+            "oasis soil grows every crop");
+        assert!(desert.fertility_at(100, 92) < 0.3,
+            "open sand near camp stays unsowable");
         let desert_trees = desert.objects.iter()
             .filter(|o| **o == Some(ObjKind::Tree)).count();
         let plains_trees = Sim::new_with_options(7, 200, "plains")
@@ -13722,6 +14225,52 @@ mod tests {
             &serde_json::json!({"map_size": 123})).is_err());
         assert!(map_options_from_json(
             &serde_json::json!({"map_type": "moon"})).is_err());
+    }
+
+    #[test]
+    fn desert_old_save_grass_migrates_to_sand_oasis_soil() {
+        // T-CORE-35 (Hu screenshot): a pre-T-CORE-34 desert save
+        // has Grass terrain everywhere; the web base painted
+        // sand but the popup read 草地 70% and the minimap was
+        // green. Loading must re-apply the desert surface.
+        let mut sim = Sim::new_with_options(7, 200, "desert");
+        // a player growing zone on open ground must survive
+        sim.set_zone(90, 90, Some(ZoneKind::Growing));
+        let saved = sim.save_json();
+        let mut v: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        // rewind terrain to the old all-grass desert (keep the
+        // oasis pond so its shore can be rebuilt)
+        let terr = v["terrain"].as_array_mut().unwrap();
+        for t in terr.iter_mut() {
+            if *t != serde_json::json!(5) {
+                *t = serde_json::json!(0);
+            }
+        }
+        let mut loaded = Sim::new_with_options(1, 200, "plains");
+        loaded.load_json(&v.to_string()).unwrap();
+        assert_eq!(loaded.map_type, "desert");
+        assert_eq!(loaded.terrain_at(100, 92), Terrain::Sand,
+            "open desert reads sand, not grass");
+        assert!(loaded.fertility_at(100, 92) < 0.3);
+        assert_eq!(loaded.terrain_at(90, 90), Terrain::Dirt,
+            "existing growing zone keeps fertile soil");
+        let sand = loaded.terrain.iter()
+            .filter(|t| **t == Terrain::Sand).count();
+        assert!(sand > 200 * 200 / 2, "sand majority: {sand}");
+        // oasis shore rebuilt around the pond
+        let dirt = loaded.terrain.iter()
+            .filter(|t| **t == Terrain::Dirt).count();
+        assert!(dirt >= 12, "oasis dirt shore: {dirt}");
+        for y in 0..200 { for x in 0..200 {
+            if loaded.terrain_at(x, y) == Terrain::Grass {
+                let near_water = (-3..=3).any(|dy| (-3..=3).any(|dx|
+                    loaded.terrain_at(x + dx, y + dy)
+                        == Terrain::ShallowWater));
+                assert!(near_water,
+                    "migrated grass away from oasis at {x},{y}");
+            }
+        }}
     }
 
     #[test]
@@ -18149,8 +18698,10 @@ mod tests {
         }
         let e = &sim.expeditions[0];
         assert!(e.depart_tick > launch_tick);
+        // T-CORE-36: eta from world-route travel time
+        assert!(e.travel_ticks > 0);
         assert_eq!(e.eta_tick, e.depart_tick
-            + sim.params.expedition.travel_ticks
+            + e.travel_ticks
             + sim.params.expedition.explore_ticks);
         assert!(sim.has_event("expedition_departed", None));
 
@@ -18710,6 +19261,104 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn settlements_are_conflict_actors() {
+        // generation: 6 settlements, hostile + allied present
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        assert_eq!(sim.settlements.len(), 6);
+        let snap = sim.snapshot();
+        let sts = snap["settlements"].as_array().unwrap();
+        assert_eq!(sts.len(), 6);
+        assert!(sts.iter().any(|q| q["stance"] == "hostile"));
+        assert!(sts.iter().any(|q| q["stance"] == "allied"));
+        // caravan comes from the friendliest settlement
+        let friendliest = sim.settlements.iter()
+            .max_by(|a, b| a.relation
+                .partial_cmp(&b.relation).unwrap())
+            .map(|q| q.id).unwrap();
+        sim.spawn_caravan();
+        assert_eq!(sim.caravan.as_ref().unwrap()
+            .settlement_id, Some(friendliest));
+        // raid with raiders comes from the most hostile
+        sim.tick += 3600 * 40; // raid points grow with days
+        let hostile = sim.settlements.iter()
+            .min_by(|a, b| a.relation
+                .partial_cmp(&b.relation).unwrap())
+            .map(|q| (q.id, q.relation)).unwrap();
+        sim.spawn_raid();
+        let inc = sim.incidents.iter().rev()
+            .find(|i| i.kind == "raid").unwrap();
+        assert!(inc.detail.contains(
+            &format!("settlement:{}", hostile.0)),
+            "raid source in detail: {}", inc.detail);
+        let after = sim.settlements.iter()
+            .find(|q| q.id == hostile.0).unwrap();
+        assert!(after.relation < hostile.1,
+            "raiding worsens relations");
+        assert!(sim.has_event("incident_raid", None));
+        // expedition raid on a weakened settlement: loot,
+        // relation crash, destruction
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        sim.spawn_item("food", 10, 50, 50);
+        sim.spawn_item("clean_water", 10, 50, 50);
+        {
+            let st = &mut sim.settlements[0];
+            st.strength = 1.0; st.population = 3;
+            st.wealth = 90; st.relation = -60.0;
+        }
+        sim.params.expedition.ticks_per_world_tile = 1;
+        let r = sim.apply_expedition_cmd(&serde_json::json!({
+            "op": "launch", "member_ids": [1],
+            "settlement_id": 0, "intent": "raid",
+            "food": 2, "clean_water": 2})).unwrap();
+        let eid = r["id"].as_u64().unwrap() as u32;
+        for _ in 0..600 {
+            if sim.expeditions.iter().find(|e| e.id == eid)
+                .map_or(false, |e| e.conflict_resolved) {
+                break;
+            }
+            sim.run(10);
+        }
+        let e = sim.expeditions.iter()
+            .find(|e| e.id == eid).unwrap();
+        assert!(e.conflict_resolved, "raid resolved on arrival");
+        assert!(e.loot.get("standard_battery").copied()
+            .unwrap_or(0) > 0, "raid loot: {:?}", e.loot);
+        let st = &sim.settlements[0];
+        assert!(st.relation <= -85.0, "relation crashed: {}", st.relation);
+        assert!(st.destroyed, "weakened settlement destroyed");
+        assert!(sim.has_event(
+            "expedition_settlement_raid", None));
+        // destroyed settlement cannot be targeted again
+        assert!(sim.apply_expedition_cmd(&serde_json::json!({
+            "op": "launch", "member_ids": [2],
+            "settlement_id": 0, "intent": "raid",
+            "food": 0, "clean_water": 0})).is_err());
+        // diplomacy raises relation; clash weakens a loser;
+        // save/load keeps settlements + hash
+        let before = sim.settlements[4].relation;
+        sim.resolve_settlement_expedition(0); // no-op guard
+        sim.adjust_settlement_relation(4, 12.0);
+        assert!(sim.settlements[4].relation > before);
+        let total_strength: f32 = sim.settlements.iter()
+            .map(|q| q.strength).sum();
+        sim.tick = sim.params.settlements
+            .clash_interval_ticks;
+        sim.tick_settlements();
+        let after_strength: f32 = sim.settlements.iter()
+            .map(|q| q.strength).sum();
+        assert!(after_strength < total_strength,
+            "clash costs strength");
+        assert!(sim.has_event("settlement_clash", None));
+        let saved = sim.save_json();
+        let hash = sim.state_hash();
+        let mut loaded = Sim::new_with_size(99, 100, 100);
+        loaded.load_json(&saved).unwrap();
+        assert_eq!(loaded.settlements.len(), 6);
+        assert_eq!(loaded.state_hash(), hash);
+    }
     fn expedition_launch_return_and_save() {
         let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 10, 50, 50);
@@ -18759,6 +19408,122 @@ mod tests {
         assert!(sim.has_event("expedition_returned", None));
         assert!(sim.maps.iter().any(
             |m| m.status == "explored"));
+    }
+
+    #[test]
+    fn world_map_sites_path_travel_and_migration() {
+        // T-CORE-36: generated world, reachable sites in
+        // distance bands, travel time from path distance
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        seed_stock(&mut sim);
+        assert!(sim.maps.len() >= 10,
+            "world sites generated: {}", sim.maps.len());
+        let home = sim.home_world_tile();
+        assert_eq!(sim.maps[0].status, "home");
+        let snap = sim.snapshot();
+        let wm = &snap["world_map"];
+        assert_eq!(wm["tiles"].as_array().unwrap().len(),
+            (wm["width"].as_u64().unwrap()
+                * wm["height"].as_u64().unwrap()) as usize);
+        assert_eq!(wm["home"]["x"].as_i64().unwrap(),
+            home.0 as i64);
+        // ocean exists and no site sits on it
+        assert!(wm["tiles"].as_array().unwrap().iter()
+            .any(|t| t.as_u64() == Some(0)));
+        let sites = snap["maps"].as_array().unwrap();
+        let mut travels: Vec<u64> = sites.iter()
+            .filter(|m| m["status"] != "home")
+            .map(|m| {
+                assert_eq!(m["reachable"], true);
+                assert!(m.get("seed").is_none(),
+                    "seed never player-facing");
+                m["travel_ticks"].as_u64().unwrap()
+            }).collect();
+        travels.sort_unstable();
+        assert!(travels[0] < *travels.last().unwrap(),
+            "near and far sites differ: {travels:?}");
+        assert!(travels[0] <= 9 * 420,
+            "a near site exists for early expeditions");
+        // launch to the nearest site by id
+        let near = sites.iter()
+            .filter(|m| m["status"] != "home")
+            .min_by_key(|m| m["travel_ticks"].as_u64()
+                .unwrap()).unwrap();
+        let (site_id, one_way) = (
+            near["id"].as_u64().unwrap() as u32,
+            near["travel_ticks"].as_u64().unwrap());
+        sim.spawn_item("food", 30, 50, 50);
+        sim.spawn_item("clean_water", 30, 50, 50);
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [1],
+             "site_id": site_id})).unwrap();
+        assert_eq!(r["site_id"].as_u64().unwrap(),
+            site_id as u64);
+        assert_eq!(r["travel_ticks"].as_u64().unwrap(),
+            one_way);
+        let e = sim.expeditions.last().unwrap();
+        assert_eq!(e.map_id, site_id);
+        assert_eq!(e.travel_ticks, one_way * 2);
+        assert!(e.path.len() >= 2);
+        assert_eq!(e.path[0], home);
+        assert_eq!(*e.path.last().unwrap(),
+            (e.world_x, e.world_y));
+        // second expedition to the same site is refused
+        assert!(sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "launch", "member_ids": [2],
+             "site_id": site_id})).is_err());
+        // world marker moves once travelling
+        for _ in 0..400 {
+            if sim.pawns[1].away { break; }
+            sim.run(10);
+        }
+        assert!(sim.pawns[1].away);
+        sim.run((one_way / 2).max(10));
+        let esnap = sim.snapshot();
+        let wp = &esnap["expeditions"][0]["world_pos"];
+        let moved = (wp["x"].as_f64().unwrap()
+            - home.0 as f64).abs()
+            + (wp["y"].as_f64().unwrap()
+                - home.1 as f64).abs();
+        assert!(moved > 0.5,
+            "party marker moved on world map: {wp}");
+        // recall return is proportional, not full one-way
+        let tick = sim.tick;
+        let r = sim.apply_expedition_cmd(&serde_json::json!(
+            {"op": "recall",
+             "id": esnap["expeditions"][0]["id"]})).unwrap();
+        let back = r["eta_tick"].as_u64().unwrap() - tick;
+        assert!(back < one_way,
+            "recall mid-route returns sooner: {back} < {one_way}");
+        sim.run(back + 50);
+        assert!(!sim.pawns[1].away, "member returned");
+        assert!(sim.maps.iter().any(|m| m.id == site_id
+            && m.status == "explored"));
+        // old save (no kinds/coords) migrates: home placed,
+        // generated sites appended, ids preserved
+        let mut old: serde_json::Value =
+            serde_json::from_str(&sim.save_json()).unwrap();
+        for m in old["maps"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("kind");
+            m.as_object_mut().unwrap().remove("world_x");
+            m.as_object_mut().unwrap().remove("world_y");
+            m.as_object_mut().unwrap().remove("danger");
+        }
+        let mut loaded = Sim::new_with_size(99, 100, 100);
+        loaded.load_json(&old.to_string()).unwrap();
+        assert!(loaded.maps.len() > sim.maps.len());
+        assert!(loaded.maps.iter().all(
+            |m| !m.kind.is_empty()));
+        assert!(loaded.maps.iter().any(|m| m.id == site_id
+            && m.status == "explored"));
+        // deterministic: same seed, same world
+        let a = generate_world_maps(42, "plains",
+            &Params::default().expedition);
+        let b = generate_world_maps(42, "plains",
+            &Params::default().expedition);
+        assert_eq!(a.len(), b.len());
+        assert_eq!(a[1].world_x, b[1].world_x);
+        assert_eq!(a[1].name, b[1].name);
     }
 
     #[test]
@@ -19451,7 +20216,9 @@ mod tests {
         let mut sim = Sim::new_with_size(42, 100, 100); seed_stock(&mut sim);
         sim.spawn_item("food", 20, 50, 50);
         sim.spawn_item("clean_water", 20, 50, 50);
-        sim.params.expedition.travel_ticks = 200;
+        // T-CORE-36: travel time is path-based; shrink
+        // ticks-per-world-tile instead of travel_ticks
+        sim.params.expedition.ticks_per_world_tile = 20;
         sim.params.expedition.explore_ticks = 600;
         sim.params.expedition.move_interval_ticks = 1;
         sim.params.expedition.gather_work = 3;
@@ -19489,7 +20256,9 @@ mod tests {
             sim.run(10);
         }
         assert_eq!(sim.expeditions[0].status, "travelling");
-        sim.run(101);
+        let one_way = sim.expedition_one_way(
+            &sim.expeditions[0].clone());
+        sim.run(one_way + 1);
         assert_eq!(sim.expeditions[0].phase, "exploring");
         assert!(sim.expeditions[0].party.iter()
             .all(|m| m.x > 20), "party reached camp area: {:?}",
@@ -26779,7 +27548,465 @@ impl Sim {
             op => Err(format!("unknown incident op {op}")),
         }
     }
+
+    // ----- world settlements & conflict (T-CORE-37) -----
+    /// Deterministic world settlements for a seed: one per
+    /// faction archetype, relations spread hostile..allied
+    /// so conflict and trade both have an actor from day 1.
+    pub fn generate_settlements(seed: u64, count: usize)
+        -> Vec<Settlement> {
+        let factions = ["raider_clan", "trader_guild",
+            "native_tribe", "cryopod_enclave",
+            "farmer_commune", "scavenger_band"];
+        let biomes = ["highlands", "riverlands", "forest",
+            "ruins", "plains", "wetlands"];
+        let base_rel = [-65.0f32, 35.0, -10.0, 15.0, 55.0,
+            -35.0];
+        (0..count).map(|i| {
+            let f = |salt: u64| Self::det_frac(salt,
+                seed ^ (i as u64) << 8, i as u64);
+            let pop = 8 + (f(0x5E77) * 32.0) as i64;
+            let strength = pop as f32
+                * (0.8 + f(0x5E78) * 0.9);
+            Settlement { id: i as u32,
+                name_key: format!("settlement.name.{}", i % 6),
+                faction: factions[i % 6].into(),
+                biome: biomes[i % 6].into(),
+                distance_tiles: 60 + (f(0x5E79) * 240.0) as i32,
+                population: pop, max_population: pop,
+                strength, max_strength: strength,
+                wealth: 20 + (f(0x5E7A) * 120.0) as i64,
+                relation: (base_rel[i % 6]
+                    + (f(0x5E7B) - 0.5) * 16.0)
+                    .clamp(-100.0, 100.0),
+                destroyed: false, last_conflict_tick: 0,
+                site_id: None }
+        }).collect()
+    }
+    pub fn settlement_name(&self, st: &Settlement) -> String {
+        let t = self.locale.tr(&st.name_key);
+        if t != st.name_key { return t; }
+        ["鐵爪營地", "河岸商會", "林間部落", "冷凍艙聚落",
+         "麥田公社", "拾荒者營地"]
+            [(st.id as usize) % 6].into()
+    }
+    pub fn settlement_stance(&self, st: &Settlement) -> &'static str {
+        if st.destroyed { return "destroyed"; }
+        let p = &self.params.settlements;
+        if st.relation <= p.hostile_threshold { "hostile" }
+        else if st.relation >= p.allied_threshold { "allied" }
+        else { "neutral" }
+    }
+    pub fn settlements_snapshot(&self) -> serde_json::Value {
+        serde_json::json!(self.settlements.iter().map(|st| {
+            serde_json::json!({
+                "id": st.id, "name": self.settlement_name(st),
+                "name_key": st.name_key, "faction": st.faction,
+                "biome": st.biome,
+                "distance_tiles": st.distance_tiles,
+                "population": st.population,
+                "strength": (st.strength * 10.0).round() / 10.0,
+                "wealth": st.wealth,
+                "relation": (st.relation * 10.0).round() / 10.0,
+                "stance": self.settlement_stance(st),
+                "destroyed": st.destroyed,
+                "site_id": st.site_id,
+                "last_conflict_tick": st.last_conflict_tick,
+            })
+        }).collect::<Vec<_>>())
+    }
+    fn adjust_settlement_relation(&mut self, id: u32,
+                                  delta: f32) {
+        if let Some(st) = self.settlements.iter_mut()
+            .find(|q| q.id == id) {
+            st.relation = (st.relation + delta)
+                .clamp(-100.0, 100.0);
+        }
+    }
+    /// Most hostile living settlement: the raid source.
+    fn raid_source_settlement(&self) -> Option<Settlement> {
+        self.settlements.iter().filter(|q| !q.destroyed)
+            .min_by(|a, b| a.relation.partial_cmp(&b.relation)
+                .unwrap_or(std::cmp::Ordering::Equal))
+            .cloned()
+    }
+    /// Friendliest living settlement: the caravan source.
+    fn caravan_source_settlement(&self) -> Option<Settlement> {
+        self.settlements.iter().filter(|q| !q.destroyed)
+            .max_by(|a, b| a.relation.partial_cmp(&b.relation)
+                .unwrap_or(std::cmp::Ordering::Equal))
+            .cloned()
+    }
+    /// Daily drift/regrowth + periodic inter-settlement
+    /// clashes: the world fights even when the player does
+    /// nothing, and the loser is weaker for it.
+    fn tick_settlements(&mut self) {
+        if self.settlements.is_empty() {
+            self.settlements = Self::generate_settlements(
+                self.world_seed,
+                self.params.settlements.count);
+            self.next_settlement_id =
+                self.settlements.len() as u32;
+        }
+        // bind settlements to world-map outpost sites
+        // (fallback: any non-home site) so they are places
+        // on the world map, not just a list
+        if self.settlements.iter().any(|st| st.site_id.is_none())
+            && self.maps.len() > 1 {
+            let mut sites: Vec<u32> = self.maps.iter()
+                .filter(|m| m.kind == "outpost")
+                .map(|m| m.id).collect();
+            if sites.is_empty() {
+                sites = self.maps.iter()
+                    .filter(|m| m.status != "home")
+                    .map(|m| m.id).collect();
+            }
+            if !sites.is_empty() {
+                for (i, st) in self.settlements.iter_mut()
+                    .enumerate() {
+                    if st.site_id.is_none() {
+                        st.site_id =
+                            Some(sites[i % sites.len()]);
+                    }
+                }
+            }
+        }
+        let p = self.params.settlements.clone();
+        if self.tick % 3600 == 0 {
+            for st in &mut self.settlements {
+                if st.destroyed { continue; }
+                let drift = p.recovery_per_day
+                    .min(st.relation.abs());
+                st.relation -= drift * st.relation.signum();
+                if st.population < st.max_population {
+                    st.population += 1;
+                }
+                st.strength = (st.strength
+                    + p.regrow_per_day).min(st.max_strength);
+            }
+        }
+        if p.clash_interval_ticks == 0
+            || self.tick < p.clash_interval_ticks
+            || self.tick % p.clash_interval_ticks != 0 {
+            return;
+        }
+        let alive: Vec<usize> = self.settlements.iter()
+            .enumerate().filter(|(_, q)| !q.destroyed)
+            .map(|(i, _)| i).collect();
+        if alive.len() < 2 { return; }
+        let seq = self.settlement_clash_seq as u64;
+        self.settlement_clash_seq += 1;
+        let ai = alive[(Self::det_frac(0xC1A5, seq, 1)
+            * alive.len() as f32) as usize % alive.len()];
+        let mut bi = alive[(Self::det_frac(0xC1A5, seq, 2)
+            * alive.len() as f32) as usize % alive.len()];
+        if bi == ai { bi = alive[(alive.iter()
+            .position(|&x| x == ai).unwrap() + 1)
+            % alive.len()]; }
+        let (a, b) = (self.settlements[ai].clone(),
+                      self.settlements[bi].clone());
+        let a_power = a.strength
+            * (0.8 + Self::det_frac(0xC1A6, seq, 1) * 0.4);
+        let b_power = b.strength
+            * (0.8 + Self::det_frac(0xC1A6, seq, 2) * 0.4);
+        let (win, lose) = if a_power >= b_power {
+            (ai, bi) } else { (bi, ai) };
+        let loot = (self.settlements[lose].wealth / 5).max(1);
+        let tick = self.tick;
+        {
+            let l = &mut self.settlements[lose];
+            l.strength = (l.strength * 0.8).max(0.0);
+            l.population = (l.population - 2).max(0);
+            l.wealth = (l.wealth - loot).max(0);
+            l.last_conflict_tick = tick;
+            if l.population <= 0 || l.strength < 1.0 {
+                l.destroyed = true;
+            }
+        }
+        {
+            let w = &mut self.settlements[win];
+            w.strength = (w.strength * 0.92).max(0.0);
+            w.wealth += loot;
+            w.last_conflict_tick = tick;
+        }
+        let (wn, ln) = (self.settlement_name(
+                &self.settlements[win].clone()),
+            self.settlement_name(
+                &self.settlements[lose].clone()));
+        self.emit("settlement_clash", None,
+            &[("winner", wn), ("loser", ln),
+              ("loot", loot.to_string())]);
+        if self.settlements[lose].destroyed {
+            let n = self.settlement_name(
+                &self.settlements[lose].clone());
+            self.emit("settlement_destroyed", None,
+                &[("settlement", n)]);
+        }
+    }
+    /// Resolve an expedition's settlement intent once the
+    /// party arrives (exploring phase): raid battles the
+    /// settlement's strength for loot, trade exchanges goods,
+    /// diplomacy buys goodwill. Relations always move.
+    fn resolve_settlement_expedition(&mut self, idx: usize) {
+        let e = self.expeditions[idx].clone();
+        let Some(sid) = e.settlement_id else { return };
+        if e.conflict_resolved { return; }
+        self.expeditions[idx].conflict_resolved = true;
+        let Some(st) = self.settlements.iter()
+            .find(|q| q.id == sid).cloned() else { return };
+        if st.destroyed { return; }
+        let name = self.settlement_name(&st);
+        let p = self.params.settlements.clone();
+        let tick = self.tick;
+        match e.intent.as_str() {
+            "raid" => {
+                let power: f32 = e.member_ids.iter()
+                    .filter_map(|pid| self.pawns.iter()
+                        .find(|q| q.id == *pid))
+                    .map(|q| 10.0
+                        + q.skill_level("melee") as f32 * 2.0
+                        + if q.weapon.is_some() { 6.0 }
+                          else { 0.0 })
+                    .sum();
+                let roll = 0.8 + Self::det_frac(0x9A1D,
+                    e.id as u64, sid as u64) * 0.4;
+                let won = power * roll > st.strength * 0.55;
+                let loot_batt = if won {
+                    (st.wealth / 3).max(2) } else { 0 };
+                if won {
+                    let loot = &mut self.expeditions[idx].loot;
+                    *loot.entry("standard_battery".into())
+                        .or_insert(0) += loot_batt;
+                    *loot.entry("parts".into()).or_insert(0)
+                        += (st.wealth / 12).max(1);
+                    *loot.entry("food".into()).or_insert(0)
+                        += (st.population / 3).max(2);
+                } else {
+                    // beaten back: party hurt, loot stays
+                    for pid in &e.member_ids {
+                        self.inflict_condition_part(*pid,
+                            "injury", 0.15, "settlement_raid",
+                            "torso", true);
+                    }
+                }
+                let destroyed = {
+                    let s2 = self.settlements.iter_mut()
+                        .find(|q| q.id == sid).unwrap();
+                    if won {
+                        s2.strength = (s2.strength
+                            - power * 0.35).max(0.0);
+                        s2.population = (s2.population
+                            - (e.member_ids.len() as i64 + 2))
+                            .max(0);
+                        s2.wealth = (s2.wealth
+                            - loot_batt).max(0);
+                    } else {
+                        s2.strength = (s2.strength * 0.95)
+                            .max(0.0);
+                    }
+                    s2.last_conflict_tick = tick;
+                    if s2.population <= 0
+                        || s2.strength < 1.0 {
+                        s2.destroyed = true;
+                    }
+                    s2.destroyed
+                };
+                self.adjust_settlement_relation(sid,
+                    -p.expedition_raid_relation_loss);
+                self.emit("expedition_settlement_raid", None,
+                    &[("settlement", name.clone()),
+                      ("result", if won { "won" } else { "lost" }
+                          .into()),
+                      ("loot", loot_batt.to_string())]);
+                if destroyed {
+                    self.emit("settlement_destroyed", None,
+                        &[("settlement", name)]);
+                }
+            }
+            "trade" => {
+                if st.relation <= p.hostile_threshold {
+                    self.emit("expedition_settlement_trade",
+                        None, &[("settlement", name),
+                        ("result", "refused".into()),
+                        ("loot", "0".into())]);
+                    return;
+                }
+                let gain = (st.wealth / 8).clamp(2, 20);
+                let loot = &mut self.expeditions[idx].loot;
+                *loot.entry("standard_battery".into())
+                    .or_insert(0) += gain;
+                *loot.entry("medicine".into()).or_insert(0) += 2;
+                self.adjust_settlement_relation(sid,
+                    p.expedition_trade_relation_gain);
+                self.emit("expedition_settlement_trade", None,
+                    &[("settlement", name),
+                      ("result", "traded".into()),
+                      ("loot", gain.to_string())]);
+            }
+            "diplomacy" => {
+                // gift: 2 food from supplies if carried
+                let gifted = {
+                    let sup = &mut self.expeditions[idx]
+                        .supplies;
+                    let have = sup.get("food").copied()
+                        .unwrap_or(0);
+                    let give = have.min(2);
+                    if give > 0 {
+                        *sup.entry("food".into())
+                            .or_insert(0) -= give;
+                    }
+                    give
+                };
+                let gain = p.expedition_diplomacy_relation_gain
+                    * if gifted > 0 { 1.0 } else { 0.5 };
+                self.adjust_settlement_relation(sid, gain);
+                self.emit("expedition_settlement_diplomacy",
+                    None, &[("settlement", name),
+                    ("result", "talked".into()),
+                    ("loot", gifted.to_string())]);
+            }
+            _ => {}
+        }
+    }
     // ----- multi-map expedition (live destination map) -----
+    // ----- world map (T-CORE-36) -----
+    pub fn home_world_tile(&self) -> (i32, i32) {
+        self.maps.iter().find(|m| m.status == "home")
+            .map(|m| (m.world_x, m.world_y))
+            .unwrap_or_else(|| world_home_tile(
+                self.world_seed, &self.map_type,
+                &self.params.expedition))
+    }
+    /// Resolve a site name: generated sites store a locale
+    /// key so the name follows the UI language.
+    pub fn site_name(&self, m: &MapSite) -> String {
+        if m.status == "home" {
+            let t = self.locale.tr("world.home");
+            return if t == "world.home" {
+                "Home".into() } else { t };
+        }
+        if m.name.starts_with("world.site.") {
+            let t = self.locale.tr(&m.name);
+            if t != m.name { return t; }
+        }
+        m.name.clone()
+    }
+    /// One-way travel ticks for an expedition (path-based;
+    /// old saves fall back to half the params round trip).
+    pub fn expedition_one_way(&self, e: &Expedition) -> u64 {
+        if e.travel_ticks > 0 { (e.travel_ticks / 2).max(1) }
+        else { (self.params.expedition.travel_ticks / 2)
+            .max(1) }
+    }
+    /// How far along the world route the party is, 0 = home,
+    /// 1 = destination. Drives the world-map marker and
+    /// proportional recall time.
+    pub fn expedition_world_fraction(&self, e: &Expedition)
+        -> f32 {
+        let one = self.expedition_one_way(e) as f32;
+        let elapsed = self.tick.saturating_sub(e.depart_tick)
+            as f32;
+        match e.status.as_str() {
+            "departing" => 0.0,
+            "travelling" => (elapsed / one).clamp(0.0, 1.0),
+            "exploring" => 1.0,
+            // eta is set proportionally on recall, so
+            // remaining/one-way is the route fraction for
+            // both natural and recalled returns
+            "returning" => (e.eta_tick
+                .saturating_sub(self.tick) as f32 / one)
+                .clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+    /// World-tile position interpolated along the route path.
+    pub fn expedition_world_pos(&self, e: &Expedition)
+        -> (f32, f32) {
+        let home = self.home_world_tile();
+        if e.path.len() < 2 {
+            let f = self.expedition_world_fraction(e);
+            return (home.0 as f32
+                + (e.world_x - home.0) as f32 * f,
+                home.1 as f32
+                + (e.world_y - home.1) as f32 * f);
+        }
+        let f = self.expedition_world_fraction(e)
+            * (e.path.len() - 1) as f32;
+        let i = (f.floor() as usize)
+            .min(e.path.len() - 2);
+        let t = f - i as f32;
+        let (ax, ay) = e.path[i];
+        let (bx, by) = e.path[i + 1];
+        (ax as f32 + (bx - ax) as f32 * t,
+         ay as f32 + (by - ay) as f32 * t)
+    }
+    /// Recommended supplies per member for a round trip of
+    /// `one_way` ticks + exploration (food/water per day
+    /// from params, 3600 ticks = 1 day).
+    pub fn recommended_supplies(&self, one_way: u64)
+        -> (i64, i64) {
+        let days = ((one_way * 2 + self.params.expedition
+            .explore_ticks) as f32 / 3600.0).ceil().max(1.0);
+        let p = &self.params.expedition;
+        (((p.food_per_member as f32) * days).ceil() as i64,
+         ((p.water_per_member as f32) * days).ceil() as i64)
+    }
+    /// Site list for clients: resolved name, world coords,
+    /// path distance / one-way travel / recommended
+    /// supplies. No seed (player-facing).
+    pub fn maps_snapshot(&self) -> serde_json::Value {
+        let p = &self.params.expedition;
+        let home = self.home_world_tile();
+        let (cost, _) = world_costs(self.world_seed, p, home);
+        let w = p.world_width.max(8);
+        serde_json::json!(self.maps.iter().map(|m| {
+            let dist = if m.status == "home" { Some(0.0) }
+                else { cost.get((m.world_y * w + m.world_x)
+                    as usize).copied().flatten() };
+            let one_way = dist.map(|d| if d <= 0.0 { 0 }
+                else { ((d * p.ticks_per_world_tile as f32)
+                    .ceil() as u64).max(1) });
+            let (rf, rw) = one_way.map(|o|
+                self.recommended_supplies(o))
+                .unwrap_or((0, 0));
+            serde_json::json!({
+                "id": m.id, "name": self.site_name(m),
+                "biome": m.biome,
+                "known_resources": m.known_resources,
+                "status": m.status,
+                "world_x": m.world_x, "world_y": m.world_y,
+                "kind": if m.kind.is_empty() {
+                    "ruins" } else { &m.kind },
+                "danger": m.danger,
+                "distance": dist.map(|d|
+                    ((d * 10.0).round() / 10.0) as f64),
+                "travel_ticks": one_way,
+                "travel_days": one_way.map(|o|
+                    ((o as f64 / 3600.0) * 10.0).round()
+                        / 10.0),
+                "recommended_food": rf,
+                "recommended_water": rw,
+                "reachable": dist.is_some(),
+            })
+        }).collect::<Vec<_>>())
+    }
+    /// Full world grid for the world-map UI: tile codes
+    /// (see world_tile), home tile and the site list.
+    pub fn world_map_snapshot(&self) -> serde_json::Value {
+        let p = &self.params.expedition;
+        let (w, h) = (p.world_width.max(8),
+                      p.world_height.max(8));
+        let tiles: Vec<u8> = (0..h).flat_map(|y|
+            (0..w).map(move |x|
+                world_tile(self.world_seed, x, y, w, h).0))
+            .collect();
+        let home = self.home_world_tile();
+        serde_json::json!({
+            "width": w, "height": h, "tiles": tiles,
+            "home": {"x": home.0, "y": home.1},
+            "sites": self.maps_snapshot(),
+        })
+    }
     pub fn apply_expedition_cmd(&mut self, v: &serde_json::Value)
         -> Result<serde_json::Value, String> {
         let op = v["op"].as_str()
@@ -26811,11 +28038,169 @@ impl Sim {
                             "pawn {pid} not available"));
                     }
                 }
+                // T-CORE-37: optional settlement target
+                let settlement_id = v["settlement_id"].as_u64()
+                    .map(|x| x as u32);
+                let intent = v["intent"].as_str()
+                    .unwrap_or(if settlement_id.is_some() {
+                        "raid" } else { "explore" }).to_string();
+                if !matches!(intent.as_str(), "explore"
+                    | "raid" | "trade" | "diplomacy") {
+                    return Err(format!(
+                        "unknown expedition intent {intent}"));
+                }
+                let target_settlement = match settlement_id {
+                    Some(sid) => {
+                        let st = self.settlements.iter()
+                            .find(|q| q.id == sid)
+                            .ok_or_else(|| format!(
+                                "settlement {sid} not found"))?;
+                        if st.destroyed {
+                            return Err(format!(
+                                "settlement {sid} destroyed"));
+                        }
+                        Some(st.clone())
+                    }
+                    None => None,
+                };
+                // T-CORE-36 world map: resolve the target
+                // site (site_id / map_id / world coords /
+                // name; legacy destination+seed picks a
+                // near unexplored site deterministically)
+                // and route over world tiles -- travel time
+                // is path distance x terrain, not a constant.
+                let home_tile = self.home_world_tile();
+                let site_req = v["site_id"].as_u64()
+                    .or_else(|| v["map_id"].as_u64())
+                    .map(|x| x as u32)
+                    .or_else(|| target_settlement.as_ref()
+                        .and_then(|st| st.site_id));
+                let coord_req = match (v["world_x"].as_i64(),
+                                       v["world_y"].as_i64()) {
+                    (Some(x), Some(y)) =>
+                        Some((x as i32, y as i32)),
+                    _ => None,
+                };
+                let target_site: Option<MapSite> =
+                    if let Some(sid) = site_req {
+                        let m = self.maps.iter()
+                            .find(|q| q.id == sid)
+                            .ok_or_else(|| format!(
+                                "world site {sid} not found"))?;
+                        if m.status == "home" {
+                            return Err(
+                                "cannot expedition home"
+                                    .into());
+                        }
+                        Some(m.clone())
+                    } else if let Some((cx, cy)) = coord_req {
+                        let m = self.maps.iter().find(|q|
+                            q.world_x == cx && q.world_y == cy
+                            && q.status != "home")
+                            .ok_or_else(|| format!(
+                                "no world site at {cx},{cy}"))?;
+                        Some(m.clone())
+                    } else if target_settlement.is_some() {
+                        None
+                    } else {
+                        let dest_name = v["destination"]
+                            .as_str().unwrap_or("");
+                        let by_name = self.maps.iter()
+                            .find(|q| q.status != "home"
+                                && (q.name == dest_name
+                                    || self.site_name(q)
+                                        == dest_name))
+                            .cloned();
+                        match by_name {
+                            Some(m) => Some(m),
+                            None => {
+                                let (cost, _) = world_costs(
+                                    self.world_seed,
+                                    &self.params.expedition,
+                                    home_tile);
+                                let w = self.params.expedition
+                                    .world_width.max(8);
+                                let mut near: Vec<(i32,
+                                    MapSite)> = self.maps
+                                    .iter()
+                                    .filter(|q|
+                                        q.status
+                                            == "unexplored")
+                                    .filter_map(|q| cost.get(
+                                        (q.world_y * w
+                                            + q.world_x)
+                                            as usize)
+                                        .copied().flatten()
+                                        .map(|c| ((c * 100.0)
+                                            as i32,
+                                            q.clone())))
+                                    .collect();
+                                near.sort_by_key(|e| e.0);
+                                if near.is_empty() {
+                                    None
+                                } else {
+                                    let hint = v["seed"]
+                                        .as_u64()
+                                        .unwrap_or(self.tick);
+                                    let pick = (hint as usize)
+                                        % near.len().min(5);
+                                    Some(near[pick].1.clone())
+                                }
+                            }
+                        }
+                    };
+                if let Some(site) = &target_site {
+                    if self.expeditions.iter().any(|e|
+                        e.map_id == site.id
+                        && matches!(e.status.as_str(),
+                            "departing" | "travelling"
+                            | "exploring" | "returning")) {
+                        return Err(format!(
+                            "expedition already en route to {}",
+                            self.site_name(site)));
+                    }
+                }
+                let (one_way, route_path, dest_tile) =
+                    if let Some(site) = &target_site {
+                        let (dist, path) = world_path(
+                            self.world_seed,
+                            &self.params.expedition,
+                            home_tile,
+                            (site.world_x, site.world_y))
+                            .ok_or_else(|| format!(
+                                "{} is unreachable by land",
+                                self.site_name(site)))?;
+                        let one = ((dist * self.params
+                            .expedition.ticks_per_world_tile
+                            as f32).ceil() as u64).max(60);
+                        (one, path,
+                         (site.world_x, site.world_y))
+                    } else if let Some(st) =
+                        &target_settlement {
+                        // settlement distance is in km-ish
+                        // units; ~20 per world tile
+                        let one = if st.distance_tiles > 0 {
+                            ((st.distance_tiles as f32
+                                * self.params.expedition
+                                    .ticks_per_world_tile
+                                    as f32 / 20.0).ceil()
+                                as u64).max(60)
+                        } else {
+                            (self.params.expedition
+                                .travel_ticks / 2).max(1)
+                        };
+                        (one, vec![home_tile], home_tile)
+                    } else {
+                        ((self.params.expedition
+                            .travel_ticks / 2).max(1),
+                         vec![home_tile], home_tile)
+                    };
+                let (rec_food, rec_water) =
+                    self.recommended_supplies(one_way);
                 let food = v["food"].as_i64().unwrap_or(
-                    self.params.expedition.food_per_member
-                        * members.len() as i64).max(0);
-                let water = v["clean_water"].as_i64().unwrap_or(
-                    self.params.expedition.water_per_member
+                    rec_food * members.len() as i64).max(0);
+                let water = v["clean_water"].as_i64()
+                    .unwrap_or(rec_water
                         * members.len() as i64).max(0);
                 if self.stock_of("food") + self.stock_of("meal")
                     < food {
@@ -26832,18 +28217,35 @@ impl Sim {
                 self.deduct("food", take); need -= take;
                 if need > 0 { self.deduct("meal", need); }
                 self.deduct("clean_water", water);
-                let seed = v["seed"].as_u64().unwrap_or(
-                    0xE9E0 ^ self.tick ^ (members.len() as u64));
+                let seed = target_site.as_ref()
+                    .map(|site| site.seed)
+                    .or_else(|| v["seed"].as_u64())
+                    .unwrap_or_else(||
+                    target_settlement.as_ref().map(|st|
+                        self.world_seed ^ (st.id as u64) << 16
+                            ^ 0x5E77)
+                    .unwrap_or(0xE9E0 ^ self.tick
+                        ^ (members.len() as u64)));
                 let biomes = ["forest", "riverlands", "ruins",
                               "highlands", "wetlands"];
-                let biome = biomes[(seed as usize)
-                    % biomes.len()].to_string();
+                let biome = target_site.as_ref()
+                    .map(|site| site.biome.clone())
+                    .or_else(|| target_settlement.as_ref()
+                        .map(|st| st.biome.clone()))
+                    .unwrap_or_else(|| biomes[(seed as usize)
+                        % biomes.len()].to_string());
                 let default_dest = self.locale.tr("expedition.unknown_site");
-                let destination = v["destination"].as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|t| t.to_string())
+                let destination = target_site.as_ref()
+                    .map(|site| self.site_name(site))
+                    .or_else(|| v["destination"].as_str()
+                        .filter(|t| !t.is_empty())
+                        .map(|t| t.to_string()))
+                    .or_else(|| target_settlement.as_ref()
+                        .map(|st| self.settlement_name(st)))
                     .unwrap_or_else(|| if default_dest != "expedition.unknown_site" { default_dest } else { "Unknown Ruins".into() });
-                let known = match biome.as_str() {
+                let known = target_site.as_ref()
+                    .map(|site| site.known_resources.clone())
+                    .unwrap_or_else(|| match biome.as_str() {
                     "forest" => vec!["wood", "food", "herb"],
                     "riverlands" => vec!["raw_water", "food",
                                          "clay"],
@@ -26852,27 +28254,44 @@ impl Sim {
                     "highlands" => vec!["stone", "iron_ore",
                                         "gold_ore"],
                     _ => vec!["herb", "raw_water", "food"],
-                }.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-                let map_id = self.next_map_id;
-                self.next_map_id += 1;
-                self.maps.push(MapSite { id: map_id,
-                    name: destination.clone(), seed,
-                    biome: biome.clone(),
-                    known_resources: known.clone(),
-                    status: "unexplored".into() });
+                }.iter().map(|t| t.to_string())
+                    .collect::<Vec<_>>());
+                let map_id = if let Some(site) = &target_site {
+                    site.id
+                } else {
+                    let mid = self.next_map_id;
+                    self.next_map_id += 1;
+                    self.maps.push(MapSite { id: mid,
+                        name: destination.clone(), seed,
+                        biome: biome.clone(),
+                        known_resources: known.clone(),
+                        status: "unexplored".into(),
+                        world_x: dest_tile.0,
+                        world_y: dest_tile.1,
+                        kind: if target_settlement.is_some() {
+                            "settlement".into()
+                        } else { "ruins".into() },
+                        danger: 0 });
+                    mid
+                };
                 let id = self.next_expedition_id;
                 self.next_expedition_id += 1;
-                let eta = self.tick + self.params.expedition
-                    .travel_ticks + self.params.expedition
-                    .explore_ticks;
+                let eta = self.tick + one_way * 2
+                    + self.params.expedition.explore_ticks;
                 let mut supplies = BTreeMap::new();
                 supplies.insert("food".into(), food);
                 supplies.insert("clean_water".into(), water);
                 // live destination map: nodes from the seed
                 // (same stream as map_preview resources) and a
                 // party starting at the west edge
-                let nodes = self.expedition_generated_nodes(
-                    seed, &known);
+                let mut nodes = self
+                    .expedition_generated_nodes(seed, &known);
+                if let Some(site) = &target_site {
+                    // farther / more dangerous sites pay more
+                    for n in &mut nodes {
+                        n.quantity += site.danger as i64 * 2;
+                    }
+                }
                 let party = self.build_expedition_party(
                     &members, seed);
                 let mut log = vec![];
@@ -26892,7 +28311,13 @@ impl Sim {
                     findings: vec![], recall_tick: None,
                     recall_progress: 0.0,
                     party, nodes, loot: BTreeMap::new(), log,
-                    phase: "departing".into() });
+                    phase: "departing".into(),
+                    settlement_id, intent: intent.clone(),
+                    conflict_resolved: false,
+                    world_x: dest_tile.0,
+                    world_y: dest_tile.1,
+                    travel_ticks: one_way * 2,
+                    path: route_path });
                 // Border departure (T-CORE-12): members stay
                 // on the home map, visible, and walk to an
                 // edge cell; away / destination map starts
@@ -26927,9 +28352,12 @@ impl Sim {
                 }
                 self.emit("expedition_launched", None,
                     &[("expedition", id.to_string()),
-                      ("destination", destination)]);
+                      ("destination", destination.clone())]);
                 Ok(serde_json::json!({"id": id,
-                    "map_id": map_id, "eta_tick": eta,
+                    "map_id": map_id, "site_id": map_id,
+                    "eta_tick": eta,
+                    "travel_ticks": one_way,
+                    "destination": destination,
                     "status": "departing"}))
             }
             "recall" => {
@@ -26955,6 +28383,13 @@ impl Sim {
                     .ok_or_else(|| format!(
                         "expedition {id} not active"))?;
                 let tick = self.tick;
+                // T-CORE-36: return time is proportional
+                // to how far along the world route they are
+                let (one_way, world_frac) = self.expeditions
+                    .iter().find(|e| e.id == id)
+                    .map(|e| (self.expedition_one_way(e),
+                        self.expedition_world_fraction(e)))
+                    .unwrap_or((1, 1.0));
                 let camp_y = self.expeditions.iter()
                     .find(|e| e.id == id)
                     .map(|e| Self::expedition_camp(e.seed).1)
@@ -26965,8 +28400,8 @@ impl Sim {
                 e.phase = "returning".into();
                 e.recall_tick = Some(tick);
                 e.recall_progress = anchor;
-                e.eta_tick = tick + self.params.expedition
-                    .travel_ticks / 2;
+                e.eta_tick = tick + ((one_way as f32
+                    * world_frac).ceil() as u64).max(1);
                 for m in &mut e.party {
                     m.action = "returning".into();
                     m.target_x = 0;
@@ -27014,7 +28449,7 @@ impl Sim {
             return "returning".into();
         }
         let elapsed = self.tick.saturating_sub(e.depart_tick);
-        let half = self.params.expedition.travel_ticks / 2;
+        let half = self.expedition_one_way(e);
         if elapsed < half {
             "travelling".into()
         } else if elapsed < half
@@ -27092,7 +28527,9 @@ impl Sim {
                 "returning".to_string()
             } else {
                 let elapsed = tick.saturating_sub(e.depart_tick);
-                let half = params.travel_ticks / 2;
+                let half = if e.travel_ticks > 0 {
+                    (e.travel_ticks / 2).max(1)
+                } else { (params.travel_ticks / 2).max(1) };
                 if elapsed < half { "travelling".to_string() }
                 else if elapsed < half + params.explore_ticks {
                     "exploring".to_string()
@@ -27351,6 +28788,10 @@ impl Sim {
                 >= self.expeditions[idx].eta_tick {
                 self.complete_expedition(idx);
             } else {
+                if self.expedition_phase_at(
+                        &self.expeditions[idx]) == "exploring" {
+                    self.resolve_settlement_expedition(idx);
+                }
                 self.tick_one_expedition(idx);
             }
         }
@@ -27428,7 +28869,7 @@ impl Sim {
         if !all_out { return; }
         // whole party at the border: enter destination map
         let tick = self.tick;
-        let eta = tick + self.params.expedition.travel_ticks
+        let eta = tick + self.expedition_one_way(&e) * 2
             + self.params.expedition.explore_ticks;
         let (ex, ey) = e.member_ids.first()
             .and_then(|pid| self.pawns.iter()
@@ -27606,10 +29047,13 @@ impl Sim {
                 .max(1) as f32;
             let progress = ((self.tick.saturating_sub(
                 e.depart_tick)) as f32 / total).clamp(0.0, 1.0);
+            let (wpx, wpy) = self.expedition_world_pos(e);
             serde_json::json!({
                 "id": e.id, "name": e.name, "map_id": e.map_id,
                 "destination": e.destination, "seed": e.seed,
                 "biome": e.biome, "member_ids": e.member_ids,
+            "settlement_id": e.settlement_id,
+            "intent": e.intent,
                 "supplies": e.supplies,
                 "depart_tick": e.depart_tick,
                 "eta_tick": e.eta_tick, "status": e.status,
@@ -27629,6 +29073,12 @@ impl Sim {
                     .collect::<Vec<_>>(),
                 "progress": if e.status == "completed" { 1.0 }
                     else { progress },
+                "world_x": e.world_x, "world_y": e.world_y,
+                "travel_ticks": self.expedition_one_way(e),
+                "world_pos": {"x": wpx, "y": wpy},
+                "path": e.path.iter().map(|(x, y)|
+                    serde_json::json!([x, y]))
+                    .collect::<Vec<_>>(),
                 "map_preview": self.expedition_map_preview(e),
                 "findings": e.findings })
         }).collect::<Vec<_>>())
@@ -28159,6 +29609,9 @@ impl Sim {
             "next_expedition_id": self.next_expedition_id,
             "maps": self.maps,
             "next_map_id": self.next_map_id,
+            "settlements": self.settlements,
+            "next_settlement_id": self.next_settlement_id,
+            "settlement_clash_seq": self.settlement_clash_seq,
             "next_event_tick": self.next_event_tick,
             "event_seq": self.event_seq,
             "last_leader_assignment_tick":
@@ -28462,6 +29915,26 @@ impl Sim {
             .filter_map(|(k, c)| parse_cell_key(&k).map(|cell| (cell, c))).collect();
         self.crops = serde_json::from_value(
             v["crops"].clone()).unwrap_or_default();
+        // T-CORE-35 migration: pre-T-CORE-34 desert saves carry
+        // Grass terrain under a sand-painted surface (popup read
+        // 草地 70% on open sand, minimap stayed green). Re-apply
+        // the desert surface: oasis shores become fertile Dirt,
+        // the rest Sand; existing growing zones / crops keep
+        // Dirt so a planted farm is not sanded over.
+        if self.map_type == "desert" {
+            let mut preserve: std::collections::BTreeSet<(i32, i32)> =
+                Default::default();
+            for y in 0..self.h { for x in 0..self.w {
+                if self.zone_at(x, y) == Some(ZoneKind::Growing) {
+                    preserve.insert((x, y));
+                }
+            }}
+            for c in &self.crops { preserve.insert((c.x, c.y)); }
+            let (mw, mh) = (self.w, self.h);
+            Self::desert_oasis_soil(&mut self.terrain, mw, mh,
+                                    &preserve);
+            self.rebuild_spatial_indexes();
+        }
         // growing zones from old saves get the default crop
         for y in 0..self.h { for x in 0..self.w {
             if self.zone_at(x, y) == Some(ZoneKind::Growing) {
@@ -28617,10 +30090,21 @@ impl Sim {
             self.maps.push(MapSite { id: 0, name: "home".into(),
                 seed: 42, biome: "temperate".into(),
                 known_resources: vec!["wood".into()],
-                status: "home".into() });
+                status: "home".into(), world_x: 0,
+                world_y: 0, kind: String::new(), danger: 0 });
         }
         self.next_map_id = v["next_map_id"].as_u64()
             .unwrap_or(self.maps.len() as u64) as u32;
+        // T-CORE-37: old saves generate settlements from
+        // the world seed on first tick if absent here.
+        self.settlements = serde_json::from_value(
+            v["settlements"].clone()).unwrap_or_default();
+        self.next_settlement_id =
+            v["next_settlement_id"].as_u64()
+                .unwrap_or(self.settlements.len() as u64) as u32;
+        self.settlement_clash_seq =
+            v["settlement_clash_seq"].as_u64().unwrap_or(0)
+                as u32;
         self.next_event_tick = v["next_event_tick"].as_u64()
             .unwrap_or(self.tick + self.params.events
                 .story_interval_ticks);
@@ -28641,6 +30125,35 @@ impl Sim {
                 .find(|m| m.status == "home")
                 .map(|m| m.seed))
             .unwrap_or(42);
+        // T-CORE-36 migration: pre-world-map saves have no
+        // site kinds/coords. Keep their maps (ids/status),
+        // place home on the generated world and append the
+        // generated sites with fresh ids.
+        if self.maps.iter().all(|m| m.kind.is_empty()) {
+            let gen = generate_world_maps(self.world_seed,
+                &self.map_type.clone(),
+                &self.params.expedition.clone());
+            if let Some(gh) = gen.first() {
+                for m in &mut self.maps {
+                    if m.status == "home" {
+                        m.world_x = gh.world_x;
+                        m.world_y = gh.world_y;
+                        m.kind = "home".into();
+                    } else {
+                        m.world_x = gh.world_x;
+                        m.world_y = gh.world_y;
+                        if m.kind.is_empty() {
+                            m.kind = "ruins".into();
+                        }
+                    }
+                }
+            }
+            for mut g in gen.into_iter().skip(1) {
+                g.id = self.next_map_id;
+                self.next_map_id += 1;
+                self.maps.push(g);
+            }
+        }
         self.hostiles = serde_json::from_value(
             v["hostiles"].clone()).unwrap_or_default();
         self.next_hostile_id = v["next_hostile_id"].as_u64()
@@ -28774,8 +30287,8 @@ impl Sim {
                             m.action = "idle".into();
                         }
                         "returning" => {
-                            let half = (self.params.expedition
-                                .travel_ticks / 2).max(1) as f32;
+                            let half = self
+                                .expedition_one_way(&e) as f32;
                             let frac = (e.eta_tick
                                 .saturating_sub(self.tick)
                                 as f32 / half).clamp(0.0, 1.0);
@@ -28791,8 +30304,8 @@ impl Sim {
                             m.action = "idle".into();
                         }
                         _ => {
-                            let half = (self.params.expedition
-                                .travel_ticks / 2).max(1) as f32;
+                            let half = self
+                                .expedition_one_way(&e) as f32;
                             let frac = (self.tick
                                 .saturating_sub(e.depart_tick)
                                 as f32 / half).clamp(0.0, 1.0);
@@ -29260,6 +30773,41 @@ impl Sim {
     /// (deterministic from world_seed + raid sequence) and head
     /// for the colony. Returns the incident id; the incident
     /// resolves when its last hostile dies.
+    /// Raid repelled: source settlement pays in strength
+    /// and relations (T-CORE-37).
+    fn resolve_raid_repelled(&mut self, raid_id: u32) {
+        let detail = self.incidents.iter()
+            .find(|i| i.id == raid_id)
+            .map(|i| i.detail.clone()).unwrap_or_default();
+        let sid = detail.split("settlement:")
+            .nth(1).and_then(|t| t.split(',')
+                .next()).and_then(|t| t.parse::<u32>().ok());
+        if let Some(inc) = self.incidents.iter_mut()
+            .find(|i| i.id == raid_id && i.status == "active") {
+            inc.status = "resolved".into();
+            inc.resolved_tick = Some(self.tick);
+            inc.detail = "repelled".into();
+        }
+        let mut name = String::new();
+        if let Some(sid) = sid {
+            let loss = self.params.settlements
+                .raid_repelled_strength_loss;
+            if let Some(st) = self.settlements.iter_mut()
+                .find(|q| q.id == sid) {
+                st.strength = (st.strength - loss).max(0.0);
+                st.last_conflict_tick = self.tick;
+                if st.strength < 1.0 { st.destroyed = true; }
+            }
+            self.adjust_settlement_relation(sid, -3.0);
+            if let Some(st) = self.settlements.iter()
+                .find(|q| q.id == sid).cloned() {
+                name = self.settlement_name(&st);
+            }
+        }
+        self.emit("raid_repelled", None,
+            &[("incident", raid_id.to_string()),
+              ("settlement", name)]);
+    }
     pub fn spawn_raid(&mut self) -> u32 {
         let seq = self.raid_seq;
         self.raid_seq += 1;
@@ -29271,13 +30819,35 @@ impl Sim {
                 .map(|i| self.edge_cell(0x9A1D_0000,
                     seq as u64, i * 2)).collect();
         let (ix, iy) = edge_cells[0];
+        // T-CORE-37: raiders come from the most hostile
+        // settlement; wolves alone are just wildlife.
+        let raid_source = if raiders > 0 {
+            self.raid_source_settlement() } else { None };
+        let raid_source_name = raid_source.as_ref()
+            .map(|st| self.settlement_name(st))
+            .unwrap_or_else(|| {
+                let t = self.locale.tr("settlement.wild_wolves");
+                if t == "settlement.wild_wolves" {
+                    "野狼群".into() } else { t } });
+        if let Some(st) = &raid_source {
+            let loss = self.params.settlements
+                .raid_relation_loss;
+            self.adjust_settlement_relation(st.id, -loss);
+            if let Some(s2) = self.settlements.iter_mut()
+                .find(|q| q.id == st.id) {
+                s2.last_conflict_tick = self.tick;
+            }
+        }
         let id = self.next_incident_id;
         self.next_incident_id += 1;
         self.incidents.push(Incident { id, kind: "raid".into(),
             x: ix, y: iy, started_tick: self.tick,
             status: "active".into(), resolved_tick: None,
             name: String::new(), expires_tick: None,
-            detail: format!("wolves:{wolves},raiders:{raiders}"),
+            detail: format!("wolves:{wolves},raiders:{raiders}{}",
+                raid_source.as_ref().map(|st|
+                    format!(",settlement:{}", st.id))
+                    .unwrap_or_default()),
             preview: None, phase: String::new(),
             dest_x: None, dest_y: None, exit_x: None,
             exit_y: None, last_move_tick: 0 });
@@ -29299,6 +30869,7 @@ impl Sim {
         self.emit("incident_raid", None,
             &[("x", ix.to_string()), ("y", iy.to_string()),
               ("incident", id.to_string()),
+              ("settlement", raid_source_name),
               ("wolves", wolves.to_string()),
               ("raiders", raiders.to_string())]);
         id
@@ -29389,15 +30960,7 @@ impl Sim {
             if let Some(raid_id) = h.raid_id {
                 if !self.hostiles.iter()
                     .any(|q| q.raid_id == Some(raid_id)) {
-                    if let Some(inc) = self.incidents.iter_mut()
-                        .find(|i| i.id == raid_id
-                            && i.status == "active") {
-                        inc.status = "resolved".into();
-                        inc.resolved_tick = Some(self.tick);
-                        inc.detail = "repelled".into();
-                    }
-                    self.emit("raid_repelled", None,
-                        &[("incident", raid_id.to_string())]);
+                    self.resolve_raid_repelled(raid_id);
                 }
             }
             return true;
@@ -29432,15 +30995,7 @@ impl Sim {
         if let Some(raid_id) = h.raid_id {
             if !self.hostiles.iter()
                 .any(|q| q.raid_id == Some(raid_id)) {
-                if let Some(inc) = self.incidents.iter_mut()
-                    .find(|i| i.id == raid_id
-                        && i.status == "active") {
-                    inc.status = "resolved".into();
-                    inc.resolved_tick = Some(self.tick);
-                    inc.detail = "repelled".into();
-                }
-                self.emit("raid_repelled", None,
-                    &[("incident", raid_id.to_string())]);
+                self.resolve_raid_repelled(raid_id);
             }
         }
         true
@@ -30315,8 +31870,7 @@ impl Sim {
             return if e.recall_tick.is_some() { 0.0 } else { 1.0 };
         }
         if e.status == "returning" {
-            let total = (self.params.expedition.travel_ticks / 2)
-                .max(1) as f32;
+            let total = self.expedition_one_way(e) as f32;
             let remaining = e.eta_tick.saturating_sub(self.tick)
                 as f32;
             return (e.recall_progress
@@ -31534,7 +33088,9 @@ impl SyncSession {
             ("designations", serde_json::Value::Array(sim.designations_snapshot())),
             ("player_commitments", serde_json::to_value(&sim.player_commitments).unwrap_or_default()),
             ("ai", sim.ai_snapshot()),
-            ("maps", serde_json::to_value(&sim.maps).unwrap_or_default()),
+            ("maps", sim.maps_snapshot()),
+            ("world_map", sim.world_map_snapshot()),
+            ("settlements", sim.settlements_snapshot()),
             ("outdoor_temp", serde_json::json!(sim.outdoor_temp())),
             ("map_type", serde_json::json!(sim.map_type)),
             ("ruins", serde_json::to_value(&sim.ruins)
@@ -31704,7 +33260,9 @@ impl SyncSession {
                       "blueprint_groups", "rooms", "material_alerts",
                       "zone_alerts", "demolish_orders", "designations",
                       "social_log", "player_dialogue", "player_commitments",
-                      "ai", "maps", "outdoor_temp", "event_details",
+                      "ai", "maps", "world_map", "settlements",
+                      "outdoor_temp",
+                      "event_details",
                       "leader_id", "leader", "save", "events",
                       "character_pool"] {
                 if let Some(v) = obj.get(k) {
@@ -31804,7 +33362,38 @@ pub struct Params {
     #[serde(default)] pub expedition: ExpeditionParams,
     #[serde(default)] pub combat: CombatParams,
     #[serde(default)] pub first_month: FirstMonthParams,
+    #[serde(default)] pub settlements: SettlementParams,
 }
+/// World settlements (params.json "settlements", T-CORE-37).
+#[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
+pub struct SettlementParams {
+    pub count: usize,
+    pub hostile_threshold: f32,
+    pub allied_threshold: f32,
+    pub raid_relation_loss: f32,
+    pub raid_repelled_strength_loss: f32,
+    pub caravan_relation_gain: f32,
+    pub expedition_raid_relation_loss: f32,
+    pub expedition_trade_relation_gain: f32,
+    pub expedition_diplomacy_relation_gain: f32,
+    /// Relation drifts toward 0 by this much per day;
+    /// population/strength regrow toward their maxima.
+    pub recovery_per_day: f32,
+    pub regrow_per_day: f32,
+    /// Settlements clash with each other this often
+    /// (0 = off).
+    pub clash_interval_ticks: u64,
+}
+impl Default for SettlementParams { fn default() -> Self {
+    SettlementParams { count: 6, hostile_threshold: -25.0,
+        allied_threshold: 40.0, raid_relation_loss: 6.0,
+        raid_repelled_strength_loss: 4.0,
+        caravan_relation_gain: 2.0,
+        expedition_raid_relation_loss: 35.0,
+        expedition_trade_relation_gain: 8.0,
+        expedition_diplomacy_relation_gain: 12.0,
+        recovery_per_day: 1.0, regrow_per_day: 0.5,
+        clash_interval_ticks: 10800 } } }
 /// First-month systems (params.json "first_month"): spoilage /
 /// refrigeration, mood breakdown + expectation, raid wealth
 /// scaling, infection race, food tiers/poisoning, prisoners,
@@ -32101,7 +33690,22 @@ pub struct ExpeditionParams {
     /// returned to the stockpile.
     #[serde(default = "default_departure_timeout")]
     pub departure_timeout_ticks: u64,
+    /// World map (T-CORE-36, RW-style): tile grid the
+    /// expedition sites live on; travel time is path cost
+    /// over these tiles, not a fixed constant.
+    #[serde(default = "default_world_width")]
+    pub world_width: i32,
+    #[serde(default = "default_world_height")]
+    pub world_height: i32,
+    #[serde(default = "default_world_site_count")]
+    pub world_site_count: usize,
+    #[serde(default = "default_ticks_per_world_tile")]
+    pub ticks_per_world_tile: u64,
 }
+fn default_world_width() -> i32 { 56 }
+fn default_world_height() -> i32 { 36 }
+fn default_world_site_count() -> usize { 18 }
+fn default_ticks_per_world_tile() -> u64 { 420 }
 fn default_departure_interval() -> u64 { 2 }
 fn default_departure_timeout() -> u64 { 7200 }
 impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
@@ -32115,7 +33719,10 @@ impl Default for ExpeditionParams { fn default() -> Self { ExpeditionParams {
     rest_per_tick: 0.5, drink_interval_ticks: 1200,
     social_interval_ticks: 300, log_cap: 30,
     departure_move_interval_ticks: 2,
-    departure_timeout_ticks: 7200 } } }
+    departure_timeout_ticks: 7200,
+    world_width: 56, world_height: 36,
+    world_site_count: 18,
+    ticks_per_world_tile: 420 } } }
 /// Skill XP (params.json "skills"): XP per work tick by passion,
 /// level threshold curve, daily XP decay (no de-levelling).
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
