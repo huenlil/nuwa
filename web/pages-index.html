@@ -494,6 +494,14 @@ function showVersion(){if(snap&&snap.version)
   document.getElementById('ver').textContent=snap.version;}
 
 let T=20, camX=50, camY=50, follow=null; const TILE=20; cv=document.getElementById('c'), ctx=cv.getContext('2d');
+// T-WEB-97 (Hu: 邊界應該不能卷過去): viewport-aware camera
+// clamp -- the view edge never crosses the map edge (drag /
+// touch pan / pinch / wheel / keys / minimap / follow all
+// funnel through draw()). Map smaller than viewport: centred.
+function clampCam(){if(!snap)return;
+ const hw=cv.width/2/T,hh=cv.height/2/T;
+ camX=snap.w<=hw*2?snap.w/2:Math.max(hw,Math.min(snap.w-hw,camX));
+ camY=snap.h<=hh*2?snap.h/2:Math.max(hh,Math.min(snap.h-hh,camY));}
 // Canvas mirror of the CSS design tokens (Godot_spec.md section 4)
 const THEME={washi:'#F3ECE1',charcoal:'#2E2924',wood:'#5A4A3A',
  vermillion:'#C85A44',vermillionInk:'#9E3B28',moss:'#6B8E63',
@@ -2721,8 +2729,7 @@ setInterval(()=>{if(!camKeys.size)return;
  if(camKeys.has('s')||camKeys.has('arrowdown'))camY+=sp;
  if(camKeys.has('a')||camKeys.has('arrowleft'))camX-=sp;
  if(camKeys.has('d')||camKeys.has('arrowright'))camX+=sp;
- camX=Math.max(0,Math.min(snap?snap.w:100,camX));
- camY=Math.max(0,Math.min(snap?snap.h:100,camY));},16);
+ clampCam();},16);
 addEventListener('keydown',e=>{
  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
  if(e.key==='r'||e.key==='R'){cabinRot=(cabinRot+1)%4;}
@@ -4621,6 +4628,7 @@ async function loopOnce(){
     window._terrain=tc;
   }
   if(follow!==null){const fp=snap.pawns.find(p=>p.id===follow); if(fp&&!fp.away){camX=fp.x;camY=fp.y;}}
+  clampCam(); // T-WEB-97 view never scrolls past the border
   _view={x0:Math.floor(camX-cv.width/2/T)-3,
     y0:Math.floor(camY-cv.height/2/T)-3,
     x1:Math.ceil(camX+cv.width/2/T)+3,
