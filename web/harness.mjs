@@ -2611,6 +2611,11 @@ const checks = [
     && html.includes('T-WEB-96 ruins read as ruins')
     && html.includes('可拾荒×')
     && !html.includes('ruins: dashed outline + label')],
+  ['T-WEB-97 oasis visible + camera never past border',
+    html.includes('function clampCam()')
+    && html.includes('snap.w<=hw*2?snap.w/2:Math.max(hw,Math.min(snap.w-hw,camX))')
+    && html.includes('clampCam(); // T-WEB-97')
+    && !html.includes('camX=Math.max(0,Math.min(snap?snap.w:100,camX))')],
   ['T-CORE-34 desert surface is sand not green',
     html.includes('T-CORE-34 sand surface (desert)')
     && html.includes("const desertMap=snap.map_type==='desert'")
