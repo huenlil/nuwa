@@ -245,11 +245,11 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 .inspcell .xpbar>i{display:block;height:5px}
 #insphead button{min-width:68px;min-height:36px;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink);font-weight:700}
 .insptabs button{padding:4px 2px;font-size:12px;min-height:34px}
-#events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
+#events{top:176px;right:max(12px,env(safe-area-inset-right));width:min(250px,34vw);box-sizing:border-box; /* T-WEB-95 tracker not cut at right edge */background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;text-align:right;pointer-events:none;overflow:visible;max-height:none}
 #alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A;font-weight:700;font-size:13px;min-height:0;margin:0;padding:2px 0;pointer-events:auto;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000,0 0 6px rgba(0,0,0,.7)}
 /* T-WEB-90 tracker uniform column (Hu screenshot ragged chips) */
 #trackerlines{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
-.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;background:rgba(46,41,36,0.72);padding:2px 7px;display:block;max-width:100%;text-align:left;text-shadow:0 1px 2px #000;border-radius:3px}
+.trackerline{color:#FFF8EC;font-size:12px;line-height:1.45;background:rgba(46,41,36,0.72);padding:2px 7px;display:block;box-sizing:border-box;max-width:100%;overflow-wrap:anywhere;text-align:left; /* T-WEB-95 padding was outside max-width, chips overflowed right */text-shadow:0 1px 2px #000;border-radius:3px}
 .trackerline.warn{color:#FFD98A}
 #trackerlines a,#trackerlines span{color:#FFE9A8!important;text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000}
 #trackerlines a{pointer-events:auto;text-decoration:none}
@@ -528,7 +528,7 @@ const critters=[];{let seed=13;const rnd=()=>{seed=(seed*1103515245+12345)%21474
  for(let i=0;i<14;i++)critters.push({k:kinds[i%3],x:38+rnd()*24,y:38+rnd()*24,tx:0,ty:0,t:rnd()*200});
 }
 function decorNow(){
- if(snap&&snap.resources)decor=snap.resources.map(r=>({k:r.kind,x:r.x,y:r.y,durability:r.durability,max_durability:r.max_durability,quantity:r.quantity,yield_item:r.yield_item,yield_count:r.yield_count}));
+ if(snap&&snap.resources)decor=snap.resources.map(r=>({k:r.kind,x:Math.floor(r.x),y:Math.floor(r.y), /* T-WEB-95 core resource x/y are cell centres (.5); terrainAt(float) was undefined so ore never matched rock terrain and always drew as separate sprite */durability:r.durability,max_durability:r.max_durability,quantity:r.quantity,yield_item:r.yield_item,yield_count:r.yield_count}));
  return decor;}
 // ---- mineral sparkle (2026-12-29 Hu: 礦物微光) ----
 // Client-only glints on resource nodes; deterministic phase from
@@ -599,10 +599,10 @@ function oreFlecks(d){ // global-coord flecks, harness-testable
    r:0.065+oreHash(d.x*4+gx,d.y*4+gy,10)*0.09,
    hi:h<0.16,rot:oreHash(d.x*4+gx,d.y*4+gy,11)*Math.PI});}
  return out;}
-function drawOreFleck(cfg,f){
+function drawOreFleck(cfg,f,clipRock=true){
  // clip by the massif body contour (drawRockField 0.43 layer):
  // flecks outside the organic silhouette are not rock at all
- if(_rockCache&&_rockCache.fieldAt&&_rockCache.fieldAt(f.x,f.y)<0.40)return;
+ if(clipRock&&_rockCache&&_rockCache.fieldAt&&_rockCache.fieldAt(f.x,f.y)<0.40)return;
  const cx=f.x*T,cy=f.y*T,r=f.r*T;
  ctx.fillStyle=cfg[f.hi?1:0];ctx.globalAlpha=0.92;ctx.beginPath();
  for(let j=0;j<6;j++){const a=f.rot+j/6*Math.PI*2;
@@ -634,6 +634,17 @@ function drawResource(d){
   // T-WEB-94: mountain ore already drawn in the rock pass
   // (drawOreVeins after drawRockField); never an object-layer sprite
   if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8)return;
+  if(ORE_VEIN[d.k]){ // T-WEB-95 ore off rock (edge/legacy node):
+   // flat outcrop patch inside its own cell + flecks, never the
+   // 1.5-tile sprite blob centred on the cell corner (Hu
+   // screenshot: black coal lumps floating on snow / in river)
+   const cx=(d.x+0.5)*T,cy=(d.y+0.55)*T;
+   ctx.fillStyle='rgba(110,100,88,0.9)';ctx.beginPath();
+   ctx.ellipse(cx,cy,T*0.48,T*0.34,0.2,0,7);ctx.fill();
+   ctx.fillStyle='rgba(140,130,114,0.9)';ctx.beginPath();
+   ctx.ellipse(cx-T*0.08,cy-T*0.08,T*0.34,T*0.22,0.2,0,7);ctx.fill();
+   for(const f of oreFlecks(d))drawOreFleck(ORE_VEIN[d.k],f,false);
+   return;}
   const img=ASSETS[d.k];
   if(!img||!img.complete){ // stone has no sprite asset: draw rocks
    // (previously skipped entirely -> stone nodes were invisible)
@@ -659,9 +670,9 @@ function drawResource(d){
     ctx.moveTo(bx-0.4*rr,by-0.05*rr);ctx.lineTo(bx-0.55*rr,by+0.62*rr);ctx.stroke();}
    drawMineralSparkle(d);return;}
   const w=T*1.5,h=w*img.height/img.width;
-  ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();
-  ctx.ellipse(d.x*T,d.y*T,T*0.55,T*0.2,0,0,7);ctx.fill();
-  ctx.drawImage(img,d.x*T-w/2,d.y*T-h+T*0.3,w,h);
+  ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath(); // T-WEB-95 centre in cell, not corner
+  ctx.ellipse((d.x+0.5)*T,(d.y+0.85)*T,T*0.55,T*0.2,0,0,7);ctx.fill();
+  ctx.drawImage(img,(d.x+0.5)*T-w/2,(d.y+0.9)*T-h,w,h);
   drawMineralSparkle(d);}
 function drawCritter(c){const img=ASSETS[c.k];if(!img||!img.complete)return;
   c.t--;if(c.t<=0){c.t=120+Math.random()*200;c.tx=c.x+(Math.random()-0.5)*10;c.ty=c.y+(Math.random()-0.5)*10;}
@@ -2741,7 +2752,16 @@ let _riverCache=null;
 function buildRiverField(){
  const w=snap.w,h=snap.h,ter=snap.terrain||[];
  let F=new Float32Array(w*h);
- for(let i=0;i<w*h;i++)F[i]=ter[i]===6?1:ter[i]===5?0.62:ter[i]===4?0.30:0;
+ // T-CORE-34: desert surface is all sand; sand only feeds the
+ // river field near water (shore), else the whole desert would
+ // polygonise as wet-sand contour blotches (and build huge polys)
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;
+  if(ter[i]===6)F[i]=1;else if(ter[i]===5)F[i]=0.62;
+  else if(ter[i]===4){let near=false;
+   for(let dy=-2;dy<=2&&!near;dy++)for(let dx=-2;dx<=2;dx++){
+    const nx=x+dx,ny=y+dy;
+    if(nx>=0&&ny>=0&&nx<w&&ny<h&&(ter[ny*w+nx]===5||ter[ny*w+nx]===6)){near=true;break;}}
+   F[i]=near?0.30:0;}}
  const blur=src=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++)
    tmp[y*w+x]=(src[y*w+Math.max(0,x-1)]+2*src[y*w+x]
@@ -2886,14 +2906,18 @@ function buildRockField(){
           +0.03*Math.sin(y*2.6+x*0.9+1.3)
           +0.018*Math.sin((x+y)*4.1);};
  const snowMap=snap.map_type==='snow';
+ // T-WEB-95 snow mountain (Hu screenshot): mid layers were
+ // near-white, so the massif interior matched the snowfield and
+ // only the cliff rim showed -- a brown ribbon outline. Snow
+ // belongs on the cap only; slopes stay grey-brown rock.
  const layers=[
-  [0.13,'rgba(172,154,126,0.50)'], // scree apron feather
-  [0.23,'rgba(148,130,106,0.78)'], // scree
+  [0.13,snowMap?'rgba(150,140,128,0.42)':'rgba(172,154,126,0.50)'], // scree apron feather
+  [0.23,snowMap?'rgba(128,118,106,0.72)':'rgba(148,130,106,0.78)'], // scree
   [0.33,'rgba(76,64,52,0.96)'],    // cliff shadow rim
   [0.43,'rgba(119,107,94,0.99)'],  // rock body
-  [0.57,snowMap?'rgba(196,200,204,0.99)':'rgba(133,119,104,0.99)'],
-  [0.71,snowMap?'rgba(226,234,242,0.99)':'rgba(151,138,118,0.99)'],
-  [0.84,snowMap?'rgba(242,246,250,0.99)':'rgba(168,154,132,0.99)']];
+  [0.57,snowMap?'rgba(146,142,138,0.99)':'rgba(124,112,98,0.99)'],
+  [0.71,snowMap?'rgba(176,180,182,0.99)':'rgba(138,126,110,0.99)'],
+  [0.84,snowMap?'rgba(234,240,246,0.99)':'rgba(152,140,122,0.99)']]; // snow cap only
  const polys=layers.map(()=>[]),speckles=[];
  const clip=(pts,th)=>{
   const out=[];
@@ -3060,9 +3084,9 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   // 4x3 blocks (overflow cell, no per-tile pattern), rare sparkle
   ctx.fillStyle='#edf2f8';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2); // T-WEB-90 overdraw: fractional tile seams showed as grid lines
   if(x%5===0&&y%4===0&&((x*7+y*11)%3!==0)){const bh=((x*13+y*29)%89)/89;
-   ctx.fillStyle='rgba(175,195,220,0.10)';
+   ctx.fillStyle='rgba(175,195,220,0.05)'; // T-WEB-95 drifts were grey ovals
    ctx.beginPath();ctx.ellipse(px+T*(0.5+bh),py+T*(0.4+bh*0.8),
-    T*(1.3+bh),T*0.42,bh*0.5-0.25,0,7);ctx.fill();}
+    T*(0.9+bh*0.7),T*0.3,bh*0.5-0.25,0,7);ctx.fill();}
   if(hsh<0.16){ctx.fillStyle='rgba(255,255,255,0.9)';
    ctx.beginPath();ctx.arc(px+T*(0.2+hsh*3),py+T*(0.25+hsh*2),
     Math.max(1,T*0.035),0,7);ctx.fill();}}
@@ -3072,15 +3096,25 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
   // straight rim -- edges come from the field, not the grid
   const interior=terrainAt(x-1,y)===8&&terrainAt(x+1,y)===8
    &&terrainAt(x,y-1)===8&&terrainAt(x,y+1)===8;
+  // T-WEB-96 no oval array: hash-jittered irregular rock patches
+  // (block origin offset by hash, polygon radii vary per vertex),
+  // sparse and faint; cracks rare jagged, not chevron rows
   if(interior&&x%4===0&&y%3===0){const bh=((x*17+y*23)%89)/89;
-   ctx.fillStyle=bh<0.5?'rgba(214,200,178,0.13)':'rgba(52,44,36,0.13)';
-   ctx.beginPath();ctx.ellipse(px+T*(0.4+bh*1.6),py+T*(0.3+bh),
-    T*(1.5+bh),T*(0.7+bh*0.5),bh*0.6-0.3,0,7);ctx.fill();}
-  if(interior&&x%3===0&&y%2===0&&hsh<0.6){
-   ctx.strokeStyle='rgba(46,38,30,0.35)';ctx.lineWidth=Math.max(1,T*0.035);
-   ctx.beginPath();ctx.moveTo(px+T*hsh,py-T*0.2);
-   ctx.lineTo(px+T*(0.4+hsh*0.8),py+T*0.7);
-   ctx.lineTo(px+T*(0.2+hsh),py+T*1.2);ctx.stroke();}}
+   if(bh<0.72){const cx=px+T*(bh*3.2-0.6),cy=py+T*(((bh*7)%1)*2.4-0.7);
+   ctx.fillStyle=bh<0.36?'rgba(214,200,178,0.07)':'rgba(52,44,36,0.08)';
+   ctx.beginPath();
+   for(let i=0;i<7;i++){const a=i/7*6.283+bh*3,
+     rr=T*(0.7+((Math.sin(bh*40+i*2.7)+1)/2)*1.3);
+    const vx=cx+Math.cos(a)*rr,vy=cy+Math.sin(a)*rr*0.55;
+    i?ctx.lineTo(vx,vy):ctx.moveTo(vx,vy);}
+   ctx.closePath();ctx.fill();}}
+  if(interior&&hsh<0.10){
+   ctx.strokeStyle='rgba(46,38,30,0.28)';ctx.lineWidth=Math.max(1,T*0.03);
+   ctx.beginPath();let cx2=px+T*(0.2+hsh*6),cy2=py-T*0.3;
+   ctx.moveTo(cx2,cy2);
+   for(let i=0;i<4;i++){cx2+=T*((Math.sin(hsh*90+i*3.1))*0.35);
+    cy2+=T*0.42;ctx.lineTo(cx2,cy2);}
+   ctx.stroke();}}
  else if(tc===3){ // T-WEB-69 road slabs: global staggered courses
   for(let r=0;r<3;r++){const row=y*3+r;
    const rh=((row*41)%83)/83;
@@ -3095,7 +3129,22 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
     ctx.lineTo(px+T*jx,py+T*(r+1)/3);ctx.stroke();}}
   ctx.fillStyle='rgba(90,84,74,0.5)';
   ctx.fillRect(px+T*hsh*0.7,py+T*0.2,T*0.18,T*0.12);}
- // tc 4/5/6 sand+water: drawn by drawWaterField (continuous field)
+ else if(tc===4){ // T-CORE-34 sand surface (desert): seamless
+  // fill + sparse hash-jittered dune ripples spanning tiles,
+  // no per-tile pattern/oval array (T-WEB-96 lesson)
+  ctx.fillStyle='#cdb680';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  if(x%4===0&&y%3===0){const bh=((x*19+y*23)%89)/89;
+   if(bh<0.66){ctx.strokeStyle=bh<0.33?'rgba(150,124,78,0.20)':'rgba(232,214,170,0.28)';
+    ctx.lineWidth=Math.max(1,T*0.05);ctx.beginPath();
+    const ry=py+T*(bh*2.2-0.4);
+    ctx.moveTo(px-T*0.6,ry);
+    ctx.quadraticCurveTo(px+T*(0.6+bh),ry-T*(0.22+bh*0.2),px+T*2.4,ry+T*0.1);
+    ctx.stroke();}}
+  if(hsh<0.12){ctx.fillStyle='rgba(150,124,78,0.35)';
+   ctx.beginPath();ctx.arc(px+T*(0.2+hsh*4),py+T*(0.3+hsh*3),
+    Math.max(1,T*0.04),0,7);ctx.fill();}}
+ // tc 5/6 water: drawn by drawWaterField (continuous field);
+ // shore sand still gets its contour there, tile fill under it
  if(!raw&&(tc===1||tc===2||tc===3))paveJunction(x,y,tc);
 }
 function drawStockpile(x,y,set){ // ground zone, not an object sprite (RimWorld stockpile zone)
@@ -3153,10 +3202,13 @@ function drawObjSprite(x,y,t){
  ctx.drawImage(img,x*T+T/2-s/2,baseY-s*(1-botpad),s,s);
  return true;}
 function objOverlay(x,y,t,o,active){const px=x*T,py=y*T;
- if((t===1||t===17)&&terrainAt(x,y)===7){ // T-WEB-90 snow dusting on canopy
-  ctx.fillStyle='rgba(240,246,252,0.55)';
-  for(const [ox,oy,r] of [[0.38,0.18,0.2],[0.62,0.3,0.16],[0.5,0.08,0.14]]){
-   ctx.beginPath();ctx.ellipse(px+T*ox,py+T*oy-T*0.55,T*r,T*r*0.45,0,0,7);ctx.fill();}}
+ if((t===1||t===17)&&terrainAt(x,y)===7){ // T-WEB-95 snow on canopy (was faint, trees stayed summer-green; bamboo too)
+  ctx.fillStyle='rgba(240,246,252,0.78)';
+  const patches=(o&&o.species==='bamboo')
+   ?[[0.3,-0.9,0.2],[0.55,-1.15,0.22],[0.72,-0.75,0.18],[0.45,-0.5,0.2]]
+   :[[0.3,-0.35,0.3],[0.62,-0.2,0.26],[0.5,-0.62,0.3],[0.42,0.02,0.24],[0.68,0.08,0.2]];
+  for(const [ox,oy,r] of patches){
+   ctx.beginPath();ctx.ellipse(px+T*ox,py+T*oy,T*r,T*r*0.42,0.15,0,7);ctx.fill();}}
  if(active&&[4,14,15,16].includes(t))drawSparks(px+T*0.55,py+T*0.45,animHash(x,y));
  if(t===15&&active){drawFlames(px+T*0.5,py+T*0.55,animHash(x,y),0.5);
   drawSmokePuffs(px+T*0.72,py+T*0.05,animHash(x,y),0.7,false);}
@@ -4420,15 +4472,16 @@ async function loopOnce(){
     window._terrainKey=_tk;
     const tc=document.createElement('canvas');tc.width=snap.w*TILE;tc.height=snap.h*TILE;
     const g=tc.getContext('2d');
-    g.fillStyle='#55663f';g.fillRect(0,0,tc.width,tc.height);
+    const desertMap=snap.map_type==='desert'; // T-CORE-34 base is sand, not grass
+    g.fillStyle=desertMap?'#cdb680':'#55663f';g.fillRect(0,0,tc.width,tc.height);
     const rnd=(a,b)=>{let v=Math.sin(a*127.1+b*311.7)*43758.5453;return v-Math.floor(v)};
     for(let i=0;i<9000;i++){ // grass/dirt blotches
       const x=rnd(i,1)*tc.width,y=rnd(i,2)*tc.height,r=6+rnd(i,3)*26;
-      g.fillStyle=rnd(i,4)>0.72?'rgba(104,86,56,0.20)':(rnd(i,5)>0.5?'rgba(70,92,48,0.25)':'rgba(96,116,64,0.22)');
+      g.fillStyle=desertMap?(rnd(i,4)>0.72?'rgba(150,124,78,0.18)':(rnd(i,5)>0.5?'rgba(205,182,128,0.25)':'rgba(232,214,170,0.22)')):(rnd(i,4)>0.72?'rgba(104,86,56,0.20)':(rnd(i,5)>0.5?'rgba(70,92,48,0.25)':'rgba(96,116,64,0.22)'));
       g.beginPath();g.ellipse(x,y,r,r*0.6,rnd(i,6)*3,0,7);g.fill();}
     for(let i=0;i<2600;i++){ // grass blades speckle
       const x=rnd(i,7)*tc.width,y=rnd(i,8)*tc.height;
-      g.fillStyle=rnd(i,9)>0.5?'rgba(60,84,40,0.5)':'rgba(120,140,80,0.45)';
+      g.fillStyle=desertMap?'rgba(150,124,78,0.4)':(rnd(i,9)>0.5?'rgba(60,84,40,0.5)':'rgba(120,140,80,0.45)');
       g.fillRect(x,y,1.6,3);}
     window._terrain=tc;
   }
@@ -4611,18 +4664,36 @@ async function loopOnce(){
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}});
-  postDraws.push(()=>{ // ruins: dashed outline + label
+  postDraws.push(()=>{ // T-WEB-96 ruins read as ruins, not an
+   // empty dashed box: broken perimeter walls (hash gaps),
+   // interior rubble, kind+charges pill on top
+   const RK={house:'民宅',workshop:'工坊',clinic:'診所',depot:'倉庫',tower:'通訊塔',barracks:'營房',lab:'實驗室'};
    for(const r of (snap.ruins||[])){
     if(!inView(r.x,r.y,8))continue;
-    ctx.save();ctx.strokeStyle='rgba(120,90,60,0.85)';
-    ctx.lineWidth=1.6;ctx.setLineDash([5,4]);
-    ctx.strokeRect(r.x*T+2,r.y*T+2,r.w*T-4,r.h*T-4);
-    ctx.setLineDash([]);
-    if(T>=14){ctx.fillStyle='rgba(46,41,36,0.88)';
-     ctx.font='bold '+Math.max(10,T*0.42)+'px sans-serif';
-     ctx.textAlign='center';
-     ctx.fillText('遺跡'+(r.charges>0?' ·'+r.charges:''),
-      (r.x+r.w/2)*T,(r.y+r.h)*T-3);}
+    const hs=(a,b)=>(((a*31+b*17+r.x*7+r.y*13)%97)/97);
+    ctx.save();
+    ctx.fillStyle='rgba(96,84,70,0.20)';
+    ctx.fillRect(r.x*T,r.y*T,r.w*T,r.h*T);
+    for(let i=0;i<r.w*r.h;i++){const gx=r.x+i%r.w,gy=r.y+(i/r.w|0),h=hs(gx,gy);
+     if(h<0.45)continue; // rubble chunks
+     ctx.fillStyle=h<0.72?'rgba(110,98,84,0.75)':'rgba(80,70,58,0.8)';
+     ctx.beginPath();
+     const cx=(gx+0.25+h*0.5)*T,cy=(gy+0.55+((h*7)%1)*0.3)*T,rr=T*(0.14+h*0.16);
+     ctx.moveTo(cx-rr,cy);ctx.lineTo(cx-rr*0.3,cy-rr*0.8);
+     ctx.lineTo(cx+rr*0.6,cy-rr*0.5);ctx.lineTo(cx+rr,cy);ctx.closePath();ctx.fill();}
+    ctx.fillStyle='rgba(122,106,88,0.95)'; // broken walls
+    const seg=(x,y,w2,h2)=>ctx.fillRect(x*T,y*T,w2*T,h2*T);
+    for(let i=0;i<r.w;i++){if(hs(i,1)>0.3)seg(r.x+i,r.y,1,0.22);
+     if(hs(i,2)>0.35)seg(r.x+i,r.y+r.h-0.22,1,0.22);}
+    for(let i=0;i<r.h;i++){if(hs(3,i)>0.3)seg(r.x,r.y+i,0.22,1);
+     if(hs(4,i)>0.35)seg(r.x+r.w-0.22,r.y+i,0.22,1);}
+    if(T>=14){const label='遺跡・'+(RK[r.kind]||r.kind)
+       +(r.charges>0?' 可拾荒×'+r.charges:' 已拾完');
+     ctx.font='bold '+Math.max(10,T*0.4)+'px sans-serif';
+     const tw=ctx.measureText(label).width+12,lx=(r.x+r.w/2)*T-tw/2,ly=r.y*T-Math.max(16,T*0.62);
+     ctx.fillStyle='rgba(46,41,36,0.88)';ctx.fillRect(lx,ly,tw,Math.max(15,T*0.56));
+     ctx.fillStyle='#f3ece1';ctx.textAlign='center';
+     ctx.fillText(label,(r.x+r.w/2)*T,ly+Math.max(11,T*0.42));}
     ctx.restore();}});
   postDraws.push(()=>{const icons={chop:'砍',gather:'採',mine:'礦',haul:'儲',fetch_water:'水',scavenge:'拾'};
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
@@ -4858,12 +4929,13 @@ async function loopOnce(){
       for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
         const tc=(snap.terrain||[])[y*snap.w+x]||0, ok=mmObj.get(x+','+y);
         const mt=mmTree.get(x+','+y);
-        g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
+        g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1&&tc===7?'#5a6d5e' /* T-WEB-95 snow minimap trees muted */:ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
           :tc===7?'#dfe8f2':tc===8?'#5d5247':tc===1?'#6a5638':'#55663f';
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
+        if((snap.terrain||[])[Math.floor(r.y)*snap.w+Math.floor(r.x)]===8)continue; // T-WEB-95 ore is rock on minimap too
         g.fillStyle=r.kind==='stone'?'rgba(120,120,132,0.45)':'rgba(200,140,60,0.45)'; // T-WEB-90 minimap speckle down
         g.fillRect(r.x*ms-0.5,r.y*ms-0.5,1,1);}
       window._mmCache={canvas:mc,counts:mmCounts,at:mmNow};}
@@ -4970,7 +5042,9 @@ async function loopOnce(){
     snap.events=window._ev;snap.decisions=window._dec;}
   else if(snap.tiles){window._tiles=snap.tiles;snapW=snap.w;snapH=snap.h;window._ev=snap.events;window._dec=snap.decisions;}
   renderResearch(false);
-  const important=/方向改為|方向已清除|命令取消|區域刪除|承諾|兌現|違約|心情瀕臨|餓死|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/; // T-WEB-90 blueprint/build info is not an alert
+  // T-WEB-96 direction/order-cancel is info (history), not a
+  // tracker alert -- three identical direction lines flooded it
+  const important=/承諾|兌現|違約|心情瀕臨|餓死|tech_unlocked|解鎖|難民|商隊遇襲|設備故障|遠征|襲擊|敵對|狼群|refugee|ambush|raid|hostile/; // T-WEB-90 blueprint/build info is not an alert
   // T-WEB-31: blueprint material shortage aggregated per item
   // (one tracker line), not one warning per blueprint cell.
   const matAgg={};
