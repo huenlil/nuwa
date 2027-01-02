@@ -12836,8 +12836,8 @@ func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
 				var col: Color = body.get(nc, body[base_code])
 				var a_edge := 0.75 if strong else 0.55
 				var depth := TILE * (0.62 if strong else 0.45)
-				var ex := (x + 0.5 + d[0] * 0.5) * TILE
-				var ey := (y + 0.5 + d[1] * 0.5) * TILE
+				var ex: float = (x + 0.5 + float(d[0]) * 0.5) * TILE
+				var ey: float = (y + 0.5 + float(d[1]) * 0.5) * TILE
 				var pts := PackedVector2Array()
 				var cols := PackedColorArray()
 				var c_edge := Color(col, a_edge)
@@ -12845,13 +12845,13 @@ func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
 				if d[0] != 0:
 					pts = PackedVector2Array([Vector2(ex, y * TILE),
 						Vector2(ex, (y + 1) * TILE),
-						Vector2(ex - d[0] * depth, (y + 1) * TILE),
-						Vector2(ex - d[0] * depth, y * TILE)])
+						Vector2(ex - float(d[0]) * depth, (y + 1) * TILE),
+						Vector2(ex - float(d[0]) * depth, y * TILE)])
 				else:
 					pts = PackedVector2Array([Vector2(x * TILE, ey),
 						Vector2((x + 1) * TILE, ey),
-						Vector2((x + 1) * TILE, ey - d[1] * depth),
-						Vector2(x * TILE, ey - d[1] * depth)])
+						Vector2((x + 1) * TILE, ey - float(d[1]) * depth),
+						Vector2(x * TILE, ey - float(d[1]) * depth)])
 				cols = PackedColorArray([c_edge, c_edge, c_in, c_in])
 				RenderingServer.canvas_item_add_polygon(ci, pts, cols)
 	# rock strata
