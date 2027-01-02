@@ -388,16 +388,17 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div class="hud" id="syswin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0" id="systitle">系統</h3>
 <div id="sysmsg" style="font-size:12px;min-height:16px"></div><div id="sysbody"></div>
 <button onclick="document.getElementById('syswin').style.display='none'">關閉</button></div>
-<div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:640px;max-width:96vw;overflow:auto"><h3 style="margin:4px 0"> 遠征（多地圖）</h3>
-<h4 style="margin:10px 0 4px">地圖</h4><div id="expmaps"></div>
+<div class="hud" id="expeditionwin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:680px;max-width:96vw;max-height:calc(100dvh - 24px);overflow:auto"><h3 style="margin:4px 0">世界地圖・遠征</h3>
+<canvas id="worldmap" width="640" height="412" style="width:100%;border:2px solid var(--wood);background:#7fa8b8;cursor:pointer" aria-label="世界地圖，點地點選為遠征目的地"></canvas>
+<div id="expsiteinfo" style="font-size:13px;margin:4px 0"></div>
+<h4 style="margin:10px 0 4px">各地圖聚落（衝突／貿易／外交）</h4><div id="expsettlements" style="max-height:170px;overflow:auto"></div>
+<h4 style="margin:10px 0 4px">遠征地點（依旅行時間）</h4><div id="expmaps" style="max-height:180px;overflow:auto"></div>
 <h4 style="margin:10px 0 4px">組隊出發</h4>
 <div id="expmembers"></div>
 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
-<label>目的地 <input id="expdest" placeholder="例：北境廢墟" style="width:130px"></label>
-<label>種子 <input id="expseed" placeholder="數字（空＝隨機）" style="width:130px"></label>
 <span>食物 <span class="billstep"><button aria-label="減少食物" onclick="expSupply('expfood',-1)">−</button><b id="expfood" style="min-width:28px;text-align:center">6</b><button aria-label="增加食物" onclick="expSupply('expfood',1)">＋</button></span></span>
 <span>淨水 <span class="billstep"><button aria-label="減少淨水" onclick="expSupply('expwater',-1)">−</button><b id="expwater" style="min-width:28px;text-align:center">4</b><button aria-label="增加淨水" onclick="expSupply('expwater',1)">＋</button></span></span>
-<button onclick="launchExpedition()"> 發射遠征</button></div>
+<button onclick="launchExpedition()">出發遠征</button></div>
 <div id="expmsg" style="font-size:12px;min-height:16px;color:var(--warn-ink)"></div>
 <h4 style="margin:10px 0 4px">遠征隊</h4><div id="explist"></div>
 <button onclick="document.getElementById('expeditionwin').style.display='none'">關閉</button></div>
@@ -2159,11 +2160,22 @@ const TERRAIN_INFO={
  1:{name:'泥土',desc:'裸露泥土，肥力最高，適合種植。',move:'移動成本 ×1.0'},
  2:{name:'地板',desc:'鋪設的木地板。牆蓋在地板上、拆牆後地板保留。',move:'移動成本 ×0.9'},
  3:{name:'道路',desc:'鋪設的道路，移動最快。',move:'移動成本 ×0.75'},
- 4:{name:'沙地',desc:'鬆軟沙地，走起來慢。',move:'移動成本 ×1.3'},
+ 4:{name:'沙地',desc:'鬆軟沙地，走起來慢。肥力太低不可播種，種植要到綠洲水邊的沃土。',move:'移動成本 ×1.3'},
  5:{name:'淺水（河岸）',desc:'河流淺水岸／池塘：可涉水通過但很慢。站在水邊可取生水（指定取水，或缺淨水時小人自動取水→爐灶淨化）。',move:'移動成本 ×1.6'},
  7:{name:'雪地',desc:'雪原地表積雪：移動較慢，肥力低。',move:'移動成本 ×1.35'},
  8:{name:'山岩',desc:'山脈岩層：不可通行、不可建造（電線可穿岩）。石材與金屬礦脈嵌在岩壁，站在旁邊指定採礦。',move:'不可穿越'},
  6:{name:'深水（河流）',desc:'河流深水：不可通行、不可建造。站在岸邊即可取生水（指定取水），淨化在爐灶用鍋具（生水×2→淨水×2）。',move:'不可穿越'}};
+// T-CORE-35 desert oasis naming: dirt/grass in a desert only
+// exists as the fertile oasis shore, so name it that instead
+// of generic dirt/grassland (Hu: 沙漠還是顯示草地)
+function terrainName(tc){
+ if(snap&&snap.map_type==='desert'){
+  if(tc===1)return '綠洲沃土';
+  if(tc===0)return '綠洲草地';
+  if(tc===5)return '綠洲水源';
+ }
+ return (TERRAIN_INFO[tc]||TERRAIN_INFO[0]).name;
+}
 const ZONE_INFO={
  5:{name:'儲物區',desc:'集中存放資源；點選可設定儲存優先級與物品分類，搬運依優先級入庫。'},
  7:{name:'種植區',desc:'種植區：選作物後小人自動播種、照季節生長、成熟收穫並搬運入庫。'},
@@ -2277,7 +2289,7 @@ function objTitle(o){
  if(o.type==='item')return '物品：'+(STOCK_ZH[o.kind]||o.kind);
  if(o.type==='blueprint')return '藍圖：'+(BP_ZH[o.kind]||o.kind);
  if(o.type==='decor')return DECOR_INFO[o.kind].name;
- if(o.type==='terrain')return TERRAIN_INFO[o.kind].name;
+ if(o.type==='terrain')return terrainName(o.kind);
  if(o.type==='zone')return ZONE_INFO[o.kind].name;
  if(o.kind===1){const ob=(snap&&snap.objects||[]).find(t=>t.x===o.x&&t.y===o.y);
   const nm=TREE_ZH[ob?treeSpecies(ob):treeVariant(o.x,o.y)]||'樹';
@@ -2400,7 +2412,7 @@ function objEnvHtml(o){
  const wtxt=(typeof weatherText==='function'&&snap.weather)?weatherText(snap.weather):'';
  const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
  return '<div class="objenv"><h4>地形／環境</h4>'
-  +(showTerrain?'<div>地形：'+ti.name+(fert>0?'　肥力：'+Math.round(fert*100)+'%':'')+'</div>':'')
+  +(showTerrain?'<div>地形：'+terrainName(tc)+(fert>0?'　肥力：'+Math.round(fert*100)+'%':'')+'</div>':'')
   +(ob?'<div>'+(ob.indoor?' 室內'+(room?'（'+(ROOM_ZH[room.label_key]||room.purpose)+'）':''):' 室外')+'</div>':'')
   +(snap.outdoor_temp!=null?'<div>室外溫度：'+snap.outdoor_temp.toFixed(0)+'°C</div>':'')
   +'</div>';}
@@ -2446,6 +2458,8 @@ function renderObjInfo(){
   const bp=(snap.blueprints||[]).find(b=>!b.done&&b.x===o.x&&b.y===o.y);
    const fert={0:0.7,1:1.0,2:0,3:0,4:0.25,5:0.9,6:0,7:0.15,8:0}[o.kind]??0;
    extra='<div>'+(fert>0?'肥力：'+Math.round(fert*100)+'%':'')
+   +((snap.map_type==='desert'&&o.kind===4)?'（不可播種，至綠洲沃土種植）'
+     :(snap.map_type==='desert'&&(o.kind===0||o.kind===1))?'（綠洲可種植）':'')
    +(items.length?'<br>地面物品：'+items.map(i=>(STOCK_ZH[i.item]||i.item)+' ×'+i.count).join('、'):'')
    +((o.kind===5||o.kind===6)?'<br> 取水：生水 ×'+((snap.water&&snap.water.fetch_yield)||4)+'／次':'')
    +(()=>{const w=(snap.wires||[]).find(w=>w.x===o.x&&w.y===o.y);
@@ -5391,7 +5405,7 @@ cv.addEventListener('contextmenu',e=>{
  const isWater=terrCode===5||terrCode===6;
  if(primary&&!zone&&!loose&&!isWater){gotoSelected(x,y,queue);return;}
  // RW: right-click empty ground with a pawn selected = move there
- const terr=TERRAIN_INFO[(snap.terrain||[])[y*snap.w+x]||0].name;
+ const terr=terrainName((snap.terrain||[])[y*snap.w+x]||0);
  const items=[];
  if(primary)items.push({label:'移動到此處'+who,
    fn:()=>gotoSelected(x,y,queue)});
@@ -6092,9 +6106,13 @@ function renderMissions(){
 // status}] (home + destinations). All fields defensive: core may
 // emit supplies as a map and omit progress (derived from ticks).
 let expSelected=new Set();
-const BIOME_ZH={temperate:'溫帶',forest:'森林',desert:'沙漠',tundra:'苔原',swamp:'沼澤',mountain:'山地',coast:'海岸',plains:'平原',jungle:'叢林',volcanic:'火山',ruins:'廢墟',home:'營地'};
+const BIOME_ZH={temperate:'溫帶',forest:'森林',desert:'沙漠',tundra:'苔原',swamp:'沼澤',wetlands:'濕地',mountain:'山地',highlands:'高地',coast:'海岸',plains:'平原',jungle:'叢林',volcanic:'火山',ruins:'廢墟',riverlands:'河岸',ocean:'海洋',home:'營地'};
+const SITE_KIND_ZH={home:'本營地',ruins:'遺跡',resource:'資源點',outpost:'哨站',cache:'補給藏匿處',settlement:'聚落'};
+const WORLD_TILE_COLORS=['#6f9db3','#d9c9a3','#a9bd7a','#5d7d4a','#e3cf9e','#e8ecec','#8a7a68','#7d9b76'];
+let expSiteId=null;
+let expTarget=null;
 const MAP_STATUS_ZH={home:' 本營地',unexplored:'未探索',explored:'已探索',known:'已知',active:'遠征中'};
-const EXP_STATUS_ZH={travelling:' 前往中',traveling:' 前往中',exploring:' 探索中',returning:'↩ 返回中',completed:' 已完成',recalled:'↩ 已召回',cancelled:'已取消',pending:'待出發',active:'進行中'};
+const EXP_STATUS_ZH={departing:'前往邊界中',travelling:' 前往中',traveling:' 前往中',exploring:' 探索中',returning:'↩ 返回中',completed:' 已完成',recalled:'↩ 已召回',cancelled:'已取消',pending:'待出發',active:'進行中'};
 function openExpeditions(fromBar){const w=document.getElementById('expeditionwin');if(fromBar&&w.style.display==='block'){w.style.display='none';return;}closePanels('expeditionwin');w.style.display='block';renderExpeditions();}
 function expMsg(t){const el=document.getElementById('expmsg');if(el)el.textContent=t;}
 function expSupply(id,d){const el=document.getElementById(id);
@@ -6111,52 +6129,165 @@ function expProgress(e){
  if(e.eta_tick>e.depart_tick&&snap)
   return Math.max(0,Math.min(100,(snap.tick-e.depart_tick)/(e.eta_tick-e.depart_tick)*100));
  return 0;}
-function pickExpMap(name,seed){
- document.getElementById('expdest').value=name||'';
- if(seed!=null)document.getElementById('expseed').value=seed;
- expMsg('已選目的地：'+name);}
+function expSites(){return (snap&&snap.world_map&&snap.world_map.sites)||(snap&&snap.maps)||[];}
+function expSiteById(id){return expSites().find(m=>m.id===id)||null;}
+function pickExpSite(id){
+ expSiteId=id;
+ if(expTarget&&expTarget.site_id!==id)expTarget=null;
+ const site=expSiteById(id);
+ if(site){const n=Math.max(1,expSelected.size);
+  document.getElementById('expfood').textContent=
+   (site.recommended_food||2)*n;
+  document.getElementById('expwater').textContent=
+   (site.recommended_water||2)*n;
+  expMsg('已選目的地：'+site.name+'（單程約 '
+   +(site.travel_days??'?')+' 天，補給已依距離帶入）');}
+ renderExpeditions();}
+function pickExpMap(name,seed){expMsg('已選目的地：'+name);}
+const SETTLE_STANCE_ZH={hostile:'敵對',neutral:'中立',allied:'友好',destroyed:'已摧毀'};
+const EXP_INTENT_ZH={explore:'探索',raid:'攻打',trade:'貿易',diplomacy:'外交'};
+function pickSettlement(id,intent){
+ const st=((snap&&snap.settlements)||[]).find(q=>q.id===id);
+ if(!st||st.destroyed)return;
+ if(st.site_id!=null)pickExpSite(st.site_id);
+ expTarget={settlement_id:id,intent,site_id:st.site_id};
+ expMsg('已選'+EXP_INTENT_ZH[intent]+'目標：'+st.name+'（關係 '+Math.round(st.relation)+'），選好隊員後出發');
+ renderExpeditions();}
+function renderSettlements(){
+ const el=document.getElementById('expsettlements');if(!el)return;
+ const list=(snap&&snap.settlements)||[];
+ el.innerHTML=list.length?list.map(st=>{
+  const on=expTarget&&expTarget.settlement_id===st.id;
+  const col=st.destroyed?'#888':st.stance==='hostile'?'var(--warn-ink)':st.stance==='allied'?'var(--moss-ink)':'inherit';
+  return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border:1.5px solid ${on?'var(--vermillion)':'var(--wood)'};padding:5px 8px;margin:4px 0;background:var(--washi-bright);font-size:13px">`
+   +`<b>${esc(st.name)}</b><span style="color:${col}">${SETTLE_STANCE_ZH[st.stance]||''} 關係 ${Math.round(st.relation)}</span>`
+   +`<span>人口 ${st.population}　軍力 ${Math.round(st.strength)}　財富 ${st.wealth}</span>`
+   +(st.destroyed?'<span style="opacity:.7">廢墟</span>'
+     :['raid','trade','diplomacy'].map(k=>`<button class="tgl${on&&expTarget.intent===k?' on':''}" onclick="pickSettlement(${st.id},'${k}')">${EXP_INTENT_ZH[k]}</button>`).join(''))
+   +'</div>';}).join('')
+  :'<div style="opacity:.8">（尚無聚落資料）</div>';}
 async function launchExpedition(){
  const member_ids=[...expSelected];
- const destination=document.getElementById('expdest').value.trim();
- const seedRaw=document.getElementById('expseed').value.trim();
+ const site=expSiteById(expSiteId);
+ const destination=site?site.name:'';
  const food=Math.max(0,parseInt(document.getElementById('expfood').textContent)||0);
  const clean_water=Math.max(0,parseInt(document.getElementById('expwater').textContent)||0);
  if(member_ids.length<1||member_ids.length>3){expMsg('請選 1–3 名閒置小人');return;}
- if(!destination){expMsg('請輸入目的地名稱（或點地圖「選為目的地」）');return;}
- if(seedRaw&&!/^\d+$/.test(seedRaw)){expMsg('種子要是數字（空＝隨機）');return;}
- const seed=seedRaw?parseInt(seedRaw):Math.floor(Math.random()*1000000000);
+ if(!site){expMsg('請先在世界地圖上點一個地點');return;}
  const stock=(snap&&snap.stock)||{};
  if(food>(stock.food||0)){expMsg('食物庫存不足：需要 '+food+'，庫存 '+(stock.food||0));return;}
  if(clean_water>(stock.clean_water||0)){expMsg('淨水庫存不足：需要 '+clean_water+'，庫存 '+(stock.clean_water||0));return;}
  const busy=member_ids.map(id=>(snap.pawns||[]).find(p=>p.id===id))
   .filter(p=>!p||p.away||p.job);
  if(busy.length){expMsg('所選小人已非閒置，請重新選');renderExpeditions();return;}
- const r=await postJson('/expedition',
-  {op:'launch',member_ids,destination,seed,food,clean_water});
+ const payload={op:'launch',member_ids,site_id:site.id,food,clean_water};
+ if(expTarget){payload.settlement_id=expTarget.settlement_id;payload.intent=expTarget.intent;}
+ const r=await postJson('/expedition',payload);
  if(r&&r.ok===false){expMsg('發射失敗：'+(r.error||'未知錯誤'));return;}
  expSelected=new Set();
- expMsg('遠征已出發：'+destination);
+ expMsg('遠征已出發：'+destination+'（單程約 '+(site.travel_days??'?')+' 天）');
  renderExpeditions();}
 async function recallExpedition(id){
  const r=await postJson('/expedition',{op:'recall',id});
  expMsg(r&&r.ok===false?'召回失敗：'+(r.error||'未知錯誤'):'已召回遠征');
  renderExpeditions();}
+function drawWorldMap(){
+ const cv=document.getElementById('worldmap');
+ if(!cv||!snap||!snap.world_map)return;
+ const wm=snap.world_map,W=wm.width,H=wm.height;
+ const ctx=cv.getContext('2d');
+ const tw=cv.width/W,th=cv.height/H;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  ctx.fillStyle=WORLD_TILE_COLORS[wm.tiles[y*W+x]]||'#999';
+  ctx.fillRect(x*tw,y*th,tw+0.6,th+0.6);}
+ const sites=expSites();
+ // active routes + party markers
+ for(const e of (snap.expeditions||[])){
+  if(!['departing','travelling','exploring','returning']
+      .includes(e.status))continue;
+  if(Array.isArray(e.path)&&e.path.length>1){
+   ctx.strokeStyle='rgba(46,41,36,.65)';ctx.lineWidth=2;
+   ctx.setLineDash([5,4]);ctx.beginPath();
+   e.path.forEach(([x,y],i)=>{const px=(x+0.5)*tw,
+     py=(y+0.5)*th;i?ctx.lineTo(px,py):ctx.moveTo(px,py);});
+   ctx.stroke();ctx.setLineDash([]);}
+  if(e.world_pos){const px=(e.world_pos.x+0.5)*tw,
+    py=(e.world_pos.y+0.5)*th;
+   ctx.fillStyle='#c85a44';ctx.strokeStyle='#fff8ec';
+   ctx.lineWidth=2;ctx.beginPath();
+   ctx.arc(px,py,6,0,7);ctx.fill();ctx.stroke();}}
+ const kindColor={ruins:'#7a4a2b',resource:'#3f6d3a',
+  outpost:'#2b5a7a',cache:'#8a6d1f',settlement:'#6d3a5a'};
+ for(const m of sites){
+  const px=(m.world_x+0.5)*tw,py=(m.world_y+0.5)*th;
+  if(m.status==='home'){
+   ctx.fillStyle='#2e2924';ctx.strokeStyle='#fff8ec';
+   ctx.lineWidth=2;
+   ctx.fillRect(px-6,py-6,12,12);
+   ctx.strokeRect(px-6,py-6,12,12);
+   ctx.fillStyle='#2e2924';ctx.font='bold 13px sans-serif';
+   ctx.fillText('本營地',px+9,py+4);continue;}
+  ctx.fillStyle=kindColor[m.kind]||'#444';
+  ctx.strokeStyle=m.status==='explored'?'#fff8ec':'#2e2924';
+  ctx.lineWidth=m.id===expSiteId?3:1.5;
+  ctx.beginPath();ctx.arc(px,py,m.id===expSiteId?7:5,0,7);
+  ctx.fill();ctx.stroke();
+  if(m.id===expSiteId){
+   ctx.strokeStyle='#c85a44';ctx.lineWidth=2;
+   ctx.beginPath();ctx.arc(px,py,11,0,7);ctx.stroke();
+   ctx.fillStyle='#2e2924';ctx.font='bold 13px sans-serif';
+   ctx.fillText(m.name,px+13,py+4);}}
+ cv.onclick=ev=>{
+  const r=cv.getBoundingClientRect();
+  const gx=(ev.clientX-r.left)/r.width*W-0.5;
+  const gy=(ev.clientY-r.top)/r.height*H-0.5;
+  let best=null,bd=1e9;
+  for(const m of sites){if(m.status==='home')continue;
+   const d=Math.hypot(m.world_x-gx,m.world_y-gy);
+   if(d<bd){bd=d;best=m;}}
+  if(best&&bd<=2.5)pickExpSite(best.id);};}
 function renderExpeditions(){
  if(!snap)return;
  const mapsEl=document.getElementById('expmaps');
  const memEl=document.getElementById('expmembers');
  const listEl=document.getElementById('explist');
  if(!mapsEl||!memEl||!listEl)return;
- const maps=snap.maps||[];
+ const maps=expSites().slice().sort((a,b)=>
+   (a.status==='home'?-1:b.status==='home'?1:
+    (a.travel_ticks??1e9)-(b.travel_ticks??1e9)));
+ if(expSiteId==null||!expSiteById(expSiteId)){
+   const near=maps.find(m=>m.status==='unexplored');
+   if(near)expSiteId=near.id;}
+ const activeSites=new Set((snap.expeditions||[])
+   .filter(e=>['departing','travelling','exploring',
+     'returning'].includes(e.status)).map(e=>e.map_id));
  mapsEl.innerHTML=maps.length?maps.map(m=>{
    const res=Array.isArray(m.known_resources)
     ?m.known_resources.map(k=>itemZh(k)).join('、')
     :Object.entries(m.known_resources||{}).map(([k,v])=>itemZh(k)+'×'+v).join('、');
-   return `<div style="display:flex;gap:6px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:4px 0;font-size:13px">`
-    +`<span style="flex:1"><b>${esc(m.name||'未命名')}</b>　${BIOME_ZH[m.biome]||''}　${MAP_STATUS_ZH[m.status]||''}${res?'　資源：'+esc(res):''}</span>`
-    +(m.status==='home'?'':`<button onclick="pickExpMap('${esc(String(m.name||'').replace(/'/g,''))}',${m.seed??'null'})">選為目的地</button>`)
+   const sel=m.id===expSiteId;
+   const danger=m.danger?'　危險 '+'▲'.repeat(m.danger):'';
+   const trip=m.status==='home'?''
+    :'　單程約 '+(m.travel_days??'?')+' 天';
+   return `<div style="display:flex;gap:6px;align-items:center;border-bottom:1px solid rgba(90,74,58,.3);padding:4px 0;font-size:13px;${sel?'background:rgba(200,90,68,.14)':''}">`
+    +`<span style="flex:1"><b>${esc(m.name||'未命名')}</b>　${SITE_KIND_ZH[m.kind]||''}・${BIOME_ZH[m.biome]||''}　${MAP_STATUS_ZH[m.status]||''}${trip}${danger}${res?'　資源：'+esc(res):''}</span>`
+    +(m.status==='home'?'':activeSites.has(m.id)
+      ?'<span style="font-size:12px">遠征中</span>'
+      :`<button onclick="pickExpSite(${m.id})">${sel?'已選':'選為目的地'}</button>`)
     +'</div>';}).join('')
   :'<div style="font-size:12px;opacity:.8">（尚無地圖清單）</div>';
+ const selSite=expSiteById(expSiteId);
+ const infoEl=document.getElementById('expsiteinfo');
+ if(infoEl)infoEl.innerHTML=selSite
+  ?('目的地 <b>'+esc(selSite.name)+'</b>（'
+    +(SITE_KIND_ZH[selSite.kind]||'')+'・'
+    +(BIOME_ZH[selSite.biome]||'')+'）單程約 '
+    +(selSite.travel_days??'?')+' 天，建議每人食物 '
+    +(selSite.recommended_food??'?')+'／淨水 '
+    +(selSite.recommended_water??'?'))
+  :'點世界地圖上的地點選目的地';
+ drawWorldMap();
+ renderSettlements();
  const idle=p=>p.alive!==false&&!p.away&&!p.job;
  expSelected=new Set([...expSelected].filter(id=>{
    const p=(snap.pawns||[]).find(q=>q.id===id);return p&&idle(p);}));
@@ -6173,7 +6304,7 @@ function renderExpeditions(){
    const canRecall=['travelling','traveling','exploring','returning','active','pending'].includes(e.status);
    return `<div style="border:1.5px solid var(--wood);border-radius:var(--radius-sm);padding:8px;margin:6px 0;background:var(--washi-bright);font-size:13px">`
     +`<b> ${esc(e.name||e.destination||('遠征 #'+e.id))}</b>　${EXP_PHASE_ZH[e.phase||e.status]||esc(e.phase||e.status||'')}`
-    +`　${BIOME_ZH[e.biome]||''}`
+    +`　${BIOME_ZH[e.biome]||''}`+(e.intent&&e.intent!=='explore'?`　${EXP_INTENT_ZH[e.intent]||''}`:'')
     +`<div style="height:8px;background:var(--track);border-radius:4px;margin:5px 0"><div style="height:8px;border-radius:4px;background:var(--moss-ink);width:${pct}%"></div></div>`
     +`<div style="font-size:12px">進度 ${pct}%　成員 ${(e.member_ids||[]).map(pawnNameById).join('、')||'—'}`
     +`　補給 食物 ${sup.food??0}／淨水 ${sup.clean_water??0}`
