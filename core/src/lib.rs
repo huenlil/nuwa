@@ -1115,6 +1115,14 @@ pub struct SocialLogEntry {
     #[serde(default)] pub listener_id: Option<u32>,
     pub topic: String, pub text: String, pub source: String,
     #[serde(default)] pub model: String,
+    /// Group social (T-CORE-39, Hu: 社交除了1v1之外，應該還有
+    /// 對群體，比如同個政黨，工作群組): when a gathering talks
+    /// as a group, kind is "faction" | "work", id is the faction
+    /// or work-group id, participant_ids lists every pawn present
+    /// (speaker included). Empty for ordinary 1v1 chat.
+    #[serde(default)] pub group_kind: String,
+    #[serde(default)] pub group_id: String,
+    #[serde(default)] pub participant_ids: Vec<u32>,
 }
 /// Player-as-commander dialogue (Hu 2026-12-29): the player talks
 /// to a settler as a distant commander over comms. Core decides the
@@ -8614,6 +8622,318 @@ impl Sim {
     /// (T-CORE-17): both alive, awake, not drafted/prisoner/away/
     /// downed, neither in combat, per-pawn cooldown, deterministic
     /// chance scaled by extraversion.
+
+    // ---------- group social (T-CORE-39) ----------
+    // Hu: 社交除了1v1之外，應該還有對群體，比如同個政黨，
+    // 工作群組. Two group identities ride on systems that
+    // already exist: the emergent political faction
+    // (commander_circle / autonomists / independents) and the
+    // work crew (the pawn's primary work group). A gathering
+    // of present pawns who share one becomes a group
+    // conversation: speaker addresses the group, several
+    // members react, relationships/memory/gossip move for
+    // everyone present -- in-group more, out-group audience
+    // a little (contact), never a fake 1v1 with extras.
+    /// Primary work crew: lowest priority number wins, ties
+    /// break by relevant skill, then WORK_GROUPS order.
+    /// "social" is not a crew. Disabled (0) groups never win
+    /// unless everything is disabled.
+    pub fn primary_work_group(p: &Pawn) -> &'static str {
+        let skill = |g: &str| -> u8 {
+            let names: &[&str] = match g {
+                "construction" => &["construction", "engineering"],
+                "gathering" => &["gathering", "farming"],
+                "production" => &["crafting", "cooking",
+                                   "engineering"],
+                "research" => &["research"],
+                "medical" => &["medical"],
+                _ => &[],
+            };
+            names.iter().map(|n| p.skill_level(n)).max()
+                .unwrap_or(0)
+        };
+        WORK_GROUPS.iter().copied()
+            .filter(|g| *g != "social")
+            .min_by_key(|g| {
+                let prio = p.work_priority(g);
+                (if prio == 0 { 9 } else { prio },
+                 std::cmp::Reverse(skill(g)))
+            }).unwrap_or("hauling")
+    }
+    /// Crew identity right now: the work group of the job in
+    /// hand (working side by side as one crew), else primary.
+    fn effective_work_group(p: &Pawn) -> &'static str {
+        p.job.as_ref()
+            .and_then(|j| action_work_group(&j.action_id))
+            .filter(|g| *g != "social")
+            .unwrap_or_else(|| Self::primary_work_group(p))
+    }
+    /// Group identities of a pawn: (kind, id) pairs.
+    fn pawn_group_ids(p: &Pawn) -> Vec<(&'static str, String)> {
+        let mut v = vec![];
+        if let Some(f) = &p.faction {
+            v.push(("faction", f.clone()));
+        }
+        v.push(("work", Self::primary_work_group(p).into()));
+        v
+    }
+    fn group_member_ids(&self, kind: &str, id: &str) -> Vec<u32> {
+        self.pawns.iter()
+            .filter(|q| q.alive && !q.prisoner)
+            .filter(|q| match kind {
+                "faction" => q.faction.as_deref() == Some(id),
+                _ => Self::primary_work_group(q) == id,
+            }).map(|q| q.id).collect()
+    }
+    /// Cohesion: mean pairwise (affection+trust)/2 inside the
+    /// group, -100..100. Derived from relationships, so group
+    /// chats visibly raise it and grudges drag it down.
+    fn group_cohesion(&self, members: &[u32]) -> f32 {
+        if members.len() < 2 { return 0.0; }
+        let (mut sum, mut n) = (0.0f32, 0u32);
+        for &a in members {
+            for &b in members {
+                if a == b { continue; }
+                let r = self.rel(a, b);
+                sum += (r.affection + r.trust) / 2.0;
+                n += 1;
+            }
+        }
+        if n == 0 { 0.0 } else { sum / n as f32 }
+    }
+    fn group_label(&self, kind: &str, id: &str) -> String {
+        let key = if kind == "faction" {
+            format!("faction.{id}")
+        } else { format!("work.{id}") };
+        let label = self.locale.tr(&key);
+        if label != key { return label; }
+        // locale not loaded yet (host loads it): built-in
+        // fallback so a group line never shows a raw id
+        let zh = self.locale.lang.starts_with("zh");
+        match (id, zh) {
+            ("commander_circle", true) => "指揮官圈".into(),
+            ("commander_circle", false) => "Commander Circle".into(),
+            ("autonomists", true) => "自治派".into(),
+            ("autonomists", false) => "Autonomists".into(),
+            ("independents", true) => "獨立派".into(),
+            ("independents", false) => "Independents".into(),
+            ("construction", true) => "建造".into(),
+            ("hauling", true) => "搬運".into(),
+            ("gathering", true) => "採集".into(),
+            ("production", true) => "生產".into(),
+            ("research", true) => "研究".into(),
+            ("medical", true) => "醫療".into(),
+            ("animals", true) => "動物".into(),
+            _ => id.to_string(),
+        }
+    }
+    /// Every faction / work crew with >=2 members, for clients.
+    pub fn social_groups_snapshot(&self) -> Vec<serde_json::Value> {
+        let mut out = vec![];
+        let mut seen: Vec<(&str, String)> = vec![];
+        for p in self.pawns.iter().filter(|q| q.alive) {
+            for (kind, id) in Self::pawn_group_ids(p) {
+                if seen.iter().any(|(k, i)| *k == kind && *i == id) {
+                    continue;
+                }
+                seen.push((kind, id.clone()));
+                let members = self.group_member_ids(kind, &id);
+                if members.len() < 2 { continue; }
+                let avg = |f: &dyn Fn(&Pawn) -> f32| -> f32 {
+                    members.iter().filter_map(|mid| self.pawns
+                        .iter().find(|q| q.id == *mid)).map(f)
+                        .sum::<f32>() / members.len() as f32 };
+                out.push(serde_json::json!({
+                    "kind": kind, "id": id,
+                    "label": self.group_label(kind, &id),
+                    "members": members,
+                    "member_names": members.iter().filter_map(|mid|
+                        self.pawns.iter().find(|q| q.id == *mid)
+                            .map(|q| q.name.clone()))
+                        .collect::<Vec<_>>(),
+                    "cohesion": self.group_cohesion(&members),
+                    "avg_mood": avg(&|q| q.mood),
+                    "avg_belonging": avg(&|q| q.belonging),
+                }));
+            }
+        }
+        out
+    }
+    fn pawn_groups_json(&self, p: &Pawn) -> Vec<serde_json::Value> {
+        Self::pawn_group_ids(p).into_iter().map(|(kind, id)| {
+            let members = self.group_member_ids(kind, &id);
+            serde_json::json!({
+                "kind": kind, "id": id,
+                "label": self.group_label(kind, &id),
+                "members": members.len(),
+                "cohesion": self.group_cohesion(&members),
+            })
+        }).collect()
+    }
+    /// Group conversation at a gathering (T-CORE-39). Speaker
+    /// addresses the group; up to two members reply out loud;
+    /// everyone present gains belonging/entertainment, learns
+    /// the topic (gossip spreads to the whole gathering, not
+    /// one listener), remembers it, and moves relationships
+    /// with the speaker -- in-group members more than the
+    /// out-group audience. No invitations/job yanks: like
+    /// ambient chat, a gathering never hijacks work.
+    fn group_social_completed(&mut self, pi: usize,
+                              participants: &[usize],
+                              kind: &str, id: &str) {
+        if participants.len()
+            < self.params.social.group_min_participants.max(1) {
+            return;
+        }
+        let sp = self.params.social.clone();
+        let speaker_id = self.pawns[pi].id;
+        let zh = self.locale.lang.starts_with("zh");
+        // survival anxiety still dominates a gathering
+        let topic = if self.stock_of("clean_water") <= 0 {
+            "topic.water_shortage".to_string()
+        } else if self.total_edible_stock() <= 0 {
+            "topic.food_shortage".to_string()
+        } else if kind == "faction" {
+            "topic.group_faction".to_string()
+        } else { "topic.group_work".to_string() };
+        let label = self.group_label(kind, id);
+        let line = if topic.starts_with("topic.group") {
+            let variants: &[&str] = match (kind, zh) {
+                ("faction", true) => &[
+                    "我們{group}的想法，得讓大家聽見。",
+                    "{group}這邊先說一句：日子要一起過，話也要一起說。",
+                    "站在{group}的立場，我把話放這裡了。"],
+                ("faction", false) => &[
+                    "We in {group} should be heard.",
+                    "Speaking for {group}: we live together, we talk together.",
+                    "From where {group} stands, here is my say."],
+                (_, true) => &[
+                    "我們{group}組的，今天把活兒排順一點。",
+                    "{group}組的都聽著：互相搭把手，別一個人硬撐。",
+                    "咱們{group}組聚一起，說說手邊的事。"],
+                (_, false) => &[
+                    "Our {group} crew should line the work up.",
+                    "{group} crew, listen: lend each other a hand.",
+                    "Good, the {group} crew is together. Let us talk shop."],
+            };
+            let idx = ((self.tick / 37) as usize + pi)
+                % variants.len();
+            variants[idx].replace("{group}", &label)
+        } else {
+            self.template_line(pi, participants.first().copied(),
+                               &topic)
+        };
+        let mut participant_ids: Vec<u32> = vec![speaker_id];
+        participant_ids.extend(participants.iter()
+            .map(|&j| self.pawns[j].id));
+        let first_listener = participants.first()
+            .map(|&j| self.pawns[j].id);
+        self.record_speech_group(pi, first_listener, &topic, line,
+                                 kind, id, &participant_ids);
+        self.emit("group_social", Some(speaker_id),
+                  &[("group_kind", kind.into()),
+                    ("group", id.into()),
+                    ("topic", topic.clone()),
+                    ("participants",
+                     participant_ids.len().to_string())]);
+        // speaker gains most; focus = first in-group member
+        let in_group = |sim: &Self, j: usize| -> bool {
+            let q = &sim.pawns[j];
+            if kind == "faction" {
+                q.faction.as_deref() == Some(id)
+            } else {
+                Self::effective_work_group(q) == id
+                    || Self::primary_work_group(q) == id
+            }
+        };
+        if let Some(&j) = participants.iter()
+            .find(|&&j| in_group(self, j))
+            .or_else(|| participants.first()) {
+            let lid = self.pawns[j].id;
+            self.set_social_focus(pi, lid);
+            self.set_social_focus(j, speaker_id);
+        }
+        self.pawns[pi].belonging = (self.pawns[pi].belonging
+            + sp.group_belonging + sp.group_in_belonging_bonus)
+            .min(100.0);
+        self.pawns[pi].entertainment =
+            (self.pawns[pi].entertainment + 10.0).min(100.0);
+        self.pawns[pi].knowledge.insert(topic.clone());
+        // up to two audible replies: first in-group member and
+        // (if present) one out-group voice, so a mixed gathering
+        // is visibly not an echo chamber of one.
+        let mut repliers: Vec<usize> = vec![];
+        if let Some(&j) = participants.iter()
+            .find(|&&j| in_group(self, j)) {
+            repliers.push(j);
+        }
+        if let Some(&j) = participants.iter()
+            .find(|&&j| !in_group(self, j)) {
+            repliers.push(j);
+        }
+        if repliers.is_empty() {
+            if let Some(&j) = participants.first() {
+                repliers.push(j);
+            }
+        }
+        for &j in &repliers {
+            let reply = match (in_group(self, j), zh) {
+                (true, true) => "說得對，我們是一夥的。",
+                (true, false) => "Right. We are in this together.",
+                (false, true) => "我聽到了，說來聽聽。",
+                (false, false) => "I hear you. Go on.",
+            };
+            self.record_speech_group(j, Some(speaker_id), &topic,
+                                     reply.into(), kind, id,
+                                     &participant_ids);
+        }
+        // everyone present: needs, knowledge, memory, relations
+        for &j in participants {
+            let member_id = self.pawns[j].id;
+            let inside = in_group(self, j);
+            self.pawns[j].belonging = (self.pawns[j].belonging
+                + sp.group_belonging
+                + if inside { sp.group_in_belonging_bonus }
+                  else { 0.0 }).min(100.0);
+            self.pawns[j].entertainment =
+                (self.pawns[j].entertainment + 8.0).min(100.0);
+            self.pawns[j].knowledge.insert(topic.clone());
+            let (aff, trust) = if inside {
+                (sp.group_in_affection, sp.group_in_trust)
+            } else {
+                (sp.group_out_affection, sp.group_out_trust)
+            };
+            for (a, b) in [(speaker_id, member_id),
+                           (member_id, speaker_id)] {
+                let r = self.rel_mut(a, b);
+                r.affection = (r.affection + aff).clamp(-100.0, 100.0);
+                r.trust = (r.trust + trust).clamp(-100.0, 100.0);
+                if kind == "work" && inside {
+                    r.respect = (r.respect + 1.0).clamp(-100.0, 100.0);
+                }
+            }
+            // in-group members also warm toward each other a
+            // little: cohesion is pairwise, not only via speaker
+            if inside {
+                for &k in participants {
+                    if k == j || !in_group(self, k) { continue; }
+                    let other = self.pawns[k].id;
+                    let r = self.rel_mut(member_id, other);
+                    r.affection = (r.affection + aff * 0.5)
+                        .clamp(-100.0, 100.0);
+                }
+            }
+            self.remember_social(member_id, Some(speaker_id),
+                "group_chat", &topic,
+                &format!("{kind}:{id}"),
+                if inside { 35.0 } else { 15.0 }, 30.0, "direct");
+            self.pawns[j].last_chat_tick = self.tick;
+        }
+        self.remember_social(speaker_id, first_listener,
+            "group_chat", &topic, &format!("{kind}:{id}"),
+            35.0, 30.0, "direct");
+        self.pawns[pi].last_chat_tick = self.tick;
+    }
     fn tick_ambient_social(&mut self) {
         let sp = self.params.social.clone();
         for i in 0..self.pawns.len() {
@@ -8631,7 +8951,9 @@ impl Sim {
             }
             let (px, py) = (p.x, p.y);
             let room = self.room_id_at(px, py);
-            let partner = (0..self.pawns.len())
+            // everyone actually present (conditions first):
+            // beside the speaker, or sharing the room
+            let mut present: Vec<usize> = (0..self.pawns.len())
                 .filter(|&j| {
                     if j == i { return false; }
                     let q = &self.pawns[j];
@@ -8651,10 +8973,10 @@ impl Sim {
                         || (room >= 0
                             && self.room_id_at(q.x, q.y) == room
                             && d <= sp.ambient_room_radius)
-                })
-                .min_by_key(|&j| (self.pawns[j].x - px).abs()
-                    + (self.pawns[j].y - py).abs());
-            let Some(j) = partner else { continue };
+                }).collect();
+            present.sort_by_key(|&j| (self.pawns[j].x - px).abs()
+                + (self.pawns[j].y - py).abs());
+            let Some(&j) = present.first() else { continue };
             let d = (self.pawns[j].x - px).abs()
                 + (self.pawns[j].y - py).abs();
             let ext = self.pawns[i].attr.as_ref()
@@ -8663,9 +8985,57 @@ impl Sim {
             let mut chance = sp.ambient_chance
                 * (1.0 + ext / 100.0);
             if d > sp.ambient_radius { chance *= 0.6; } // same room
+            // T-CORE-39 group social: if enough of the people
+            // present share the speaker's faction (政黨) or work
+            // crew (工作群組), the gathering talks as a group --
+            // shared members first, other present pawns join as
+            // audience. Otherwise ordinary 1v1 ambient chat.
+            let speaker_faction = self.pawns[i].faction.clone();
+            let speaker_crew = Self::effective_work_group(
+                &self.pawns[i]);
+            let same_faction: Vec<usize> = present.iter().copied()
+                .filter(|&k| speaker_faction.is_some()
+                    && self.pawns[k].faction == speaker_faction)
+                .collect();
+            let same_crew: Vec<usize> = present.iter().copied()
+                .filter(|&k| Self::effective_work_group(
+                        &self.pawns[k]) == speaker_crew
+                    || Self::primary_work_group(&self.pawns[k])
+                        == speaker_crew)
+                .collect();
+            let min_participants =
+                sp.group_min_participants.max(1);
+            let group: Option<(&str, String, Vec<usize>)> =
+                if same_faction.len() >= min_participants {
+                    Some(("faction",
+                          speaker_faction.clone().unwrap(),
+                          same_faction))
+                } else if same_crew.len() >= min_participants {
+                    Some(("work", speaker_crew.to_string(),
+                          same_crew))
+                } else { None };
+            if group.is_some() {
+                chance += sp.group_chance_bonus;
+            }
             if Self::det_frac(0x50C1A1, self.pawns[i].id as u64,
-                              self.tick / 25) < chance {
-                self.socialize_completed_ambient(i, j);
+                              self.tick / 25) >= chance {
+                continue;
+            }
+            match group {
+                Some((kind, id, shared)) => {
+                    let cap = sp.group_max_participants.max(1);
+                    let mut participants: Vec<usize> = shared;
+                    for &k in &present {
+                        if participants.len() >= cap { break; }
+                        if !participants.contains(&k) {
+                            participants.push(k);
+                        }
+                    }
+                    participants.truncate(cap);
+                    self.group_social_completed(i, &participants,
+                                                kind, &id);
+                }
+                None => self.socialize_completed_ambient(i, j),
             }
         }
     }
@@ -9647,7 +10017,33 @@ impl Sim {
         self.pawns[pi].last_topic = topic.into();
         self.social_log.push(SocialLogEntry { tick: self.tick,
             pawn_id: pid, listener_id, topic: topic.into(), text,
-            source: source.into(), model: model.into() });
+            source: source.into(), model: model.into(),
+            group_kind: String::new(), group_id: String::new(),
+            participant_ids: vec![] });
+        if self.social_log.len() > 100 {
+            self.social_log.drain(..self.social_log.len() - 100);
+        }
+    }
+    /// Group variant of record_speech (T-CORE-39): the log entry
+    /// carries the group identity + everyone present, so clients
+    /// can show "speaker -> 自治派（4人）" instead of a fake 1v1.
+    fn record_speech_group(&mut self, pi: usize,
+                           listener_id: Option<u32>,
+                           topic: &str, text: String,
+                           group_kind: &str, group_id: &str,
+                           participant_ids: &[u32]) {
+        let pid = self.pawns[pi].id;
+        self.pawns[pi].last_speech = Some(Speech {
+            text: text.clone(), tick: self.tick,
+            topic: topic.into(), source: "template".into(),
+            listener_id });
+        self.pawns[pi].last_topic = topic.into();
+        self.social_log.push(SocialLogEntry { tick: self.tick,
+            pawn_id: pid, listener_id, topic: topic.into(), text,
+            source: "template".into(), model: String::new(),
+            group_kind: group_kind.into(),
+            group_id: group_id.into(),
+            participant_ids: participant_ids.to_vec() });
         if self.social_log.len() > 100 {
             self.social_log.drain(..self.social_log.len() - 100);
         }
@@ -12569,6 +12965,9 @@ impl Sim {
             "jealousy": p.jealousy,
             "defiance": p.defiance,
             "faction": p.faction,
+            // T-CORE-39: group identities (faction 政黨 +
+            // work crew 工作群組) with size and cohesion
+            "groups": self.pawn_groups_json(p),
             "is_leader": self.leader_id == Some(p.id),
             "mood_sources": p.mood_sources.iter().map(|(k, v)|
                 serde_json::json!({"key": k, "value": v}))
@@ -12727,6 +13126,7 @@ impl Sim {
             "animals": self.animals_snapshot(),
             "trade": self.trade_snapshot(),
             "factions": self.factions_snapshot(),
+            "social_groups": self.social_groups_snapshot(),
             "blueprint_groups": self.blueprint_groups(),
             "prefabs": prefab_defs(), "blueprint_defs": self.blueprint_defs_snapshot(),
             "rooms": self.rooms(),
@@ -13204,6 +13604,54 @@ mod tests {
         assert!(text.contains(&sim.pawns[1].name), "{text}");
         assert!(text.contains("砍樹"), "{text}");
         assert!(!text.contains("承諾 0"), "{text}");
+    }
+
+    #[test]
+    fn animal_names_render_through_locale() {
+        // T-I18N-03 (Hu: 動物名稱都還沒i18n): {species} was raw
+        // (狩獵rabbit成功) and {animal} was the numeric id.
+        let mut sim = Sim::new_with_size(3, 100, 100);
+        sim.locale = Locale::new("zh-Hant");
+        sim.locale.load(include_str!("../locales/zh-Hant.json"))
+            .unwrap();
+        sim.locale.load_fallback(include_str!("../locales/en.json"))
+            .unwrap();
+        let aid = sim.animals.iter()
+            .find(|a| a.species == "rabbit").map(|a| a.id)
+            .expect("rabbit on map");
+        let ev = |kind: &str, params: &[(&str, String)]| Event {
+            tick: 0, kind: kind.into(), pawn_id: None,
+            params: params.iter()
+                .map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        };
+        let t = sim.render_event(&ev("animal_hunted",
+            &[("species", "rabbit".into()),
+              ("meat", "2".into()), ("leather", "1".into())]));
+        assert!(t.contains("兔子") && !t.contains("rabbit"), "{t}");
+        let t = sim.render_event(&ev("animal_tamed",
+            &[("animal", aid.to_string()),
+              ("species", "rabbit".into())]));
+        assert!(t.contains("兔子"), "{t}");
+        assert!(!t.contains(&aid.to_string()), "{t}");
+        let t = sim.render_event(&ev("animal_product",
+            &[("animal", aid.to_string()),
+              ("item", "egg".into()), ("amount", "1".into())]));
+        assert!(t.contains("兔子") && t.contains("蛋"), "{t}");
+        // unknown species: generic name, never the raw id
+        let t = sim.render_event(&ev("animal_born",
+            &[("species", "dragon".into())]));
+        assert!(!t.contains("dragon"), "{t}");
+        // pawn species param still resolves (pawn_charged)
+        let t = sim.render_event(&ev("pawn_charged",
+            &[("species", "Robot".into())]));
+        assert!(t.contains("機器人") && !t.contains("Robot"), "{t}");
+        // English locale renders English animal names
+        sim.locale = Locale::new("en");
+        sim.locale.load(include_str!("../locales/en.json")).unwrap();
+        let t = sim.render_event(&ev("animal_hunted",
+            &[("species", "rabbit".into()),
+              ("meat", "2".into()), ("leather", "1".into())]));
+        assert!(t.contains("Rabbit"), "{t}");
     }
 
     #[test]
@@ -13690,6 +14138,142 @@ mod tests {
             action_id: "core:treat".into(),
             params: serde_json::json!({}),
             source: "player".into() }).is_err());
+    }
+
+    #[test]
+    fn group_social_faction_and_work_crew() {
+        // T-CORE-39 (Hu): social is not only 1v1 -- a gathering
+        // sharing a faction （政黨） or a work crew （工作群組）
+        // talks as a group: several react, everyone present
+        // remembers/learns, in-group relations move more than
+        // the out-group audience, cohesion is snapshot-visible.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        sim.load_characters(include_str!(
+            "../../mods/characters/characters.json")).unwrap();
+        sim.auto_l2 = false;
+        // stock so survival topics do not dominate
+        sim.items.push(ItemStack { id: 9001, item: "clean_water".into(),
+            count: 50, x: sim.pawns[0].x, y: sim.pawns[0].y,
+            reserved_by: None, freshness: None });
+        sim.items.push(ItemStack { id: 9002, item: "food".into(),
+            count: 50, x: sim.pawns[0].x, y: sim.pawns[0].y,
+            reserved_by: None, freshness: None });
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        // 0 speaker + 1,2 same faction + 3 out-group audience,
+        // all present; rest dead far away
+        for (k, q) in sim.pawns.iter_mut().enumerate() {
+            if k < 4 { q.x = x + k as i32; q.y = y; q.job = None;
+                       q.belonging = 40.0; }
+            else { q.alive = false; }
+        }
+        for k in 0..3 {
+            sim.pawns[k].faction = Some("autonomists".into());
+        }
+        sim.pawns[3].faction = Some("commander_circle".into());
+        let ids: Vec<u32> = sim.pawns[..4].iter()
+            .map(|q| q.id).collect();
+        let cohesion_before = sim.group_cohesion(&ids[..3]);
+        sim.params.social.ambient_chance = 1.0;
+        sim.tick = 25 * 40; // stagger hits pawn 0
+        sim.tick_ambient_social();
+        // group log entry carries identity + all present
+        let entry = sim.social_log.iter()
+            .find(|e| e.group_kind == "faction")
+            .expect("faction group chat logged");
+        assert_eq!(entry.group_id, "autonomists");
+        assert_eq!(entry.participant_ids.len(), 4,
+            "speaker + 2 in-group + 1 audience");
+        assert!(entry.text.contains("Autonomists")
+            || entry.text.contains("自治派"),
+            "line names the group: {}", entry.text);
+        // multiple members reacted out loud
+        let replies = sim.social_log.iter()
+            .filter(|e| e.group_kind == "faction"
+                && e.pawn_id != ids[0]).count();
+        assert!(replies >= 2, "in-group + audience reply");
+        // in-group relations move more than out-group
+        let in_aff = sim.rel(ids[0], ids[1]).affection;
+        let out_aff = sim.rel(ids[0], ids[3]).affection;
+        assert!(in_aff > out_aff && out_aff > 0.0,
+            "in {in_aff} > out {out_aff} > 0");
+        assert!(sim.group_cohesion(&ids[..3]) > cohesion_before,
+            "cohesion rises after group chat");
+        // everyone present: belonging, knowledge, memory, stamp
+        for k in 0..4 {
+            assert!(sim.pawns[k].belonging > 40.0,
+                "participant {k} belonging");
+            assert!(sim.pawns[k].knowledge
+                .contains("topic.group_faction"));
+            assert!(sim.pawns[k].social_memories.iter()
+                .any(|m| m.kind == "group_chat"
+                    && m.detail == "faction:autonomists"));
+            assert_eq!(sim.pawns[k].last_chat_tick, sim.tick);
+        }
+        assert!(sim.pawns[1].belonging > sim.pawns[3].belonging,
+            "in-group belonging bonus");
+        // snapshot: social_groups + pawn groups with cohesion
+        let snap = sim.snapshot();
+        let groups = snap["social_groups"].as_array().unwrap();
+        assert!(groups.iter().any(|g| g["kind"] == "faction"
+            && g["id"] == "autonomists"
+            && g["members"].as_array().unwrap().len() == 3
+            && g["cohesion"].as_f64().unwrap() > 0.0));
+        let p0 = snap["pawns"].as_array().unwrap().iter()
+            .find(|q| q["id"] == ids[0]).unwrap();
+        assert!(p0["groups"].as_array().unwrap().iter()
+            .any(|g| g["kind"] == "faction"));
+        assert!(p0["groups"].as_array().unwrap().iter()
+            .any(|g| g["kind"] == "work"));
+        // work crew: no factions, same primary work group
+        let mut sim2 = Sim::new_with_size(42, 100, 100);
+        sim2.auto_l2 = false;
+        sim2.items.push(ItemStack { id: 9001,
+            item: "clean_water".into(), count: 50,
+            x: sim2.pawns[0].x, y: sim2.pawns[0].y,
+            reserved_by: None, freshness: None });
+        sim2.items.push(ItemStack { id: 9002, item: "food".into(),
+            count: 50, x: sim2.pawns[0].x, y: sim2.pawns[0].y,
+            reserved_by: None, freshness: None });
+        let (x, y) = (sim2.pawns[0].x, sim2.pawns[0].y);
+        for (k, q) in sim2.pawns.iter_mut().enumerate() {
+            if k < 3 {
+                q.x = x + k as i32; q.y = y; q.job = None;
+                q.faction = None;
+                // construction crew: priority 1, rest 4
+                for g in WORK_GROUPS {
+                    q.work_priorities.insert((*g).into(),
+                        if *g == "construction" { 1 } else { 4 });
+                }
+            } else { q.alive = false; }
+        }
+        assert_eq!(Sim::primary_work_group(&sim2.pawns[0]),
+                   "construction");
+        sim2.params.social.ambient_chance = 1.0;
+        sim2.tick = 25 * 40;
+        sim2.tick_ambient_social();
+        let entry = sim2.social_log.iter()
+            .find(|e| e.group_kind == "work")
+            .expect("work crew group chat logged");
+        assert_eq!(entry.group_id, "construction");
+        assert_eq!(entry.participant_ids.len(), 3);
+        assert!(sim2.rel(sim2.pawns[0].id, sim2.pawns[1].id)
+            .respect > 0.0, "crew respect rises");
+        // only one other present: stays 1v1, no group entry
+        let mut sim3 = Sim::new_with_size(42, 100, 100);
+        sim3.auto_l2 = false;
+        let (x, y) = (sim3.pawns[0].x, sim3.pawns[0].y);
+        sim3.pawns[1].x = x + 1; sim3.pawns[1].y = y;
+        for k in 0..2 {
+            sim3.pawns[k].faction = Some("autonomists".into());
+        }
+        for q in sim3.pawns.iter_mut().skip(2) { q.alive = false; }
+        sim3.params.social.ambient_chance = 1.0;
+        sim3.tick = 25 * 40;
+        sim3.tick_ambient_social();
+        assert!(sim3.social_log.iter()
+            .all(|e| e.group_kind.is_empty()),
+            "two pawns is 1v1, not a group");
+        assert!(!sim3.social_log.is_empty());
     }
 
     #[test]
@@ -21789,8 +22373,39 @@ impl Sim {
                 "condition" => Some(format!("condition.{v}")),
                 _ => None,
             };
+            // T-I18N-03: animal names go through locale tables.
+            // {species} is an animal id (rabbit) or pawn species
+            // (Robot); {animal} is a numeric animal id, never shown raw.
+            let animal_text = if k == "species" {
+                let a = self.locale.tr(&format!("animal.{v}"));
+                if a != format!("animal.{v}") { Some(a) } else {
+                    let sp = self.locale.tr(&format!("species.{v}"));
+                    if sp != format!("species.{v}") { Some(sp) }
+                    // unknown animal id: generic name, never raw;
+                    // capitalised pawn species from mods keep theirs
+                    else if v.chars().next()
+                        .map_or(false, |c| c.is_ascii_lowercase()) {
+                        Some(self.locale.tr("animal.unknown"))
+                    } else { None }
+                }
+            } else if k == "animal" {
+                let sp = v.parse::<u32>().ok()
+                    .and_then(|id| self.animals.iter().find(|a| a.id == id))
+                    .map(|a| a.species.clone())
+                    .or_else(|| e.params.get("species").cloned());
+                Some(match sp {
+                    Some(sp) => {
+                        let t = self.locale.tr(&format!("animal.{sp}"));
+                        if t == format!("animal.{sp}") {
+                            self.locale.tr("animal.unknown")
+                        } else { t }
+                    }
+                    None => self.locale.tr("animal.unknown"),
+                })
+            } else { None };
             // T-WEB-91: promisee is a pawn id, never player-visible
-            let text = if matches!(k.as_str(), "promisee" | "other" | "winner" | "loser") {
+            let text = if let Some(t) = animal_text { t }
+            else if matches!(k.as_str(), "promisee" | "other" | "winner" | "loser") {
                 v.parse::<u32>().ok()
                     .and_then(|id| self.pawns.iter()
                         .find(|p| p.id == id))
@@ -33455,6 +34070,8 @@ impl SyncSession {
             ("commitments", serde_json::to_value(&sim.commitments).unwrap_or_default()),
             ("trade", sim.trade_snapshot()),
             ("factions", sim.factions_snapshot()),
+            ("social_groups", serde_json::Value::Array(
+                sim.social_groups_snapshot())),
             ("blueprint_groups", serde_json::to_value(sim.blueprint_groups()).unwrap_or_default()),
             ("material_alerts", serde_json::to_value(sim.material_alerts()).unwrap_or_default()),
             ("zone_alerts", serde_json::to_value(sim.zone_alerts()).unwrap_or_default()),
@@ -34727,7 +35344,34 @@ pub struct SocialParams { pub commitment_fulfill_trust: i16,
     #[serde(default = "default_memory_topic_weight")]
     pub memory_topic_weight: u64,
     #[serde(default = "default_memory_mention_cooldown")]
-    pub memory_mention_cooldown_ticks: u64 }
+    pub memory_mention_cooldown_ticks: u64,
+    /// Group social (T-CORE-39): a gathering becomes a group
+    /// conversation when at least this many OTHER present pawns
+    /// share the speaker's faction or work crew; audience is
+    /// capped so one chat never stamps the whole colony.
+    #[serde(default = "default_group_min_participants")]
+    pub group_min_participants: usize,
+    #[serde(default = "default_group_max_participants")]
+    pub group_max_participants: usize,
+    #[serde(default = "default_group_chance_bonus")]
+    pub group_chance_bonus: f32,
+    /// Belonging each group participant gains (speaker full,
+    /// audience this much; in-group members get the bonus).
+    #[serde(default = "default_group_belonging")]
+    pub group_belonging: f32,
+    #[serde(default = "default_group_in_belonging_bonus")]
+    pub group_in_belonging_bonus: f32,
+    /// Relationship movement speaker<->participant in a group
+    /// chat: in-group (same faction/crew) vs out-group audience
+    /// (contact still warms trust a little, never as much).
+    #[serde(default = "default_group_in_affection")]
+    pub group_in_affection: f32,
+    #[serde(default = "default_group_in_trust")]
+    pub group_in_trust: f32,
+    #[serde(default = "default_group_out_affection")]
+    pub group_out_affection: f32,
+    #[serde(default = "default_group_out_trust")]
+    pub group_out_trust: f32 }
 fn default_assign_interval() -> u64 { 600 }
 fn default_ambient_radius() -> i32 { 3 }
 fn default_ambient_room_radius() -> i32 { 8 }
@@ -34736,6 +35380,15 @@ fn default_ambient_chance() -> f32 { 0.35 }
 fn default_memory_capacity() -> usize { 40 }
 fn default_memory_topic_weight() -> u64 { 6 }
 fn default_memory_mention_cooldown() -> u64 { 1800 }
+fn default_group_min_participants() -> usize { 2 }
+fn default_group_max_participants() -> usize { 5 }
+fn default_group_chance_bonus() -> f32 { 0.15 }
+fn default_group_belonging() -> f32 { 10.0 }
+fn default_group_in_belonging_bonus() -> f32 { 6.0 }
+fn default_group_in_affection() -> f32 { 2.0 }
+fn default_group_in_trust() -> f32 { 1.5 }
+fn default_group_out_affection() -> f32 { 0.5 }
+fn default_group_out_trust() -> f32 { 0.8 }
 fn default_bond_check_interval() -> u64 { 100 }
 fn default_bond_proposal_cooldown() -> u64 { 3600 }
 fn default_cohabit_affection() -> f32 { 45.0 }
@@ -34837,7 +35490,12 @@ impl Default for SocialParams { fn default() -> Self { SocialParams {
     marriage_after_ticks: 10800, grudge_affection: -35.0,
     grudge_trust: -40.0, duel_cooldown_ticks: 7200,
     memory_capacity: 40, memory_topic_weight: 6,
-    memory_mention_cooldown_ticks: 1800 } } }
+    memory_mention_cooldown_ticks: 1800,
+    group_min_participants: 2, group_max_participants: 5,
+    group_chance_bonus: 0.15, group_belonging: 10.0,
+    group_in_belonging_bonus: 6.0, group_in_affection: 2.0,
+    group_in_trust: 1.5, group_out_affection: 0.5,
+    group_out_trust: 0.8 } } }
 
 impl Sim {
     /// Load parameter overrides from a mod JSON (partial allowed).
