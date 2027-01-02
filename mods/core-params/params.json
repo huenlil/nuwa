@@ -392,6 +392,10 @@
     "expired_trust": -6
   },
   "expedition": {
+    "world_width": 56,
+    "world_height": 36,
+    "world_site_count": 18,
+    "ticks_per_world_tile": 420,
     "travel_ticks": 1800,
     "explore_ticks": 1800,
     "max_members": 3,
@@ -414,6 +418,20 @@
     "log_cap": 30,
     "departure_move_interval_ticks": 2,
     "departure_timeout_ticks": 7200
+  },
+  "settlements": {
+    "count": 6,
+    "hostile_threshold": -25,
+    "allied_threshold": 40,
+    "raid_relation_loss": 6,
+    "raid_repelled_strength_loss": 4,
+    "caravan_relation_gain": 2,
+    "expedition_raid_relation_loss": 35,
+    "expedition_trade_relation_gain": 8,
+    "expedition_diplomacy_relation_gain": 12,
+    "recovery_per_day": 1,
+    "regrow_per_day": 0.5,
+    "clash_interval_ticks": 10800
   },
   "combat": {
     "club_range": 1,
