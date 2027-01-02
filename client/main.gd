@@ -9901,11 +9901,13 @@ func _process(delta: float) -> void:
 
 	var mw := float(snap.get("w", 100)) * TILE
 	var mh := float(snap.get("h", 100)) * TILE
-	# T-WEB-97 (Hu: 邊界應該不能卷過去): viewport-aware clamp,
-	# view edge never crosses the map edge; centre if smaller.
+	# T-WEB-97/99 (Hu: 邊界不能卷過去＋留一段捲軸背景):
+	# viewport-aware clamp allowing MAP_MARGIN tiles of scroll
+	# background past the edge, never further; centre if smaller.
 	var half_vp := get_viewport_rect().size * 0.5 / maxf(cam.zoom.x, 0.01)
-	cam.position.x = mw * 0.5 if mw <= half_vp.x * 2.0 else clampf(cam.position.x, half_vp.x, mw - half_vp.x)
-	cam.position.y = mh * 0.5 if mh <= half_vp.y * 2.0 else clampf(cam.position.y, half_vp.y, mh - half_vp.y)
+	var margin := 4.0 * TILE
+	cam.position.x = mw * 0.5 if mw + margin * 2.0 <= half_vp.x * 2.0 else clampf(cam.position.x, half_vp.x - margin, mw - half_vp.x + margin)
+	cam.position.y = mh * 0.5 if mh + margin * 2.0 <= half_vp.y * 2.0 else clampf(cam.position.y, half_vp.y - margin, mh - half_vp.y + margin)
 
 	# CanvasModulate day/night + warm PointLights + particles
 	_update_daynight_and_lights()
@@ -12947,6 +12949,33 @@ func _draw() -> void:
 	var y0 := clampi(int(floor((cam.position.y - half_world.y) / TILE)) - 1, 0, h - 1)
 	var x1 := clampi(int(ceil((cam.position.x + half_world.x) / TILE)) + 1, 0, w - 1)
 	var y1 := clampi(int(ceil((cam.position.y + half_world.y) / TILE)) + 1, 0, h - 1)
+
+	# T-WEB-99 scroll background past the border: table, washi
+	# sheet (3.2 tiles), mounting band, side rollers. Drawn as
+	# strips outside the map rect only (terrain chunks are z-10,
+	# this node draws above them, so never fill over the map).
+	var view_rect := Rect2(cam.position - half_world, half_world * 2.0)
+	var map_rect := Rect2(0, 0, w * TILE, h * TILE)
+	if not map_rect.encloses(view_rect):
+		var sheet := map_rect.grow(3.2 * TILE)
+		var table_col := Color(0.22, 0.19, 0.16)
+		var sheet_col := Color(0.94, 0.89, 0.79)
+		for strip in [Rect2(view_rect.position, Vector2(view_rect.size.x, map_rect.position.y - view_rect.position.y)),
+				Rect2(Vector2(view_rect.position.x, map_rect.end.y), Vector2(view_rect.size.x, view_rect.end.y - map_rect.end.y)),
+				Rect2(Vector2(view_rect.position.x, map_rect.position.y), Vector2(map_rect.position.x - view_rect.position.x, map_rect.size.y)),
+				Rect2(Vector2(map_rect.end.x, map_rect.position.y), Vector2(view_rect.end.x - map_rect.end.x, map_rect.size.y))]:
+			if strip.size.x > 0.0 and strip.size.y > 0.0:
+				draw_rect(strip, table_col)
+				var on_sheet: Rect2 = strip.intersection(sheet)
+				if on_sheet.size.x > 0.0 and on_sheet.size.y > 0.0:
+					draw_rect(on_sheet, sheet_col)
+		draw_rect(sheet.grow(-0.35 * TILE), Color(0.48, 0.36, 0.26), false, TILE * 0.55)
+		draw_rect(sheet.grow(-0.68 * TILE), Color(0.75, 0.62, 0.38, 0.9), false, 2.0)
+		for rx in [sheet.position.x - 0.62 * TILE, sheet.end.x + 0.12 * TILE]:
+			draw_rect(Rect2(rx, sheet.position.y - 0.55 * TILE, TILE * 0.5, sheet.size.y + 1.1 * TILE), Color(0.42, 0.32, 0.21))
+			for ky in [sheet.position.y - 0.55 * TILE, sheet.end.y + 0.55 * TILE]:
+				draw_circle(Vector2(rx + TILE * 0.25, ky), TILE * 0.3, Color(0.18, 0.16, 0.14))
+		draw_rect(map_rect, Color(0.18, 0.16, 0.14, 0.85), false, 2.5)
 
 	# Layer 1: Terrain — organic autotile-equivalent blending
 	# (Godot_spec.md 2.1: never a dead checkerboard / hard straight cut).
