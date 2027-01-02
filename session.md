@@ -305,3 +305,12 @@
 - T-CORE-30（2027-01-02，Muse，未 push；Hu「社交歷程跟影響關係的事件都要被記住，成為話題」）：per-pawn SocialMemory 有界記憶（容量/話題權重/提及冷卻 params 可調），承諾/邀約/聊天/救援治療義肢/組長/派系/俘虜/指揮官對話與同居結婚憎恨決鬥事件皆記錄（雙方非對稱 valence、direct/witnessed/heard）；topic.memory 成為社交話題（具體點名+相對時間 zh/en、回應依 valence、第三者八卦弱化傳遞）；snapshot social_memories+L3 observation+hash+存檔舊檔相容；web inspector「記得的社交歷程」。驗證 cargo 167/167、harness 兩版 220 ALL OK（山地新局快照）、HTTP 實測記憶落地。未 push、未真機。
 - T-WEB-94 認領（2027-01-02）：Hu「礦石還是跟山體分開」，照 RimWorld 礦格即岩壁重做礦石繪製（web 兩版＋Godot），勿 push。
 - T-WEB-94（2027-01-02，Muse，未 push；Hu「礦石還是跟山體分開，參考really設計了沒」）：查 RimWorld 礦格=natural wall 岩壁本身，T-WEB-92 礦袋置中+陰影描邊微光+物件層後畫是分開主因。web 兩版礦石入山體 pass（drawOreVeins 接 drawRockField）、全域座標 fleck 跨格連續、同礦鄰格橋接、scalar field 裁切跟輪廓、去礦袋/描邊/陰影/微光；Godot 2D/2.5D 同步 fleck。harness 兩版 220 ALL OK（山地真快照）、Godot check main/world_25d exit 0、離線渲染自審 your_files/nuwa-ore94-offline.png（非真機）。core 礦節點仍散布單格非 RW 礦脈群，待 Hu 拍板。待 Hu push 批准+iPad 驗礦石外觀。
+
+- T-WEB-95 認領（2027-01-02）：Hu 截圖雪原山體/礦石/警示切邊自審修復，勿 push。
+- T-WEB-95（2027-01-02，Muse，未 push；Hu 截圖雪原山體）：雪山中層近白改雪只在峰頂、坡面岩色；礦分開真根因 resources 格中心 .5 座標使 terrainAt 失效，decorNow floor 正規化後礦入山體 pass，岩外礦扁平露頭；tracker box-sizing 防切右緣；雪堆橢圓降淡、雪冠加強、小地圖降噪；Godot shader 岩層不刷雪。雪原真快照 harness 221x2 ALL OK、Godot check exit 0。待 Hu push 批准+iPad 驗。
+- T-WEB-96 認領（2027-01-02）：Hu 截圖山體橢圓/警示/遺跡自審修復，勿 push；等 T-WEB-95 完成再改 web。
+- T-WEB-96（2027-01-02，Muse，未 push）：山體橢圓陣改不規則岩斑+稀有裂紋+上層收灰、方向改為移出警示 tracker、遺跡改殘垣瓦礫+種類/可拾荒標籤。harness 兩版 222 ALL OK。待 Hu push 批准+iPad 驗。
+- T-CORE-33 認領（2027-01-02）：Hu「遺跡跟山體重複」，遺跡足跡整體避山/水/礦，勿 push。
+- T-CORE-34 認領（2027-01-02）：Hu「沙漠怎麼都是綠地」，沙漠地表修正，勿 push。
+- T-CORE-33（2027-01-02，Muse，未 push；Hu「遺跡跟山體重複」）：遺跡足跡+1環整體避岩/水、足跡避資源才放置（初始近營地方向/半徑/最近清地、其餘隨機+掃描、無清地跳過），孤岩補臂/礦脈鄰格避遺跡。新測試 7型x4seed、cargo 168/168、HTTP mountain 新局 14 遺跡零重疊；harness T-WEB-49 字串斷言 1 FAIL 與本改無關。待 Hu push 批准+iPad 驗。
+- T-CORE-34（2027-01-02，Muse，未 push；Hu「沙漠怎麼都是綠地」）：沙漠地表全轉 Sand（93% 沙、草 0）、植被降+枯木為主、web tc4 沙地繪製+水域 field 沙只認水邊+底層沙色、Godot shader 沙底色。cargo 168/168、harness 223x2 ALL OK（平原快照）、沙漠真快照驗證。待 Hu push 批准+iPad 驗沙漠外觀。

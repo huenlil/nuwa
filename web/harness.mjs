@@ -1284,7 +1284,7 @@ const checks = [
     && html.includes('#events{max-height:118px}')],
   ['T-WEB-22 minimap top-right, alert badge below it',
     html.includes('mx:cv.width-mw-10,my:56')
-    && html.includes('#events{top:176px;right:12px;width:min(250px,34vw);background:transparent')],
+    && html.includes('#events{top:176px;right:max(12px,env(safe-area-inset-right));width:min(250px,34vw);box-sizing:border-box;')],
   ['T-WEB-23/25 panels fully opaque (translucency removed, Hu)',
     html.includes('.hud{background:#F3ECE1}')
     && html.includes('#survivalbar,#bottombar{background:#2E2924}')
@@ -1295,7 +1295,7 @@ const checks = [
     && html.includes('ctx.globalAlpha=1;ctx.drawImage(window._mmCache.canvas')],
   ['T-WEB-25 WoW quest-tracker reminders: transparent, shadowed text',
     html.includes('id="trackerlines"')
-    && html.includes('#events{top:176px;right:12px;width:min(250px,34vw);background:transparent;border:0;box-shadow:none')
+    && html.includes('#events{top:176px;right:max(12px,env(safe-area-inset-right));width:min(250px,34vw);box-sizing:border-box; /* T-WEB-95 tracker not cut at right edge */background:transparent;border:0;box-shadow:none')
     && html.includes('#alertbadge{background:transparent;border:0;box-shadow:none;color:#FFD76A')
     && html.includes('.trackerline{color:#FFF8EC')
     && html.includes('text-shadow:0 1px 2px #000')
@@ -1651,7 +1651,7 @@ const checks = [
     && html.includes('marching-squares style')
     && html.includes('depth colour gradient')
     && html.includes('drawWaterField(); // continuous river/sand under terrain tiles')
-    && html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+    && html.includes('tc 5/6 water: drawn by drawWaterField')],
   ['T-WEB-56 style unified: growing frame no per-cell text, crop stage sprites, facility scale',
     html.includes('T-WEB-56: frame + furrows only, no per-cell text')
     && !html.includes("fillText('種'")
@@ -2537,7 +2537,7 @@ const checks = [
     && html.includes('T-WEB-90 dedupe + corner badge')
     && html.includes('T-WEB-90 minimap speckle down')
     && html.includes('T-WEB-90 above bottombar')
-    && html.includes('T-WEB-90 snow dusting')],
+    && html.includes('T-WEB-95 snow on canopy')],
   ['T-WEB-91 screenshot alert/commitment/river/hint',
     html.includes('T-WEB-91 group count + stock')
     && html.includes("'×'+g.groups+' 組'")
@@ -2554,6 +2554,29 @@ const checks = [
     && html.includes('T-WEB-94 ore is rock, not a drawable')
     && !html.includes('ore pocket: irregular socket blob')
     && !html.includes('half-sunk nuggets clustered')],
+  ['T-WEB-95 snow mountain/ore/tracker screenshot',
+    html.includes('snow cap only')
+    && !html.includes("rgba(226,234,242,0.99)")
+    && html.includes('T-WEB-95 ore off rock')
+    && html.includes('drawOreFleck(ORE_VEIN[d.k],f,false)')
+    && html.includes('centre in cell, not corner')
+    && html.includes('box-sizing:border-box;max-width:100%;overflow-wrap:anywhere')
+    && html.includes('T-WEB-95 snow on canopy')
+    && html.includes('ore is rock on minimap too')
+    && html.includes('x:Math.floor(r.x),y:Math.floor(r.y)')],
+  ['T-WEB-96 mountain ovals/alert flood/ruin box screenshot',
+    html.includes('T-WEB-96 no oval array')
+    && !html.includes("T*(1.5+bh),T*(0.7+bh*0.5)")
+    && html.includes('T-WEB-96 direction/order-cancel is info')
+    && !html.includes('const important=/方向改為')
+    && html.includes('T-WEB-96 ruins read as ruins')
+    && html.includes('可拾荒×')
+    && !html.includes('ruins: dashed outline + label')],
+  ['T-CORE-34 desert surface is sand not green',
+    html.includes('T-CORE-34 sand surface (desert)')
+    && html.includes("const desertMap=snap.map_type==='desert'")
+    && html.includes('T-CORE-34: desert surface is all sand')
+    && !html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
   ['T-CORE-28 mountain silhouette not square',
     html.includes('function drawRockField()')
     && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
