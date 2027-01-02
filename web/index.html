@@ -565,94 +565,75 @@ function drawMineralSparkle(d){
   ctx.stroke();
   ctx.fillStyle=`rgba(255,255,255,${Math.min(1,g.alpha*1.1).toFixed(3)})`;
   ctx.beginPath();ctx.arc(cx,cy,Math.max(1,T*0.035),0,7);ctx.fill();}}
-// T-WEB-92 ore integrated into the mountain (Hu: 礦石應該整合進山體):
-// stone/iron/copper/gold/coal nodes sit in rock terrain (tc 8, core
-// T-CORE-23), so they must read as a mineral vein in the rock face,
-// not a standalone boulder sprite with a drop shadow on flat ground.
-// Drawn flush inside the tile: rock facet planes continuous with the
-// massif, an ore pocket with half-sunk angular nuggets, socket
-// shadow + top facet, cracks radiating into the rock. No sprite, no
-// ground shadow, nothing overflowing the cell. Flat-ground resources
+// T-WEB-94 ore IS the rock (Hu: 礦石還是跟山體分開，參考
+// RimWorld 設計了沒): in RimWorld a mineable ore tile is a
+// natural wall tile -- the same silhouette and rock texture as
+// the mountain around it, ore colour flecked through the stone,
+// and a vein is a cluster of such tiles. T-WEB-92 still drew a
+// centred pocket medallion (socket shadow, outlined nuggets,
+// sparkle) in the object layer on top of the massif, so every
+// node read as an object stuck on the mountain. Now the ore is
+// part of the rock pass: flecks keyed by GLOBAL coordinates (the
+// pattern continues across neighbouring ore tiles, never centred
+// per tile), same-kind neighbours bridged across the shared edge
+// so a cluster reads as one vein, clipped by the same scalar
+// field that shapes the massif (edge ore follows the organic
+// contour, never paints a square), drawn right after
+// drawRockField under the interior rock texture. No pocket, no
+// outline, no shadow, no sparkle. Flat-ground resources
 // (scrap/parts/wreck) keep the sprite path below.
-const ORE_VEIN={stone:['#8f8f98','#bcbcc4','#55555e'],
- iron:['#565d68','#9aa4b2','#30353d'],copper:['#b45a32','#e08a52','#6e3520'],
- gold:['#c9972f','#f2cd6b','#7d5c1a'],coal:['#2b2b31','#5a5a64','#131317']};
+const ORE_VEIN={stone:['#7d7668','#9d9584'],
+ iron:['#5d6167','#8b929c'],copper:['#9c5a36','#c07a4a'],
+ gold:['#b08a34','#d9b45c'],coal:['#33322f','#57554d']};
 function oreHash(x,y,i){const s=Math.sin(x*127.1+y*311.7+i*74.7)*43758.5453;
  return s-Math.floor(s);}
-function drawOreVein(d){
+function oreFrac(d){return (d.max_durability>0&&d.durability!=null)
+ ?Math.max(0.25,Math.min(1,d.durability/d.max_durability)):1;}
+function oreFlecks(d){ // global-coord flecks, harness-testable
+ const frac=oreFrac(d),out=[];
+ for(let gy=0;gy<4;gy++)for(let gx=0;gx<4;gx++){
+  const h=oreHash(d.x*4+gx,d.y*4+gy,7);
+  if(h>0.18+0.78*frac)continue; // density follows remaining node
+  out.push({x:d.x+(gx+0.12+oreHash(d.x*4+gx,d.y*4+gy,8)*0.76)/4,
+   y:d.y+(gy+0.12+oreHash(d.x*4+gx,d.y*4+gy,9)*0.76)/4,
+   r:0.065+oreHash(d.x*4+gx,d.y*4+gy,10)*0.09,
+   hi:h<0.16,rot:oreHash(d.x*4+gx,d.y*4+gy,11)*Math.PI});}
+ return out;}
+function drawOreFleck(cfg,f){
+ // clip by the massif body contour (drawRockField 0.43 layer):
+ // flecks outside the organic silhouette are not rock at all
+ if(_rockCache&&_rockCache.fieldAt&&_rockCache.fieldAt(f.x,f.y)<0.40)return;
+ const cx=f.x*T,cy=f.y*T,r=f.r*T;
+ ctx.fillStyle=cfg[f.hi?1:0];ctx.globalAlpha=0.92;ctx.beginPath();
+ for(let j=0;j<6;j++){const a=f.rot+j/6*Math.PI*2;
+  const rr=r*(0.7+oreHash(Math.round(f.x*4),Math.round(f.y*4),20+j)*0.55);
+  const qx=cx+Math.cos(a)*rr,qy=cy+Math.sin(a)*rr*0.8;
+  j?ctx.lineTo(qx,qy):ctx.moveTo(qx,qy);}
+ ctx.closePath();ctx.fill();ctx.globalAlpha=1;}
+function drawOreVein(d,oreSet){
  const cfg=ORE_VEIN[d.k];if(!cfg)return false;
- const px=d.x*T,py=d.y*T;
- ctx.save();ctx.beginPath();ctx.rect(px,py,T,T);ctx.clip();
- // rock facet planes spanning the whole tile (same palette family as
- // the tc-8 massif body #776b5e, so the cell stays one rock surface)
- const fh=oreHash(d.x,d.y,0);
- ctx.fillStyle=fh<0.5?'rgba(93,82,71,0.55)':'rgba(125,112,96,0.5)';
- ctx.beginPath();ctx.moveTo(px,py+T*(0.25+fh*0.3));
- ctx.lineTo(px+T*(0.45+fh*0.3),py);ctx.lineTo(px+T,py);
- ctx.lineTo(px+T,py+T*(0.3+fh*0.35));ctx.lineTo(px+T*(0.55-fh*0.25),py+T);
- ctx.lineTo(px,py+T);ctx.closePath();ctx.fill();
- ctx.fillStyle='rgba(52,44,36,0.28)';
- ctx.beginPath();ctx.moveTo(px,py+T);ctx.lineTo(px+T*(0.55-fh*0.25),py+T);
- ctx.lineTo(px+T*(0.7-fh*0.2),py+T*0.55);ctx.lineTo(px+T*0.3,py+T*0.8);
- ctx.closePath();ctx.fill();
- // ore pocket: irregular socket blob sunk into the rock face
- const cx=px+T/2,cy=py+T/2;
- for(const [ox,oy,rr,al] of [[0,0,0.44,0.47],[0.16,-0.1,0.3,0.35],[-0.18,0.12,0.28,0.35]]){
-  ctx.fillStyle=cfg[2];ctx.globalAlpha=al;ctx.beginPath();
-  for(let j=0;j<10;j++){const a=j/10*Math.PI*2+fh;
-   const rad=T*rr*(0.8+oreHash(d.x+j,d.y,j)*0.4);
-   const qx=cx+ox*T+Math.cos(a)*rad,qy=cy+oy*T+Math.sin(a)*rad*0.85;
-   j?ctx.lineTo(qx,qy):ctx.moveTo(qx,qy);}
-  ctx.closePath();ctx.fill();ctx.globalAlpha=1;}
- // cracks radiating from the pocket into the surrounding rock
- ctx.strokeStyle='rgba(40,32,24,0.45)';ctx.lineWidth=Math.max(1,T*0.03);
- for(let i=0;i<5;i++){const a=oreHash(d.x,d.y,10+i)*Math.PI*2;
-  const sx=cx+Math.cos(a)*T*0.34,sy=cy+Math.sin(a)*T*0.3;
-  ctx.beginPath();ctx.moveTo(sx,sy);
-  ctx.lineTo(sx+Math.cos(a+0.4)*T*0.2,sy+Math.sin(a+0.4)*T*0.18);
-  ctx.lineTo(sx+Math.cos(a)*T*0.34,sy+Math.sin(a)*T*0.3);ctx.stroke();}
- // half-sunk nuggets clustered in the pocket (golden-angle spiral,
- // centre largest); count follows remaining node
- const frac=(d.max_durability>0&&d.durability!=null)
-  ?Math.max(0.25,Math.min(1,d.durability/d.max_durability)):1;
- const n=Math.round(5+3*frac);
- for(let i=0;i<n;i++){
-  const a=i*2.39996+fh*3,dist=i?T*0.30*Math.sqrt(i/n):0;
-  const bx=cx+Math.cos(a)*dist+(oreHash(d.x,d.y,20+i)-0.5)*T*0.08;
-  const by=cy+Math.sin(a)*dist*0.85+(oreHash(d.x,d.y,30+i)-0.5)*T*0.08;
-  const r=T*(0.16-0.06*i/n+oreHash(d.x,d.y,40+i)*0.045);
-  const rot=oreHash(d.x,d.y,50+i)*Math.PI;
-  const pts=[];for(let j=0;j<7;j++){const aa=rot+j/7*Math.PI*2;
-   const rr=r*(0.75+oreHash(d.x*3+j,d.y*3+i,j)*0.45);
-   pts.push([bx+Math.cos(aa)*rr,by+Math.sin(aa)*rr*0.82]);}
-  // socket shadow: nugget sits IN the rock, not on it
-  ctx.fillStyle='rgba(30,24,18,0.55)';ctx.beginPath();
-  pts.forEach(([qx,qy],j)=>j?ctx.lineTo(qx+r*0.16,qy+r*0.3)
-   :ctx.moveTo(qx+r*0.16,qy+r*0.3));ctx.closePath();ctx.fill();
-  ctx.fillStyle=cfg[0];ctx.beginPath();
-  pts.forEach(([qx,qy],j)=>j?ctx.lineTo(qx,qy):ctx.moveTo(qx,qy));
-  ctx.closePath();ctx.fill();
-  ctx.strokeStyle=cfg[2];ctx.lineWidth=Math.max(1,T*0.028);ctx.stroke();
-  ctx.fillStyle=cfg[1];ctx.beginPath(); // top facet highlight
-  ctx.moveTo(bx-r*0.55,by-r*0.1);ctx.lineTo(bx-r*0.1,by-r*0.62);
-  ctx.lineTo(bx+r*0.45,by-r*0.35);ctx.lineTo(bx+r*0.1,by+r*0.05);
-  ctx.lineTo(bx-r*0.3,by+r*0.02);ctx.closePath();ctx.fill();}
- // mineral speckles trailing into the rock
- ctx.fillStyle=cfg[1];
- for(let i=0;i<10;i++){const a=oreHash(d.x,d.y,60+i)*Math.PI*2;
-  const dist=T*(0.3+oreHash(d.x,d.y,70+i)*0.16);
-  ctx.beginPath();ctx.arc(cx+Math.cos(a)*dist,cy+Math.sin(a)*dist*0.85,
-   Math.max(1,T*0.028),0,7);ctx.fill();}
- // strata highlight so the face catches light like the massif rim
- ctx.strokeStyle='rgba(226,214,192,0.30)';ctx.lineWidth=Math.max(1,T*0.035);
- ctx.beginPath();ctx.moveTo(px,py+T*(0.2+fh*0.25));
- ctx.lineTo(px+T*(0.5+fh*0.2),py+T*(0.12+fh*0.2));
- ctx.lineTo(px+T,py+T*(0.24+fh*0.25));ctx.stroke();
- ctx.restore();
- drawMineralSparkle(d);return true;}
+ for(const f of oreFlecks(d))drawOreFleck(cfg,f);
+ // vein continuity: same-kind neighbour gets flecks straddling
+ // the shared edge, so the cluster is one vein, not per-tile dots
+ for(const [dx,dy] of [[1,0],[0,1]]){
+  if(!oreSet||oreSet.get((d.x+dx)+','+(d.y+dy))!==d.k)continue;
+  for(let i=0;i<3;i++){
+   const t=0.2+i*0.3+(oreHash(d.x*2+dx,d.y*2+dy,30+i)-0.5)*0.14;
+   drawOreFleck(cfg,{x:d.x+0.5+dx*0.5+(dy?(t-0.5):0),
+    y:d.y+0.5+dy*0.5+(dx?(t-0.5):0),
+    r:0.07+oreHash(d.x,d.y,40+i)*0.06,hi:i===1,rot:i});}}
+ return true;}
+function drawOreVeins(){ // rock pass, right after drawRockField
+ const all=decorNow(),oreSet=new Map();
+ for(const d of all)if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8)
+  oreSet.set(d.x+','+d.y,d.k);
+ for(const d of all)
+  if(oreSet.get(d.x+','+d.y)===d.k&&inView(d.x,d.y,1))
+   drawOreVein(d,oreSet);}
 function drawResource(d){
-  // T-WEB-92: mountain ore = vein in rock face, not boulder sprite
-  if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8){drawOreVein(d);return;}
+  // T-WEB-94: mountain ore already drawn in the rock pass
+  // (drawOreVeins after drawRockField); never an object-layer sprite
+  if(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8)return;
   const img=ASSETS[d.k];
   if(!img||!img.complete){ // stone has no sprite asset: draw rocks
    // (previously skipped entirely -> stone nodes were invisible)
@@ -2936,7 +2917,7 @@ function buildRockField(){
     if(vmax<th)return;
     const p=clip(quad,th);
     if(p.length>=3)polys[li].push(p);});}}
- return {layers,polys,speckles};}
+ return {layers,polys,speckles,fieldAt};} // T-WEB-94 ore clip
 function drawRockField(){
  if(!snap.terrain)return;
  let sum=snap.w*100000+snap.h;
@@ -4465,6 +4446,7 @@ async function loopOnce(){
   drawSnowDualGrid(); // T-ART-08 snow/grass dual-grid pilot
   drawWaterField(); // continuous river/sand under terrain tiles
   drawRockField(); // T-CORE-28 organic mountain silhouette
+  drawOreVeins(); // T-WEB-94 ore flecked into the rock, same pass
   window._wallDoorSet=new Set((snap.objects||[]).filter(o=>o.kind===2||o.kind===8||o.kind===40).map(o=>o.x+','+o.y)); // T-WEB-69 junction lookup
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
@@ -4654,8 +4636,9 @@ async function loopOnce(){
      ctx.beginPath();ctx.arc(d.x*T+T*0.24,d.y*T+T*0.24,T*0.21,0,7);ctx.fill();
      ctx.fillStyle='#FFF8EC';ctx.font='bold '+Math.max(9,T*0.34)+'px sans-serif';
      ctx.fillText(icons[d.kind],d.x*T+T*0.24,d.y*T+T*0.36);}});
-  for(const d of decorNow())if(inView(d.x,d.y,1))drawables.push({y:d.y+0.55,
-    fn:()=>drawResource(d)});
+  for(const d of decorNow())if(inView(d.x,d.y,1)
+    &&!(ORE_VEIN[d.k]&&terrainAt(d.x,d.y)===8)) // T-WEB-94 ore is rock, not a drawable
+    drawables.push({y:d.y+0.55,fn:()=>drawResource(d)});
   for(const a of (snap.animals||[]))if(inView(a.x,a.y,1))drawables.push({y:a.y+0.8,
     fn:()=>drawAnimal(a)});
   if(snap.trade&&snap.trade.caravan){
