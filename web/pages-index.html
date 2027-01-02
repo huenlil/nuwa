@@ -371,7 +371,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 <div class="hud" id="dialoguewin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:94vw"><h3 style="margin:4px 0" id="dialoguetitle">指揮官對話</h3><div id="dialoguestatus" style="font-size:12px;opacity:.85"></div><div id="dialoguelog" style="height:240px;overflow:auto;margin:8px 0;line-height:1.6;font-size:13px"></div><div><button onclick="quickDialogue('請去取水補淨水')">請取水補淨水</button><button onclick="quickDialogue('答應我今天把淨水補滿')">答應我補滿淨水</button><button onclick="quickDialogue('你還好嗎？報告狀況')">報告狀況</button><button onclick="quickDialogue('辛苦了，謝謝你')">辛苦了</button></div><div style="display:flex;gap:6px;margin-top:6px"><input id="dialogueinput" placeholder="以指揮官身分說話…（請求／承諾／專注方向，角色可拒絕）" style="flex:1;padding:6px" onkeydown="if(event.key==='Enter')sendDialogue()"><button onclick="sendDialogue()">送出</button><button onclick="document.getElementById('dialoguewin').style.display='none'">關閉</button></div></div>
 <div class="hud" id="events" style="display:none"><button id="alertbadge" onclick="openHistory('events')" title="警示：點擊展開歷史"> 警示</button><div id="trackerlines"></div></div>
 <div class="hud" id="historywin" style="display:none;top:50%;left:50%;transform:translate(-50%,-50%)"><h3 style="margin:4px 0">歷史</h3><div class="histtabs"><button id="histtab-events" onclick="historyTab('events')">事件</button><button id="histtab-decisions" onclick="historyTab('decisions')">決策紀錄</button></div><div id="histevents"><div id="histev"></div></div><div id="histdecisions" style="display:none"><div id="histdec"></div></div><button onclick="document.getElementById('historywin').style.display='none'">關閉</button></div>
-<div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup()" title="關閉" aria-label="關閉"></button><div id="objacts"></div><div id="objinfo"></div></div>
+<div class="hud" id="objpopup"><button id="objpopupx" onclick="closeObjPopup(true)" title="關閉" aria-label="關閉"></button><div id="objacts"></div><div id="objinfo"></div></div>
 <div class="hud" id="archmenu"><div id="archbtns"></div><div id="archhint" style="font-size:12px;opacity:.85;margin-top:4px"></div></div>
 <button id="rotatebtn" title="旋轉預製藍圖" onclick="rotatePrefab()" style="display:none;position:fixed;right:14px;bottom:76px;z-index:31;width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation">⟳</button>
 <div id="placeconfirm" style="display:none;position:fixed;z-index:32;gap:10px"><button id="placeok" title="確認部署於預覽格" onclick="confirmPlace()" style="width:52px;height:52px;border-radius:8px;font-size:28px;line-height:1;touch-action:manipulation;background:var(--moss-ink);color:var(--ink-on-dark);border-color:var(--moss-ink)">✓</button><button id="placecancel" title="取消確認（保留預覽）" onclick="cancelPlaceConfirm()" style="width:52px;height:52px;border-radius:8px;font-size:26px;line-height:1;touch-action:manipulation;background:var(--vermillion-ink);color:var(--ink-on-dark);border-color:var(--vermillion-ink)">✕</button></div>
@@ -829,33 +829,52 @@ function drawAnimal(a){const now=performance.now();
 // T-WEB-41: caravan = merchant + pack animal side by side (Hu:
 // not a lone camel). Merchant uses the generic human sprite, the
 // pack goat carries crates; emoji only as sprite-load fallback.
+// T-WEB-101 one map-label style (caravan/ruin/job target were three
+// different pills, job label scaled with zoom and covered the pawn)
+function drawMapLabel(text,cx,topY,border){
+ const fs=Math.max(11,Math.min(13,T*0.42)); // capped: never zoom-huge
+ ctx.save();ctx.font='bold '+fs+'px sans-serif';ctx.textAlign='center';
+ const w=ctx.measureText(text).width+14,h=fs+8;
+ ctx.fillStyle='rgba(46,41,36,0.88)';rr(cx-w/2,topY,w,h,6);ctx.fill();
+ ctx.strokeStyle=border||THEME.wood;ctx.lineWidth=1.2;ctx.stroke();
+ ctx.fillStyle='#F3ECE1';ctx.fillText(text,cx,topY+fs+1);ctx.restore();
+ return w;}
 function drawCaravan(c){
   const cx=c.x*T+T/2, baseY=c.y*T+T*0.88;
   if(typeof selObj!=='undefined'&&selObj&&selObj.type==='caravan'){
    ctx.strokeStyle='#ffd75e';ctx.lineWidth=2.5;ctx.beginPath();
-   ctx.ellipse(cx,baseY,T*1.25,T*0.24,0,0,7);ctx.stroke();}
+   ctx.ellipse(cx+T*0.1,baseY,T*1.45,T*0.26,0,0,7);ctx.stroke();}
   ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();
-  ctx.ellipse(cx,baseY,T*0.95,T*0.18,0,0,7);ctx.fill();
-  // pack animal (right) with cargo crates on its back
-  const goat=animalSprite('goat','idle')||ASSETS.goat;
-  const gx=cx+T*0.62;
-  if(goat&&goat.complete&&(goat.naturalWidth||goat.width)){
-    const iw=goat.naturalWidth||goat.width,ih=goat.naturalHeight||goat.height;
-    let w=T*1.05,h=w*ih/iw;const maxH=T*1.05;
-    if(h>maxH){h=maxH;w=h*iw/ih;}
-    ctx.drawImage(goat,gx-w/2,baseY-h,w,h);
-    const bw=T*0.34,bh=T*0.3,by=baseY-h*0.82;
-    ctx.fillStyle='#8a6a45';ctx.strokeStyle=THEME.ink;ctx.lineWidth=1;
-    ctx.fillRect(gx-bw-1,by-bh,bw,bh);ctx.strokeRect(gx-bw-1,by-bh,bw,bh);
-    ctx.fillStyle='#a07a4e';
-    ctx.fillRect(gx+1,by-bh*0.85,bw,bh*0.85);ctx.strokeRect(gx+1,by-bh*0.85,bw,bh*0.85);
+  ctx.ellipse(cx+T*0.1,baseY,T*1.25,T*0.2,0,0,7);ctx.fill();
+  // T-WEB-102 (Hu: pack animal wrong size/cargo): full-size pack
+  // donkey (obj_caravan sprite: saddlebags+crates+bedroll strapped
+  // on its back) at 1.65T wide beside the 1.5T merchant; was a
+  // 1.05T goat with two small crates floating over it.
+  const donkey=(typeof OBJSPRITES!=='undefined')?OBJSPRITES.caravan:null;
+  const gx=cx+T*0.55;
+  if(donkey&&donkey.complete&&donkey.naturalWidth){
+    const s=T*1.65; // content ~1.38T long x ~1.44T to cargo top
+    ctx.drawImage(donkey,gx-s/2,baseY-s*0.94,s,s);
   }else{
-    ctx.font=Math.max(14,T*0.9)+'px sans-serif';ctx.textAlign='center';
-    ctx.fillText('',gx,baseY);
-    ctx.font=Math.max(10,T*0.55)+'px sans-serif';
-    ctx.fillText('儲',gx,baseY-T*0.62);}
+    const goat=animalSprite('goat','idle')||ASSETS.goat;
+    if(goat&&goat.complete&&(goat.naturalWidth||goat.width)){
+      const iw=goat.naturalWidth||goat.width,ih=goat.naturalHeight||goat.height;
+      let w=T*1.35,h=w*ih/iw;const maxH=T*1.3;
+      if(h>maxH){h=maxH;w=h*iw/ih;}
+      ctx.drawImage(goat,gx-w/2,baseY-h,w,h);
+      // panniers hang on the flanks, strap over the back
+      const bw=T*0.42,bh=T*0.4,by=baseY-h*0.62;
+      ctx.fillStyle='#8a6a45';ctx.strokeStyle=THEME.ink;ctx.lineWidth=1;
+      ctx.fillRect(gx-bw-2,by,bw,bh);ctx.strokeRect(gx-bw-2,by,bw,bh);
+      ctx.fillStyle='#a07a4e';
+      ctx.fillRect(gx+2,by,bw,bh);ctx.strokeRect(gx+2,by,bw,bh);
+      ctx.strokeStyle='rgba(60,44,28,0.9)';ctx.lineWidth=Math.max(1.5,T*0.05);
+      ctx.beginPath();ctx.moveTo(gx,by-bh*0.35);ctx.lineTo(gx,baseY-h*0.1);ctx.stroke();
+    }else{
+      ctx.font=Math.max(14,T*0.9)+'px sans-serif';ctx.textAlign='center';
+      ctx.fillText('',gx,baseY);}}
   // merchant (left), pawn-sized human sprite
-  const mx=cx-T*0.58;
+  const mx=cx-T*0.72;
   const man=(typeof SPRITES!=='undefined')?SPRITES.male:null;
   if(man&&man.complete&&man.naturalWidth){
     const ph=T*1.5,pw=ph*spriteAspect(man);
@@ -864,13 +883,8 @@ function drawCaravan(c){
     ctx.font=Math.max(14,T*0.95)+'px sans-serif';ctx.textAlign='center';
     ctx.fillText('',mx,baseY);}
   // label pill above the pair, shifted up near blueprints
-  ctx.font='bold '+Math.max(10,T*0.42)+'px sans-serif';ctx.textAlign='center';
   const bpNear=(snap.blueprints||[]).some(b=>!b.done&&Math.abs(b.x-c.x)<=1&&Math.abs(b.y-c.y)<=1);
-  const ly=baseY-T*1.62-(bpNear?T*0.9:0),lx=cx;
-  const tw=ctx.measureText('商隊').width;
-  ctx.fillStyle='#FBF6EC';ctx.fillRect(lx-tw/2-4,ly-Math.max(10,T*0.42),tw+8,Math.max(13,T*0.55));
-  ctx.strokeStyle=THEME.ink;ctx.lineWidth=1;ctx.strokeRect(lx-tw/2-4,ly-Math.max(10,T*0.42),tw+8,Math.max(13,T*0.55));
-  ctx.fillStyle=THEME.ink;ctx.fillText('商隊',lx,ly);}
+  drawMapLabel('商隊',cx,baseY-T*1.78-(bpNear?T*0.9:0)-20);} // T-WEB-101 unified label
 
 // FRAMES/SPRITES images: web/assets-js/frames-sprites.js (T-WEB-01)
 const FRAME_NAMES=["idle", "blink", "walk1", "walk2", "work", "carry", "sleep", "happy", "angry", "sad", "talk", "tired", "eat", "attack", "downed", "sit", "work_back"];
@@ -906,8 +920,8 @@ function itemLabel(k){return itemZh(k)+(ITEM_EN[k]?' ('+ITEM_EN[k]+')':'')}
 const IS_TOUCH=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)||(typeof navigator!=='undefined'&&(navigator.maxTouchPoints||0)>0);
 function fmtDayTime(t){if(t==null||!isFinite(t))return'—';const d=Math.floor(t/3600)+1,h=Math.floor((t%3600)/150);return'第'+d+'天 '+String(h).padStart(2,'0')+':00';}
 function fmtDur(t){if(t==null||!isFinite(t))return'—';t=Math.max(0,t);if(t>=3600)return'約 '+(t/3600).toFixed(1)+' 天';if(t>=150)return'約 '+Math.round(t/150)+' 小時';return'不到 1 小時';}
-const PREFAB_ZH={cabin_simple:'簡化小屋（無電・2人）',cabin2:'小木屋（2人）',cabin4:'四人宿舍',tent_camp:'帳篷營地',kitchen:'廚房',storage:'倉庫',bathroom:'衛浴間',clinic:'醫療間',recreation:'交誼間',workshop:'工作間',farm_plot:'農田',defense_post:'防禦哨'}; // T-CORE-24 rich prefab catalogue
-function prefabZh(id){return PREFAB_ZH[id]||id;}
+const PREFAB_ZH={cabin_simple:'簡化小屋（無電・2人）',cabin2:'小木屋（2人）',cabin4:'四人宿舍',tent_camp:'帳篷營地',kitchen:'廚房',storage:'倉庫',bathroom:'衛浴間',clinic:'醫療間',recreation:'交誼間',workshop:'工作間',farm_plot:'農田',defense_post:'防禦哨',ruin_restore:'遺跡修復'}; // T-CORE-24 rich prefab catalogue
+function prefabZh(id){return PREFAB_ZH[String(id||'').split(':')[0]]||id;}
 function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
  return String(t||'').replace(/^第 \d+ tick /,'').replace(/^tick \d+ /,'')
   .replace(/（期限 (\d+)）/g,(m,n)=>'（期限 '+fmtDayTime(+n)+'）')
@@ -917,7 +931,7 @@ function humanizeEventText(t){ // T-WEB-48: tick/id never player-visible
   .replace(/向 (\d+) 承諾/g,(m,n)=>'向 '+pawnNameById(+n)+' 承諾')
   .replace(/wolves:(\d+),raiders:(\d+)/g,(m,w,r)=>'狼×'+w+(+r?'、襲擊者×'+r:''))
   .replace(/ \(\d+,\d+\)/g,'')
-  .replace(/\b(cabin_simple|cabin2|cabin4|tent_camp|kitchen|storage|bathroom|clinic|recreation|workshop|farm_plot|defense_post)\b/g,(m,id)=>prefabZh(id))
+  .replace(/\b(cabin_simple|cabin2|cabin4|tent_camp|kitchen|storage|bathroom|clinic|recreation|workshop|farm_plot|defense_post|ruin_restore)\b/g,(m,id)=>prefabZh(id))
   .replace(/(\d+)\.\d{4,}(?=\/)/g,'$1');}
 function pawnNameById(id){const q=snap&&(snap.pawns||[]).find(p=>p.id===id);return q?q.name.split('（')[0]:'#'+id}
 function prostheticLabel(x){const k=typeof x==='string'?x:((x&&(x.item||x.kind||x.id))||'');return itemLabel(k)}
@@ -954,7 +968,7 @@ function pickHostile(fx,fy){
 // visual bounds are clickable like every other entity.
 function caravanNow(){return (snap&&snap.trade&&snap.trade.caravan)||null;}
 function pickCaravan(fx,fy){const c=caravanNow();if(!c)return null;
- return (fx>=c.x-0.55&&fx<=c.x+1.7&&fy>=c.y-1.2&&fy<=c.y+1.05)?c:null;}
+ return (fx>=c.x-1.0&&fx<=c.x+1.9&&fy>=c.y-1.35&&fy<=c.y+1.05)?c:null;} // T-WEB-102 bounds
 function drawHostile(h){ // map sprite: icon + red ring + label + HP bar
  const cx=h.x*T+T/2, baseY=h.y*T+T*0.8;
  ctx.save();
@@ -1026,7 +1040,7 @@ function showObjPopup(x,y,sx,sy){
  el.style.left=px+'px';el.style.top=py+'px';
  el.style.maxHeight=Math.min(320,Math.max(120,vh-py-56))+'px';
  el.style.display='block';}
-function closeObjPopup(){selObj=null;selObjs=[];selHostile=null;
+function closeObjPopup(resetCycle){selObj=null;selObjs=[];selHostile=null;if(resetCycle)pickCycle=null;
  objPopupPos=null;objPopupKey=null;
  const el=document.getElementById('objpopup');
  if(el)el.style.display='none';
@@ -1621,14 +1635,12 @@ function drawTargetLine(){
    ctx.beginPath();ctx.moveTo(cx(x1),cy(y1));ctx.lineTo(cx(x2),cy(y2));ctx.stroke();
    ctx.setLineDash([]);ctx.lineWidth=2;
    ctx.strokeRect(x2*T+1,y2*T+1,T-2,T-2);ctx.restore();};
- const label=(x,y,text,color)=>{
-   ctx.save();ctx.font='bold '+Math.max(11,T*0.55)+'px sans-serif';
-   const w=ctx.measureText(text).width+10;
-   ctx.fillStyle='#F3ECE1';
-   rr(cx(x)-w/2,y*T-Math.max(16,T*0.8),w,Math.max(16,T*0.8),8);ctx.fill();
-   ctx.strokeStyle=THEME.wood;ctx.lineWidth=1.5;ctx.stroke();
-   ctx.fillStyle=color;ctx.textAlign='center';
-   ctx.fillText(text,cx(x),y*T-Math.max(16,T*0.8)+Math.max(12,T*0.6));ctx.restore();};
+ const label=(x,y,text,color)=>{ // T-WEB-101 capped pill beside the
+   // target cell (was zoom-scaled, centred over the sleeping pawn's head)
+   const fs=Math.max(11,Math.min(13,T*0.42));
+   ctx.save();ctx.font='bold '+fs+'px sans-serif';
+   const w=ctx.measureText(text).width+14;
+   drawMapLabel(text,x*T+T+w/2+4,y*T+2,color);ctx.restore();};
  const viaDir=!!jt.via_direction;
  seg(cur.x,cur.y,jt.x,jt.y,viaDir?'#b48cff':THEME.vermillion);
  label(jt.x,jt.y,(viaDir?'方向·':'')+jobZh(jt.action)+(jt.carrying?` ${ITEM_ZH[jt.carrying.item]||jt.carrying.item}×${jt.carrying.count}`:''),viaDir?'#6B4FA1':THEME.vermillionInk);
@@ -2127,19 +2139,19 @@ cv.onclick=e=>{
    selObj={type:'caravan',x:caravan.x,y:caravan.y,kind:'caravan',id:caravan.id};
    selHostile=null;selObjs=[];showObjPopup(caravan.x,caravan.y,sx,sy);
    renderObjActs();renderObjInfo();return;}
-  // pawn priority: nearest pawn within reach wins over objects
-  const p=snap.pawns.filter(p=>!p.away&&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-1.2&&fy<=p.y+1.05)
-    .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))[0];
-  if(p){setSel(p.id,e.shiftKey);return}
   if(x<0||y<0||x>=snap.w||y>=snap.h)return;
-  const picked=pickObject(x,y,fx,fy)||{type:'terrain',x,y,kind:(snap.terrain||[])[y*snap.w+x]||0};
-  if(selObj&&selObj.type===picked.type
-     &&((picked.type==='animal'&&selObj.id===picked.id)
-       ||(selObj.x===picked.x&&selObj.y===picked.y
-          &&selObj.kind===picked.kind))){
-    closeObjPopup();return;} // click same target / blank again closes
-  selObj=picked;selHostile=null;selObjs=[];
-  showObjPopup(x,y,sx,sy);renderObjActs();renderObjInfo();
+  // T-WEB-103 (Hu: click cycles objects on the same cell):
+  // pawn > animal > blueprint > object > decor > item >
+  // ruin > zone > terrain; repeated clicks walk the stack,
+  // one more click past the last closes.
+  const stack=pickStack(x,y,fx,fy);
+  const cur=(pickCycle&&pickCycle.x===x&&pickCycle.y===y)
+    ?stack.findIndex(c=>samePick(c,pickCycle.stack[pickCycle.idx])):-1;
+  if(cur>=0&&cur===stack.length-1){
+    pickCycle=null;closeObjPopup();
+    if(stack[cur].type==='pawn'){sel=null;selSet=new Set();follow=null;renderActs();}
+    return;}
+  selectPick(stack[cur+1],stack,x,y,sx,sy,e.shiftKey);
 };
 
 cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
@@ -2163,6 +2175,7 @@ cv.addEventListener('dblclick',e=>{if(!snap||bpMode||moveMode)return;
     renderObjActs();renderObjInfo();}});
 // ---- object / terrain inspector (docs/ui-spec.md: 物件資訊卡) ----
 let selObj=null; // {type:'object'|'decor'|'terrain', x,y,kind}
+let pickCycle=null; // T-WEB-103 same-cell click cycling {x,y,stack,idx}
 const STOCK_ZH={clean_water:' 淨水',food:' 食物',wood:' 木材',parts:' 零件',preserved_food:' 保存食物',raw_water:' 生水',plank:' 木板',saw:' 鋸子',pot:' 鍋具',wrench:' 扳手',stone:' 石材',stone_block:' 石磚',steel:' 鋼材',iron_ore:'鐵礦石',copper_ore:'銅礦石',wire_metal:'銅/鐵/廢金屬',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草',medicine:' 藥品',advanced_medicine:' 進階藥品',meal:' 熟食',cheese:' 起司',meat:' 肉',leather:'皮革',cloth:' 布料',clothing:' 衣物',prosthetic_arm:' 義肢手臂',prosthetic_leg:' 義肢腿',neural_implant:' 神經植入體',arrow:' 箭矢',wire:' 電線'};
 
 // Survival top bar (Hu 2026-12-29): key resources are ALWAYS shown,
@@ -2559,7 +2572,12 @@ function renderObjActs(){
    :c.state==='trading'
     ?'<button onclick="openSystems(\'trade\',true)">交易</button>'
     :`<div style="font-size:12px">${c.state==='leaving'?'商隊離開中，無法交易。':'商隊前往營地中，抵達後可交易。'}</div>`;}
- if(selObj.type==='ruin')h=desBtn('拾荒','scavenge');
+ if(selObj.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===selObj.id);
+  h=((r&&r.charges>0)?desBtn('拾荒','scavenge'):'')
+   +(!r?'':(r.restored||r.habitable)
+     ?'<div style="font-size:12px">已修復，可居住（室內睡覺）。</div>'
+     :r.restoring?'<div style="font-size:12px">修復施工中：補牆、裝門、放睡袋。</div>'
+     :`<button onclick="post('/blueprint',{prefab:'ruin_restore',x:${selObj.x},y:${selObj.y}})">修復居住（補牆／門／睡袋）</button>`);}
  if(selObj.type==='animal')h=desBtn('狩獵','hunt')+desBtn('馴養','tame');
  if(selObj.type==='item')h=desBtn('搬運','haul');
  if(selObj.type==='decor')
@@ -2592,6 +2610,9 @@ function renderObjActs(){
    h+=selObj.kind>=10
      ?`<button onclick="post('/shrink_area',{x:${selObj.x},y:${selObj.y},x2:${selObj.x},y2:${selObj.y}});closeObjPopup()">移除此格區域／指定</button>`
      :`<button onclick="deleteZone(${selObj.x},${selObj.y})">刪除區域（物品保留在地面）</button>`;}
+ if(pickCycle&&pickCycle.stack.length>1
+    &&samePick(selObj,pickCycle.stack[pickCycle.idx]))
+  h=`<button onclick="cyclePick()">同格 ${pickCycle.idx+1}／${pickCycle.stack.length}：${objTitle(selObj)}（再點切換）</button>`+h;
  el.innerHTML=h;
 }
 const YIELD_ZH={raw_water:' 生水',food:' 食物',wood:' 木材',iron_ore:'鐵礦石',copper_ore:'銅礦石',gold_ore:'金礦石',coal:'煤',scrap_metal:'廢金屬',parts:' 零件',stone:' 石材',potato:' 馬鈴薯',rice:' 稻米',herb:' 藥草'};
@@ -2608,8 +2629,9 @@ function objEnvHtml(o){
  const showTerrain=o.type!=='terrain'&&!(o.type==='zone'&&o.kind===7);
  return '<div class="objenv"><h4>地形／環境</h4>'
   +(showTerrain?'<div>地形：'+terrainName(tc)+(fert>0?'　肥力：'+Math.round(fert*100)+'%':'')+'</div>':'')
-  +(ob?'<div>'+(ob.indoor?' 室內'+(room?'（'+(ROOM_ZH[room.label_key]||room.purpose)+'）':''):' 室外')+'</div>':'')
-  +(snap.outdoor_temp!=null?'<div>室外溫度：'+snap.outdoor_temp.toFixed(0)+'°C</div>':'')
+  +((room&&(!ob||ob.indoor))
+    ?'<div>室內（'+(ROOM_ZH[room.label_key]||room.purpose)+'）　溫度 '+(room.temp!=null?room.temp.toFixed(0)+'°C':'—')+'</div>'
+    :'<div>室外'+(snap.outdoor_temp!=null?'　溫度 '+snap.outdoor_temp.toFixed(0)+'°C':'')+'</div>')
   +'</div>';}
 function renderObjInfo(){
  if(!selObj||!snap)return;
@@ -2714,7 +2736,7 @@ function renderObjInfo(){
    +`<br>持有標準電池：${(snap.trade&&snap.trade.batteries)??0}`
    +(goods?`<br>貨物：${goods}`:'')+'</div>';}
  if(o.type==='ruin'){const r=(snap.ruins||[]).find(r=>r.id===o.id);
-  if(r)extra=`<div>領域：${r.domain}<br>剩餘拾荒次數：${r.charges}<br>${r.discovered?'已發現':'未探索'}</div>`;}
+  if(r)extra=`<div>狀態：${(r.restored||r.habitable)?'已修復，可居住':r.restoring?'修復施工中':'破損，未居住'}<br>領域：${{industry:'工業',power:'電力',medical:'醫療',food:'食物',comms:'通訊',defense:'防禦',bio:'生物'}[r.domain]||r.domain}<br>剩餘拾荒次數：${r.charges}<br>${r.discovered?'已發現':'未探索'}</div>`;}
  if(o.type==='animal'){const a=(snap.animals||[]).find(a=>a.id===o.id);
   if(!a){closeObjPopup();return;} // animal gone (dead/left): close cleanly
   o.x=a.x;o.y=a.y; // T-WEB-71 selection tracks the animal, popup follows
@@ -2777,6 +2799,53 @@ function pickObject(x,y,fx,fy){
  if(zone)return{type:'zone',x,y,kind:zone.kind};
  return best;
 }
+// T-WEB-103 same-cell stack, top layer first. Terrain is
+// always last so cycling reaches the ground itself.
+function samePick(a,b){return !!a&&!!b&&a.type===b.type
+ &&a.x===b.x&&a.y===b.y&&String(a.kind)===String(b.kind)
+ &&(a.id==null||b.id==null||String(a.id)===String(b.id));}
+function pickStack(x,y,fx,fy){
+ const out=[];const add=c=>{if(c&&!out.some(o=>samePick(o,c)))out.push(c);};
+ (snap.pawns||[]).filter(p=>p.alive&&!p.away
+   &&Math.abs(p.x+0.5-fx)<=0.85&&fy>=p.y-1.2&&fy<=p.y+1.05)
+  .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))
+  .forEach(p=>add({type:'pawn',x:p.x,y:p.y,kind:'pawn',id:p.id}));
+ (snap.animals||[]).filter(a=>Math.abs(a.x+0.5-fx)<=0.8
+   &&fy>=a.y-0.6&&fy<=a.y+1)
+  .sort((a,b)=>Math.hypot(a.x-fx,a.y-fy)-Math.hypot(b.x-fx,b.y-fy))
+  .forEach(a=>add({type:'animal',x:a.x,y:a.y,kind:a.species,id:a.id}));
+ const bps=(snap.blueprints||[]).filter(b=>!b.done&&b.x===x&&b.y===y);
+ bps.filter(b=>!['floor','road','stockpile','growing','dumping'].includes(b.structure))
+  .forEach(b=>add({type:'blueprint',x,y,kind:b.structure,id:b.id}));
+ const exact=(snap.objects||[]).find(o=>o.x===x&&o.y===y);
+ if(exact)add({type:'object',x,y,kind:exact.kind});
+ bps.filter(b=>['floor','road'].includes(b.structure))
+  .forEach(b=>add({type:'blueprint',x,y,kind:b.structure,id:b.id}));
+ for(const d of decor)if(Math.floor(d.x)===x&&Math.floor(d.y)===y)
+  add({type:'decor',x,y,kind:d.k});
+ (snap.items||[]).filter(i=>i.x===x&&i.y===y)
+  .forEach(i=>add({type:'item',x,y,kind:i.item,id:i.id}));
+ const ru=(snap.ruins||[]).find(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h);
+ if(ru)add({type:'ruin',x,y,kind:ru.kind,id:ru.id});
+ const zone=(snap.zones||[]).find(z=>z.x===x&&z.y===y);
+ if(zone)add({type:'zone',x,y,kind:zone.kind});
+ bps.filter(b=>['stockpile','growing','dumping'].includes(b.structure))
+  .forEach(b=>add({type:'blueprint',x,y,kind:b.structure,id:b.id}));
+ // sprite overhang from a neighbouring cell (tent/tree canopy)
+ const vis=pickObject(x,y,fx,fy);
+ if(vis&&(vis.x!==x||vis.y!==y))add(vis);
+ add({type:'terrain',x,y,kind:(snap.terrain||[])[y*snap.w+x]||0});
+ return out;}
+function selectPick(cand,stack,x,y,sx,sy,shift){
+ pickCycle={x,y,stack,idx:stack.findIndex(c=>samePick(c,cand))};
+ if(cand.type==='pawn'){setSel(cand.id,shift);return;}
+ selObj=cand;selHostile=null;selObjs=[];
+ showObjPopup(x,y,sx,sy);renderObjActs();renderObjInfo();}
+function cyclePick(){
+ if(!pickCycle)return;
+ const {x,y,stack,idx}=pickCycle;
+ if(idx>=stack.length-1){pickCycle=null;closeObjPopup();return;}
+ selectPick(stack[idx+1],stack,x,y,null,null,false);}
 // WASD / arrow keys pan camera (cancels follow), Q/E or +/- zoom
 const camKeys=new Set();
 addEventListener('keydown',e=>{
@@ -4302,6 +4371,16 @@ function weatherText(w){
  if(!kind&&temp===null)return '天氣：—';
  const label=kind?(WEATHER_ZH[kind]||w.kind):'—';
  return '天氣：'+label+(temp!==null?' '+temp.toFixed(1)+'°C':'');}
+// T-WEB-104 (Hu 溫度完全找不到顯示): resident short weather+temp
+// for the topbar clock pill -- the hover title is invisible on
+// touch, so temperature must be always-on next to HH:MM.
+function weatherShort(w){
+ const kind=weatherKind(w);
+ const temp=w&&typeof w.temperature_c==='number'&&isFinite(w.temperature_c)?w.temperature_c
+  :(snap&&typeof snap.outdoor_temp==='number'&&isFinite(snap.outdoor_temp)?snap.outdoor_temp:null);
+ const label=kind?(WEATHER_ZH[kind]||w.kind).trim():'';
+ if(!label&&temp===null)return '';
+ return (label?label+' ':'')+(temp!==null?Math.round(temp)+'°C':'');}
 function weatherFxKind(w){
  const k=weatherKind(w);
  if(/snow|blizzard/.test(k))return 'snow';
@@ -4697,7 +4776,10 @@ async function loopOnce(){
   const clock=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
   const di=dayInfo();
   const tickEl=document.getElementById('tick');
-  tickEl.textContent=clock+' '+(PHASE_ZH[di.phase]||' 白天')+' 第 '+(Math.floor(snap.tick/3600)+1)+' 天';
+  const wxShort=weatherShort(snap.weather);
+  tickEl.textContent=clock+' '+(PHASE_ZH[di.phase]||' 白天')+' 第 '+(Math.floor(snap.tick/3600)+1)+' 天'+(wxShort?'　'+wxShort:'');
+  const outTemp=typeof snap.outdoor_temp==='number'?snap.outdoor_temp:null;
+  tickEl.style.borderColor=outTemp!==null&&outTemp>=38?'#C85A44':outTemp!==null&&outTemp<=0?'#7AA7C7':'';
   tickEl.title=PHASE_ZH[di.phase]+' '+clock+(snap.season?'　'+I18N.season[snap.season.name]+'季第'+snap.season.day+'天':'')+'　'+weatherText(snap.weather);
   renderSurvival();
   updateWeatherFx(snap.weather);
@@ -4855,7 +4937,7 @@ async function loopOnce(){
       ctx.fillStyle='rgba(0,0,0,0.25)';
       ctx.beginPath();ctx.ellipse(x*T+T/2,y*T+T*0.85,T*0.55,T*0.22,0,0,7);ctx.fill();
       if(ti&&ti.complete){
-        const s=t===17?1.25:t===1?2.6:1.35;
+        const s=(t===17?1.25:t===1?2.6:1.35)*(t===17||t===1?0.9+animHash(x,y)*0.22:1); // T-WEB-101 bushes not identical clones
         const ar=ti.naturalWidth&&ti.naturalHeight?ti.naturalWidth/ti.naturalHeight:1;
         const dw=T*s*Math.min(1.4,ar),dh=dw/ar;
         if(t===1||t===17){ // tree/berry sway in the wind (base pinned)
@@ -4864,6 +4946,10 @@ async function loopOnce(){
           ctx.save();ctx.translate(x*T+T/2,y*T+T);ctx.rotate(sway);
           ctx.drawImage(ti,-dw/2,-dh,dw,dh);ctx.restore();
         }else ctx.drawImage(ti,x*T+T/2-dw/2,y*T+T-dh,dw,dh);
+        if(t===17&&snap.map_type==='desert'&&terrainAt(x,y)===4){ // T-WEB-101 desert berry dry (was lush summer blob on sand; oasis fringe stays green)
+          ctx.fillStyle='rgba(205,182,128,0.38)';
+          for(const [ox,oy,r] of [[0.32,0.42,0.30],[0.62,0.34,0.26],[0.5,0.6,0.3]]){
+           ctx.beginPath();ctx.ellipse(x*T+T*ox,y*T+T*oy,T*r,T*r*0.45,0.15,0,7);ctx.fill();}}
       }}});
   }
   for(const o of (snap.objects||[]))if(o.burning&&inView(o.x,o.y,1)){
@@ -4902,37 +4988,37 @@ async function loopOnce(){
   postDraws.push(()=>{for(const d of (snap.demolish_orders||[])){if(!inView(d.x,d.y))continue;ctx.strokeStyle='#e5484d';ctx.lineWidth=2;
    ctx.beginPath();ctx.moveTo(d.x*T+2,d.y*T+2);ctx.lineTo(d.x*T+T-2,d.y*T+T-2);
    ctx.moveTo(d.x*T+T-2,d.y*T+2);ctx.lineTo(d.x*T+2,d.y*T+T-2);ctx.stroke();}});
-  postDraws.push(()=>{ // T-WEB-96 ruins read as ruins, not an
-   // empty dashed box: broken perimeter walls (hash gaps),
-   // interior rubble, kind+charges pill on top
+  { // T-WEB-96 ruins read as ruins; T-WEB-101 ruin rubble is GROUND (was postDraw over bags/pawns,
+   // grey triangles printed on sleeping bags); label stays on top.
    const RK={house:'民宅',workshop:'工坊',clinic:'診所',depot:'倉庫',tower:'通訊塔',barracks:'營房',lab:'實驗室'};
+   const occupied=new Set([...(snap.objects||[]).map(o=>o.x+','+o.y),
+     ...(snap.pawns||[]).map(p=>p.x+','+p.y)]);
    for(const r of (snap.ruins||[])){
     if(!inView(r.x,r.y,8))continue;
     const hs=(a,b)=>(((a*31+b*17+r.x*7+r.y*13)%97)/97);
     ctx.save();
-    ctx.fillStyle='rgba(96,84,70,0.20)';
-    ctx.fillRect(r.x*T,r.y*T,r.w*T,r.h*T);
     for(let i=0;i<r.w*r.h;i++){const gx=r.x+i%r.w,gy=r.y+(i/r.w|0),h=hs(gx,gy);
-     if(h<0.45)continue; // rubble chunks
-     ctx.fillStyle=h<0.72?'rgba(110,98,84,0.75)':'rgba(80,70,58,0.8)';
+     if(h<0.55||occupied.has(gx+','+gy))continue; // sparse, never on furniture/pawns
+     ctx.fillStyle=h<0.78?'rgba(110,98,84,0.45)':'rgba(80,70,58,0.5)';
      ctx.beginPath();
-     const cx=(gx+0.25+h*0.5)*T,cy=(gy+0.55+((h*7)%1)*0.3)*T,rr=T*(0.14+h*0.16);
-     ctx.moveTo(cx-rr,cy);ctx.lineTo(cx-rr*0.3,cy-rr*0.8);
-     ctx.lineTo(cx+rr*0.6,cy-rr*0.5);ctx.lineTo(cx+rr,cy);ctx.closePath();ctx.fill();}
-    ctx.fillStyle='rgba(122,106,88,0.95)'; // broken walls
-    const seg=(x,y,w2,h2)=>ctx.fillRect(x*T,y*T,w2*T,h2*T);
-    for(let i=0;i<r.w;i++){if(hs(i,1)>0.3)seg(r.x+i,r.y,1,0.22);
-     if(hs(i,2)>0.35)seg(r.x+i,r.y+r.h-0.22,1,0.22);}
-    for(let i=0;i<r.h;i++){if(hs(3,i)>0.3)seg(r.x,r.y+i,0.22,1);
-     if(hs(4,i)>0.35)seg(r.x+r.w-0.22,r.y+i,0.22,1);}
-    if(T>=14){const label='遺跡・'+(RK[r.kind]||r.kind)
-       +(r.charges>0?' 可拾荒×'+r.charges:' 已拾完');
-     ctx.font='bold '+Math.max(10,T*0.4)+'px sans-serif';
-     const tw=ctx.measureText(label).width+12,lx=(r.x+r.w/2)*T-tw/2,ly=r.y*T-Math.max(16,T*0.62);
-     ctx.fillStyle='rgba(46,41,36,0.88)';ctx.fillRect(lx,ly,tw,Math.max(15,T*0.56));
-     ctx.fillStyle='#f3ece1';ctx.textAlign='center';
-     ctx.fillText(label,(r.x+r.w/2)*T,ly+Math.max(11,T*0.42));}
-    ctx.restore();}});
+     const cx=(gx+0.25+h*0.5)*T,cy=(gy+0.62+((h*7)%1)*0.25)*T,rr2=T*(0.10+h*0.10);
+     ctx.moveTo(cx-rr2,cy);ctx.lineTo(cx-rr2*0.4,cy-rr2*0.7);
+     ctx.lineTo(cx+rr2*0.2,cy-rr2*0.45);ctx.lineTo(cx+rr2,cy-rr2*0.15);
+     ctx.lineTo(cx+rr2*0.5,cy+rr2*0.25);ctx.closePath();ctx.fill();}
+    // broken perimeter only when the ruin has no real wall objects
+    // (generated ruins do; overlay segs doubled the grey walls)
+    const hasWalls=(snap.objects||[]).some(o=>o.kind===2
+      &&o.x>=r.x&&o.x<r.x+r.w&&o.y>=r.y&&o.y<r.y+r.h);
+    if(!hasWalls){ctx.fillStyle='rgba(122,106,88,0.9)';
+     const seg=(x,y,w2,h2)=>ctx.fillRect(x*T,y*T,w2*T,h2*T);
+     for(let i=0;i<r.w;i++){if(hs(i,1)>0.3)seg(r.x+i,r.y,1,0.22);
+      if(hs(i,2)>0.35)seg(r.x+i,r.y+r.h-0.22,1,0.22);}
+     for(let i=0;i<r.h;i++){if(hs(3,i)>0.3)seg(r.x,r.y+i,0.22,1);
+      if(hs(4,i)>0.35)seg(r.x+r.w-0.22,r.y+i,0.22,1);}}
+    ctx.restore();
+    if(T>=14)postDraws.push(()=>drawMapLabel(
+      '遺跡・'+(RK[r.kind]||r.kind)+(r.charges>0?' 可拾荒×'+r.charges:' 已拾完'),
+      (r.x+r.w/2)*T,r.y*T-24));}}
   postDraws.push(()=>{const icons={chop:'砍',gather:'採',mine:'礦',haul:'儲',fetch_water:'水',scavenge:'拾'};
    ctx.font=Math.max(11,T*0.62)+'px sans-serif';ctx.textAlign='center';
    const seenDes=new Set(),pawnCells=new Set((snap.pawns||[]).map(p=>p.x+','+p.y));
@@ -5170,7 +5256,7 @@ async function loopOnce(){
         g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?(tc===4?'#8a7a52':'#c04a7a') /* T-WEB-100 desert berry minimap muted */:ok===1&&tc===7?'#5a6d5e':ok===1&&tc===4?'#7a7a52' /* T-WEB-95/98 snow/desert minimap trees muted */:ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===7?'#dfe8f2':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#8a6f4a':'#66744a'; // T-WEB-100 minimap oasis not dark square
+          :tc===7?'#dfe8f2':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#8a6f4a':snap.map_type==='desert'?'#7d8a58':'#66744a'; // T-WEB-100 minimap oasis not dark square; T-WEB-101 muted, no green squares
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
         if((snap.terrain||[])[Math.floor(r.y)*snap.w+Math.floor(r.x)]===8)continue; // T-WEB-95 ore is rock on minimap too
@@ -5290,7 +5376,7 @@ async function loopOnce(){
    if(a.kind&&a.kind.startsWith('bill'))continue;
    const g=matAgg[a.item]||(matAgg[a.item]={missing:0,labels:new Set(),groups:0,stock:0});
    g.missing+=a.missing||0;g.groups=Math.max(g.groups,a.groups||1);g.stock=a.stock||0; // T-WEB-91 group count + stock
-   g.labels.add(PREFAB_ZH[a.label]||BP_ZH[a.label]||a.label);g.demand=(g.demand||0)+(a.demand||0);}
+   g.labels.add(prefabZh(a.label)!==a.label?prefabZh(a.label):(BP_ZH[a.label]||a.label));g.demand=(g.demand||0)+(a.demand||0);}
   const matArr=[
    ...(snap.zone_alerts||[]).map(a=>' 無儲物區：搬運暫停（地面物品 '+(a.loose_items||0)+'）'),
    ...(snap.material_alerts||[]).filter(a=>a.kind&&a.kind.startsWith('bill')).map(a=>
@@ -5311,7 +5397,8 @@ async function loopOnce(){
       +(i.kind==='refugee'&&i.status==='pending'
        ?` <span style="font-size:11px">期限 ${fmtDayTime(i.expires_tick)}${i.expires_tick!=null?'（剩 '+fmtDur(i.expires_tick-snap.tick)+'）':''}</span> <button onclick="incidentCmd('accept_refugee',${i.id})">接受難民</button><button onclick="incidentCmd('refuse_refugee',${i.id})">拒絕</button>`:'');
      return jump+extra;});
-  const evHtml=(snap.event_details||[]).filter(e=>important.test(e.text)
+  const evHtml=(snap.event_details||[]).filter(e=>(important.test(e.text)
+    &&!/聊起|話題|想起|回憶/.test(e.text)) // T-WEB-101 memory-topic mention is info, not an alert
     ||e.kind.startsWith('incident')).slice(0,8).map(e=>
     e.x!=null?`<a href="#" onclick="focusCamera(${e.x},${e.y});return false" style="color:var(--ink);text-decoration:none">${esc(humanizeEventText(e.text))}</a>`
     :esc(humanizeEventText(e.text)));
