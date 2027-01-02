@@ -387,3 +387,5 @@
 - T-ART-13 完成本地未 push（2027-01-02）：特徵重繪零件 156 PNG＋樣張/全量/尺寸/混搭圖 your_files/nuwa-char-parts-redraw/，身形男0-3/女5,6,7/機器人僅4，頭身尺寸軸寫入規格與 appearance defs。待 Hu 掃樣張＋上傳 PNG。勿 push。
 - T-WEB-113 認領（2027-01-02 22:48）：Hu「做成兩套。在設定切換可以嗎」，地形渲染 dual-grid／邊緣淡化雙模式，勿 push。
 - T-WEB-113 完成本地未 push（2027-01-02 22:48 Hu 雙模式）：dual-grid 預設／邊緣淡化設定切換，web+Godot 2D/2.5D 同步，harness 245x2 ALL OK，真截圖總表 nuwa-terrain-modes-113.png（Chromium 非 Safari），fps 兩模式相當。待 Hu 掃總表決定預設＋iPad 確認。
+
+- Push 完成（2027-01-02 23:22 Hu 核准續推）：web 批次含 T-WEB-113 雙模式完成版全推，遠端 HEAD 8936a06（896523f web HTML、bff9252 harness/PROGRESS/session、43df260/e772151 側視幀、2467332 妝扮包、8936a06 client/docs 113 同步），list_commits 驗證，sync record 132 entries。被否決零件（redraw/split tools、character-parts-spec、零件 PNG）排除未推。待 Hu Run Pages workflow＋hard refresh、PNG 手動上傳（設施34/背幀8/側視48/妝扮158）、iPad Safari 真機驗雙模式/河流/側視。
