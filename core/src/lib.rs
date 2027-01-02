@@ -1899,7 +1899,11 @@ pub struct SocialMemory {
     #[serde(default)] pub source: String,
     #[serde(default)] pub mentions: u32,
     #[serde(default)] pub last_mentioned_tick: u64,
+    /// T-WEB-115 coalesced repeats (e.g. 3 breaches same day
+    /// = one memory count 3, not 3 rows flooding inspector).
+    #[serde(default = "default_memory_count")] pub count: u32,
 }
+fn default_memory_count() -> u32 { 1 }
 
 /// Social record entry (inspector / history). source: ai|template.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2822,11 +2826,18 @@ impl Sim {
             }
             // smooth wobble: boundary radius varies by
             // direction/position, no straight runs
-            let wob = 0.55 * ((x as f32) * 0.9
-                        + (y as f32) * 0.37).sin()
-                    + 0.45 * ((y as f32) * 1.13
-                        - (x as f32) * 0.29).sin();
-            let d = dist[i] + wob * 0.55;
+            // T-WEB-115 (Hu Safari both modes: oasis soil
+            // read as rectangular frame): stronger
+            // multi-frequency wobble so dirt/grass ring
+            // widths vary by direction, no straight runs
+            let wob = 0.85 * ((x as f32) * 0.53
+                        + (y as f32) * 0.21).sin()
+                    + 0.65 * ((y as f32) * 0.71
+                        - (x as f32) * 0.33).sin()
+                    + 0.40 * (((x + y) as f32) * 1.31).sin()
+                    + 0.35 * ((x as f32) * 2.3
+                        + (y as f32) * 1.7).sin();
+            let d = (dist[i] + wob * 0.9).max(dist[i] - 1.1);
             if dist[i] == 0.0 {
                 // the oasis water itself
             } else if d <= 2.25 {
@@ -2926,8 +2937,9 @@ impl Sim {
                     let (lx, ly) = (dx as f32 * ca + dy as f32 * sa,
                                     -dx as f32 * sa + dy as f32 * ca);
                     let theta = ly.atan2(lx);
-                    let edge = 1.0 + 0.16 * (theta * 3.0 + wob).sin()
-                        + 0.08 * (theta * 5.0 - wob).cos();
+                    let edge = 1.0 + 0.22 * (theta * 3.0 + wob).sin()
+                        + 0.12 * (theta * 5.0 - wob).cos()
+                        + 0.06 * (theta * 8.0 + wob * 0.6).sin(); // T-WEB-115
                     let d = ((lx / (rx * edge)).powi(2)
                         + (ly / (ry * edge)).powi(2)).sqrt();
                     if d <= 1.0 {
@@ -3460,22 +3472,39 @@ impl Sim {
                         terrain[i] = Terrain::Sand;
                     }
                 }}
-                // rotated ellipse pool, deep centre
-                // (T-WEB-112; same language as ponds)
+                // T-WEB-115 multi-lobe organic pool (Hu:
+                // square puzzle pond both modes): main
+                // ellipse + two offset satellite lobes,
+                // stronger multi-frequency shoreline wobble,
+                // seed-varying radii -- never a rectangle
                 let ang = (seed % 628) as f32 / 100.0;
                 let (ca, sa) = (ang.cos(), ang.sin());
-                for dy in -5..=5 { for dx in -5..=5 {
+                let rx = 3.6 + (seed % 13) as f32 * 0.09;
+                let ry = 2.6 + (seed % 7) as f32 * 0.11;
+                let lobes = [(0.0f32, 0.0f32, 1.0f32),
+                    (rx * 0.62, ry * 0.35, 0.52),
+                    (-rx * 0.55, -ry * 0.42, 0.44)];
+                for dy in -6..=6 { for dx in -6..=6 {
                     let (lx, ly) = (dx as f32 * ca
                             + dy as f32 * sa,
                         -dx as f32 * sa + dy as f32 * ca);
                     let theta = ly.atan2(lx);
                     let edge = 1.0
-                        + 0.14 * (theta * 3.0 + ang).sin();
-                    let d = ((lx / (4.2 * edge)).powi(2)
-                        + (ly / (3.0 * edge)).powi(2)).sqrt();
+                        + 0.20 * (theta * 3.0 + ang).sin()
+                        + 0.11 * (theta * 5.0 - ang * 1.7).cos()
+                        + 0.06 * (theta * 8.0 + ang * 0.6).sin();
+                    let mut d = f32::INFINITY;
+                    for (ox, oy, sc) in lobes {
+                        let dd = (((lx - ox)
+                                / (rx * sc * edge)).powi(2)
+                            + ((ly - oy)
+                                / (ry * sc * edge)).powi(2))
+                            .sqrt();
+                        d = d.min(dd);
+                    }
                     if d <= 1.0 {
                         terrain[((cy + dy) * w + cx + dx)
-                            as usize] = if d <= 0.4 {
+                            as usize] = if d <= 0.38 {
                                 Terrain::DeepWater
                             } else {
                                 Terrain::ShallowWater
@@ -10198,10 +10227,17 @@ impl Sim {
         let tick = self.tick;
         let Some(p) = self.pawns.iter_mut()
             .find(|q| q.id == pawn_id) else { return };
+        // T-WEB-115: commitment outcomes coalesce by
+        // kind+other within a day regardless of detail
+        // (different promised actions still read as one
+        // "breached x3" memory, Hu screenshot flood)
+        let coalesce_detail = !kind.starts_with("commitment_")
+            && !kind.starts_with("commander_promise_");
         if let Some(m) = p.social_memories.iter_mut().find(|m|
             m.kind == kind && m.other_id == other_id
-            && m.detail == detail
+            && (!coalesce_detail || m.detail == detail)
             && tick.saturating_sub(m.tick) < tpd) {
+            m.count = m.count.saturating_add(1).max(2);
             m.tick = tick;
             m.valence = valence.clamp(-100.0, 100.0);
             m.salience = m.salience.max(salience.clamp(0.0, 100.0));
@@ -10214,7 +10250,7 @@ impl Sim {
             valence: valence.clamp(-100.0, 100.0),
             salience: salience.clamp(0.0, 100.0),
             source: source.into(), mentions: 0,
-            last_mentioned_tick: 0 });
+            last_mentioned_tick: 0, count: 1 });
         while p.social_memories.len() > cap {
             let worst = p.social_memories.iter().enumerate()
                 .min_by(|(_, a), (_, b)| {
@@ -10289,7 +10325,8 @@ impl Sim {
             "kind": m.kind, "topic": m.topic,
             "detail": m.detail, "valence": m.valence,
             "salience": m.salience, "source": m.source,
-            "mentions": m.mentions })).collect()
+            "mentions": m.mentions,
+            "count": m.count.max(1) })).collect()
     }
     /// Wording for bringing a memory up in conversation.
     fn memory_line(&self, _pi: usize, listener: Option<usize>,
@@ -10519,8 +10556,10 @@ impl Sim {
                     && rab.intimacy >= sp.marriage_intimacy
                     && rba.intimacy >= sp.marriage_intimacy {
                     Some("marriage")
-                } else if self.pawns[i].partner_id.is_none()
-                    && self.pawns[j].partner_id.is_none()
+                } else if self.pawns[i].partner_id == Some(b)
+                    && self.pawns[i].bond_kind == "dating"
+                    && self.tick.saturating_sub(self.pawns[i].bond_since)
+                        >= sp.cohabit_min_dating_ticks
                     && rab.affection >= sp.cohabit_affection
                     && rba.affection >= sp.cohabit_affection
                     && rab.intimacy >= sp.cohabit_intimacy
@@ -10528,6 +10567,15 @@ impl Sim {
                     && rab.trust >= sp.cohabit_trust
                     && rba.trust >= sp.cohabit_trust {
                     Some("cohabit")
+                } else if self.pawns[i].partner_id.is_none()
+                    && self.pawns[j].partner_id.is_none()
+                    && rab.affection >= sp.dating_affection
+                    && rba.affection >= sp.dating_affection
+                    && rab.intimacy >= sp.dating_intimacy
+                    && rba.intimacy >= sp.dating_intimacy
+                    && rab.trust >= sp.dating_trust
+                    && rba.trust >= sp.dating_trust {
+                    Some("dating")
                 } else { None };
                 let Some(kind) = kind else { continue };
                 self.pawns[i].last_bond_proposal_tick = self.tick;
@@ -10545,6 +10593,12 @@ impl Sim {
                     ("marriage", false) => (
                         format!("{name_b}, will you marry me?"),
                         "Yes. I will.", "Give me a little more time."),
+                    ("dating", true) => (
+                        format!("{name_b}，我們交往吧。"),
+                        "好，我也喜歡你。", "我還沒準備好。"),
+                    ("dating", false) => (
+                        format!("{name_b}, will you go out with me?"),
+                        "Yes, I like you too.", "I'm not ready yet."),
                     (_, true) => (
                         format!("{name_b}，我們一起住吧。"),
                         "好，就這麼決定。", "我還沒準備好。"),
@@ -10554,16 +10608,20 @@ impl Sim {
                 };
                 self.record_speech(i, Some(b),
                     if kind == "marriage" { "topic.marriage" }
+                    else if kind == "dating" { "topic.dating" }
                     else { "topic.cohabit" },
                     ask, "template", "");
                 self.record_speech(j, Some(a),
                     if kind == "marriage" { "topic.marriage" }
+                    else if kind == "dating" { "topic.dating" }
                     else { "topic.cohabit" },
                     if accepted { yes } else { no }.into(),
                     "template", "");
                 self.emit(match (kind, accepted) {
                     ("marriage", true) => "bond_married",
                     ("marriage", false) => "bond_marriage_declined",
+                    ("dating", true) => "bond_dating_accepted",
+                    ("dating", false) => "bond_dating_declined",
                     (_, true) => "bond_cohabit_accepted",
                     (_, false) => "bond_cohabit_declined",
                 }, Some(a), &[("other", b.to_string())]);
@@ -10572,18 +10630,25 @@ impl Sim {
                     match (kind, accepted) {
                         ("marriage", true) => "marriage_accepted",
                         ("marriage", false) => "marriage_declined",
+                        ("dating", true) => "dating_accepted",
+                        ("dating", false) => "dating_declined",
                         (_, true) => "cohabit_accepted",
                         (_, false) => "cohabit_declined" },
                     "topic.memory", kind,
                     if accepted { 85.0 } else { -45.0 },
                     if accepted { 85.0 } else { -15.0 },
-                    if kind == "marriage" { 95.0 } else { 85.0 });
+                    if kind == "marriage" { 95.0 }
+                    else if kind == "dating" { 70.0 }
+                    else { 85.0 });
                 if accepted {
                     let bond = if kind == "marriage" { "married" }
+                               else if kind == "dating" { "dating" }
                                else { "cohabiting" };
-                    // share a bed: whoever has one, both get it
-                    let shared_bed = self.pawns[i].bed
-                        .or(self.pawns[j].bed);
+                    // share a bed only when cohabiting/married,
+                    // dating keeps separate beds (gradual)
+                    let shared_bed = if kind == "dating" { None }
+                        else { self.pawns[i].bed
+                            .or(self.pawns[j].bed) };
                     for idx in [i, j] {
                         self.pawns[idx].partner_id =
                             Some(if idx == i { b } else { a });
@@ -15737,8 +15802,20 @@ mod tests {
             r.affection = 80.0; r.intimacy = 70.0; r.trust = 60.0;
         }
         sim.pawns[0].bed = Some((x, y));
+        // T-WEB-115 gradual: high affection first dates,
+        // cohabiting only after dating duration elapses
         sim.tick = 1100; sim.tick_bonds();
         assert_eq!(sim.pawns[0].partner_id, Some(b));
+        assert_eq!(sim.pawns[0].bond_kind, "dating",
+            "no instant cohabiting on affection spike");
+        assert!(sim.has_event("bond_dating_accepted", None));
+        sim.tick = 1100 + sim.params.social
+            .cohabit_min_dating_ticks
+            + sim.params.social.bond_proposal_cooldown_ticks;
+        sim.tick -= sim.tick % 100;
+        sim.pawns[0].last_bond_proposal_tick = 0;
+        sim.pawns[1].last_bond_proposal_tick = 0;
+        sim.tick_bonds();
         assert_eq!(sim.pawns[1].partner_id, Some(a));
         assert_eq!(sim.pawns[0].bond_kind, "cohabiting");
         assert_eq!(sim.pawns[1].bed, Some((x, y)), "shared bed");
@@ -15750,7 +15827,8 @@ mod tests {
         assert_eq!(p0["bond_kind"], "cohabiting");
         assert_eq!(p0["partner_id"], b);
         // marriage after time together (cooldown also elapsed)
-        sim.tick = 1100 + sim.params.social.marriage_after_ticks
+        sim.tick = sim.pawns[0].bond_since
+            + sim.params.social.marriage_after_ticks
             + sim.params.social.bond_proposal_cooldown_ticks;
         sim.tick -= sim.tick % 100;
         sim.tick_bonds();
@@ -37737,6 +37815,18 @@ pub struct SocialParams { pub commitment_fulfill_trust: i16,
     pub cohabit_intimacy: f32,
     #[serde(default = "default_cohabit_trust")]
     pub cohabit_trust: f32,
+    /// Dating stage (T-WEB-115, Hu: affection spiked and
+    /// cohabiting on day 2): romance is gradual -- dating
+    /// first at lower thresholds, cohabiting only after
+    /// dating for cohabit_min_dating_ticks.
+    #[serde(default = "default_dating_affection")]
+    pub dating_affection: f32,
+    #[serde(default = "default_dating_intimacy")]
+    pub dating_intimacy: f32,
+    #[serde(default = "default_dating_trust")]
+    pub dating_trust: f32,
+    #[serde(default = "default_cohabit_min_dating")]
+    pub cohabit_min_dating_ticks: u64,
     #[serde(default = "default_marriage_affection")]
     pub marriage_affection: f32,
     #[serde(default = "default_marriage_intimacy")]
@@ -37806,6 +37896,10 @@ fn default_bond_proposal_cooldown() -> u64 { 3600 }
 fn default_cohabit_affection() -> f32 { 45.0 }
 fn default_cohabit_intimacy() -> f32 { 35.0 }
 fn default_cohabit_trust() -> f32 { 25.0 }
+fn default_dating_affection() -> f32 { 30.0 }
+fn default_dating_intimacy() -> f32 { 18.0 }
+fn default_dating_trust() -> f32 { 10.0 }
+fn default_cohabit_min_dating() -> u64 { 7200 }
 fn default_marriage_affection() -> f32 { 65.0 }
 fn default_marriage_intimacy() -> f32 { 55.0 }
 fn default_marriage_after() -> u64 { 10800 }
@@ -37898,6 +37992,8 @@ impl Default for SocialParams { fn default() -> Self { SocialParams {
     ambient_chance: 0.35, bond_check_interval_ticks: 100,
     bond_proposal_cooldown_ticks: 3600, cohabit_affection: 45.0,
     cohabit_intimacy: 35.0, cohabit_trust: 25.0,
+    dating_affection: 30.0, dating_intimacy: 18.0,
+    dating_trust: 10.0, cohabit_min_dating_ticks: 7200,
     marriage_affection: 65.0, marriage_intimacy: 55.0,
     marriage_after_ticks: 10800, grudge_affection: -35.0,
     grudge_trust: -40.0, duel_cooldown_ticks: 7200,
