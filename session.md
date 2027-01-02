@@ -391,3 +391,6 @@
 - Push 完成（2027-01-02 23:22 Hu 核准續推）：web 批次含 T-WEB-113 雙模式完成版全推，遠端 HEAD 8936a06（896523f web HTML、bff9252 harness/PROGRESS/session、43df260/e772151 側視幀、2467332 妝扮包、8936a06 client/docs 113 同步），list_commits 驗證，sync record 132 entries。被否決零件（redraw/split tools、character-parts-spec、零件 PNG）排除未推。待 Hu Run Pages workflow＋hard refresh、PNG 手動上傳（設施34/背幀8/側視48/妝扮158）、iPad Safari 真機驗雙模式/河流/側視。
 - T-WEB-114 認領（2027-01-03 00:23）：Hu iPad Safari 真機截圖邊緣淡化棋盤/方框/條紋，勿 push。
 - T-WEB-114 完成本地未 push（2027-01-03）：邊緣淡化連續場、dual 水體連續場＋頂點扭曲、流線短密、core meander 加強；cargo 183/183、harness 246x2 ALL OK、Godot check exit 0、總表 nuwa-terrain-modes-114.png。待 Hu push 批准＋iPad Safari 確認。
+
+- T-WEB-115 完成本地未 push（2027-01-03）：綠洲/chunk 色帶/池塘線/睡袋/inspector/氣泡/社交記憶合併/交往漸進/標籤(好感)。總表 your_files/nuwa-oasis-115.png。待 Hu Safari 確認＋push 批准。
+- T-WEB-116 認領（2027-01-03）：Hu「設定選單沒有照之前的規則精簡整合」，勿 push。
