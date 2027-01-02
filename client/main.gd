@@ -9901,8 +9901,11 @@ func _process(delta: float) -> void:
 
 	var mw := float(snap.get("w", 100)) * TILE
 	var mh := float(snap.get("h", 100)) * TILE
-	cam.position.x = clampf(cam.position.x, -TILE * 4.0, mw + TILE * 4.0)
-	cam.position.y = clampf(cam.position.y, -TILE * 4.0, mh + TILE * 4.0)
+	# T-WEB-97 (Hu: 邊界應該不能卷過去): viewport-aware clamp,
+	# view edge never crosses the map edge; centre if smaller.
+	var half_vp := get_viewport_rect().size * 0.5 / maxf(cam.zoom.x, 0.01)
+	cam.position.x = mw * 0.5 if mw <= half_vp.x * 2.0 else clampf(cam.position.x, half_vp.x, mw - half_vp.x)
+	cam.position.y = mh * 0.5 if mh <= half_vp.y * 2.0 else clampf(cam.position.y, half_vp.y, mh - half_vp.y)
 
 	# CanvasModulate day/night + warm PointLights + particles
 	_update_daynight_and_lights()
