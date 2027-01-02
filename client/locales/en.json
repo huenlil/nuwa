@@ -1747,6 +1747,7 @@
   "ui.hud.rel_normal": "Neutral",
   "ui.hud.rel_married": "Spouse",
   "ui.hud.rel_cohabiting": "Cohabiting partner",
+  "ui.hud.rel_dating": "Dating",
   "ui.hud.rel_grudge": "Resentment",
   "ui.world.days": "~%s d one way",
   "ui.world.danger": "Danger %s",

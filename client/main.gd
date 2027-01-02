@@ -11238,6 +11238,7 @@ func _refresh_pawn_inspector() -> void:
 			var lb := "ui.hud.rel_normal"
 			if str(r.get("bond", "")) == "married": lb = "ui.hud.rel_married"
 			elif str(r.get("bond", "")) == "cohabiting": lb = "ui.hud.rel_cohabiting"
+			elif str(r.get("bond", "")) == "dating": lb = "ui.hud.rel_dating"
 			elif bool(r.get("grudge", false)): lb = "ui.hud.rel_grudge"
 			elif fea >= 30: lb = "ui.hud.rel_fear"
 			elif aff >= 50 and inti >= 30: lb = "ui.hud.rel_intimate"
@@ -11250,7 +11251,7 @@ func _refresh_pawn_inspector() -> void:
 			if bool(r.get("is_focus", false)): nm += tr_key("ui.hud.rel_focus")
 			if bool(r.get("away", false)): nm += tr_key("ui.hud.rel_away")
 			if not bool(r.get("alive", true)): nm += tr_key("ui.hud.rel_dead")
-			rel_lines.append(nm + " " + tr_key(lb))
+			rel_lines.append(nm + " " + tr_key(lb) + "(" + str(int(round(aff))) + ")") # T-WEB-115 label(affection)
 			rel_lines.append(tr_key("ui.hud.rel_dims") % [int(round(aff)), int(round(tru)), int(round(float(r.get("respect", 0)))), int(round(inti)), int(round(fea)), int(round(deb))])
 	var social_text := "\n".join(rel_lines)
 	if not c_lines.is_empty():
@@ -12494,11 +12495,11 @@ func _draw_pawn(p: Dictionary) -> void:
 			var bag := obj_v is Dictionary and int(obj_v.get("kind", 0)) == 19
 			var ar := float(tex.get_width()) / float(maxi(tex.get_height(), 1))
 			# T-WEB-65: lie IN the drawn bag/bed rect, head on pillow
-			var max_len := TILE * (1.68 if bag else 1.40)
+			var max_len := TILE * (1.5 if bag else 1.45)
 			var max_wid := TILE * 0.85
 			var len_px := minf(max_len, max_wid / ar)
 			var wid_px := len_px * ar
-			var bed_h := TILE * (1.85 if bag else 1.55)
+			var bed_h := TILE * (1.6 if bag else 1.65) # T-WEB-115 bag ~1.5T pawn
 			var bed_top := (float(cell.y) + 0.97) * TILE - bed_h
 			var center := c if frame_name == "downed" else Vector2(
 				(float(cell.x) + 0.5) * TILE,
@@ -12894,11 +12895,13 @@ func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
 					if full and run < 0:
 						run = i
 					if not full and run >= 0:
+						# T-WEB-115 integer-snap: fractional rows striped ponds
+						var rx0 := roundf((gx0 + float(run) / sub) * TILE)
+						var ry0 := roundf((gy0 + float(j) / sub) * TILE)
 						RenderingServer.canvas_item_add_rect(ci, Rect2(
-							(gx0 + float(run) / sub) * TILE,
-							(gy0 + float(j) / sub) * TILE,
-							float(i - run) / sub * TILE,
-							TILE / sub), col)
+							rx0, ry0,
+							roundf((gx0 + float(i) / sub) * TILE) - rx0,
+							roundf((gy0 + float(j + 1) / sub) * TILE) - ry0), col)
 						run = -1
 					if i >= nx - 1 or full:
 						continue
@@ -12960,7 +12963,7 @@ func _edge_fade_stamp(ci: RID, terrain: Array, w: int, h: int,
 	# continuous water depth field, contour bands
 	if present.has(5) or present.has(6) or present.has(9):
 		var depth_val := func(c: int) -> float:
-			return 1.0 if c == 6 else 0.62 if c == 5 else 0.30 if c == 9 else 0.16 if c == 4 else 0.0
+			return 1.0 if c == 6 else 0.62 if c == 5 else 0.30 if c == 9 else 0.0 # T-WEB-115 sand(4) not water: banded chunks
 		var depth_at := func(px: float, py: float) -> float:
 			var wx: float = px + (vnoise.call(px * 0.4 + 3.1, py * 0.4 + 8.7) - 0.5) * 0.3
 			var wy: float = py + (vnoise.call(px * 0.4 + 11.3, py * 0.4 + 1.9) - 0.5) * 0.3
@@ -14186,7 +14189,7 @@ func _draw_object_on(canvas: Node2D, ox: int, oy: int, obj: Dictionary, static_p
 		# T-ART-06: same proportion table as web OBJ_SCALE
 		var ow_sc: float = {3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,
 			11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,
-			18:1.35,19:2.0,20:1.35,22:1.25,23:1.0,24:1.8,
+			18:1.35,19:1.6,20:1.35,22:1.25,23:1.0,24:1.8,
 			25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,
 			31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,
 			37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}.get(kind, 1.18)

@@ -1747,6 +1747,7 @@
   "ui.hud.rel_normal": "普通",
   "ui.hud.rel_married": "配偶",
   "ui.hud.rel_cohabiting": "同居伴侶",
+  "ui.hud.rel_dating": "交往中",
   "ui.hud.rel_grudge": "憎恨",
   "ui.world.days": "單程約 %s 天",
   "ui.world.danger": "危險 %s",

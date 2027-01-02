@@ -174,7 +174,6 @@ float depth_val(int c) {
 	if (c == 6) return 1.0;
 	if (c == 5) return 0.62;
 	if (c == 9) return 0.30;
-	if (c == 4) return 0.16;
 	return 0.0;
 }
 float depth_field(vec2 wxz) {
