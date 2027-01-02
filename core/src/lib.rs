@@ -1659,7 +1659,9 @@ impl Sim {
             (f32, f32, f32, f32, f32, f32) = match map_type {
             "forest" => (2.2, 1.6, 0.4, 1.0, 0.7, 0.8),
             "mountain" => (0.55, 0.6, 0.5, 0.5, 2.6, 2.2),
-            "desert" => (0.18, 0.3, 6.0, 0.15, 1.2, 1.0),
+            // T-CORE-34: desert vegetation is sparse scrub, not
+            // a green forest on sand (Hu screenshot)
+            "desert" => (0.05, 0.12, 6.0, 0.15, 1.2, 1.0),
             "snow" => (0.7, 0.35, 0.3, 0.6, 1.0, 1.0),
             "river" => (1.1, 1.3, 1.6, 1.8, 0.8, 0.8),
             "coast" => (0.85, 0.9, 3.0, 0.8, 0.8, 0.8),
@@ -1770,6 +1772,19 @@ impl Sim {
                 if matches!(t, Terrain::Grass | Terrain::Dirt
                             | Terrain::Sand) {
                     *t = Terrain::Snow;
+                }
+            }
+        }
+        if map_type == "desert" {
+            // T-CORE-34 (Hu: 沙漠怎麼都是綠地): same class of
+            // bug as snow -- desert only scaled sand blobs
+            // (under 1% of cells) and left the rest Grass, so
+            // the popup read 草地 70% fertility. Sand is the
+            // surface; ponds stay as oasis water, rock below
+            // still carves mountains out of the sand.
+            for t in terrain.iter_mut() {
+                if matches!(t, Terrain::Grass | Terrain::Dirt) {
+                    *t = Terrain::Sand;
                 }
             }
         }
@@ -1888,7 +1903,9 @@ impl Sim {
             }}
             for i in clear {
                 terrain[i] = if map_type == "snow" {
-                    Terrain::Snow } else { Terrain::Grass };
+                    Terrain::Snow }
+                    else if map_type == "desert" { Terrain::Sand }
+                    else { Terrain::Grass };
             }
             // organic cleanup: drop isolated rock specks (<=1 rock
             // neighbour) and fill deep notches (>=6 rock
@@ -1929,6 +1946,7 @@ impl Sim {
                 for (i, to_rock) in flip {
                     terrain[i] = if to_rock { Terrain::Rock }
                         else if map_type == "snow" { Terrain::Snow }
+                        else if map_type == "desert" { Terrain::Sand }
                         else { Terrain::Grass };
                 }
             }
@@ -2258,8 +2276,17 @@ impl Sim {
                             && r.y.floor() as i32 == ny) {
                         continue; // never flatten another vein
                     }
+                    // T-CORE-33: never claim a ruin cell
+                    if sim.ruin_at(nx, ny).is_some() { continue; }
                     if sim.terrain_at(nx, ny) == Terrain::Rock {
-                        sim.set_terrain(nx, ny, Terrain::Grass);
+                        // flatten to the map's own surface, not
+                        // a green patch in desert/snow
+                        sim.set_terrain(nx, ny,
+                            if sim.map_type == "desert" {
+                                Terrain::Sand }
+                            else if sim.map_type == "snow" {
+                                Terrain::Snow }
+                            else { Terrain::Grass });
                     }
                     sim.set_object(nx, ny, None);
                     break;
@@ -2295,8 +2322,13 @@ impl Sim {
                     let on_node = sim.resources.iter().any(|r|
                         r.x.floor() as i32 == nx
                         && r.y.floor() as i32 == ny);
+                    // T-CORE-33: arms never grow into a ruin
+                    // footprint or its one-tile ring
+                    let in_ruin = sim.ruins.iter().any(|r|
+                        nx >= r.x - 1 && nx < r.x + r.w + 1
+                        && ny >= r.y - 1 && ny < r.y + r.h + 1);
                     if sim.in_bounds(nx, ny) && !blocks_vein
-                        && !on_node
+                        && !on_node && !in_ruin
                         && matches!(sim.terrain_at(nx, ny),
                             Terrain::Grass | Terrain::Dirt
                             | Terrain::Sand | Terrain::Snow) {
@@ -3050,8 +3082,15 @@ impl Sim {
             .flat_map(|y| (0..self.w).map(move |x| (x, y)))
             .filter(|&(x, y)| self.object_at(x, y) == Some(ObjKind::Tree))
             .collect();
+        // T-CORE-34: desert trees are mostly dead snags with a
+        // few broadleaf; no bamboo groves, no giant trees --
+        // green forest species on sand read as grassland
+        let desert = self.map_type == "desert";
         for (x, y) in &cells {
-            let sp = Self::tree_species_for(seed, *x, *y);
+            let sp = if desert {
+                if Self::tree_species_for(seed, *x, *y) == "broadleaf" {
+                    "broadleaf" } else { "dead" }
+            } else { Self::tree_species_for(seed, *x, *y) };
             let st = self.object_state
                 .entry((*x, *y))
                 .or_insert_with(|| ObjectState::for_kind(
@@ -3069,7 +3108,8 @@ impl Sim {
             .filter(|&(x, y)| self.tree_species_at(x, y) == Some("bamboo"))
             .collect();
         let (camp_x, camp_y) = (self.w / 2, self.h / 2);
-        let big_cap = ((self.params.objects.big_tree_max * (self.w as usize) * (self.h as usize)) + 5_000) / 10_000;
+        let big_cap = if desert { 0 } else {
+            ((self.params.objects.big_tree_max * (self.w as usize) * (self.h as usize)) + 5_000) / 10_000 };
         for (x, y) in bamboo {
             // cap expansion at 2 cells per original stalk so
             // groves stay groves instead of eating the forest
@@ -13656,6 +13696,22 @@ mod tests {
             .filter(|t| **t == Terrain::Snow).count();
         assert!(snow_cells > 200 * 200 / 2,
             "snow covers most of the map: {snow_cells}");
+        // T-CORE-34: desert surface is sand, not green grass
+        let sand_cells = desert.terrain.iter()
+            .filter(|t| **t == Terrain::Sand).count();
+        let grass_cells = desert.terrain.iter()
+            .filter(|t| **t == Terrain::Grass).count();
+        assert!(sand_cells > 200 * 200 / 2,
+            "sand covers most of the desert: {sand_cells}");
+        assert_eq!(grass_cells, 0,
+            "no grass left in the desert: {grass_cells}");
+        let desert_trees = desert.objects.iter()
+            .filter(|o| **o == Some(ObjKind::Tree)).count();
+        let plains_trees = Sim::new_with_options(7, 200, "plains")
+            .objects.iter()
+            .filter(|o| **o == Some(ObjKind::Tree)).count();
+        assert!(desert_trees * 4 < plains_trees,
+            "desert vegetation sparse: {desert_trees} vs {plains_trees}");
         assert_eq!(Terrain::Snow.code(), 7);
         assert_eq!(Terrain::from_code(7), Terrain::Snow);
         let v = serde_json::json!({"map_size": 300,
@@ -13666,6 +13722,44 @@ mod tests {
             &serde_json::json!({"map_size": 123})).is_err());
         assert!(map_options_from_json(
             &serde_json::json!({"map_type": "moon"})).is_err());
+    }
+
+    #[test]
+    fn ruins_never_overlap_mountain_or_water() {
+        // T-CORE-33 (Hu: ruins overlapped the mountain)
+        for t in Sim::MAP_TYPES {
+            for seed in [1u64, 7, 42, 2026] {
+                let sim = Sim::new_with_options(seed, 250, t);
+                assert!(!sim.ruins.is_empty(),
+                    "{t} seed {seed}: ruins generated");
+                for r in &sim.ruins {
+                    for y in r.y - 1..r.y + r.h + 1 {
+                        for x in r.x - 1..r.x + r.w + 1 {
+                            assert!(!matches!(
+                                sim.terrain_at(x, y),
+                                Terrain::Rock
+                                | Terrain::ShallowWater
+                                | Terrain::DeepWater),
+                                "{t} seed {seed}: ruin {} at ({},{}) overlaps rock/water at ({x},{y})",
+                                r.id, r.x, r.y);
+                        }
+                    }
+                    for y in r.y..r.y + r.h {
+                        for x in r.x..r.x + r.w {
+                            assert_eq!(sim.terrain_at(x, y),
+                                Terrain::Floor,
+                                "{t} seed {seed}: ruin cell ({x},{y}) not floored");
+                        }
+                    }
+                    assert!(!sim.resources.iter().any(|res| {
+                        let (x, y) = (res.x.floor() as i32,
+                            res.y.floor() as i32);
+                        x >= r.x && x < r.x + r.w
+                            && y >= r.y && y < r.y + r.h
+                    }), "{t} seed {seed}: resource in ruin");
+                }
+            }
+        }
     }
 
     #[test]
@@ -23549,6 +23643,27 @@ impl Sim {
                   ("mood", format!("{:.0}", self.pawns[i].mood))]);
         }
     }
+    /// T-CORE-33: a ruin site is clear only when the whole
+    /// footprint plus a one-tile ring has no mountain rock or
+    /// water (the rock contour drawing bleeds past its cells)
+    /// and no mineral/resource node sits inside the footprint.
+    fn ruin_site_clear(&self, rx: i32, ry: i32,
+                       rw: i32, rh: i32) -> bool {
+        for y in ry - 1..ry + rh + 1 {
+            for x in rx - 1..rx + rw + 1 {
+                if !self.in_bounds(x, y) { return false; }
+                if matches!(self.terrain_at(x, y),
+                    Terrain::Rock | Terrain::ShallowWater
+                    | Terrain::DeepWater) {
+                    return false;
+                }
+            }
+        }
+        !self.resources.iter().any(|r| {
+            let (x, y) = (r.x.floor() as i32, r.y.floor() as i32);
+            x >= rx && x < rx + rw && y >= ry && y < ry + rh
+        })
+    }
     /// Ruins generation: one visible near camp (initial area),
     /// rest scattered. Broken walls + floor + fragment loot.
     pub fn generate_ruins(&mut self, seed: u64) {
@@ -23564,34 +23679,101 @@ impl Sim {
             ("lab", "bio")];
         let mut rr = Rng::new(seed ^ 0x9A17_0001);
         let mut placed: Vec<(i32, i32)> = vec![];
+        let (rw, rh) = (6, 5);
         for idx in 0..count {
-            let (mut rx, mut ry) = (camp_x, camp_y);
-            for _ in 0..200 {
-                if idx == 0 {
-                    // initial-area ruin: 16-24 tiles from camp,
-                    // deterministic direction, visible at start
-                    let ang = (seed % 8) as i32;
-                    let (dx, dy) = [(18, 6), (14, 14), (6, 18),
-                        (-8, 16), (-18, 4), (-14, -12),
-                        (-4, -18), (12, -14)][ang as usize];
-                    rx = (camp_x + dx).clamp(4, self.w - 10);
-                    ry = (camp_y + dy).clamp(4, self.h - 10);
-                    break;
+            // T-CORE-33 (Hu: ruins overlapped the mountain): the
+            // whole footprint must clear rock/water/minerals
+            // before placement. Per-cell skipping still left the
+            // ruin rectangle sitting on the slope.
+            let mut site: Option<(i32, i32)> = None;
+            if idx == 0 {
+                // initial-area ruin near camp: deterministic
+                // direction first, then other directions and
+                // radii, then a nearest-clear scan
+                let dirs = [(18, 6), (14, 14), (6, 18),
+                    (-8, 16), (-18, 4), (-14, -12),
+                    (-4, -18), (12, -14)];
+                let start = (seed % 8) as usize;
+                'near: for scale in [1.0f32, 1.4, 0.8, 1.8, 2.2] {
+                    for k in 0..8 {
+                        let (dx, dy) = dirs[(start + k) % 8];
+                        let rx = (camp_x
+                            + (dx as f32 * scale) as i32)
+                            .clamp(4, self.w - 10);
+                        let ry = (camp_y
+                            + (dy as f32 * scale) as i32)
+                            .clamp(4, self.h - 10);
+                        if self.ruin_site_clear(rx, ry, rw, rh) {
+                            site = Some((rx, ry));
+                            break 'near;
+                        }
+                    }
                 }
-                rx = 4 + rr.below((self.w - 12).max(1) as u64) as i32;
-                ry = 4 + rr.below((self.h - 12).max(1) as u64) as i32;
-                if (rx - camp_x).abs() + (ry - camp_y).abs() < 24 {
-                    continue;
+                if site.is_none() {
+                    let mut best: Option<(i32, i32, i32)> = None;
+                    for ry in 4..self.h - rh - 3 {
+                        for rx in 4..self.w - rw - 3 {
+                            let d = (rx - camp_x).abs()
+                                + (ry - camp_y).abs();
+                            if d < 14 { continue; }
+                            if best.map_or(false, |(_, _, bd)|
+                                d >= bd) { continue; }
+                            if self.ruin_site_clear(rx, ry, rw, rh) {
+                                best = Some((rx, ry, d));
+                            }
+                        }
+                    }
+                    site = best.map(|(x, y, _)| (x, y));
                 }
-                if placed.iter().any(|&(x, y)|
-                    (x - rx).abs() + (y - ry).abs() < 28) {
-                    continue;
+            } else {
+                for _ in 0..600 {
+                    let rx = 4 + rr.below(
+                        (self.w - 12).max(1) as u64) as i32;
+                    let ry = 4 + rr.below(
+                        (self.h - 12).max(1) as u64) as i32;
+                    if (rx - camp_x).abs()
+                        + (ry - camp_y).abs() < 24 {
+                        continue;
+                    }
+                    if placed.iter().any(|&(x, y)|
+                        (x - rx).abs() + (y - ry).abs() < 28) {
+                        continue;
+                    }
+                    if self.ruin_site_clear(rx, ry, rw, rh) {
+                        site = Some((rx, ry));
+                        break;
+                    }
                 }
-                break;
+                if site.is_none() {
+                    // systematic fallback, spacing relaxed in
+                    // stages; still never on rock/water
+                    'scan: for spacing in [28, 14, 7] {
+                        for ry in (4..self.h - rh - 3).step_by(2) {
+                            for rx in (4..self.w - rw - 3)
+                                .step_by(2) {
+                                if (rx - camp_x).abs()
+                                    + (ry - camp_y).abs() < 14 {
+                                    continue;
+                                }
+                                if placed.iter().any(|&(x, y)|
+                                    (x - rx).abs()
+                                        + (y - ry).abs() < spacing) {
+                                    continue;
+                                }
+                                if self.ruin_site_clear(
+                                    rx, ry, rw, rh) {
+                                    site = Some((rx, ry));
+                                    break 'scan;
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            // no clear ground: skip rather than overlap
+            let Some((rx, ry)) = site else { continue };
             placed.push((rx, ry));
             let (kind, domain) = kinds[idx % kinds.len()];
-            let (rw, rh) = (6, 5);
             // broken shell: floor + partial perimeter walls
             for y in ry..ry + rh { for x in rx..rx + rw {
                 if !self.in_bounds(x, y) { continue; }
