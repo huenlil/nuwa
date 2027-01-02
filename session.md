@@ -348,3 +348,29 @@
 - T-WEB-102（2027-01-02，Muse，未 push）：Hu「商隊的駝獸不符合尺寸跟運貨」。根因 web 用 1.05T 小山羊+兩只小貨箱浮背（T-WEB-101 只落背加綁帶仍太小），正確馱驢素材 obj_caravan（鞍袋/貨箱/被捲）早已打包 OBJSPRITES.caravan 卻未用。修 web 兩版 drawCaravan：馱驢 1.65T（內容約1.38T長、貨頂約1.44T）與商人1.5T並行，選取範圍 fx -1.0..+1.9、影子/標籤同步；fallback 山羊1.35T+側掛鞍袋+背帶。Godot main 補商人（pawn_textures[0] 1.5T）+馱驢1.65T，world_25d 1.45→1.65+影子放大。驗證 harness 平原真快照兩版 232 ok ALL OK（T-WEB-41/101 斷言同步、新增 T-WEB-102）、Godot check-only main/world_25d 通過、離線比例圖 your_files/nuwa-caravan-102.png（非真機）。待 Hu push 批准+iPad 驗。
 
 - T-CORE-38/T-WEB-103（2027-01-02，Muse，未 push）：Hu「小人應該可以修復遺跡居住，另外點擊切換同一格上的物件」。core restore_ruin_at 整組修復藍圖（補牆缺口木牆補丁/既有牆 maintain/門/地板/睡袋x3+桌椅、params 可調）、place_prefab ruin_restore 通道、restored/habitable/restoring snapshot+事件 locales、自主遮蔽優先近遺跡不疊帳篷；web 兩版遺跡 popup 修復居住按鈕+狀態、pickStack 同格逐層點擊切換（小人>動物>藍圖>物件>礦物>物品>遺跡>區域>地形，越過最後關閉）+popup 同格 n/N 按鈕。驗證 cargo 172/172、harness 平原兩版 233 ALL OK、HTTP 修復下單 11 格實測。Godot 遺跡選取 UI 未接。待 Hu push 批准+iPad 驗。
+
+- T-WEB-105 認領（2027-01-02）：Hu 截圖綠洲方框/popup 切邊自審，勿 push。
+- T-WEB-106 認領（2027-01-02）：Hu「這個選單真的太亂」，objpopup 選單整理，勿 push；平行 T-WEB-105 修 popup 定位/綠洲，本任務只動選單內容結構。
+
+- T-WEB-107 認領（2027-01-02）：Hu「還有很多地方為了關閉按鈕導致各種對齊問題」，勿 push；平行 T-WEB-105/106 同改 web 檔，只動關閉鈕對齊。
+
+- T-WEB-108 認領（2027-01-02）：Hu 截圖「動物：rabbit」raw id，勿 push；平行 105/106/107 同改 web，只動物種中文。
+- T-WEB-106（2027-01-02，Muse，未 push）：Hu「這個選單真的太亂」objpopup 整理——標題列（名稱+同格 n/N ›+關閉）、操作兩欄格 prim/danger 分色+短標籤去括號解釋、資訊去重複標題一行化、環境溫度一行接回（objEnvHtml 原死碼未接）、右鍵選單同原則去解釋項。web 兩版同步；harness 平原兩版 235 ALL OK（收工重跑 236 ok、僅平行 T-WEB-107 的 T-WEB-54 FAIL）；離線圖 your_files/nuwa-menu-106.png（非真機）。待 Hu push+iPad 驗。
+
+- T-WEB-105（2027-01-02，Muse，未 push）：Hu 截圖綠洲方框/popup 切邊。綠洲 tc0/tc1 改 drawOasisField 等高線繪製（沙漠逐格方塊退場）、泥土半透明外擴格線改不透明、fitObjPopup 貼合底欄上方、藍圖說明段移除、泡泡標點不孤行。harness 平原兩版 237 ALL OK、沙漠快照僅河/樹種預期 FAIL。待 Hu push 批准+iPad 驗綠洲外觀/popup。
+
+- T-WEB-107（2027-01-02，Muse，未 push）：Hu「還有很多地方為了關閉按鈕導致各種對齊問題」。根因關閉鈕全 float（.panelx 注入 sticky+float、#stocktoggle、#objpopupx）：標題/分頁/首行內容繞 float 參差、底線與畫布鑽 X 下；prodhead 深底 X 深色字；11 面板底部重複「關閉」鈕。修統一 .panelhead 標題列（flex 標題＋28px X、sticky、嵌入設定隱藏整列），注入建列移 h3/無標題命名、tutorialwin 補 X、topbar 同列、prodhead X 亮色、objhead/inspector 對齊、tabs sticky top:34px、刪底部重複關閉鈕。harness 平原兩版 237 ALL OK。待 Hu push+iPad 驗。
+- T-WEB-109 認領（2027-01-02）：Hu「山體 綠洲 各種邊緣都沒有收攏」，地形邊緣連續收邊，勿 push；平行 105/107/108 同改 web，只動地形繪製。
+
+- T-WEB-108（2027-01-02，Muse，未 push）：Hu 截圖「動物：rabbit」raw id。objTitle 動物改 ANIMAL_ZH（補 wolf）、STOCK_ZH 補蛋/牛奶/羊毛＋產出本地化、事件 species 人話、core locales 補 animal.wolf 825/825。harness 平原真快照兩版 237 ALL OK。待 Hu push+iPad 驗。
+
+- T-I18N-03 認領（2027-01-02）：Hu「動物名稱都還沒i18n」，勿 push；平行 T-WEB-109 同改 web，只動動物名稱路徑。
+
+- T-WEB-110 認領（2027-01-02）：Hu「這樣應該叫行動，L3沒啟用的時候就不要出現L3的東西」，勿 push；平行 T-WEB-109/T-I18N-03 同改 web，只動 inspector 行動分頁。
+- T-WEB-109（2027-01-02，Muse，未 push）：Hu「山體 綠洲 各種邊緣都沒有收攏」。岩層/綠洲等高線噪聲加強＋外羽化層（岩 0.045/0.085、綠洲 0.07）收進地面、崖影降 alpha、岩 SUB4；綠洲原始場門檻防遠處羽化散斑；新增 drawSoftNaturalEdges 雪/沙/泥土（非沙漠）邊界帶等高線羽化、邊緣格不逐格方填、雪 dual-grid 移除；alpha 等高線同色描邊封髮絲縫（含河流）。harness 平原兩版 239 ALL OK、沙漠 T-WEB-109 ok（河/樹種預期 FAIL）、離線渲染 your_files/nuwa-edge109-offline.png（非真機）。Godot 未同步。待 Hu push+iPad 驗。
+
+- T-I18N-03（2027-01-02，Muse，未 push）：Hu「動物名稱都還沒i18n」。根因 core render_event 缺 species/animal 參數翻譯（{species} raw、{animal} 數字 id），web 獨立 ANIMAL_ZH＋清單 raw fallback。修 render_event 走 animal.*/species.*、未知→animal.unknown、core/client locales 補鍵 parity、web I18N.animal＋animalZh() 移除 ANIMAL_ZH。cargo 173/173（新測試 animal_names_render_through_locale）、harness 兩版 239 ALL OK。待 Hu push+iPad 驗。
+
+- T-WEB-110 完成（2027-01-02，Muse，未 push）：inspector AI 分頁改名「行動」；L3 未啟用隱藏方向/方向影響/AI 理由/AI 更新方向/清除方向等 L3 內容，L2 當前行動/預期/下一步/社交/指揮官關係保留（web 兩版＋Godot 同步，ui.hud.tab_action）。harness 兩版 240 ALL OK、Godot check exit 0。待 Hu push+iPad 驗。
+- T-CORE-39 認領（2027-01-02）：Hu「社交除了1v1之外，應該還有對群體，比如同個政黨，工作群組」，勿 push。
+- T-CORE-39 完成（2027-01-02，Muse，未 push）：Hu「社交除了1v1之外，應該還有對群體，比如同個政黨，工作群組」。派系＋工作群組兩種群體身分；在場聚集 ≥2 同群者觸發群體聊天（點名群體、多方回應、全員歸屬/知識/記憶、同群關係移動多於異群聽眾、同群彼此好感、工作群組尊重），params social.group_* 可調；social_log group_kind/group_id/participant_ids；snapshot social_groups＋pawn.groups 凝聚力＋diff；web 兩版 inspector 所屬群體/最近社交群體標籤/派系面板群體列表。cargo 174/174、harness 平原兩版 241 ALL OK。Godot 群體 UI 未接。待 Hu push+iPad 驗。

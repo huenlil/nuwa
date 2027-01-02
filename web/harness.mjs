@@ -256,7 +256,7 @@ const waterUi = vm.runInContext(`
     yield_count:4,material:null,bed_owner:null,regrow_in:null});
   selObj={type:'object',x:47,y:50,kind:18};
   renderObjInfo(); renderObjActs();
-  const wellInfo=document.getElementById('objinfo').innerHTML;
+  const wellInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML; // T-WEB-106 title in header
   const wellActs=document.getElementById('objacts').innerHTML;
   const deepIdx=snap.terrain.indexOf(6);
   const dx=deepIdx%snap.w, dy=Math.floor(deepIdx/snap.w);
@@ -264,7 +264,7 @@ const waterUi = vm.runInContext(`
   renderObjInfo(); renderObjActs();
   drawTerrainTile(dx,dy,6); drawTerrainTile(dx,dy,5); drawWell(47,50);
   ({wellInfo,wellActs,
-    deepInfo:document.getElementById('objinfo').innerHTML,
+    deepInfo:document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML,
     deepActs:document.getElementById('objacts').innerHTML})
 `, sandbox);
 // Water tanks + save UI (2026-12-29): tank card level, top-bar tank
@@ -280,7 +280,7 @@ const tankSaveUi = vm.runInContext(`
   renderSurvival(); drawWaterTank(47,52,snap.objects[snap.objects.length-1]);
   selObj={type:'object',x:47,y:52,kind:13};
   renderObjInfo(); renderObjActs();
-  const tankInfo=document.getElementById('objinfo').innerHTML;
+  const tankInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML; // T-WEB-106 title in header
   const tankActs=document.getElementById('objacts').innerHTML;
   const surv2=document.getElementById('resources').innerHTML; // T-WEB-29 tank total here
   ({tankInfo,tankActs,surv2,
@@ -296,7 +296,7 @@ const extraUi = vm.runInContext(`
     broken:false});
   selObj={type:'object',x:48,y:48,kind:19};
   renderObjInfo(); renderObjActs();
-  const bagInfo=document.getElementById('objinfo').innerHTML;
+  const bagInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML; // T-WEB-106 title in header
   const bagActs=document.getElementById('objacts').innerHTML;
   drawSleepingBag(48,48);
   snap.incidents=[{id:0,kind:'fire',x:51,y:50,status:'active'}];
@@ -321,10 +321,10 @@ const powerResearchUi = vm.runInContext(`
   let solarInfo='',batteryInfo='';
   if(solar){selObj={type:'object',x:solar.x,y:solar.y,kind:20};
     renderObjInfo();renderObjActs();drawSolarPanel(solar.x,solar.y,solar);
-    solarInfo=document.getElementById('objinfo').innerHTML;}
+    solarInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML;}
   if(battery){selObj={type:'object',x:battery.x,y:battery.y,kind:23};
     renderObjInfo();renderObjActs();drawBattery(battery.x,battery.y,battery);
-    batteryInfo=document.getElementById('objinfo').innerHTML;}
+    batteryInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML;}
   drawWindTurbine(55,48,{kind:21,broken:false,power_output:10});
   drawWoodGenerator(55,50,{kind:22,broken:false,power_output:25,fuel:1.5});
   drawRelay(56,50,{kind:24,broken:false,powered:true});
@@ -594,7 +594,7 @@ const batch2Ui = await vm.runInContext(`(async()=>{
     sprinkler_active:false});
   drawSprinkler(54,52,{...sprinklerObj,powered:false,
     sprinkler_active:false});
-  const sprinklerInfo=document.getElementById('objinfo').innerHTML;
+  const sprinklerInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML; // T-WEB-106 title in header
   const sprinklerActs=document.getElementById('objacts').innerHTML;
   // pawn away / prosthetics / leader assignment (both clients:
   // pages snap is the WASM snapshot object, still mutable here)
@@ -697,7 +697,7 @@ const batch3Ui = await vm.runInContext(`(async()=>{
   const combatActs=document.getElementById('acts').innerHTML;
   window._inspTab='status';
   selHostile=11;renderHostileInfo(snap.hostiles[0]);
-  const hostileInfo=document.getElementById('objinfo').innerHTML;
+  const hostileInfo=document.getElementById('objtitle').textContent+document.getElementById('objinfo').innerHTML; // T-WEB-106 title in header
   const hostileActs=document.getElementById('objacts').innerHTML;
   selHostile=null;
   const refugee={id:3,kind:'refugee',status:'pending',preview:{
@@ -1208,7 +1208,8 @@ const popupTest = vm.runInContext(`(()=>{
   showObjPopup(44,44,400,300);renderObjInfo();renderObjActs();
   const el=document.getElementById('objpopup');
   const open=el.style.display==='block'
-    && document.getElementById('objinfo').innerHTML.includes('草地');
+    && (document.getElementById('objtitle').textContent
+      +document.getElementById('objinfo').innerHTML).includes('草地'); // T-WEB-106 title in header
   const nearClick=el.style.left==='414px'&&el.style.top==='314px';
   showObjPopup(44,44,1590,890);
   const clamped=parseInt(el.style.left)<=1600-320
@@ -1254,6 +1255,10 @@ const pickTest = vm.runInContext(`(()=>{
   const firstPawn=sel===p0.id;
   cyclePick();
   const secondBp=selObj&&selObj.type==='blueprint';
+  const bpTitle=document.getElementById('objtitle').textContent;
+  const bpCyc=document.getElementById('objcyc').textContent;
+  const bpActs=document.getElementById('objacts').innerHTML;
+  const bpInfo=document.getElementById('objinfo').innerHTML;
   cyclePick();
   const thirdObj=selObj&&selObj.type==='object';
   const acts=document.getElementById('objacts').innerHTML;
@@ -1271,8 +1276,30 @@ const pickTest = vm.runInContext(`(()=>{
   snap.objects.pop();snap.blueprints.pop();snap.items.pop();
   pickCycle=null;closeObjPopup();
   return {types,firstPawn,secondBp,thirdObj,
-    stackBtn:acts.includes('同格'),ruinActs};
+    stackBtn:bpCyc.includes('同格'),bpTitle,bpCyc,bpActs,bpInfo,ruinActs};
 })()`, sandbox);
+// T-WEB-110 inspector tab is 行動; L3 off hides direction/AI items,
+// L2 action/social/commander items stay. Pages: wiring strings only.
+const actionTabTest = htmlPath.includes('pages') ? null
+  : await vm.runInContext(`(async()=>{
+    const p=snap.pawns[0];
+    p.away=false;
+    p.direction={goal:'優先取水補淨水',source:'l3',trigger:'manual',
+      rationale:'mock direction (offline/fallback)',focus:'core:fetch_water'};
+    p.direction_effect={status:'satiated',stock:8,target_stock:8};
+    fetch=async()=>({json:async()=>snap});
+    sel=p.id; selObj=null; window._inspTab='ai';
+    aiSettings.enabled=false;
+    await loop();
+    const offInfo=document.getElementById('info').innerHTML;
+    const offActs=document.getElementById('acts').innerHTML;
+    aiSettings.enabled=true;
+    await loop();
+    const onInfo=document.getElementById('info').innerHTML;
+    const onActs=document.getElementById('acts').innerHTML;
+    aiSettings.enabled=false;
+    return {offInfo,offActs,onInfo,onActs};
+  })()`, sandbox);
 const checks = [
   ['clock: HH:MM + phase + day resident, no tick/season/weather',
     /^\d{2}:\d{2} /.test(tick) && /(清晨|白天|黃昏|夜晚)/.test(tick)
@@ -1368,7 +1395,7 @@ const checks = [
     && html.includes('border-bottom:2px solid #9A7A52')
     && html.includes('border-top:2px solid #9A7A52')
     && !html.includes("background:${v<30?'var(--vermillion)'")
-    && html.includes('#objpopup .objenv h4{margin:0 0 3px;font-size:11px;letter-spacing:.08em;color:var(--ink-soft)}')],
+    && html.includes('#objinfo .objenv{border-top:1px dashed')], // T-WEB-106 env one line, no h4
   ['T-WEB-28 screenshot audit 2: chip text/settings contrast, gear-only equip, bubble placement',
     html.includes('#survivalbar .surv{color:#F0E8DC;background:#3A332C')
     && html.includes('#survivalbar .surv b{color:#F0E8DC}')
@@ -1398,7 +1425,7 @@ const checks = [
     && html.includes("['maintain','指定維修保養']")
     && html.includes('el.innerHTML=(ms.length?') // missions no leader dup
     && !html.includes('組成見下方資源清單') // T-WEB-33 chip detail only
-    && html.includes('const showTerrain=')],
+    && html.includes('function objEnvHtml(o)')], // T-WEB-106 env one-liner
   ['T-WEB-24 screenshot audit: inspector/reason/touch/bubble/minimap/brand/contrast',
     html.includes('#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1')
     && html.includes("b.textContent=c?'▸ 展開':'收合'")
@@ -1739,9 +1766,8 @@ const checks = [
     html.includes('.restab.sel,.restab.sel:hover{background:#F3ECE1!important;color:#3B322A!important;border-color:#5A4A3A;font-weight:700;outline:0}')
     && !html.includes('box-shadow:inset 0 3px 0 #C85A44')],
   ['T-WEB-54 close buttons small, resource tab sel same hover/non-hover',
-    html.includes('#objpopupx{float:right;width:28px;height:28px')
-    && html.includes('.panelx{position:sticky;top:0;float:right;z-index:3;width:28px;height:28px')
-    && html.includes('#stocktoggle{float:right;width:28px;height:28px')
+    html.includes('.panelx,#objpopupx,#stocktoggle{flex:none;width:28px;height:28px')
+    && !html.includes('float:right') // T-WEB-107 no floated close buttons
     && !html.includes('#objpopupx{float:right;min-width:44px')
     && html.includes('.restab.sel,.restab.sel:hover{background:#F3ECE1!important;color:#3B322A!important')
     && html.includes('.restab:hover{background:#E7DCC8!important;color:#4A4238!important')
@@ -1773,7 +1799,7 @@ const checks = [
     && html.includes("type:'animal'") && html.includes('visual bounds: every object selectable')],
   ['T-WEB-64 caravan selectable popup + trade entry',
     html.includes('function pickCaravan') && html.includes("type:'caravan'")
-    && html.includes("openSystems(\\'trade\\',true)") && html.includes('商隊前往營地中')],
+    && html.includes("openSystems(\\'trade\\',true)") && html.includes('前往營地中')], // T-WEB-106 short status
   ['T-WEB-65 sleeping bag rotated, sleeper lies in bag rect',
     html.includes('19:2.0') && html.includes('bag?1.18:1.15')
     && html.includes('bag?1.85:1.55') && html.includes('head inset on pillow')],
@@ -2453,7 +2479,7 @@ const checks = [
     && html.includes('指定庫存') && html.includes('billprog')
     && !html.includes('id="billrecipe"')
     && !html.includes('座標') && !html.includes('故障風險：')
-    && !html.includes('肥力：0.00') && html.includes('#objacts{position:sticky')],
+    && !html.includes('肥力：0.00') && html.includes('#objacts{display:grid')], // T-WEB-106 acts grid
   ['T-WEB-73 close buttons render-drawn CSS X, no text glyph, no empty box',
     html.includes('.panelx::before,.panelx::after,#objpopupx::before,#objpopupx::after,#stocktoggle::before,#stocktoggle::after')
     && html.includes('transform:translate(-50%,-50%) rotate(45deg)')
@@ -2520,8 +2546,8 @@ const checks = [
     && html.includes('T-WEB-82 optimistic: selection shows at once')
     && html.includes("if(b){b.mode=mode;b.amount=amount;")],
   ['T-WEB-83 social log includes listener target',
-    html.includes('e.pawn_id===p.id||e.listener_id===p.id')
-    && html.includes("pawnNameById(e.pawn_id))}${e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id))")
+    html.includes('e.pawn_id===p.id||e.listener_id===p.id||(e.participant_ids||[]).includes(p.id)')
+    && html.includes("e.listener_id!=null?' → '+esc(pawnNameById(e.listener_id))")
     && html.includes("e.topic==='topic.player_dialogue'?' → 指揮官'")],
   ['T-WEB-84 bill mode onclick is a call not arrow definition (forever tap flash-red fix)',
     html.includes("expr.replace('MODE',\"'\"+m+\"'\")")
@@ -2585,10 +2611,9 @@ const checks = [
         ['stone','iron','copper','gold','coal'].includes(r.kind))
         .every(r => snap.terrain[Math.floor(r.y) * snap.w
             + Math.floor(r.x)] === 8)],
-  ['T-ART-08 dual-grid snow + caustics/rain ripples',
-    html.includes('function drawSnowDualGrid()')
-    && html.includes('drawSnowDualGrid(); // T-ART-08')
-    && html.includes('T-ART-08 caustics + rain ripples')],
+  ['T-ART-08 caustics/rain ripples (snow dual-grid superseded by T-WEB-109 contour)',
+    html.includes('T-ART-08 caustics + rain ripples')
+    && html.includes('drawSoftNaturalEdges(); // T-WEB-109')],
   ['T-WEB-89 screenshot snow/cabin2/alert/blueprint',
     html.includes('T-WEB-89 snow seamless')
     && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
@@ -2665,7 +2690,7 @@ const checks = [
     html.includes('T-WEB-100 oasis grass fringe')
     && html.includes('T-WEB-100 dirt: seamless moist soil, no')
     && !html.includes("ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7)")
-    && html.includes("snap.map_type==='desert')&&tc!==7)drawTerrainTile")
+    && html.includes("snap.map_type==='desert'&&(tc===0||tc===1)))drawTerrainTile") // T-WEB-105 contour supersedes tile paint
     && html.includes('T-WEB-100 wide soft feather, no frame edge')
     && html.includes('T-WEB-100 minimap oasis not dark square')],
   ['T-WEB-98 desert screenshot rock square/rain/sand arcs/popup rule',
@@ -2752,7 +2777,7 @@ const checks = [
     && typeof weatherUi.ws[2]==='string' && typeof weatherUi.ws[3]==='string'],
   ['T-CORE-38/T-WEB-103 ruin repair-to-live + same-cell click cycling',
     html.includes("prefab:'ruin_restore'")
-    && html.includes('修復居住（補牆／門／睡袋）')
+    && html.includes('>修復居住</button>') // T-WEB-106 short label
     && html.includes('function pickStack(x,y,fx,fy)')
     && html.includes('function cyclePick()')
     && pickTest.types[0]==='pawn'
@@ -2766,6 +2791,90 @@ const checks = [
     && (pickTest.ruinActs.includes('修復居住')
       || pickTest.ruinActs.includes('已修復')
       || pickTest.ruinActs.includes('修復施工中'))],
+  ['T-WEB-105 oasis contour + popup fit screenshot',
+    html.includes('function drawOasisField()')
+    && html.includes('drawOasisField(); // T-WEB-105')
+    && html.includes('T-WEB-105 oasis organic shore')
+    && !html.includes("ctx.fillStyle='rgba(138,111,74,0.62)'")
+    && html.includes('function fitObjPopup()')
+    && html.includes('bottom=vh-72')
+    && html.includes('el.innerHTML=h;fitObjPopup();')
+    && !html.includes('藍圖已發布給全體')
+    && html.includes('id="objcyc"') // T-WEB-106 cycle in header, supersedes pickcycle act button
+    && html.includes('T-WEB-105 no orphan punctuation')],
+  ['T-WEB-106 objpopup menu tidy: header/actions grid/info lines',
+    html.includes('id="objhead"') && html.includes('id="objtitle"')
+    && html.includes('#objacts{display:grid;grid-template-columns:1fr 1fr')
+    && html.includes('#objacts button.prim{') && html.includes('#objacts button.danger{')
+    && !html.includes('取消藍圖（退還材料）') && !html.includes('指定${label}（全體）')
+    && !html.includes('拆除（地板保留') && !html.includes('開啟研究視窗')
+    && pickTest.bpTitle.includes('藍圖')
+    && /同格 \d+\/\d+/.test(pickTest.bpCyc)
+    && pickTest.bpActs.includes('class="prim"') && pickTest.bpActs.includes('優先施工')
+    && pickTest.bpActs.includes('class="danger"') && pickTest.bpActs.includes('>取消藍圖</button>')
+    && !pickTest.bpActs.includes('同格') && !pickTest.bpActs.includes('藍圖已發布')
+    && !pickTest.bpInfo.includes('<b>藍圖')
+    && pickTest.bpInfo.includes('進度') && pickTest.bpInfo.includes('objenv')],
+  ['T-WEB-107 close buttons one header row, no float/duplicate close',
+    html.includes('.panelhead{position:sticky;top:-8px;z-index:4;display:flex;align-items:center')
+    && html.includes('.panelhead h3{flex:1;min-width:0;margin:0!important;border:0;padding:0}')
+    && html.includes("head.className='panelhead'")
+    && html.includes("const PANEL_TITLES={savewin:'存檔'")
+    && html.includes("[...PANEL_IDS,'tutorialwin']")
+    && html.includes('<div class="panelhead"><b id="topbartitle" class="paneltitle">')
+    && html.includes('#prodwin .prodhead .panelx{color:var(--ink-on-dark)')
+    && html.includes('#settingsbody .embedded .panelx,#settingsbody .embedded .panelhead{display:none}')
+    && html.includes('position:sticky;top:34px') // tabs stick below panelhead
+    && !html.includes('>關閉</button>')], // no duplicate bottom close buttons
+  ['T-WEB-108 animal species/product localized, no raw rabbit/wool',
+    html.includes("egg:' 蛋',milk:' 牛奶',wool:' 羊毛'")
+    && html.includes('(STOCK_ZH[a.product]||a.product).trim()')],
+  ['T-I18N-03 animal names via central I18N.animal, no ANIMAL_ZH/raw fallback',
+    html.includes("animal:{rabbit:'兔子',chicken:'雞',fox:'狐狸',deer:'鹿',goat:'山羊',wolf:'狼',unknown:'野生動物'}")
+    && html.includes('function animalZh(k){return I18N.animal[k]||I18N.animal.unknown}')
+    && !html.includes('ANIMAL_ZH')
+    && html.includes("return '動物：'+animalZh(o.kind)")
+    && html.includes('${animalZh(a.species)}')
+    && html.includes('.replace(/\\b(rabbit|chicken|fox|deer|goat|wolf)\\b/g,(m,sp)=>animalZh(sp))')],
+  ['T-WEB-109 every natural edge tucked: rock/oasis feather + snow/sand/dirt contour',
+    html.includes('function drawSoftNaturalEdges()')
+    && html.includes('function isSoftEdgeCell(x,y,tc)')
+    && html.includes('boundary band only')
+    && html.includes('T-WEB-109 two outer feather steps')
+    && html.includes('T-WEB-109 outer feather')
+    && html.includes('!isSoftEdgeCell(x,y,tc)')
+    && !html.includes('function drawSnowDualGrid()')],
+  ['T-WEB-110 inspector 行動 tab, L3 off hides direction/AI, L2 stays',
+    html.includes("tabBtn('ai','行動')") && !html.includes("tabBtn('ai','AI')")
+    && html.includes("panel('ai',sec('行動',")
+    && html.includes('function l3Enabled()')
+    && (actionTabTest===null || (
+      actionTabTest.offInfo.includes('>行動</button>')
+      && actionTabTest.offInfo.includes('當前：')
+      && actionTabTest.offInfo.includes('指揮官關係')
+      && !actionTabTest.offInfo.includes('方向：優先取水補淨水')
+      && !actionTabTest.offInfo.includes('方向影響')
+      && !actionTabTest.offInfo.includes('AI 理由')
+      && !actionTabTest.offInfo.includes('mock direction')
+      && !actionTabTest.offActs.includes('AI 更新方向')
+      && !actionTabTest.offActs.includes('清除方向')
+      && actionTabTest.offActs.includes('取消命令')
+      && actionTabTest.offActs.includes('指揮官對話')
+      && actionTabTest.onInfo.includes('方向：優先取水補淨水')
+      && actionTabTest.onInfo.includes('AI 理由')
+      && actionTabTest.onActs.includes('AI 更新方向')
+      && actionTabTest.onActs.includes('清除方向')))],
+  ['T-CORE-39 group social: faction/work groups + cohesion + group log label',
+    html.includes('所屬群體') && html.includes('凝聚力')
+    && html.includes('群體社交（派系／工作群組）')
+    && html.includes('participant_ids')
+    && html.includes("group_chat:'群體聊天'")
+    && Array.isArray(snap.social_groups)
+    && snap.social_groups.every(g => g.kind && g.id
+        && Array.isArray(g.members) && g.members.length >= 2
+        && typeof g.cohesion === 'number')
+    && (snap.pawns || []).every(q => Array.isArray(q.groups)
+        && q.groups.some(g => g.kind === 'work'))],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
