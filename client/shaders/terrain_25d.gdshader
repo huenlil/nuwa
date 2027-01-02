@@ -140,8 +140,10 @@ void fragment() {
 			flow_dir = normalize(mix(vec2(0.0, 1.0), tang, clamp(g_len * 2.2, 0.0, 0.72)));
 		}
 
-		// Base land color (never borrow square water/sand tiles directly on land edges).
-		int land_code = (c_exact >= 4 && c_exact != 7) ? 0 : c_exact;
+		// Base land color (never borrow square water tiles directly
+		// on land edges). T-CORE-34: sand (4) keeps its own base --
+		// desert surface is all sand, not grass tinted by bank mix.
+		int land_code = (c_exact >= 5 && c_exact != 7) ? 0 : c_exact;
 		vec3 land_col = terrain_base_color(land_code, world_xz);
 		// T-CORE-28: scree -> cliff -> body -> peak contour bands
 		float rv = rock_field(world_xz);
@@ -212,7 +214,7 @@ void fragment() {
 	col += vec3(grain);
 
 	// Soft snow cover on outdoor land tiles.
-	if (snow_cover > 0.01 && c_exact != 2 && is_water < 0.35) {
+	if (snow_cover > 0.01 && c_exact != 2 && c_exact != 8 && is_water < 0.35) { // T-WEB-95 rock slopes stay rock, snow cap only
 		float sn_mask = clamp(snow_cover * (0.72 + 0.35 * vnoise(world_xz * 0.7)), 0.0, 0.82);
 		col = mix(col, vec3(0.86, 0.90, 0.94), sn_mask);
 	}
