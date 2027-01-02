@@ -3169,6 +3169,68 @@ function dualFieldAt(px,py,code){ // ore fleck clip, same kernel
  if(dualCodeAt(x,y+1)===code)mask|=4;
  if(dualCodeAt(x+1,y+1)===code)mask|=8;
  return dualKernel(mask,px-0.5-x,py-0.5-y);}
+// T-WEB-114 shared continuous-field contour stamper (edge
+// mode land/water + dual-grid water): sample valAt on a
+// 3-per-tile grid over the chunk + 1-tile apron, polygonise
+// each [threshold, colour, alpha] band, run-merge full cells.
+function contourFieldBands(ctx2,x0,y0,x1,y1,scale,ox,oy,valAt,bands){
+ const SUB=3,gx0=x0-1,gy0=y0-1,nx=(x1-x0+3)*SUB+1,ny=(y1-y0+3)*SUB+1;
+ const grid=new Float32Array(nx*ny);
+ for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)
+  grid[j*nx+i]=valAt(gx0+i/SUB,gy0+j/SUB);
+ for(const [th,col,alpha] of bands){
+  ctx2.fillStyle=col;ctx2.globalAlpha=alpha;
+  ctx2.beginPath();let polys=0;
+  for(let j=0;j<ny-1;j++){let run=-1;
+   for(let i=0;i<nx;i++){
+    const full=i<nx-1&&grid[j*nx+i]>=th&&grid[j*nx+i+1]>=th
+     &&grid[(j+1)*nx+i]>=th&&grid[(j+1)*nx+i+1]>=th;
+    if(full&&run<0)run=i;
+    if(!full&&run>=0){
+     ctx2.fillRect(ox+(gx0+run/SUB)*scale,oy+(gy0+j/SUB)*scale,
+      (i-run)/SUB*scale,scale/SUB);run=-1;}
+    if(i>=nx-1||full)continue;
+    const quad=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]]
+     .map(([a,b])=>[gx0+a/SUB,gy0+b/SUB,grid[b*nx+a]]);
+    if(Math.max(quad[0][2],quad[1][2],quad[2][2],quad[3][2])<th)continue;
+    const out=[];
+    for(let k=0;k<4;k++){const a=quad[k],b=quad[(k+1)%4];
+     if(a[2]>=th)out.push(a);
+     if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+      out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+    if(out.length<3)continue;
+    ctx2.moveTo(ox+out[0][0]*scale,oy+out[0][1]*scale);
+    for(let k=1;k<out.length;k++)
+     ctx2.lineTo(ox+out[k][0]*scale,oy+out[k][1]*scale);
+    ctx2.closePath();
+    if(++polys>=1200){ctx2.fill();ctx2.beginPath();polys=0;}}}
+  ctx2.fill();}
+ ctx2.globalAlpha=1;}
+function fieldNoise(px,py){ // deterministic value noise
+ const lat=(ix,iy)=>{const v=Math.sin(ix*127.1+iy*311.7)*43758.5453;
+  return v-Math.floor(v);};
+ const ix=Math.floor(px),iy=Math.floor(py),fx=px-ix,fy=py-iy;
+ const sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
+ return lat(ix,iy)*(1-sx)*(1-sy)+lat(ix+1,iy)*sx*(1-sy)
+  +lat(ix,iy+1)*(1-sx)*sy+lat(ix+1,iy+1)*sx*sy;}
+// continuous water depth field stamp (both render modes;
+// T-WEB-114 dual-grid water layers use this instead of mask
+// shapes -- deep water was a rectangle, ponds puzzle-shaped)
+function stampWaterField(ctx2,x0,y0,x1,y1,scale,ox,oy){
+ const depthVal=c=>c===6?1:c===5?0.62:c===9?0.30:c===4?0.16:0;
+ contourFieldBands(ctx2,x0,y0,x1,y1,scale,ox,oy,(px,py)=>{
+  const wx=px+(fieldNoise(px*0.4+3.1,py*0.4+8.7)-0.5)*0.3;
+  const wy=py+(fieldNoise(px*0.4+11.3,py*0.4+1.9)-0.5)*0.3;
+  const ix=Math.floor(wx-0.5),iy=Math.floor(wy-0.5);
+  const fx=wx-0.5-ix,fy=wy-0.5-iy;
+  const sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
+  const v=(xx,yy)=>depthVal(dualCodeAt(
+   Math.max(0,Math.min(snap.w-1,xx)),
+   Math.max(0,Math.min(snap.h-1,yy))));
+  return v(ix,iy)*(1-sx)*(1-sy)+v(ix+1,iy)*sx*(1-sy)
+   +v(ix,iy+1)*(1-sx)*sy+v(ix+1,iy+1)*sx*sy;},
+  [[0.14,'#a08c5e',0.55],[0.32,'#87a9b5',0.85],
+   [0.50,'#5f8699',1],[0.76,'#3d5a6e',1],[0.92,'#2e4759',1]]);}
 // Stamp dual-grid terrain into ctx2 over tile region
 // [x0..x1]x[y0..y1] at scale px/tile, origin offset (ox,oy) px.
 // Used for the full-map prerender and the contact-sheet crops.
@@ -3177,7 +3239,7 @@ function stampDualGrid(ctx2,x0,y0,x1,y1,scale,ox,oy){
  // mask grid computed once, interior runs merged to fillRect,
  // boundary paths flushed in chunks -- never one giant path
  // over a 5000x5000 prerender, never per-pass terrainAt.
- const shapeSets={land:dualShapes(),water:dualShapes(true)},layers=dualLayers(); // T-WEB-112
+ const shapeSets={land:dualShapes()},layers=dualLayers(); // T-WEB-114 water=field
  const base=layers[0];
  ctx2.fillStyle=base[1];
  ctx2.fillRect(ox+x0*scale,oy+y0*scale,(x1-x0+1)*scale,(y1-y0+1)*scale);
@@ -3187,7 +3249,8 @@ function stampDualGrid(ctx2,x0,y0,x1,y1,scale,ox,oy){
  const masks=new Uint8Array((gw-1)*(gh-1));
  for(let li=1;li<layers.length;li++){
   const [code,body,feather,inner]=layers[li];
-  const shapes=(code===5||code===6)?shapeSets.water:shapeSets.land;
+  if(code===5||code===6)continue; // T-WEB-114 water field below
+  const shapes=shapeSets.land;
   for(let y=0;y<gh-1;y++)for(let x=0;x<gw-1;x++){
    let m=0;
    if(codes[y*gw+x]===code)m|=1;
@@ -3213,13 +3276,19 @@ function stampDualGrid(ctx2,x0,y0,x1,y1,scale,ox,oy){
     if(!mask||mask===15)continue;
     const dx=ox+(x0-1+x+0.5)*scale,dy=oy+(y0-1+y+0.5)*scale;
     for(const poly of shapes[mask][thIdx]){
-     ctx2.moveTo(dx+poly[0][0]*scale,dy+poly[0][1]*scale);
-     for(let k=1;k<poly.length;k++)
-      ctx2.lineTo(dx+poly[k][0]*scale,dy+poly[k][1]*scale);
+     for(let k=0;k<poly.length;k++){
+      const wx=x0-1+x+0.5+poly[k][0],wy=y0-1+y+0.5+poly[k][1];
+      const vx=dx+poly[k][0]*scale
+       +(fieldNoise(wx*0.5+9.1,wy*0.5+2.7)-0.5)*0.18*scale;
+      const vy=dy+poly[k][1]*scale
+       +(fieldNoise(wx*0.5+4.3,wy*0.5+15.9)-0.5)*0.18*scale;
+      if(k===0)ctx2.moveTo(vx,vy);else ctx2.lineTo(vx,vy);}
      ctx2.closePath();
      if(++polys>=1200){ctx2.fill();ctx2.beginPath();polys=0;}}}
    ctx2.fill();}
   ctx2.globalAlpha=1;}
+ if(codes.includes(5)||codes.includes(6)||codes.includes(9))
+  stampWaterField(ctx2,x0,y0,x1,y1,scale,ox,oy); // T-WEB-114
  // texture speckles batched by colour (organic, cross-boundary,
  // alpha only -- never a per-tile pattern re-squaring contact)
  const spk={};
@@ -3243,11 +3312,12 @@ function stampDualGrid(ctx2,x0,y0,x1,y1,scale,ox,oy){
 let _terrainChunks={dual:new Map(),edge:new Map()},_terrainKeys={dual:'',edge:''};
 // T-WEB-113 terrain render modes (Hu 2027-01-02: 做成兩套,
 // 設定切換): 'dual' = dual-grid above (default); 'edge' =
-// RW-style edge fade -- per-tile terrain fill, neighbour
-// colour alpha-gradient bleeding across each contact edge,
-// water as a continuous depth scalar field (blurred, noise-
-// warped, contour-polygonised so banks curve), rock strata
-// + scree foot fade. Same core terrain data; client-only.
+// RW-style edge fade -- every terrain layer a continuous
+// scalar field (tile-centre indicator, bilinear smoothstep,
+// value-noise domain warp, contour-polygonised feather/body
+// bands; T-WEB-114 replaced per-tile fill + rectangular
+// gradient strips that squared every contact). Same core
+// terrain data; client-only.
 // Persisted in localStorage; switching is instant (chunk
 // caches kept per mode, no map reload).
 let terrainRenderMode='dual';
@@ -3264,97 +3334,125 @@ function setTerrainMode(m){
 function _hexA(hex,a){const n=parseInt(hex.slice(1),16);
  return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;}
 function stampEdgeFade(ctx2,x0,y0,x1,y1,scale,ox,oy){
- const layers=dualLayers(),byCode={};
- for(const L of layers)byCode[L[0]]=L;
- const base=layers[0];
+ // T-WEB-114 (Hu iPad Safari 真機: 棋盤格/方形亮斑/岩條紋):
+ // the T-WEB-113 version filled each tile solid and faded a
+ // rectangular gradient strip in from each contact edge --
+ // strips terminate square at tile corners, overlapping strips
+ // stack into bright square patches, alternating dirt/grass
+ // tiles read as a checkerboard, and rock strata drawn at
+ // fixed row fractions every tile read as horizontal stripes.
+ // Fix: every land layer is a continuous land field --
+ // tile-centre indicator, bilinear smoothstep sampling with
+ // value-noise domain warp across tiles, contour-polygonised
+ // feather/body/inner bands (same mechanism as the continuous
+ // water depth field). No per-tile fill, no gradient rects,
+ // no fixed-row strata; texture is cross-tile blotch+speckle.
+ const layers=dualLayers(),base=layers[0];
  ctx2.fillStyle=base[1];
  ctx2.fillRect(ox+x0*scale,oy+y0*scale,(x1-x0+1)*scale,(y1-y0+1)*scale);
  const gw=x1-x0+3,gh=y1-y0+3,codes=new Uint8Array(gw*gh);
  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++)
   codes[y*gw+x]=dualCodeAt(x0-1+x,y0-1+y);
- const codeAt=(x,y)=>codes[(y-y0+1)*gw+(x-x0+1)];
- // per-tile fill (runs merged); water underlay = wet shore tone
- // so the curved depth field never shows square gaps
- for(let y=y0;y<=y1;y++){let run=-1,rc=-1;
-  for(let x=x0;x<=x1+1;x++){
-   const c=x<=x1?codeAt(x,y):-1;
-   if(c!==rc){if(run>=0&&byCode[rc]){
-     ctx2.fillStyle=(rc===5||rc===6)?'#a08c5e':byCode[rc][1];
-     ctx2.fillRect(ox+run*scale,oy+y*scale,(x-run)*scale,scale);}
-    run=x;rc=c;}}}
- // land edge fade: neighbour colour gradient across the contact
- const fadeEdge=(x,y,dx,dy,nc,strong)=>{
-  const col=byCode[nc]?byCode[nc][1]:base[1];
-  const ex=ox+(x+0.5+dx*0.5)*scale,ey=oy+(y+0.5+dy*0.5)*scale;
-  const wdt=scale*(strong?0.62:0.45);
-  const g=ctx2.createLinearGradient(ex,ey,ex-dx*wdt,ey-dy*wdt);
-  g.addColorStop(0,_hexA(col,strong?0.75:0.55));
-  g.addColorStop(1,_hexA(col,0));
-  ctx2.fillStyle=g;
-  const rx=dx?Math.min(ex,ex-dx*wdt):ox+x*scale;
-  const ry=dy?Math.min(ey,ey-dy*wdt):oy+y*scale;
-  ctx2.fillRect(rx,ry,dx?wdt:scale,dy?wdt:scale);};
- for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-  const c=codeAt(x,y);
-  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-   const nc=codeAt(x+dx,y+dy);
-   if(nc===c)continue;
-   const cW=c===5||c===6,nW=nc===5||nc===6;
-   if(cW||nW)continue; // water handled by depth field
-   fadeEdge(x,y,dx,dy,nc,nc===8||c===8);}} // rock foot scree stronger
- // rock strata (linked-wall feel) inside rock tiles
- ctx2.strokeStyle='rgba(52,44,36,0.35)';ctx2.lineWidth=Math.max(1,scale*0.04);
- ctx2.beginPath();
- for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-  if(codeAt(x,y)!==8)continue;
-  const hs=((x*31+y*17)%97)/97;
-  for(const f of [0.3,0.58,0.84]){
-   ctx2.moveTo(ox+x*scale,oy+(y+f)*scale);
-   ctx2.lineTo(ox+(x+1)*scale,oy+(y+f-0.08+hs*0.05)*scale);}}
- ctx2.stroke();
- // continuous water depth field: tile-centre values, bilinear
- // + value-noise domain warp, contour bands polygonised
- const depthVal=c=>c===6?1:c===5?0.62:c===9?0.30:c===4?0.16:0;
- const fieldAt=(px,py)=>{
-  const warp=Math.sin(px*1.7+py*2.3)*0.09+Math.sin(px*0.6-py*1.1)*0.12;
-  const qx=px+warp,qy=py+Math.cos(px*1.3-py*1.9)*0.09;
-  const ix=Math.floor(qx-0.5),iy=Math.floor(qy-0.5);
-  const fx=qx-0.5-ix,fy=qy-0.5-iy;
+ const codeAt=(x,y)=>codes[Math.max(0,Math.min(gh-1,y-y0+1))*gw
+  +Math.max(0,Math.min(gw-1,x-x0+1))];
+ const present=new Set(codes);
+ // value noise (deterministic lattice hash, smooth bilinear)
+ const lat=(ix,iy)=>{const v=Math.sin(ix*127.1+iy*311.7)*43758.5453;
+  return v-Math.floor(v);};
+ const vnoise=(px,py)=>{const ix=Math.floor(px),iy=Math.floor(py),
+   fx=px-ix,fy=py-iy,sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
+  return lat(ix,iy)*(1-sx)*(1-sy)+lat(ix+1,iy)*sx*(1-sy)
+   +lat(ix,iy+1)*(1-sx)*sy+lat(ix+1,iy+1)*sx*sy;};
+ // sample a scalar field on a SUB-per-tile grid over the chunk
+ // (plus 1-tile apron so contours close across chunk seams),
+ // then contour-polygonise each band; full subcells run-merge.
+ const SUB=3,gx0=x0-1,gy0=y0-1,nx=(x1-x0+3)*SUB+1,ny=(y1-y0+3)*SUB+1;
+ const contourBands=(valAt,bands)=>{
+  const grid=new Float32Array(nx*ny);
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)
+   grid[j*nx+i]=valAt(gx0+i/SUB,gy0+j/SUB);
+  for(const [th,col,alpha] of bands){
+   ctx2.fillStyle=col;ctx2.globalAlpha=alpha;
+   ctx2.beginPath();let polys=0;
+   const flush=()=>{ctx2.fill();ctx2.beginPath();polys=0;};
+   for(let j=0;j<ny-1;j++){let run=-1;
+    for(let i=0;i<nx;i++){
+     const full=i<nx-1&&grid[j*nx+i]>=th&&grid[j*nx+i+1]>=th
+      &&grid[(j+1)*nx+i]>=th&&grid[(j+1)*nx+i+1]>=th;
+     if(full&&run<0)run=i;
+     if(!full&&run>=0){
+      ctx2.fillRect(ox+(gx0+run/SUB)*scale,oy+(gy0+j/SUB)*scale,
+       (i-run)/SUB*scale,scale/SUB);run=-1;}
+     if(i>=nx-1||full)continue;
+     const quad=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]]
+      .map(([a,b])=>[gx0+a/SUB,gy0+b/SUB,grid[b*nx+a]]);
+     if(Math.max(quad[0][2],quad[1][2],quad[2][2],quad[3][2])<th)continue;
+     const out=[];
+     for(let k=0;k<4;k++){const a=quad[k],b=quad[(k+1)%4];
+      if(a[2]>=th)out.push(a);
+      if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
+       out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
+     if(out.length<3)continue;
+     ctx2.moveTo(ox+out[0][0]*scale,oy+out[0][1]*scale);
+     for(let k=1;k<out.length;k++)
+      ctx2.lineTo(ox+out[k][0]*scale,oy+out[k][1]*scale);
+     ctx2.closePath();
+     if(++polys>=1200)flush();}}
+   ctx2.fill();}
+  ctx2.globalAlpha=1;};
+ // continuous indicator field of one terrain code
+ const fieldOf=code=>(px,py)=>{
+  const wx=px+(vnoise(px*0.35+13.7,py*0.35+4.1)-0.5)*0.36;
+  const wy=py+(vnoise(px*0.35+7.3,py*0.35+19.9)-0.5)*0.36;
+  const ix=Math.floor(wx-0.5),iy=Math.floor(wy-0.5);
+  const fx=wx-0.5-ix,fy=wy-0.5-iy;
   const sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
-  const v=(xx,yy)=>depthVal(dualCodeAt(
-   Math.max(0,Math.min(snap.w-1,xx)),Math.max(0,Math.min(snap.h-1,yy))));
+  const v=(xx,yy)=>codeAt(xx,yy)===code?1:0;
   return v(ix,iy)*(1-sx)*(1-sy)+v(ix+1,iy)*sx*(1-sy)
    +v(ix,iy+1)*(1-sx)*sy+v(ix+1,iy+1)*sx*sy;};
- const bands=[[0.14,'#a08c5e',0.55],[0.32,'#87a9b5',0.85],
-  [0.50,'#5f8699',1],[0.76,'#3d5a6e',1],[0.92,'#2e4759',1]];
- const SUB=3;
- for(const [th,col,alpha] of bands){
-  ctx2.fillStyle=col;ctx2.globalAlpha=alpha;
-  ctx2.beginPath();let polys=0;
-  for(let y=y0-1;y<=y1;y++)for(let x=x0-1;x<=x1;x++){
-   // skip tiles far from water
-   let near=false;
-   for(let dy=0;dy<=1&&!near;dy++)for(let dx=0;dx<=1;dx++)
-    if(depthVal(codeAt(x+dx,y+dy))>0)near=true;
-   if(!near)continue;
-   for(let sy2=0;sy2<SUB;sy2++)for(let sx2=0;sx2<SUB;sx2++){
-    const qx=x+sx2/SUB,qy=y+sy2/SUB,qx1=x+(sx2+1)/SUB,qy1=y+(sy2+1)/SUB;
-    const quad=[[qx,qy],[qx1,qy],[qx1,qy1],[qx,qy1]]
-     .map(([a,b])=>[a,b,fieldAt(a,b)]);
-    if(Math.max(...quad.map(p=>p[2]))<th)continue;
-    const out=[];
-    for(let i=0;i<4;i++){const a=quad[i],b=quad[(i+1)%4];
-     if(a[2]>=th)out.push(a);
-     if((a[2]>=th)!==(b[2]>=th)){const t=(th-a[2])/(b[2]-a[2]);
-      out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,th]);}}
-    if(out.length<3)continue;
-    ctx2.moveTo(ox+out[0][0]*scale,oy+out[0][1]*scale);
-    for(let k=1;k<out.length;k++)
-     ctx2.lineTo(ox+out[k][0]*scale,oy+out[k][1]*scale);
-    ctx2.closePath();
-    if(++polys>=1200){ctx2.fill();ctx2.beginPath();polys=0;}}}
+ for(let li=1;li<layers.length;li++){
+  const [code,body,feather,inner]=layers[li];
+  if(code===5||code===6)continue; // water depth field below
+  if(!present.has(code))continue;
+  const bands=[[0.16,feather,0.32],[0.34,feather,0.55],[0.5,body,1]];
+  if(inner)bands.push([0.78,
+   (code===8&&snap.map_type==='snow')?'#dde7f0':inner,1]);
+  contourBands(fieldOf(code),bands);}
+ // continuous water depth field (shared stampWaterField)
+ if(present.has(5)||present.has(6)||present.has(9))
+  stampWaterField(ctx2,x0,y0,x1,y1,scale,ox,oy);
+ // rock texture: short hash-placed diagonal hatches inside the
+ // rock field -- never fixed-row full-tile strata lines
+ if(present.has(8)){
+  const rockF=fieldOf(8);
+  ctx2.strokeStyle='rgba(52,44,36,0.30)';
+  ctx2.lineWidth=Math.max(1,scale*0.035);ctx2.beginPath();
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   if(codeAt(x,y)!==8)continue;
+   for(let s=0;s<2;s++){
+    const h1=lat(x*3+s*17,y*5+s*29),h2=lat(x*7+s*11,y*3+s*41);
+    const cx=x+0.2+h1*0.6,cy=y+0.2+h2*0.6;
+    if(rockF(cx,cy)<0.62)continue;
+    const ang=0.5+h1*0.9,len=0.22+h2*0.3;
+    ctx2.moveTo(ox+(cx-Math.cos(ang)*len/2)*scale,
+     oy+(cy-Math.sin(ang)*len/2)*scale);
+    ctx2.lineTo(ox+(cx+Math.cos(ang)*len/2)*scale,
+     oy+(cy+Math.sin(ang)*len/2)*scale);}}
+  ctx2.stroke();}
+ // cross-tile tonal blotches (low-frequency variation so flat
+ // fields do not read as one digital fill; positions/radii
+ // continuous, never a per-tile pattern)
+ for(const [col,seed] of [['rgba(255,250,230,0.05)',5],
+   ['rgba(30,34,20,0.05)',23]]){
+  ctx2.fillStyle=col;ctx2.beginPath();
+  for(let gy=Math.floor(y0/2)-1;gy<=Math.ceil(y1/2)+1;gy++)
+   for(let gx=Math.floor(x0/2)-1;gx<=Math.ceil(x1/2)+1;gx++){
+    const h1=lat(gx*13+seed,gy*17+seed),h2=lat(gx*19+seed,gy*7+seed);
+    const ex=ox+(gx*2+h1*2)*scale,ey=oy+(gy*2+h2*2)*scale;
+    const er=scale*(0.9+h1*1.1);
+    ctx2.moveTo(ex+er,ey);
+    ctx2.ellipse(ex,ey,er,er*0.62,h2*3,0,7);}
   ctx2.fill();}
- ctx2.globalAlpha=1;
  // speckles (same organic batch as dual-grid)
  const spk={};
  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
@@ -3373,7 +3471,6 @@ function stampEdgeFade(ctx2,x0,y0,x1,y1,scale,ox,oy){
    ctx2.moveTo(ex+erx,ey);
    ctx2.ellipse(ex,ey,erx,scale*0.07,hs*2,0,7);}
   ctx2.fill();}}
-
 function drawDualGridTerrain(){ // T-WEB-111 all natural contacts
  // Chunked prerender (25x25 tiles/chunk, visible chunks only,
  // cached by terrain hash): a single 5000x5000 canvas stamp
@@ -3439,20 +3536,20 @@ function drawWaterFx(){ // T-WEB-112 tangent flow streaks, hash-sparse
     ||(terrainAt(x+1,y)!==5&&terrainAt(x+1,y)!==6)
     ||(terrainAt(x,y-1)!==5&&terrainAt(x,y-1)!==6)
     ||(terrainAt(x,y+1)!==5&&terrainAt(x,y+1)!==6);
-   if(hs>0.38&&!(shore&&hs<0.72))continue; // sparse, not per-tile array
+   if(hs>0.55&&!(shore&&hs<0.8))continue; // T-WEB-114 short dense dashes
    const tan=waterTangent(x,y);if(!tan)continue;
    const [tx,ty]=tan,px=-ty,py=tx;
    const hs2=((x*57+y*23)%89)/89;
-   if(hs<=0.38){ // elongated streak along the tangent
+   if(hs<=0.55){ // short dash along the tangent (was long white scratch)
     const ph=((flow*0.22+hs*7)%1-0.5)*0.7;
-    const off=(hs2-0.5)*0.55,len=0.55+hs2*0.4;
+    const off=(hs2-0.5)*0.55,len=0.26+hs2*0.2;
     const cx=x+0.5+px*off+tx*ph,cy=y+0.5+py*off+ty*ph;
     const bend=Math.sin(flow+hs*9)*0.05;
     groups[c===6?'deep':'shallow'].push(
      [(cx-tx*len/2)*T,(cy-ty*len/2)*T,
       (cx+px*bend)*T,(cy+py*bend)*T,
       (cx+tx*len/2)*T,(cy+ty*len/2)*T]);}
-   if(shore&&hs>=0.38){ // short foam arc along the shore tangent
+   if(shore&&hs>=0.55){ // short foam arc along the shore tangent
     let lx=0,ly=0;
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
      const nc=terrainAt(x+dx,y+dy);
@@ -3460,13 +3557,13 @@ function drawWaterFx(){ // T-WEB-112 tangent flow streaks, hash-sparse
     const lm=Math.hypot(lx,ly)||1;lx/=lm;ly/=lm;
     const ph=((flow*0.15+hs2*5)%1-0.5)*0.4;
     const cx=x+0.5+lx*0.34+tx*ph,cy=y+0.5+ly*0.34+ty*ph;
-    const len=0.34+hs2*0.2;
+    const len=0.22+hs2*0.14;
     groups.foam.push([(cx-tx*len/2)*T,(cy-ty*len/2)*T,
      (cx+lx*0.05)*T,(cy+ly*0.05)*T,
      (cx+tx*len/2)*T,(cy+ty*len/2)*T]);}}
- const styles={shallow:['rgba(215,235,242,0.26)',1.2],
-  deep:['rgba(170,205,222,0.28)',1.3],
-  foam:['rgba(235,245,248,0.32)',1.0]};
+ const styles={shallow:['rgba(215,235,242,0.16)',1.1],
+  deep:['rgba(170,205,222,0.17)',1.1],
+  foam:['rgba(235,245,248,0.22)',1.0]};
  for(const k in groups){if(!groups[k].length)continue;
   ctx.strokeStyle=styles[k][0];ctx.lineWidth=styles[k][1];
   ctx.lineCap='round';ctx.beginPath();

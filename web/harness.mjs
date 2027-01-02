@@ -2899,8 +2899,7 @@ const checks = [
     && html.includes('white-space:nowrap">好感')],
   ['T-WEB-112 river: water dual-grid thresholds, deep blue-grey, tangent flow, world rivers, riverbank+bridge',
     html.includes('water?[0.28,0.42,0.5,0.68]:[0.16,0.32,0.5,0.78]')
-    && html.includes('dualShapes(true)')
-    && html.includes('shapeSets.water')
+    && html.includes('stampWaterField(ctx2,x0,y0,x1,y1,scale,ox,oy)')
     && html.includes("[5,'#5f8699','#87a9b5','#4a6f83']")
     && html.includes("[6,'#3d5a6e','#55788c','#2e4759']")
     && html.includes("[4,'#c9ae7d','#d3ba8a',null]")
@@ -2939,6 +2938,15 @@ const checks = [
     && html.includes("terrainRenderMode==='edge'?stampEdgeFade:stampDualGrid")
     && html.includes('_terrainChunks={dual:new Map(),edge:new Map()}')
     && html.includes('continuous water depth field')],
+  ['T-WEB-114 edge fade continuous land field (no per-tile fill/gradient rects/strata rows)',
+    html.includes('continuous land field')
+    && html.includes('contourBands(fieldOf(code),bands)')
+    && !html.includes('fadeEdge(x,y,dx,dy')
+    && !html.includes('for(const f of [0.3,0.58,0.84])')
+    && html.includes('function stampWaterField')
+    && html.includes('if(code===5||code===6)continue; // T-WEB-114 water field below')
+    && html.includes('short dense dashes')
+    && html.includes('len=0.26+hs2*0.2')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
