@@ -606,10 +606,33 @@ const batch2Ui = await vm.runInContext(`(async()=>{
     supplies:{food:6,clean_water:4},depart_tick:snap.tick-100,
     eta_tick:snap.tick+500,status:'exploring',progress:0.4,
     findings:['發現零件堆','地圖標記：舊水塔']}];
-  snap.maps=[{id:0,name:'本營地',seed:42,biome:'temperate',
-      known_resources:['wood'],status:'home'},
-    {id:7,name:'北境廢墟',seed:12345,biome:'ruins',
-      known_resources:['parts','steel'],status:'explored'}];
+  snap.maps=[{id:0,name:'本營地',biome:'plains',kind:'home',
+      known_resources:['wood'],status:'home',world_x:28,
+      world_y:18,travel_ticks:0,travel_days:0,danger:0},
+    {id:7,name:'北境廢墟',biome:'highlands',kind:'ruins',
+      known_resources:['parts','steel'],status:'explored',
+      world_x:34,world_y:12,travel_ticks:2940,
+      travel_days:0.8,danger:2,recommended_food:6,
+      recommended_water:6},
+    {id:8,name:'溪谷資源點',biome:'forest',kind:'resource',
+      known_resources:['wood','food'],status:'unexplored',
+      world_x:24,world_y:20,travel_ticks:1680,
+      travel_days:0.5,danger:1,recommended_food:4,
+      recommended_water:4}];
+  snap.world_map={width:56,height:36,
+    tiles:Array.from({length:56*36},(_,i)=>
+      i%97===0?0:2+(i%5)),
+    home:{x:28,y:18},sites:snap.maps};
+  snap.settlements=[
+    {id:0,name:'鐵爪營地',faction:'raider_clan',biome:'highlands',
+     distance_tiles:120,population:20,strength:30,wealth:80,
+     relation:-65,stance:'hostile',destroyed:false,site_id:7},
+    {id:1,name:'麥田公社',faction:'farmer_commune',biome:'plains',
+     distance_tiles:90,population:25,strength:10,wealth:60,
+     relation:55,stance:'allied',destroyed:false,site_id:8}];
+  snap.expeditions[0].map_id=7;
+  snap.expeditions[0].world_pos={x:31,y:15};
+  snap.expeditions[0].path=[[28,18],[30,16],[34,12]];
   snap.leader={...(snap.leader||{}),id:p1.id,name:p1.name,
     mode:'elected',votes:[],last_assignment_tick:100,
     assignments:[{pawn_id:p0.id,leader_id:p1.id,
@@ -621,6 +644,7 @@ const batch2Ui = await vm.runInContext(`(async()=>{
   const expMaps=document.getElementById('expmaps').innerHTML;
   const expMembers=document.getElementById('expmembers').innerHTML;
   const expList=document.getElementById('explist').innerHTML;
+  const expSettlements=document.getElementById('expsettlements').innerHTML;
   // install button (stock + not yet installed) in inspector acts
   sel=p0.id;selObj=null;window._inspTab='gear';renderActs();
   const installActs=document.getElementById('acts').innerHTML;
@@ -628,8 +652,7 @@ const batch2Ui = await vm.runInContext(`(async()=>{
   // capture payloads
   window._sent=[];
   postJson=async(p,b)=>{window._sent.push([p,b]);return {ok:true};};
-  document.getElementById('expdest').value='北境廢墟';
-  document.getElementById('expseed').value='12345';
+  pickExpSite(8);
   document.getElementById('expfood').textContent='6';
   document.getElementById('expwater').textContent='4';
   expSelected=new Set([p0.id]);
@@ -642,7 +665,7 @@ const batch2Ui = await vm.runInContext(`(async()=>{
   const incidentLabels=['fire','tank_leak','equipment_failure',
     'caravan_ambush','refugee'].map(k=>INCIDENT_ZH[k]).join(' ');
   return {recipeHtml,i18n2,archProd,sprinklerInfo,sprinklerActs,
-    leaderAssignHtml,expMaps,expMembers,expList,installActs,
+    leaderAssignHtml,expMaps,expMembers,expList,expSettlements,installActs,
     expMsgAfter,incidentLabels,sent:window._sent,
     p0id:p0.id,p1id:p1.id};
 })()`, sandbox);
@@ -2017,7 +2040,13 @@ const checks = [
     batch2Ui.expMaps.includes('本營地')
     && batch2Ui.expMaps.includes('北境廢墟')
     && !batch2Ui.expMaps.includes('種子 12345')
-    && batch2Ui.expMaps.includes('選為目的地')
+    && (batch2Ui.expMaps.includes('選為目的地')
+      || batch2Ui.expMaps.includes('已選'))
+    && batch2Ui.expMaps.includes('單程約 0.5 天')
+    && batch2Ui.expMaps.includes('危險')
+    && html.includes('id="worldmap"')
+    && !html.includes('id="expdest"')
+    && !html.includes('id="expseed"')
     && batch2Ui.expMembers.includes('閒置')
     && batch2Ui.expMembers.includes('遠征中')
     && batch2Ui.expList.includes('北境廢墟遠征')
@@ -2027,10 +2056,20 @@ const checks = [
     && batch2Ui.expList.includes('召回')
     && html.includes('expeditionwin') && html.includes('openExpeditions')
     && html.includes('data-menu="expedition"')],
+  ['T-CORE-37 settlements list hostile/allied + intent buttons',
+    batch2Ui.expSettlements.includes('鐵爪營地')
+    && batch2Ui.expSettlements.includes('敵對')
+    && batch2Ui.expSettlements.includes('麥田公社')
+    && batch2Ui.expSettlements.includes('友好')
+    && batch2Ui.expSettlements.includes("pickSettlement(0,'raid')")
+    && batch2Ui.expSettlements.includes("pickSettlement(1,'trade')")
+    && batch2Ui.expSettlements.includes("pickSettlement(1,'diplomacy')")
+    && html.includes('payload.settlement_id')
+    && html.includes('payload.intent')],
   ['expedition launch/recall payloads',
     JSON.stringify(batch2Ui.sent[0]) === JSON.stringify(
       ['/expedition',{op:'launch',member_ids:[batch2Ui.p0id],
-       destination:'北境廢墟',seed:12345,food:6,clean_water:4}])
+       site_id:8,food:6,clean_water:4}])
     && JSON.stringify(batch2Ui.sent[1]) === JSON.stringify(
       ['/expedition',{op:'recall',id:7}])
     && batch2Ui.expMsgAfter.includes('遠征已出發')],
@@ -2577,6 +2616,13 @@ const checks = [
     && html.includes("const desertMap=snap.map_type==='desert'")
     && html.includes('T-CORE-34: desert surface is all sand')
     && !html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+  ['T-CORE-35 desert sand label + oasis soil naming',
+    html.includes('function terrainName(tc)')
+    && html.includes("return '綠洲沃土'")
+    && html.includes("return '綠洲草地'")
+    && html.includes('不可播種，至綠洲沃土種植')
+    && html.includes('terrainName(o.kind)')
+    && !html.includes("return TERRAIN_INFO[o.kind].name")],
   ['T-CORE-28 mountain silhouette not square',
     html.includes('function drawRockField()')
     && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
