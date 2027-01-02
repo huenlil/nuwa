@@ -374,3 +374,16 @@
 - T-WEB-110 完成（2027-01-02，Muse，未 push）：inspector AI 分頁改名「行動」；L3 未啟用隱藏方向/方向影響/AI 理由/AI 更新方向/清除方向等 L3 內容，L2 當前行動/預期/下一步/社交/指揮官關係保留（web 兩版＋Godot 同步，ui.hud.tab_action）。harness 兩版 240 ALL OK、Godot check exit 0。待 Hu push+iPad 驗。
 - T-CORE-39 認領（2027-01-02）：Hu「社交除了1v1之外，應該還有對群體，比如同個政黨，工作群組」，勿 push。
 - T-CORE-39 完成（2027-01-02，Muse，未 push）：Hu「社交除了1v1之外，應該還有對群體，比如同個政黨，工作群組」。派系＋工作群組兩種群體身分；在場聚集 ≥2 同群者觸發群體聊天（點名群體、多方回應、全員歸屬/知識/記憶、同群關係移動多於異群聽眾、同群彼此好感、工作群組尊重），params social.group_* 可調；social_log group_kind/group_id/participant_ids；snapshot social_groups＋pawn.groups 凝聚力＋diff；web 兩版 inspector 所屬群體/最近社交群體標籤/派系面板群體列表。cargo 174/174、harness 平原兩版 241 ALL OK。Godot 群體 UI 未接。待 Hu push+iPad 驗。
+
+- T-WEB-111（2027-01-02，Muse，未 push）：Hu 拍板全面 dual-grid。全部自然地形接觸統一 dual-grid/autotile（16 mask kernel 形狀表 feather/mid/body/inner＋優先序分層），移除河流/山體/綠洲/軟邊等高線；web 兩版全圖預渲染快取（terrain hash，逐幀 drawImage；全圖 stamp path build 量測 128ms stub）、Godot 2D chunk _dual_stamp、2.5D shader dual 分層（desert_map uniform）。規格檢查表 docs/contact-transition-spec.md（總則/通用規格/機制優缺點/變更留痕含雪草試點移除/逐配對驗收 matrix/Hu 確認欄）。總表圖 your_files/nuwa-contact-sheet-111.png（離線非真機，22 格：17 自然 dual-grid 直段 0.3–1.8 格全通過、5 人工銜接預期直邊）。截圖自審：ai_keeper→BG_ZH、mood.clothing 補 MOOD_ZH 全鍵+fallback 不露 raw、單人群體 core pawn_groups_json 與 web 皆濾 members>=2、社交數值 nowrap。驗證 cargo 174/174、harness 平原/雪原/河岸兩版 242 ALL OK、沙漠河/樹種預期 FAIL、Godot check-only 雙 exit 0。待 Hu 掃總表+真機確認、push 批准。
+- T-WEB-112 完成本地未 push（2027-01-02 深夜）：dual-grid 整體＋河流寬河/深淺/河岸 code9/橋 42/世界河流 7 特徵；cargo 183/183、harness 244 ok 兩版、總表 22/22、真截圖 nuwa-river-real-112.png（Chromium 非 Safari）、E2E fps54–61。未通過池塘偏方/岸線階梯/三角洲偏直，待 Hu 掃總表＋iPad 確認後才 push。
+
+- 2027-01-02 T-ART-09 人物側視（Muse，未 push）：23 幀/人（+側視 6），web/Godot 方向選幀＋對話面向，harness 243x2 ALL OK，PNG 待 Hu 上傳 client/assets/，詳 PROGRESS。
+
+- 2027-01-02 22:11-22:25 T-ART-10 基礎人形＋妝扮＋統一頭身比（2.5 頭身）完成本地未 push：core defs/生成/舊檔映射/set_appearance、158 分層 PNG、web/Godot 分層 tint、inspector 更換、8 角色 chin 對齊縮放。harness 244 ALL OK 兩版；cargo 新增 5 過（2 失敗平行河流 WIP）；待 Hu 上傳 158 PNG、iPad 驗證。
+- T-ART-11 認領（2027-01-02 22:28）：Hu「太醜了」，妝扮素材依 8 角色水彩風重做，先樣張後全量，勿 push。
+- T-ART-12（2027-01-02，Muse，未 push）：角色拆分分類完成本地：docs/character-parts-spec.md（男性/女性/機器人三身形、逐角色頭/髮/飾品/服裝/身體表、分層順序/錨點/鏡像取捨/appearance 對映/重繪缺口）、tools/split_character_parts.py、120 零件 PNG your_files/nuwa-char-parts-png/、總表 your_files/nuwa-char-parts-sheet.png（離線合成）。待 Hu 上傳 PNG＋掃總表。勿 push。
+- T-ART-13 認領（2027-01-02 22:34）：Hu 糾正切分=重繪特徵成零件，機械裁切作廢；22:35 身形歸類修正機器人僅阿媧、少校/碧雅女性 base（22:35 再修正少校還是女性）。勿 push。
+- T-ART-13 完成本地未 push（2027-01-02）：特徵重繪零件 156 PNG＋樣張/全量/尺寸/混搭圖 your_files/nuwa-char-parts-redraw/，身形男0-3/女5,6,7/機器人僅4，頭身尺寸軸寫入規格與 appearance defs。待 Hu 掃樣張＋上傳 PNG。勿 push。
+- T-WEB-113 認領（2027-01-02 22:48）：Hu「做成兩套。在設定切換可以嗎」，地形渲染 dual-grid／邊緣淡化雙模式，勿 push。
+- T-WEB-113 完成本地未 push（2027-01-02 22:48 Hu 雙模式）：dual-grid 預設／邊緣淡化設定切換，web+Godot 2D/2.5D 同步，harness 245x2 ALL OK，真截圖總表 nuwa-terrain-modes-113.png（Chromium 非 Safari），fps 兩模式相當。待 Hu 掃總表決定預設＋iPad 確認。

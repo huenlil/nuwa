@@ -209,7 +209,7 @@ const diffTest = vm.runInContext(`
       && merged.pawns.find(p=>p.id===1).x===9,
     stale:applySnapDiff({tick:99},{diff:true,base_tick:10,tick:11})===null,
     frames:CHARFRAMES.length===8
-      && CHARFRAMES.every(r=>r.length===17&&r.every(Boolean)),
+      && CHARFRAMES.every(r=>r.length===23&&r.every(Boolean)),
     frameSel:(()=>{const P=(o)=>Object.assign({id:0,x:0,y:0,alive:true,mood:60,sleep:80},o);
       return pawnFrameName(P({job:'core:eat'}),false,0)==='eat'
       && pawnFrameName(P({job:'core:drink_water'}),false,0)==='eat'
@@ -222,10 +222,23 @@ const diffTest = vm.runInContext(`
       // T-ART-07 station back frame: facility north/east/west -> work_back,
       // facility south (pawn faces player) -> front work; chop stays work
       && pawnFrameName(P({job:'core:bill',job_target:{x:0,y:-1}}),false,0)==='work_back'
-      && pawnFrameName(P({job:'core:research',job_target:{x:1,y:0}}),false,0)==='work_back'
+      && pawnFrameName(P({job:'core:research',job_target:{x:1,y:0}}),false,0)==='work_side' // T-ART-09 facility east -> side profile
       && pawnFrameName(P({job:'core:bill',job_target:{x:0,y:1}}),false,0)==='work'
       && pawnFrameName(P({job:'example.survival_workshop:preserve_food',job_target:{x:0,y:-1}}),false,0)==='work_back'
-      && pawnFrameName(P({job:'core:chop',job_target:{x:0,y:-1}}),false,0)==='work';})(),
+      && pawnFrameName(P({job:'core:chop',job_target:{x:0,y:-1}}),false,0)==='work'
+      // T-ART-09 side profile: horizontal move/carry/idle, vertical front
+      && pawnFrameName(P({job:'core:goto'}),true,0,{x:1,y:0}).startsWith('walk_side')
+      && pawnFrameName(P({job:'core:goto'}),true,0,{x:-1,y:0}).startsWith('walk_side')
+      && pawnFrameName(P({job:'core:goto'}),true,0,{x:0,y:1}).startsWith('walk')
+      && !pawnFrameName(P({job:'core:goto'}),true,0,{x:0,y:1}).includes('side')
+      && pawnFrameName(P({job:'core:haul',carrying:'wood'}),true,0,{x:1,y:0})==='carry_side'
+      && pawnFrameName(P({job:''}),false,1000,{x:-1,y:0})==='idle_side'
+      && pawnDirKind({x:2,y:1})==='right' && pawnDirKind({x:-2,y:1})==='left'
+      && pawnDirKind({x:0,y:-1})==='back' && pawnDirKind({x:0,y:1})==='front'
+      // T-ART-09 social facing: partner east/west -> talk_side
+      && (()=>{const keep=snap.pawns;snap.pawns=[P({id:0}),P({id:1,x:3,y:0})];
+        const r=pawnFrameName(P({job:'core:socialize',speech:{text:'hi',listener_id:1}}),false,0)==='talk_side';
+        snap.pawns=keep;return r;})();})(),
     verEl:document.getElementById('ver').textContent})
 `, sandbox);
 const tick = els.get('tick')?.textContent || '';
@@ -1191,7 +1204,7 @@ const charSelTest = await vm.runInContext(`
       const imgLegacy = pawnSprite({...base, id: 3}, false);
       out.spriteLegacyFallback = CHARFRAMES[3].includes(imgLegacy);
       out.frames128 = CHARFRAMES.length === 8
-        && CHARFRAMES.flat().filter(Boolean).length === 136; // T-ART-07 +work_back
+        && CHARFRAMES.flat().filter(Boolean).length === 184; // T-ART-09 +side x6
       out.tilesAssets = Object.keys(TILES).length === 7
         && Object.keys(ASSETS).length === 18
         && Object.keys(ANIMALFRAMES).length >= 6
@@ -1526,7 +1539,7 @@ const checks = [
     && html.includes('window._bubbleRects=[];window._bubbleCount=0;')
     && html.includes('_bubbleCount=(window._bubbleCount||0)+1)>3')
     && html.includes('lines.length>2')],
-  ['17-frame character sprites (incl. work_back T-ART-07) + walk/blink/expression selection',
+  ['23-frame character sprites (incl. work_back + side T-ART-09) + walk/blink/expression selection',
     html.includes('CHARFRAMES') && html.includes('pawnFrameName')
     && html.includes("'walk1'") && html.includes("'blink'")
     && html.includes("'sleep'") && html.includes('FRAME_FALLBACK')
@@ -1535,7 +1548,7 @@ const checks = [
     diffTest.frameSel],
   ['snapshot diff merge + stale base rejected',
     diffTest.ok && diffTest.stale && html.includes('applySnapDiff')],
-  ['all 136 character frames loaded from assets-js (incl. work_back)',
+  ['all 184 character frames loaded from assets-js (incl. work_back + side T-ART-09)',
     diffTest.frames],
   ['version badge from snapshot/placeholder, not hand-bumped',
     html.includes('__NUWA_VERSION__') && !html.includes("VERSION='fbaa898'")
@@ -1621,10 +1634,10 @@ const checks = [
     && !html.includes('<div>${desc}</div>')
     && html.includes('function renderHelpList()')
     && html.includes("sec('物件說明',OBJ_INFO)")],
-  ['T-WEB-44/49 continuous river field, no per-tile water',
-    html.includes('function drawWaterField()')
-    && html.includes('function buildRiverField()')
-    && html.includes('continuous river field')
+  ['T-WEB-44/49 river dual-grid (T-WEB-111 supersedes contour field), no per-tile water',
+    html.includes('function stampDualGrid(')
+    && html.includes('function dualShapes(water)')
+    && html.includes('FULL dual-grid')
     && !html.includes('function drawWaterTile')
     && !html.includes('function waterPath')],
   ['T-CORE-10 wasm cache-bust by VERSION (no stale core)',
@@ -1732,15 +1745,14 @@ const checks = [
     && !html.includes('(${i.x},${i.y}) 點此跳轉')
     && !html.includes('border-radius:999px') && !html.includes('border-radius:50%')
     && html.includes('--radius-sm:4px')
-    && html.includes('drawWaterField(); // continuous river/sand')
+    && html.includes('drawDualGridTerrain();')
     && html.includes("split('·')[0]")
     && html.includes('if(!text)return;')],
-  ['T-WEB-49 river rebuilt: blurred field contours, gradient, foam',
-    html.includes('blurred twice')
-    && html.includes('marching-squares style')
-    && html.includes('depth colour gradient')
-    && html.includes('drawWaterField(); // continuous river/sand under terrain tiles')
-    && html.includes('tc 5/6 water: drawn by drawWaterField')],
+  ['T-WEB-49 river dual-grid depth bands (T-WEB-111)',
+    html.includes('dualKernel')
+    && html.includes('[6,\'#3d5a6e\',\'#55788c\',\'#2e4759\']')
+    && html.includes('drawWaterFx()')
+    && html.includes('tc 5/6 water: drawn by dual-grid terrain')],
   ['T-WEB-56 style unified: growing frame no per-cell text, crop stage sprites, facility scale',
     html.includes('T-WEB-56: frame + furrows only, no per-cell text')
     && !html.includes("fillText('種'")
@@ -1857,7 +1869,7 @@ const checks = [
     && html.includes('dialoguewin') && html.includes('指揮官對話')
     && html.includes('openDialogue')],
   ['layer order: low furniture, decor y-sort, bubble overlay',
-    html.includes('[3,19,9,10,11].includes(t)?0.45')
+    html.includes('[3,19,9,10,11,42].includes(t)?0.45')
     && !html.includes('y:1e9')
     && html.includes('overlayDraws.forEach')
     && html.includes('postDraws.forEach')],
@@ -1946,7 +1958,7 @@ const checks = [
   ['object animation tree sway/water flow/door/flames/smoke/station',
     html.includes('drawFlames') && html.includes('drawSmokePuffs')
     && html.includes('DOOR_OPEN') && html.includes('stationActive')
-    && html.includes('windAmt') && html.includes('drifting current crests')
+    && html.includes('windAmt') && html.includes('drawWaterFx')
     && typeof systemsUi.doorOpenAmt==='number'],
   ['mineral sparkle glints gold>coal, stone faint, all kinds draw',
     systemsUi.goldGlint>0.6 && systemsUi.coalGlint>0.1
@@ -2604,16 +2616,16 @@ const checks = [
     && html.includes('deliveredFor(bp,k)')],
   ['T-CORE-23 mountain rock hosts minerals',
     (snap.terrain || []).includes(8)
-    && html.includes('T-CORE-28 silhouette by drawRockField')
+    && html.includes('rock interior texture over dual-grid body')
     && html.includes("8:{name:'山岩'")
     && html.includes('tc===8')
     && (snap.resources || []).filter(r =>
         ['stone','iron','copper','gold','coal'].includes(r.kind))
         .every(r => snap.terrain[Math.floor(r.y) * snap.w
             + Math.floor(r.x)] === 8)],
-  ['T-ART-08 caustics/rain ripples (snow dual-grid superseded by T-WEB-109 contour)',
-    html.includes('T-ART-08 caustics + rain ripples')
-    && html.includes('drawSoftNaturalEdges(); // T-WEB-109')],
+  ['T-ART-08 water fx over dual-grid (T-WEB-111)',
+    html.includes('function drawWaterFx()')
+    && html.includes('drawDualGridTerrain();')],
   ['T-WEB-89 screenshot snow/cabin2/alert/blueprint',
     html.includes('T-WEB-89 snow seamless')
     && !html.includes("ellipse(px+T*(0.3+hsh*0.4),py+T*0.72")
@@ -2632,7 +2644,7 @@ const checks = [
     && html.includes('for(const d of (snap.prefabs||[]))')
     && !html.includes("mkBtn(r,'工作間")],
   ['T-WEB-90 screenshot rock/snow/alert/designation',
-    html.includes('T-CORE-28 silhouette by drawRockField')
+    html.includes('rock interior texture over dual-grid body')
     && !html.includes("ctx.lineTo(px+T*(0.35+hsh*0.3),py+T*0.55)")
     && html.includes('T-WEB-90 overdraw')
     && html.includes('T-WEB-90 tracker uniform column')
@@ -2645,20 +2657,20 @@ const checks = [
     html.includes('T-WEB-91 group count + stock')
     && html.includes("'×'+g.groups+' 組'")
     && !html.includes("replace(/承諾 \\d+ (違約|兌現)/g")
-    && html.includes('T-WEB-91: narrower sand')
+    && html.includes('T-WEB-111 full dual-grid')
     && html.includes('T-WEB-91 hint names the tool')
     && html.includes("scavenge:'拾荒遺跡（科技碎片）'")],
   ['T-WEB-94 ore is the rock (RimWorld natural wall)',
     html.includes('T-WEB-94 ore IS the rock')
     && html.includes('function drawOreVeins()')
-    && html.includes('drawOreVeins(); // T-WEB-94 ore flecked into the rock, same pass')
+    && html.includes('drawOreVeins(); // ore flecked into rock, clipped by dual kernel')
     && html.includes('oreSet.get((d.x+dx)')
-    && html.includes('_rockCache.fieldAt(f.x,f.y)<0.40')
+    && html.includes('dualFieldAt(f.x,f.y,8)<0.5')
     && html.includes('T-WEB-94 ore is rock, not a drawable')
     && !html.includes('ore pocket: irregular socket blob')
     && !html.includes('half-sunk nuggets clustered')],
   ['T-WEB-95 snow mountain/ore/tracker screenshot',
-    html.includes('snow cap only')
+    html.includes('snow cap')
     && !html.includes("rgba(226,234,242,0.99)")
     && html.includes('T-WEB-95 ore off rock')
     && html.includes('drawOreFleck(ORE_VEIN[d.k],f,false)')
@@ -2690,13 +2702,12 @@ const checks = [
     html.includes('T-WEB-100 oasis grass fringe')
     && html.includes('T-WEB-100 dirt: seamless moist soil, no')
     && !html.includes("ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7)")
-    && html.includes("snap.map_type==='desert'&&(tc===0||tc===1)))drawTerrainTile") // T-WEB-105 contour supersedes tile paint
+    && html.includes('desert: [[4,') // T-WEB-111 desert dual priority: sand base, oasis over it
     && html.includes('T-WEB-100 wide soft feather, no frame edge')
     && html.includes('T-WEB-100 minimap oasis not dark square')],
   ['T-WEB-98 desert screenshot rock square/rain/sand arcs/popup rule',
-    html.includes('T-WEB-98 small-hill square truncation')
-    && html.includes('if(F[y*w+x]<0.015)continue;')
-    && !html.includes('if(F[y*w+x]<0.06)continue;')
+    html.includes('dualShapes')
+    && !html.includes('function buildRockField()')
     && html.includes('T-WEB-98 dune ripples were 3-tile scratch arcs')
     && html.includes('T-WEB-98 no dangling vermillion rule')
     && !html.includes('#objpopup .objsel{border-bottom:2px')
@@ -2705,8 +2716,8 @@ const checks = [
   ['T-CORE-34 desert surface is sand not green',
     html.includes('T-CORE-34 sand surface (desert)')
     && html.includes("const desertMap=snap.map_type==='desert'")
-    && html.includes('T-CORE-34: desert surface is all sand')
-    && !html.includes('tc 4/5/6 sand+water: drawn by drawWaterField')],
+    && html.includes('desert: [[4,')
+    && !html.includes('function drawWaterField()')],
   ['T-CORE-35 desert sand label + oasis soil naming',
     html.includes('function terrainName(tc)')
     && html.includes("return '綠洲沃土'")
@@ -2714,16 +2725,16 @@ const checks = [
     && html.includes('不可播種，至綠洲沃土種植')
     && html.includes('terrainName(o.kind)')
     && !html.includes("return TERRAIN_INFO[o.kind].name")],
-  ['T-CORE-28 mountain silhouette not square',
-    html.includes('function drawRockField()')
-    && html.includes('drawRockField(); // T-CORE-28 organic mountain silhouette')
-    && html.includes('scree apron feather')
+  ['T-CORE-28 mountain dual-grid silhouette not square (T-WEB-111)',
+    html.includes('function stampDualGrid(')
+    && html.includes('drawDualGridTerrain();')
+    && html.includes('dualFieldAt(f.x,f.y,8)<0.5')
     && !html.includes("ctx.fillStyle='#776b5e';ctx.fillRect(px-0.6,py-0.6")],
   ['T-WEB-93 inspector social status toward others',
     html.includes('對其他人的社交狀態')
     && html.includes('p.relationships')
-    && html.includes('好感 ${Math.round(r.affection)}')
-    && html.includes('恩情債 ${Math.round(r.debt)}')],
+    && html.includes('好感${Math.round(r.affection)}')
+    && html.includes('恩情${Math.round(r.debt)}')],
   ['T-CORE-29 bond/grudge labels in inspector',
     html.includes("r.bond==='married'?['配偶'")
     && html.includes("r.bond==='cohabiting'?['同居伴侶'")
@@ -2791,10 +2802,10 @@ const checks = [
     && (pickTest.ruinActs.includes('修復居住')
       || pickTest.ruinActs.includes('已修復')
       || pickTest.ruinActs.includes('修復施工中'))],
-  ['T-WEB-105 oasis contour + popup fit screenshot',
-    html.includes('function drawOasisField()')
-    && html.includes('drawOasisField(); // T-WEB-105')
-    && html.includes('T-WEB-105 oasis organic shore')
+  ['T-WEB-105 oasis dual-grid + popup fit screenshot (T-WEB-111)',
+    html.includes('function stampDualGrid(')
+    && html.includes('desert: [[4,')
+    && !html.includes('function drawOasisField()')
     && !html.includes("ctx.fillStyle='rgba(138,111,74,0.62)'")
     && html.includes('function fitObjPopup()')
     && html.includes('bottom=vh-72')
@@ -2836,14 +2847,13 @@ const checks = [
     && html.includes("return '動物：'+animalZh(o.kind)")
     && html.includes('${animalZh(a.species)}')
     && html.includes('.replace(/\\b(rabbit|chicken|fox|deer|goat|wolf)\\b/g,(m,sp)=>animalZh(sp))')],
-  ['T-WEB-109 every natural edge tucked: rock/oasis feather + snow/sand/dirt contour',
-    html.includes('function drawSoftNaturalEdges()')
-    && html.includes('function isSoftEdgeCell(x,y,tc)')
-    && html.includes('boundary band only')
-    && html.includes('T-WEB-109 two outer feather steps')
-    && html.includes('T-WEB-109 outer feather')
-    && html.includes('!isSoftEdgeCell(x,y,tc)')
-    && !html.includes('function drawSnowDualGrid()')],
+  ['T-WEB-109/111 every natural contact dual-grid, contour fields removed',
+    html.includes('function dualShapes(water)')
+    && html.includes('const DUAL_LAYERS')
+    && !html.includes('function drawSoftNaturalEdges()')
+    && !html.includes('function drawOasisField()')
+    && !html.includes('function drawRockField()')
+    && !html.includes('function drawWaterField()')],
   ['T-WEB-110 inspector 行動 tab, L3 off hides direction/AI, L2 stays',
     html.includes("tabBtn('ai','行動')") && !html.includes("tabBtn('ai','AI')")
     && html.includes("panel('ai',sec('行動',")
@@ -2874,7 +2884,61 @@ const checks = [
         && Array.isArray(g.members) && g.members.length >= 2
         && typeof g.cohesion === 'number')
     && (snap.pawns || []).every(q => Array.isArray(q.groups)
-        && q.groups.some(g => g.kind === 'work'))],
+        && q.groups.every(g => g.members >= 2))], // T-WEB-111 1-person is not a group
+  ['T-WEB-111 contact layer order: natural fill under transitions, built on top; no raw inspector ids',
+    html.includes('T-WEB-111 FULL dual-grid')
+    && html.indexOf('drawDualGridTerrain();')
+       < html.indexOf('drawOreVeins(); // ore flecked')
+    && html.indexOf('drawDualGridTerrain();')
+       < html.indexOf('if(tc===2||tc===3||tc===8)drawTerrainTile(x,y,tc)')
+    && html.includes('BG_ZH[p.background]')
+    && !html.includes('${p.background||\'\'}')
+    && html.includes("MOOD_ZH[m.key]||'其他因素'")
+    && html.includes("'mood.clothing':'穿著衣物'")
+    && html.includes('(p.groups||[]).filter(g=>g.members>=2)')
+    && html.includes('white-space:nowrap">好感')],
+  ['T-WEB-112 river: water dual-grid thresholds, deep blue-grey, tangent flow, world rivers, riverbank+bridge',
+    html.includes('water?[0.28,0.42,0.5,0.68]:[0.16,0.32,0.5,0.78]')
+    && html.includes('dualShapes(true)')
+    && html.includes('shapeSets.water')
+    && html.includes("[5,'#5f8699','#87a9b5','#4a6f83']")
+    && html.includes("[6,'#3d5a6e','#55788c','#2e4759']")
+    && html.includes("[4,'#c9ae7d','#d3ba8a',null]")
+    && html.includes("[7,'#e6edf4','#eef3f8',null]")
+    && html.split("[9,'#8a7a52','#a08c5e',null]").length >= 3 // normal+desert riverbank layer
+    && html.includes('function waterTangent(x,y)')
+    && html.includes('tangent flow streaks')
+    && html.includes('wm.rivers')
+    && html.includes("confluence:'河流交匯處'")
+    && html.includes("delta:'河流三角洲'")
+    && html.includes("source:'河流源頭'")
+    && html.includes("island:'河中島'")
+    && html.includes("glacier:'冰川'")
+    && html.includes("canyon:'峽谷'")
+    && html.includes('riverFeatureZh(m)')
+    && html.includes('riverFeatureZh(selSite)')
+    && html.includes("9:{name:'河岸'")
+    && html.includes('9:1.4')
+    && html.includes("bridge:'橋樑'")
+    && html.includes("42:{name:'橋樑'")
+    && html.includes('function drawBridge(x,y)')
+    && html.includes('drawBridge(x,y);return;} // T-WEB-112')],
+  ['T-ART-10 appearance layers + head-ratio alignment + inspector dressing',
+    html.includes('assets-js/appearance-sprites.js')
+    && html.includes('function appearanceSprite(p,moving,dir)')
+    && html.includes('APPEARANCE_SPRITES')
+    && html.includes('APP_CHIN=[64,63,72,68,85,72,78,72]')
+    && html.includes('function cycleAppearance(pawnId,field)')
+    && html.includes("postJson('/pawn',{op:'set_appearance'")
+    && html.includes('appearanceHtml(p)')],
+  ['T-WEB-113 terrain render modes dual/edge settings switch',
+    html.includes('function stampEdgeFade')
+    && html.includes("localStorage.getItem('nuwa_terrain_mode')")
+    && html.includes('data-tmode="dual"')
+    && html.includes('data-tmode="edge"')
+    && html.includes("terrainRenderMode==='edge'?stampEdgeFade:stampDualGrid")
+    && html.includes('_terrainChunks={dual:new Map(),edge:new Map()}')
+    && html.includes('continuous water depth field')],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')
