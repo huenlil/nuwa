@@ -1456,6 +1456,9 @@ pub struct Ruin {
     pub domain: String, // fragment domain
     pub charges: i64,
     #[serde(default)] pub discovered: bool,
+    /// T-CORE-38 (Hu: pawns should be able to repair a ruin
+    /// and live in it): shell closed + door + beds inside.
+    #[serde(default)] pub restored: bool,
 }
 
 // ---------- agriculture: crop Defs + plants ----------
@@ -7991,6 +7994,7 @@ impl Sim {
             self.record_mission_contribution(bid as u32,
                 self.pawns[pi].id);
             self.pawns[pi].job = None;
+            self.update_ruin_restoration();
             return;
         }
         if job.action_id == "core:bill" {
@@ -9753,6 +9757,7 @@ impl Sim {
             for b in r.id.to_le_bytes() { mix(b); }
             for b in r.charges.to_le_bytes() { mix(b); }
             for b in r.domain.bytes() { mix(b); }
+            mix(r.restored as u8);
         }
         for (k, v) in &self.research_progress {
             for b in k.bytes() { mix(b); }
@@ -12675,7 +12680,7 @@ impl Sim {
             "map_type": self.map_type,
             "map_sizes": Sim::MAP_SIZES,
             "map_types": Sim::MAP_TYPES,
-            "ruins": self.ruins,
+            "ruins": self.ruins_snapshot(),
             "colony_wealth": self.colony_wealth(),
             "expectation_mood": self.expectation_mood(),
             "world_seed": self.world_seed,
@@ -14390,6 +14395,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ruin_repair_to_live_in() {
+        // T-CORE-38 (Hu: pawns should be able to repair a
+        // ruin and live in it)
+        let mut sim = Sim::new_with_options(42, 250, "plains");
+        let ruin = sim.ruins[0].clone();
+        assert!(!ruin.restored);
+        let g = sim.restore_ruin_at(ruin.x + 1, ruin.y + 1)
+            .unwrap();
+        // re-ordering returns the same pending group
+        assert_eq!(sim.restore_ruin_at(ruin.x + 2, ruin.y + 2)
+            .unwrap(), g);
+        let plan: Vec<_> = sim.blueprints.iter()
+            .filter(|b| b.group_id == Some(g)).cloned().collect();
+        assert!(plan.iter().any(|b| b.structure == "door"),
+            "repair plan has a door");
+        assert_eq!(plan.iter().filter(|b|
+            b.structure == "sleeping_bag").count(), 3,
+            "three sleeping spots inside");
+        assert!(plan.iter().any(|b| b.structure == "table"));
+        // standing walls are maintained, not rebuilt/charged
+        assert!(plan.iter().all(|b| b.structure == "door"
+            || sim.object_at(b.x, b.y) != Some(ObjKind::Wall)),
+            "no wall blueprint over a standing wall");
+        assert!(sim.designations.iter()
+            .any(|d| d.kind == "maintain"),
+            "cracked shell gets maintain designations");
+        let snap = sim.ruins_snapshot();
+        assert_eq!(snap[0]["restoring"], true);
+        assert!(sim.has_event("ruin_restore_planned", None));
+        // simulate the colony finishing every blueprint
+        for b in &plan {
+            match b.structure.as_str() {
+                "floor" => sim.set_terrain(b.x, b.y,
+                    Terrain::Floor),
+                st => sim.set_object(b.x, b.y,
+                    structure_kind(st)),
+            }
+        }
+        for b in sim.blueprints.iter_mut()
+            .filter(|b| b.group_id == Some(g)) {
+            b.done = true;
+        }
+        sim.rooms_dirty = true;
+        sim.update_ruin_restoration();
+        assert!(sim.ruins[0].restored, "ruin marked restored");
+        assert!(sim.ruin_habitable(&sim.ruins[0].clone()));
+        assert!(sim.is_indoor(ruin.x + ruin.w / 2,
+            ruin.y + ruin.h / 2), "interior is a closed room");
+        assert!(sim.has_event("ruin_restored", None));
+        assert!(sim.restore_ruin_at(ruin.x + 1, ruin.y + 1)
+            .is_err(), "already restored");
+        // save/load keeps restored
+        let saved = sim.save_json();
+        let mut loaded = Sim::new_with_size(1, 100, 100);
+        loaded.load_json(&saved).unwrap();
+        assert!(loaded.ruins[0].restored);
+        // autonomous shelter desire prefers the near ruin
+        let mut sim2 = Sim::new_with_options(42, 250, "plains");
+        sim2.tick = 3000;
+        sim2.ensure_shelter();
+        assert!(sim2.blueprints.iter().any(|b| !b.done
+            && b.prefab.as_deref().map_or(false,
+                |t| t.starts_with("ruin_restore:"))),
+            "shelter desire plans ruin repair");
+        assert!(!sim2.blueprints.iter().any(|b| !b.done
+            && b.structure == "tent"),
+            "no tent stacked on the ruin plan");
     }
 
     #[test]
@@ -23905,6 +23980,11 @@ impl Sim {
     /// are skipped and not charged. Returns the group id.
     pub fn place_prefab(&mut self, prefab: &str, x: i32, y: i32,
                         rotation: u32) -> Result<u32, String> {
+        // T-CORE-38: repair the ruin under (x,y) into a home,
+        // through the same blueprint channel every client has.
+        if prefab == "ruin_restore" {
+            return self.restore_ruin_at(x, y);
+        }
         let def = prefab_def(prefab).ok_or_else(|| format!("unknown prefab {prefab}"))?;
         let mut plan: Vec<(i32, i32, &'static str)> = vec![];
         for (dx, dy, st) in &def.cells {
@@ -24676,7 +24756,8 @@ impl Sim {
             self.next_ruin_id += 1;
             self.ruins.push(Ruin { id, x: rx, y: ry, w: rw, h: rh,
                 kind: kind.into(), domain: domain.into(),
-                charges: 4, discovered: idx == 0 });
+                charges: 4, discovered: idx == 0,
+                restored: false });
             // loot stays in the ruin until scavenged
             // (loose stacks would send every hauler out)
         }
@@ -24685,6 +24766,178 @@ impl Sim {
     pub fn ruin_at(&self, x: i32, y: i32) -> Option<&Ruin> {
         self.ruins.iter().find(|r| x >= r.x && x < r.x + r.w
             && y >= r.y && y < r.y + r.h)
+    }
+    /// T-CORE-38: is this ruin already a home? Interior is a
+    /// closed room (walls/door all round) with a bed inside.
+    pub fn ruin_habitable(&self, r: &Ruin) -> bool {
+        let beds = (r.y..r.y + r.h).flat_map(|y|
+            (r.x..r.x + r.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| matches!(self.object_at(x, y),
+                Some(ObjKind::Bed) | Some(ObjKind::SleepingBag)))
+            .count();
+        beds >= 1 && self.is_indoor(r.x + r.w / 2, r.y + r.h / 2)
+    }
+    fn ruin_restoring(&self, id: u32) -> bool {
+        let tag = format!("ruin_restore:{id}");
+        self.blueprints.iter().any(|b| !b.done
+            && b.prefab.as_deref() == Some(tag.as_str()))
+    }
+    pub fn ruins_snapshot(&self) -> serde_json::Value {
+        serde_json::Value::Array(self.ruins.iter().map(|r| {
+            let mut v = serde_json::to_value(r)
+                .unwrap_or_default();
+            v["restoring"] = serde_json::json!(
+                self.ruin_restoring(r.id));
+            v["habitable"] = serde_json::json!(
+                r.restored || self.ruin_habitable(r));
+            v
+        }).collect())
+    }
+    /// T-CORE-38 (Hu: pawns should be able to repair a ruin
+    /// and live in it): plan the whole repair as one blueprint
+    /// group -- close every perimeter gap with a wall matching
+    /// the standing material, put a door in a gap (south side
+    /// preferred), re-floor missing interior, maintain the
+    /// cracked standing walls, and furnish sleeping spots +
+    /// table/chair inside. Existing floor/walls are kept and
+    /// never charged again, so it undercuts a new cabin.
+    /// Returns the blueprint group id; re-ordering while a
+    /// repair is pending returns the same group.
+    pub fn restore_ruin_at(&mut self, x: i32, y: i32)
+        -> Result<u32, String> {
+        let r = self.ruin_at(x, y).cloned()
+            .ok_or_else(|| "no ruin here".to_string())?;
+        if r.restored || self.ruin_habitable(&r) {
+            return Err("ruin already restored".into());
+        }
+        let tag = format!("ruin_restore:{}", r.id);
+        if let Some(g) = self.blueprints.iter()
+            .find(|b| !b.done
+                && b.prefab.as_deref() == Some(tag.as_str()))
+            .and_then(|b| b.group_id) {
+            return Ok(g);
+        }
+        let group_id = self.blueprints.iter()
+            .filter_map(|b| b.group_id).max()
+            .map(|g| g + 1).unwrap_or(0);
+        // Gaps are patched with wood walls: matching a stone/
+        // metal shell would gate early shelter behind stone
+        // blocks / steel the colony may not have yet. The
+        // standing shell keeps its own material.
+        let wall_st = "wall_wood";
+        let perimeter: Vec<(i32, i32)> = (r.y..r.y + r.h)
+            .flat_map(|yy| (r.x..r.x + r.w)
+                .map(move |xx| (xx, yy)))
+            .filter(|&(xx, yy)| xx == r.x || xx == r.x + r.w - 1
+                || yy == r.y || yy == r.y + r.h - 1)
+            .collect();
+        let has_door = perimeter.iter().any(|&(xx, yy)|
+            matches!(self.object_at(xx, yy),
+                Some(ObjKind::Door) | Some(ObjKind::AutoDoor)));
+        // door goes in a south gap if there is one, else any
+        // gap, else the south-middle wall is converted
+        let door_cell = if has_door { None } else {
+            perimeter.iter().copied()
+                .filter(|&(xx, yy)| yy == r.y + r.h - 1
+                    && self.object_at(xx, yy).is_none())
+                .min_by_key(|&(xx, _)| (xx - (r.x + r.w / 2)).abs())
+                .or_else(|| perimeter.iter().copied()
+                    .find(|&(xx, yy)|
+                        self.object_at(xx, yy).is_none()))
+                .or(Some((r.x + r.w / 2, r.y + r.h - 1)))
+        };
+        let mut plan: Vec<(i32, i32, &'static str)> = vec![];
+        for &(xx, yy) in &perimeter {
+            match self.object_at(xx, yy) {
+                Some(ObjKind::Wall) => {
+                    if door_cell == Some((xx, yy)) {
+                        plan.push((xx, yy, "door"));
+                    } else {
+                        // cracked shell: maintain, do not rebuild
+                        let _ = self.designate("maintain", xx, yy);
+                    }
+                }
+                Some(ObjKind::Door) | Some(ObjKind::AutoDoor) => {}
+                None => plan.push((xx, yy,
+                    if door_cell == Some((xx, yy)) { "door" }
+                    else { wall_st })),
+                _ => {}
+            }
+        }
+        // interior: missing floor, then furnish free cells
+        let interior: Vec<(i32, i32)> = (r.y + 1..r.y + r.h - 1)
+            .flat_map(|yy| (r.x + 1..r.x + r.w - 1)
+                .map(move |xx| (xx, yy))).collect();
+        for &(xx, yy) in &interior {
+            if self.terrain_at(xx, yy) != Terrain::Floor
+                && self.object_at(xx, yy).is_none() {
+                plan.push((xx, yy, "floor"));
+            }
+        }
+        let have_beds = interior.iter().filter(|&&(xx, yy)|
+            matches!(self.object_at(xx, yy),
+                Some(ObjKind::Bed) | Some(ObjKind::SleepingBag)))
+            .count();
+        let want_beds = self.params.first_month
+            .ruin_restore_beds.max(1);
+        let mut free: Vec<(i32, i32)> = interior.iter().copied()
+            .filter(|&(xx, yy)| self.object_at(xx, yy).is_none()
+                && !plan.iter().any(|&(px, py, st)|
+                    px == xx && py == yy
+                    && blueprint_layer(st) == "object"))
+            .collect();
+        // beds along the north wall first, then table + chair
+        free.sort_by_key(|&(xx, yy)| (yy, xx));
+        let mut furnish: Vec<&'static str> = vec![];
+        for _ in have_beds..want_beds {
+            furnish.push("sleeping_bag");
+        }
+        if !interior.iter().any(|&(xx, yy)|
+            self.object_at(xx, yy) == Some(ObjKind::Table)) {
+            furnish.push("table");
+        }
+        if !interior.iter().any(|&(xx, yy)|
+            self.object_at(xx, yy) == Some(ObjKind::Chair)) {
+            furnish.push("chair");
+        }
+        for (st, &(xx, yy)) in furnish.iter().zip(free.iter()) {
+            plan.push((xx, yy, st));
+        }
+        if plan.is_empty() {
+            return Err("nothing to repair".into());
+        }
+        for (xx, yy, st) in &plan {
+            self.push_blueprint(st, *xx, *yy,
+                Some(group_id), Some(tag.clone()));
+            self.designate_clearing(*xx, *yy);
+        }
+        if let Some(rr) = self.ruins.iter_mut()
+            .find(|rr| rr.id == r.id) {
+            rr.discovered = true;
+        }
+        self.emit("ruin_restore_planned", None,
+            &[("ruin", r.kind.clone()),
+              ("cells", plan.len().to_string())]);
+        Ok(group_id)
+    }
+    /// Mark ruins whose repair group has fully built (or that
+    /// the player enclosed by hand) as restored homes.
+    fn update_ruin_restoration(&mut self) {
+        self.ensure_rooms();
+        let mut done_kinds: Vec<String> = vec![];
+        for i in 0..self.ruins.len() {
+            if self.ruins[i].restored { continue; }
+            let r = self.ruins[i].clone();
+            if self.ruin_habitable(&r)
+                && !self.ruin_restoring(r.id) {
+                self.ruins[i].restored = true;
+                done_kinds.push(r.kind.clone());
+            }
+        }
+        for kind in done_kinds {
+            self.emit("ruin_restored", None,
+                &[("ruin", kind)]);
+        }
     }
     fn complete_scavenge(&mut self, pi: usize, job: &Job) {
         let Some(ri) = self.ruins.iter().position(|r|
@@ -24786,6 +25039,11 @@ impl Sim {
             && matches!(b.prefab.as_deref(),
                 Some("cabin2" | "cabin_simple" | "cabin4"
                      | "tent_camp"))) { return; }
+        // T-CORE-38: a ruin repair already planned is the
+        // shelter plan; do not stack a tent/cabin on top.
+        if self.blueprints.iter().any(|b| !b.done
+            && b.prefab.as_deref().map_or(false,
+                |t| t.starts_with("ruin_restore:"))) { return; }
         let Some((sx, sy)) = self.nearest_stockpile(
             (self.w / 2, self.h / 2)) else { return };
         // tent first when cloth/leather exists or can be made;
@@ -24795,6 +25053,26 @@ impl Sim {
         // a tent exists and planks are actually stockpiled --
         // never hijack day-1 labour with a 50-cell prefab
         if self.tick < 1050 + 1500 { return; }
+        // T-CORE-38 (Hu: repair a ruin and live in it): a ruin
+        // near camp is cheaper shelter than a new cabin -- the
+        // floor and half the walls already stand. Prefer it.
+        let max_d = self.params.first_month
+            .ruin_restore_auto_distance;
+        if max_d > 0 {
+            let near = self.ruins.iter()
+                .filter(|r| !r.restored)
+                .map(|r| ((r.x + r.w / 2 - sx).abs()
+                    + (r.y + r.h / 2 - sy).abs(), r.x + 1, r.y + 1))
+                .filter(|(d, _, _)| *d <= max_d)
+                .min_by_key(|(d, _, _)| *d);
+            if let Some((_, rx, ry)) = near {
+                if self.restore_ruin_at(rx, ry).is_ok() {
+                    self.emit("shelter_planned", None,
+                        &[("structure", "ruin_restore".into())]);
+                    return;
+                }
+            }
+        }
         let tent_material = true;
         if tent_material {
             for r in 2..9 { for dy in -r..=r { for dx in -r..=r {
@@ -29662,7 +29940,7 @@ impl Sim {
             "designations": self.designations,
             "next_designation_id": self.next_designation_id,
             "research": {"points": self.research_points, "current": self.current_tech, "unlocked": self.unlocked_tech, "progress": self.research_progress},
-            "ruins": self.ruins, "next_ruin_id": self.next_ruin_id,
+            "ruins": self.ruins_snapshot(), "next_ruin_id": self.next_ruin_id,
             "map_type": self.map_type,
             "power": {"stored": self.power_stored, "gen": self.power_gen, "use": self.power_use, "cap": self.power_cap, "outage": self.power_outage, "solar": self.power_solar, "wind": self.power_wind, "wood": self.power_wood},
             "terminals": self.terminals, "has_terminal": self.has_terminal,
@@ -33189,8 +33467,7 @@ impl SyncSession {
             ("settlements", sim.settlements_snapshot()),
             ("outdoor_temp", serde_json::json!(sim.outdoor_temp())),
             ("map_type", serde_json::json!(sim.map_type)),
-            ("ruins", serde_json::to_value(&sim.ruins)
-                .unwrap_or_default()),
+            ("ruins", sim.ruins_snapshot()),
             ("colony_wealth", serde_json::json!(
                 sim.colony_wealth())),
             ("expectation_mood", serde_json::json!(
@@ -33544,6 +33821,8 @@ pub struct FirstMonthParams {
     pub research_fragment_match_factor: f64,
     pub research_no_fragment_factor: f64,
     pub ruin_count_per_10000: usize,
+    pub ruin_restore_beds: usize,
+    pub ruin_restore_auto_distance: i32,
     pub animal_breed_interval_ticks: u64,
     pub animal_breed_chance: f32,
 }
@@ -33593,6 +33872,8 @@ impl Default for FirstMonthParams { fn default() -> Self { FirstMonthParams {
             research_fragment_match_factor: 1.5,
             research_no_fragment_factor: 0.5,
             ruin_count_per_10000: 3,
+            ruin_restore_beds: 3,
+            ruin_restore_auto_distance: 36,
             animal_breed_interval_ticks: 7200,
             animal_breed_chance: 0.35 } } }
 /// Combat (params.json "combat"): weapon range (Manhattan) /
