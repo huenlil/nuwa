@@ -255,6 +255,8 @@
     "autumn_snow_chance": 0.05,
     "winter_snow_chance": 0.4,
     "wind_chance": 0.15,
+    "desert_rain_factor": 0.2,
+    "wet_map_rain_factor": 1.2,
     "clear_temp_delta": 0,
     "rain_temp_delta": -2,
     "snow_temp_delta": -4,

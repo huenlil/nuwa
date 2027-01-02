@@ -1699,13 +1699,23 @@ pub const WEATHER_KINDS: &[&str] = &["clear", "rain", "snow", "wind"];
 /// Roll one weather state for a season. Pure function of the RNG
 /// stream + params, so replay/save-load reproduce it exactly.
 fn roll_weather(rng: &mut Rng, season: &str, p: &WeatherParams,
-                tick: u64) -> Weather {
-    let (rain, snow) = match season {
+                tick: u64, map_type: &str) -> Weather {
+    // T-WEB-98 (Hu desert screenshot: rain streaks over sand):
+    // weather ignored map type -- desert rained at plains rates.
+    // Desert rain is rare and never snows; on the snow map most
+    // rain falls as snow; river/coast are wetter. Factors tunable.
+    let (mut rain, mut snow) = match season {
         "summer" => (p.summer_rain_chance, p.summer_snow_chance),
         "autumn" => (p.autumn_rain_chance, p.autumn_snow_chance),
         "winter" => (p.winter_rain_chance, p.winter_snow_chance),
         _ => (p.spring_rain_chance, p.spring_snow_chance),
     };
+    match map_type {
+        "desert" => { rain *= p.desert_rain_factor; snow = 0.0; }
+        "snow" => { snow += rain * 0.8; rain *= 0.2; }
+        "river" | "coast" => { rain *= p.wet_map_rain_factor; }
+        _ => {}
+    }
     let snow = snow.clamp(0.0, 1.0);
     let rain = rain.clamp(0.0, 1.0);
     let wind = p.wind_chance.clamp(0.0, 1.0);
@@ -2445,7 +2455,7 @@ impl Sim {
         let weather = {
             let mut wr = Rng::new(seed ^ 0x5745_4154_4845_5201);
             roll_weather(&mut wr, "spring",
-                         &Params::default().weather, 1050)
+                         &Params::default().weather, 1050, map_type)
         };
         let mut sim = Sim {
             w, h, terrain, objects, zones,
@@ -4653,9 +4663,10 @@ impl Sim {
             rng = Rng::new(0x5745_4154_4845_5201 ^ self.tick);
         }
         let season = self.season().to_string();
+        let map_type = self.map_type.clone();
         self.weather = roll_weather(&mut rng, &season,
                                     &self.params.weather.clone(),
-                                    self.tick);
+                                    self.tick, &map_type);
         if self.weather.kind != previous {
             let kind = self.weather.kind.clone();
             self.emit("weather_changed", None,
@@ -18168,7 +18179,7 @@ mod tests {
         let count = |season: &str, kind: &str| {
             let mut rng = Rng::new(1234);
             (0..2000).filter(|_| roll_weather(
-                &mut rng, season, &p, 0).kind == kind).count()
+                &mut rng, season, &p, 0, "plains").kind == kind).count()
         };
         assert!(count("winter", "snow") > 500,
             "winter snow is common");
@@ -18176,6 +18187,21 @@ mod tests {
             "summer never snows");
         assert!(count("summer", "rain") > count("winter", "rain"),
             "summer rains more than winter");
+        // T-WEB-98 map type: desert rarely rains, never snows;
+        // snow map precipitation mostly falls as snow
+        let count_map = |season: &str, kind: &str, map: &str| {
+            let mut rng = Rng::new(1234);
+            (0..2000).filter(|_| roll_weather(
+                &mut rng, season, &p, 0, map).kind == kind).count()
+        };
+        assert!(count_map("spring", "rain", "desert") * 3
+                < count("spring", "rain"),
+            "desert rain is rare");
+        assert_eq!(count_map("winter", "snow", "desert"), 0,
+            "desert never snows");
+        assert!(count_map("spring", "snow", "snow")
+                > count_map("spring", "rain", "snow"),
+            "snow map precipitation is mostly snow");
         // old params files without weather/gear groups parse
         let mut sim = Sim::new_with_size(42, 100, 100);
         sim.load_params("{}").unwrap();
@@ -33931,6 +33957,9 @@ pub struct WeatherParams {
     pub spring_snow_chance: f32, pub summer_snow_chance: f32,
     pub autumn_snow_chance: f32, pub winter_snow_chance: f32,
     pub wind_chance: f32,
+    /// T-WEB-98 map-type weather: desert rain multiplier
+    /// (desert never snows), river/coast rain multiplier.
+    pub desert_rain_factor: f32, pub wet_map_rain_factor: f32,
     pub clear_temp_delta: f32, pub rain_temp_delta: f32,
     pub snow_temp_delta: f32, pub wind_temp_delta: f32,
     pub rain_move_factor: f32, pub snow_move_factor: f32,
@@ -33964,6 +33993,7 @@ impl Default for WeatherParams { fn default() -> Self { WeatherParams {
     spring_snow_chance: 0.02, summer_snow_chance: 0.0,
     autumn_snow_chance: 0.05, winter_snow_chance: 0.4,
     wind_chance: 0.15,
+    desert_rain_factor: 0.2, wet_map_rain_factor: 1.2,
     clear_temp_delta: 0.0, rain_temp_delta: -2.0,
     snow_temp_delta: -4.0, wind_temp_delta: -1.0,
     rain_move_factor: 0.8, snow_move_factor: 0.65,
