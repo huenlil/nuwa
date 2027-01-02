@@ -319,6 +319,8 @@ pub struct Pawn {
     #[serde(default)] pub last_speech: Option<Speech>,
     #[serde(default)] pub last_topic: String,
     #[serde(default)] pub last_chat_tick: u64,
+    /// Remembered social / relationship events (T-CORE-30).
+    #[serde(default)] pub social_memories: Vec<SocialMemory>,
     /// Relationship with the player-as-commander (dialogue system):
     /// requests/promises/direction through conversation move these;
     /// acceptance of future requests depends on them.
@@ -424,6 +426,17 @@ pub struct Pawn {
     #[serde(default)] pub prisoner: bool,
     #[serde(default)] pub prisoner_resistance: f32,
     #[serde(default)] pub prisoner_since: u64,
+    /// Bond state (T-CORE-29, Hu: 同居/結婚/決鬥/憎恨):
+    /// partner_id + bond_kind ("cohabiting"|"married") are
+    /// symmetric on both pawns; grudges are asymmetric (who I
+    /// resent). Proposals/duels have per-pawn cooldowns so a
+    /// refusal is not re-asked every tick.
+    #[serde(default)] pub partner_id: Option<u32>,
+    #[serde(default)] pub bond_kind: String,
+    #[serde(default)] pub bond_since: u64,
+    #[serde(default)] pub grudges: Vec<u32>,
+    #[serde(default)] pub last_bond_proposal_tick: u64,
+    #[serde(default)] pub last_duel_tick: u64,
 }
 
 /// One stored medical condition. kind: injury | burn | illness.
@@ -541,6 +554,28 @@ pub struct RefugeePreview {
     pub personality: String,
     /// Numeric personality the accepted pawn actually gets.
     #[serde(default)] pub personality_scores: Personality,
+    /// T-CORE-31 story background (Hu: background + gear +
+    /// story generation): locale-key suffixes, composed by
+    /// clients via refugee.origin/reason/journey/goal.* so the
+    /// story follows the UI language, never baked prose.
+    /// T-CORE-32 source (Hu: refugees are indigenous people
+    /// or cryopod survivors): "native" | "cryopod". Decides
+    /// background pool / skill bias / story pools / pack.
+    #[serde(default)] pub source: String,
+    #[serde(default)] pub origin: String,
+    #[serde(default)] pub reason: String,
+    #[serde(default)] pub journey: String,
+    #[serde(default)] pub goal: String,
+    /// Days spent travelling before reaching the border.
+    #[serde(default)] pub story_days: u32,
+    /// Gear actually worn/carried: accept equips exactly this
+    /// (preview never promises gear the pawn does not get).
+    #[serde(default)] pub clothing: Option<String>,
+    #[serde(default)] pub weapon: Option<String>,
+    #[serde(default)] pub ammo: i64,
+    /// Supplies in their pack, spawned as ground items at the
+    /// pawn on accept (haulable, never silently merged).
+    #[serde(default)] pub gear: BTreeMap<String, i64>,
 }
 fn default_refugee_species() -> String { "Human".into() }
 
@@ -735,6 +770,40 @@ pub struct Speech {
     pub text: String, pub tick: u64, pub topic: String,
     pub source: String,
     #[serde(default)] pub listener_id: Option<u32>,
+}
+
+/// One remembered social / relationship event (T-CORE-30, Hu:
+/// 社交歷程跟影響關係的事件都要被記住，成為話題). Stored per
+/// pawn (knowledge boundary: only what this pawn took part in,
+/// witnessed, or heard as gossip), bounded by
+/// params.social.memory_capacity, saved with the pawn, and fed
+/// back into topic choice, template lines, snapshot and the L3
+/// observation. kind/detail/topic are keys, never display text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SocialMemory {
+    pub tick: u64,
+    /// The other party; None = commander / colony-wide event.
+    #[serde(default)] pub other_id: Option<u32>,
+    /// chat | invite_accepted | invite_declined |
+    /// commitment_proposed | commitment_fulfilled |
+    /// commitment_breached | rescued | rescue_given | treated |
+    /// treatment_given | prosthetic | leader_elected |
+    /// commander_dialogue | commander_promise_fulfilled |
+    /// commander_promise_breached | faction_demand |
+    /// prisoner_recruited | prisoner_released | gossip
+    pub kind: String,
+    /// Topic key this memory can be talked about as.
+    pub topic: String,
+    /// Action / demand / original topic key, for wording.
+    #[serde(default)] pub detail: String,
+    /// -100..100 how it felt to THIS pawn.
+    #[serde(default)] pub valence: f32,
+    /// 0..100 how strongly it sticks (eviction + topic weight).
+    #[serde(default)] pub salience: f32,
+    /// direct | witnessed | heard
+    #[serde(default)] pub source: String,
+    #[serde(default)] pub mentions: u32,
+    #[serde(default)] pub last_mentioned_tick: u64,
 }
 
 /// Social record entry (inspector / history). source: ai|template.
@@ -2243,7 +2312,7 @@ impl Sim {
                 id: i as u32, char_index: None, char_id: None, name: name.to_string(),
                 x: (camp_x - 1) + i as i32, y: camp_y - 1, hunger: 80.0, sleep: 90.0, belonging: 70.0, entertainment: 70.0, hygiene: 80.0, safety: 80.0, mood: 60.0,
                 job: None, alive: true, attr: None, direction: None, knowledge: Default::default(), known_stock: Default::default(),
-                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0,
+                work_priorities: default_work_priorities(), job_queue: vec![], schedule: default_schedule(), bed: None, outfit_policy: default_policy(), diet_policy: default_policy(), allowed_area: None, last_speech: None, last_topic: String::new(), last_chat_tick: 0, social_memories: vec![], player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0, partner_id: None, bond_kind: String::new(), bond_since: 0, grudges: vec![], last_bond_proposal_tick: 0, last_duel_tick: 0,
             });
         }
         let species = [Species::Human, Species::Uploaded, Species::Robot];
@@ -3453,7 +3522,8 @@ impl Sim {
             }
             // assigned beds are reserved for their owner (Assign panel)
             if station == "bed" && self.pawns.iter().any(|q|
-                q.alive && q.id != pawn_id && q.bed == Some((x, y))) {
+                q.alive && q.id != pawn_id && q.bed == Some((x, y))
+                && q.partner_id != Some(pawn_id)) {
                 return;
             }
             if action_id == "core:gather"
@@ -3747,7 +3817,8 @@ impl Sim {
                 "core:fetch_water" => self.is_water_source(x, y),
                 "core:sleep" => matches!(self.object_at(x, y), Some(ObjKind::Bed) | Some(ObjKind::SleepingBag))
                     && !self.pawns.iter().any(|q| q.alive
-                        && q.id != intent.pawn_id && q.bed == Some((x, y))),
+                        && q.id != intent.pawn_id && q.bed == Some((x, y))
+                        && q.partner_id != Some(intent.pawn_id)),
                 "core:sow" => self.zone_at(x, y) == Some(ZoneKind::Growing)
                     && self.crop_at(x, y).is_none(),
                 "core:harvest" => self.crop_at(x, y)
@@ -6314,7 +6385,13 @@ impl Sim {
             self.params.medical.install_work);
         self.emit("prosthetic_installed", Some(doctor_id),
             &[("patient", patient_id.to_string()),
-              ("item", item)]);
+              ("item", item.clone())]);
+        self.remember_social(patient_id, Some(doctor_id),
+            "prosthetic", "topic.memory", &item, 65.0, 75.0,
+            "direct");
+        self.remember_social(doctor_id, Some(patient_id),
+            "treatment_given", "topic.memory", &item, 35.0,
+            55.0, "direct");
     }
     /// Auto-dispatch installation when a prosthetic/implant is in
     /// stock and a settler can use it (injured first for limbs,
@@ -6544,6 +6621,7 @@ impl Sim {
         self.tick_combat();
         self.tick_leader_assignments();
         self.tick_ambient_social();
+        self.tick_bonds();
         self.tick_medical();
         self.tick_spoilage();
         self.tick_breakdowns();
@@ -8058,6 +8136,498 @@ impl Sim {
             }
         }
     }
+
+    /// Record a remembered social event for one pawn (T-CORE-30).
+    /// Same kind+other+detail within a day coalesces (chat does
+    /// not flood memory); beyond capacity the least salient /
+    /// most-mentioned / oldest memory is forgotten first, so a
+    /// marriage or a breach outlives small talk.
+    pub fn remember_social(&mut self, pawn_id: u32,
+                           other_id: Option<u32>, kind: &str,
+                           topic: &str, detail: &str,
+                           valence: f32, salience: f32,
+                           source: &str) {
+        let cap = self.params.social.memory_capacity.max(1);
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        let tick = self.tick;
+        let Some(p) = self.pawns.iter_mut()
+            .find(|q| q.id == pawn_id) else { return };
+        if let Some(m) = p.social_memories.iter_mut().find(|m|
+            m.kind == kind && m.other_id == other_id
+            && m.detail == detail
+            && tick.saturating_sub(m.tick) < tpd) {
+            m.tick = tick;
+            m.valence = valence.clamp(-100.0, 100.0);
+            m.salience = m.salience.max(salience.clamp(0.0, 100.0));
+            if source == "direct" { m.source = source.into(); }
+            return;
+        }
+        p.social_memories.push(SocialMemory {
+            tick, other_id, kind: kind.into(), topic: topic.into(),
+            detail: detail.into(),
+            valence: valence.clamp(-100.0, 100.0),
+            salience: salience.clamp(0.0, 100.0),
+            source: source.into(), mentions: 0,
+            last_mentioned_tick: 0 });
+        while p.social_memories.len() > cap {
+            let worst = p.social_memories.iter().enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let score = |m: &SocialMemory| m.salience
+                        - ((tick.saturating_sub(m.tick) / tpd)
+                            as f32 * 2.0).min(30.0)
+                        - m.mentions as f32 * 3.0;
+                    score(a).partial_cmp(&score(b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.tick.cmp(&b.tick)) })
+                .map(|(i, _)| i).unwrap_or(0);
+            p.social_memories.remove(worst);
+        }
+    }
+    /// Both parties remember a shared event (valence may differ:
+    /// a declined proposal stings the proposer more).
+    fn remember_pair(&mut self, a: u32, b: u32, kind: &str,
+                     topic: &str, detail: &str,
+                     valence_a: f32, valence_b: f32,
+                     salience: f32) {
+        self.remember_social(a, Some(b), kind, topic, detail,
+                             valence_a, salience, "direct");
+        self.remember_social(b, Some(a), kind, topic, detail,
+                             valence_b, salience, "direct");
+    }
+    /// The memory this pawn would bring up with `listener`:
+    /// salient, recent, not just mentioned, preferably about the
+    /// listener themselves. Small talk (chat) stays below the
+    /// salience floor and is not rehashed as a topic.
+    fn best_social_memory(&self, pi: usize,
+                          listener: Option<usize>)
+        -> Option<SocialMemory> {
+        let p = &self.pawns[pi];
+        let listener_id = listener.map(|j| self.pawns[j].id);
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        let cooldown = self.params.social
+            .memory_mention_cooldown_ticks;
+        p.social_memories.iter()
+            .filter(|m| m.salience >= 25.0
+                && (m.last_mentioned_tick == 0
+                    || self.tick.saturating_sub(
+                        m.last_mentioned_tick) >= cooldown))
+            .max_by(|a, b| {
+                let score = |m: &SocialMemory| m.salience
+                    + if m.other_id.is_some()
+                        && m.other_id == listener_id {
+                        25.0 } else { 0.0 }
+                    - ((self.tick.saturating_sub(m.tick) / tpd)
+                        as f32 * 1.5).min(25.0)
+                    - m.mentions as f32 * 8.0;
+                score(a).partial_cmp(&score(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.tick.cmp(&b.tick)) })
+            .cloned()
+    }
+    /// Snapshot / observation view: strongest memories first,
+    /// names resolved, day numbers instead of raw ticks only.
+    fn social_memories_snapshot(&self, p: &Pawn, limit: usize)
+        -> Vec<serde_json::Value> {
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        let mut mems: Vec<&SocialMemory> =
+            p.social_memories.iter().collect();
+        mems.sort_by(|a, b| b.salience.partial_cmp(&a.salience)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.tick.cmp(&a.tick)));
+        mems.into_iter().take(limit).map(|m| serde_json::json!({
+            "tick": m.tick, "day": m.tick / tpd + 1,
+            "other_id": m.other_id,
+            "other_name": m.other_id.and_then(|oid|
+                self.pawns.iter().find(|q| q.id == oid)
+                    .map(|q| q.name.clone())),
+            "kind": m.kind, "topic": m.topic,
+            "detail": m.detail, "valence": m.valence,
+            "salience": m.salience, "source": m.source,
+            "mentions": m.mentions })).collect()
+    }
+    /// Wording for bringing a memory up in conversation.
+    fn memory_line(&self, _pi: usize, listener: Option<usize>,
+                   m: &SocialMemory) -> String {
+        let zh = self.locale.lang.starts_with("zh");
+        let other = m.other_id.and_then(|oid| self.pawns.iter()
+            .find(|q| q.id == oid))
+            .map(|q| q.name.split(['·', '（', '('])
+                .next().unwrap_or("").to_string())
+            .unwrap_or_else(|| if zh { "指揮官".into() }
+                             else { "the commander".into() });
+        let listener_is_other = listener
+            .map(|j| Some(self.pawns[j].id) == m.other_id)
+            .unwrap_or(false);
+        let who = if listener_is_other {
+            if zh { "你".to_string() } else { "you".to_string() }
+        } else { other };
+        let tpd = self.params.daynight.ticks_per_day.max(1);
+        let days = self.tick.saturating_sub(m.tick) / tpd;
+        let when = match (zh, days) {
+            (true, 0) => "剛才".to_string(),
+            (true, 1) => "昨天".to_string(),
+            (true, d) => format!("{d} 天前"),
+            (false, 0) => "just now".to_string(),
+            (false, 1) => "yesterday".to_string(),
+            (false, d) => format!("{d} days ago"),
+        };
+        let detail = if m.detail.starts_with("core:")
+            || m.detail.contains(':') {
+            self.locale.tr(&m.detail) } else { m.detail.clone() };
+        match (m.kind.as_str(), zh) {
+            ("commitment_fulfilled", true) => format!(
+                "{when}答應的事，{who}真的做到了，我記著。"),
+            ("commitment_fulfilled", false) => format!(
+                "{when} {who} kept that promise. I remember."),
+            ("commitment_breached", true) => format!(
+                "{when}說好的事沒做到……我還記得，{who}。"),
+            ("commitment_breached", false) => format!(
+                "That promise from {when} still stings, {who}."),
+            ("commitment_proposed", true) => format!(
+                "{when}我們約好的事，還算數吧，{who}？"),
+            ("commitment_proposed", false) => format!(
+                "Our agreement from {when} still stands, {who}?"),
+            ("rescued", true) => format!(
+                "{when}我倒下的時候，是{who}把我背回來的。"),
+            ("rescued", false) => format!(
+                "{when} {who} carried me back when I was down."),
+            ("rescue_given", true) => format!(
+                "{when}背{who}回床上那次，嚇死我了。"),
+            ("rescue_given", false) => format!(
+                "Carrying {who} back {when} scared me."),
+            ("treated" | "prosthetic", true) => format!(
+                "{when}{who}幫我處理傷口，我好多了。"),
+            ("treated" | "prosthetic", false) => format!(
+                "{who} treated me {when}; I feel better."),
+            ("treatment_given", true) => format!(
+                "{when}幫{who}包紮，希望別再受傷了。"),
+            ("treatment_given", false) => format!(
+                "I patched {who} up {when}. Stay safe."),
+            ("invite_accepted", true) => format!(
+                "{when}一起幹活那次，配合得真好，{who}。"),
+            ("invite_accepted", false) => format!(
+                "Working together {when} went well, {who}."),
+            ("invite_declined", true) => format!(
+                "{when}我找{who}一起，結果沒成……"),
+            ("invite_declined", false) => format!(
+                "I asked {who} to join me {when}; it fell through."),
+            ("cohabit_accepted" | "marriage_accepted", true) =>
+                format!("{when}我們決定在一起，我到現在還很開心，{who}。"),
+            ("cohabit_accepted" | "marriage_accepted", false) =>
+                format!("Deciding to be together {when} still makes me happy, {who}."),
+            ("cohabit_declined" | "marriage_declined", true) =>
+                format!("{when}我開口之後……我還記得，{who}。"),
+            ("cohabit_declined" | "marriage_declined", false) =>
+                format!("I still remember asking {when}, {who}."),
+            ("bond_broken" | "bond_partner_died", true) =>
+                format!("{when}和{who}分開之後，我一直放不下。"),
+            ("bond_broken" | "bond_partner_died", false) =>
+                format!("Losing {who} {when} still weighs on me."),
+            ("grudge_formed", true) => format!(
+                "和{who}之間那筆帳，我還沒忘。"),
+            ("grudge_formed", false) => format!(
+                "I have not forgotten what happened with {who}."),
+            ("grudge_resolved", true) => format!(
+                "和{who}的心結解開了，這樣真好。"),
+            ("grudge_resolved", false) => format!(
+                "Glad things cleared up with {who}."),
+            ("duel_finished", true) => format!(
+                "{when}和{who}決鬥那次，現在想想真傻。"),
+            ("duel_finished", false) => format!(
+                "That duel with {who} {when} was foolish."),
+            ("duel_declined", true) => format!(
+                "{when}{who}不肯跟我決鬥，這事還沒完。"),
+            ("duel_declined", false) => format!(
+                "{who} refused my duel {when}. Not settled."),
+            ("leader_elected", true) => format!(
+                "{when}{who}被選為組長，大家都看著呢。"),
+            ("leader_elected", false) => format!(
+                "{who} was chosen leader {when}."),
+            ("gossip", true) => format!(
+                "聽說{who}那邊有事（{detail}），是真的嗎？"),
+            ("gossip", false) => format!(
+                "I heard something about {who} ({detail}). True?"),
+            (_, true) if m.valence < 0.0 => format!(
+                "{when}和{who}那件事，我還放在心上。"),
+            (_, false) if m.valence < 0.0 => format!(
+                "What happened with {who} {when} still bothers me."),
+            (_, true) => format!(
+                "{when}和{who}那件事，想起來還挺好。"),
+            (_, false) => format!(
+                "Thinking of {when} with {who} still feels good."),
+        }
+    }
+
+    /// Bonds (T-CORE-29, Hu: 小人可以要求同居結婚甚至決鬥憎恨):
+    /// pawns themselves propose cohabiting/marriage when mutual
+    /// affection+intimacy+trust pass params thresholds and they are
+    /// actually present together; the other pawn accepts or
+    /// declines (relationship + mood + caution). Cohabiting shares
+    /// a bed assignment; marriage follows after time together.
+    /// Deep negative affection/trust forms a grudge; a grudging
+    /// pawn beside its target may challenge a duel, which the
+    /// target can refuse. Duel loser takes a real (non-lethal
+    /// capped) injury, respect/fear move, grudge usually settles.
+    /// Conditions first: alive, awake, present, not prisoner/
+    /// drafted/away/downed, cooldowns respected.
+    fn tick_bonds(&mut self) {
+        let sp = self.params.social.clone();
+        if self.tick % sp.bond_check_interval_ticks.max(1) != 0 { return; }
+        let zh = self.locale.lang.starts_with("zh");
+        // cleanup: partner dead/gone, breakup, grudge decay
+        for i in 0..self.pawns.len() {
+            if !self.pawns[i].alive { continue; }
+            if let Some(pid) = self.pawns[i].partner_id {
+                let partner = self.pawns.iter().find(|q| q.id == pid);
+                let gone = partner.map_or(true, |q| !q.alive);
+                let my_id = self.pawns[i].id;
+                let broke = !gone && (self.rel(my_id, pid).affection < -20.0
+                    || self.rel(pid, my_id).affection < -20.0);
+                if gone || broke {
+                    for q in &mut self.pawns {
+                        if q.id == my_id || q.id == pid {
+                            q.partner_id = None; q.bond_kind.clear();
+                            q.bond_since = 0;
+                        }
+                    }
+                    self.emit(if gone { "bond_partner_died" }
+                              else { "bond_broken" },
+                        Some(my_id), &[("other", pid.to_string())]);
+                    // T-CORE-30: losing a partner is remembered
+                    self.remember_social(my_id, Some(pid),
+                        if gone { "bond_partner_died" }
+                        else { "bond_broken" },
+                        "topic.memory", "",
+                        if gone { -80.0 } else { -60.0 },
+                        if gone { 95.0 } else { 85.0 }, "direct");
+                }
+            }
+            // grudge formation / resolution from relationship state
+            let my_id = self.pawns[i].id;
+            for j in 0..self.pawns.len() {
+                if i == j || !self.pawns[j].alive { continue; }
+                let oid = self.pawns[j].id;
+                let r = self.rel(my_id, oid);
+                let has = self.pawns[i].grudges.contains(&oid);
+                if !has && self.pawns[i].partner_id != Some(oid)
+                    && (r.affection <= sp.grudge_affection
+                        || r.trust <= sp.grudge_trust) {
+                    self.pawns[i].grudges.push(oid);
+                    self.emit("grudge_formed", Some(my_id),
+                              &[("other", oid.to_string())]);
+                    self.remember_social(my_id, Some(oid),
+                        "grudge_formed", "topic.memory", "",
+                        -70.0, 80.0, "direct");
+                } else if has && r.affection > -10.0 && r.trust > -10.0 {
+                    self.pawns[i].grudges.retain(|g| *g != oid);
+                    self.emit("grudge_resolved", Some(my_id),
+                              &[("other", oid.to_string())]);
+                    self.remember_social(my_id, Some(oid),
+                        "grudge_resolved", "topic.memory", "",
+                        40.0, 55.0, "direct");
+                }
+            }
+        }
+        // proposals + duels need presence
+        for i in 0..self.pawns.len() {
+            let p = &self.pawns[i];
+            if !p.alive || p.away || p.drafted || p.prisoner
+                || self.pawn_downed(p)
+                || p.job.as_ref().map_or(false,
+                    |j| j.action_id == "core:sleep") { continue; }
+            for j in 0..self.pawns.len() {
+                if i == j { continue; }
+                let (a, b) = (self.pawns[i].id, self.pawns[j].id);
+                let q = &self.pawns[j];
+                if !q.alive || q.away || q.drafted || q.prisoner
+                    || self.pawn_downed(q)
+                    || q.job.as_ref().map_or(false,
+                        |jb| jb.action_id == "core:sleep") { continue; }
+                let d = (q.x - self.pawns[i].x).abs()
+                    + (q.y - self.pawns[i].y).abs();
+                if d > self.params.needs.social_radius { continue; }
+                // duel first: a grudge beside its target
+                if self.pawns[i].grudges.contains(&b)
+                    && d <= 2
+                    && (self.pawns[i].last_duel_tick == 0
+                        || self.tick.saturating_sub(
+                            self.pawns[i].last_duel_tick)
+                            >= sp.duel_cooldown_ticks)
+                    && Self::pawn_max_severity(&self.pawns[i]) < 0.5
+                    && Self::pawn_max_severity(&self.pawns[j]) < 0.5 {
+                    self.resolve_duel(i, j, zh);
+                    continue;
+                }
+                // cohabit / marriage proposal
+                if self.pawns[i].last_bond_proposal_tick != 0
+                    && self.tick.saturating_sub(
+                        self.pawns[i].last_bond_proposal_tick)
+                        < sp.bond_proposal_cooldown_ticks { continue; }
+                let (rab, rba) = (self.rel(a, b), self.rel(b, a));
+                let kind = if self.pawns[i].partner_id == Some(b)
+                    && self.pawns[i].bond_kind == "cohabiting"
+                    && self.tick.saturating_sub(self.pawns[i].bond_since)
+                        >= sp.marriage_after_ticks
+                    && rab.affection >= sp.marriage_affection
+                    && rba.affection >= sp.marriage_affection
+                    && rab.intimacy >= sp.marriage_intimacy
+                    && rba.intimacy >= sp.marriage_intimacy {
+                    Some("marriage")
+                } else if self.pawns[i].partner_id.is_none()
+                    && self.pawns[j].partner_id.is_none()
+                    && rab.affection >= sp.cohabit_affection
+                    && rba.affection >= sp.cohabit_affection
+                    && rab.intimacy >= sp.cohabit_intimacy
+                    && rba.intimacy >= sp.cohabit_intimacy
+                    && rab.trust >= sp.cohabit_trust
+                    && rba.trust >= sp.cohabit_trust {
+                    Some("cohabit")
+                } else { None };
+                let Some(kind) = kind else { continue };
+                self.pawns[i].last_bond_proposal_tick = self.tick;
+                let name_b = self.pawns[j].name.clone();
+                let caution = self.pawns[j].attr.as_ref()
+                    .map(|x| x.personality.caution as f32).unwrap_or(0.0);
+                let score = 50.0 + rba.affection * 0.5
+                    + rba.intimacy * 0.3 + rba.trust * 0.2
+                    + (self.pawns[j].mood - 50.0) * 0.2 - caution * 0.15;
+                let accepted = score >= 55.0;
+                let (ask, yes, no) = match (kind, zh) {
+                    ("marriage", true) => (
+                        format!("{name_b}，我們結婚吧。"),
+                        "好，我願意。", "再給我一點時間。"),
+                    ("marriage", false) => (
+                        format!("{name_b}, will you marry me?"),
+                        "Yes. I will.", "Give me a little more time."),
+                    (_, true) => (
+                        format!("{name_b}，我們一起住吧。"),
+                        "好，就這麼決定。", "我還沒準備好。"),
+                    (_, false) => (
+                        format!("{name_b}, let's live together."),
+                        "Alright, let's do it.", "I'm not ready yet."),
+                };
+                self.record_speech(i, Some(b),
+                    if kind == "marriage" { "topic.marriage" }
+                    else { "topic.cohabit" },
+                    ask, "template", "");
+                self.record_speech(j, Some(a),
+                    if kind == "marriage" { "topic.marriage" }
+                    else { "topic.cohabit" },
+                    if accepted { yes } else { no }.into(),
+                    "template", "");
+                self.emit(match (kind, accepted) {
+                    ("marriage", true) => "bond_married",
+                    ("marriage", false) => "bond_marriage_declined",
+                    (_, true) => "bond_cohabit_accepted",
+                    (_, false) => "bond_cohabit_declined",
+                }, Some(a), &[("other", b.to_string())]);
+                // T-CORE-30: proposals are remembered either way
+                self.remember_pair(a, b,
+                    match (kind, accepted) {
+                        ("marriage", true) => "marriage_accepted",
+                        ("marriage", false) => "marriage_declined",
+                        (_, true) => "cohabit_accepted",
+                        (_, false) => "cohabit_declined" },
+                    "topic.memory", kind,
+                    if accepted { 85.0 } else { -45.0 },
+                    if accepted { 85.0 } else { -15.0 },
+                    if kind == "marriage" { 95.0 } else { 85.0 });
+                if accepted {
+                    let bond = if kind == "marriage" { "married" }
+                               else { "cohabiting" };
+                    // share a bed: whoever has one, both get it
+                    let shared_bed = self.pawns[i].bed
+                        .or(self.pawns[j].bed);
+                    for idx in [i, j] {
+                        self.pawns[idx].partner_id =
+                            Some(if idx == i { b } else { a });
+                        self.pawns[idx].bond_kind = bond.into();
+                        self.pawns[idx].bond_since = self.tick;
+                        self.pawns[idx].belonging =
+                            (self.pawns[idx].belonging + 20.0).min(100.0);
+                        if shared_bed.is_some() {
+                            self.pawns[idx].bed = shared_bed;
+                        }
+                        self.pawns[idx].grudges.retain(|g|
+                            *g != if idx == i { b } else { a });
+                    }
+                    for (x, y) in [(a, b), (b, a)] {
+                        let r = self.rel_mut(x, y);
+                        r.affection = (r.affection + 8.0).min(100.0);
+                        r.intimacy = (r.intimacy + 8.0).min(100.0);
+                        r.trust = (r.trust + 5.0).min(100.0);
+                    }
+                } else {
+                    // refusal stings a little, never a grudge by itself
+                    let r = self.rel_mut(a, b);
+                    r.affection = (r.affection - 3.0).max(-100.0);
+                }
+            }
+        }
+    }
+
+    fn resolve_duel(&mut self, i: usize, j: usize, zh: bool) {
+        let (a, b) = (self.pawns[i].id, self.pawns[j].id);
+        self.pawns[i].last_duel_tick = self.tick;
+        self.pawns[j].last_duel_tick = self.tick;
+        let name_b = self.pawns[j].name.clone();
+        self.record_speech(i, Some(b), "topic.duel",
+            if zh { format!("{name_b}，這筆帳今天算清。決鬥吧。") }
+            else { format!("{name_b}, we settle this today. Duel me.") },
+            "template", "");
+        self.emit("duel_challenged", Some(a),
+                  &[("other", b.to_string())]);
+        let fear = self.rel(b, a).fear;
+        let bravery = self.pawns[j].attr.as_ref()
+            .map(|x| x.personality.bravery as f32).unwrap_or(0.0);
+        if fear > 40.0 && bravery < 0.0 {
+            self.record_speech(j, Some(a), "topic.duel",
+                if zh { "我不跟你打。".into() }
+                else { "I won't fight you.".into() },
+                "template", "");
+            self.emit("duel_declined", Some(a),
+                      &[("other", b.to_string())]);
+            let r = self.rel_mut(a, b);
+            r.respect = (r.respect - 5.0).max(-100.0);
+            self.remember_pair(a, b, "duel_declined",
+                "topic.memory", "", -50.0, -20.0, 70.0);
+            return; // grudge stands
+        }
+        let power = |sim: &Self, idx: usize| {
+            sim.pawns[idx].skill_level("melee") as f32
+                + sim.pawns[idx].attr.as_ref()
+                    .map(|x| x.personality.bravery as f32 * 0.05)
+                    .unwrap_or(0.0)
+                + Self::det_frac(0xD0E1, sim.pawns[idx].id as u64,
+                                 sim.tick) * 6.0
+        };
+        let (pa, pb) = (power(self, i), power(self, j));
+        let (winner, loser) = if pa >= pb { (a, b) } else { (b, a) };
+        // capped, non-lethal: a duel settles honour, not a murder
+        self.inflict_condition_part(loser, "injury", 0.25,
+                                    "duel", "arm", false);
+        for (x, y, d_aff, d_res, d_fear) in
+            [(winner, loser, 5.0, 8.0, 0.0),
+             (loser, winner, 0.0, 5.0, 8.0)] {
+            let r = self.rel_mut(x, y);
+            r.affection = (r.affection + d_aff).clamp(-100.0, 100.0);
+            r.respect = (r.respect + d_res).clamp(-100.0, 100.0);
+            r.fear = (r.fear + d_fear).clamp(-100.0, 100.0);
+        }
+        // settled: challenger's grudge clears either way
+        self.pawns[i].grudges.retain(|g| *g != b);
+        self.emit("duel_finished", Some(winner),
+                  &[("winner", winner.to_string()),
+                    ("loser", loser.to_string()),
+                    ("other", b.to_string())]);
+        self.remember_social(winner, Some(loser),
+            "duel_finished", "topic.memory", "won",
+            35.0, 85.0, "direct");
+        self.remember_social(loser, Some(winner),
+            "duel_finished", "topic.memory", "lost",
+            -45.0, 85.0, "direct");
+    }
+
     pub fn set_social_focus(&mut self, pi: usize, target: u32) -> bool {
         let p = &self.pawns[pi];
         if p.id == target { return false; }
@@ -8151,6 +8721,30 @@ impl Sim {
         // replies, relationships move both ways, and invitation
         // topics can become a real joint action + commitment.
         self.social_reply(pi, j, &topic, allow_invite);
+        // T-CORE-30: bringing a memory up marks it mentioned
+        // (cooldown before rehashing) and, when it is about a
+        // third party, the listener now knows it too (gossip:
+        // heard, weaker, never as certain as direct memory).
+        if topic == "topic.memory" {
+            if let Some(m) = self.best_social_memory(pi, Some(j)) {
+                if let Some(mm) = self.pawns[pi].social_memories
+                    .iter_mut().find(|x| x.tick == m.tick
+                        && x.kind == m.kind
+                        && x.other_id == m.other_id
+                        && x.detail == m.detail) {
+                    mm.mentions += 1;
+                    mm.last_mentioned_tick = self.tick;
+                }
+                if m.other_id.is_some()
+                    && m.other_id != Some(listener_id)
+                    && m.kind != "gossip" {
+                    self.remember_social(listener_id, m.other_id,
+                        "gossip", "topic.memory", &m.kind,
+                        m.valence * 0.7, m.salience * 0.6,
+                        "heard");
+                }
+            }
+        }
         self.queue_ai_chat(pid, Some(listener_id), &topic);
         // ambient/dedicated chat cooldown stamps (after AI queue,
         // whose own cooldown reads last_chat_tick)
@@ -8192,6 +8786,10 @@ impl Sim {
             else { "I can't right now; you go first." }
         } else {
             match (topic, zh) {
+                ("topic.memory", true) =>
+                    "我也記得。那件事我沒有忘。",
+                ("topic.memory", false) =>
+                    "I remember too. I have not forgotten.",
                 ("topic.tension", true) =>
                     "……我聽到了。我們慢慢把話說開。",
                 ("topic.tension", false) =>
@@ -8212,9 +8810,16 @@ impl Sim {
                            reply.into(), "template", "");
         // relationship movement both directions (tension cools,
         // everything else warms slightly; accepted invite more)
-        let (aff, trust, intim) = if topic == "topic.tension" {
+        // remembering a painful event together clears air a
+        // little; remembering a good one warms more than chat
+        let mem_valence = if topic == "topic.memory" {
+            self.best_social_memory(pi, Some(j))
+                .map(|m| m.valence).unwrap_or(0.0) } else { 0.0 };
+        let (aff, trust, intim) = if topic == "topic.tension"
+            || (topic == "topic.memory" && mem_valence < 0.0) {
             (-1.0, 0.5, 0.0)
         } else if accepted { (3.0, 2.0, 2.0) }
+        else if topic == "topic.memory" { (2.5, 1.5, 2.0) }
         else { (1.5, 1.0, 1.0) };
         for (a, b) in [(speaker_id, listener_id),
                        (listener_id, speaker_id)] {
@@ -8253,8 +8858,26 @@ impl Sim {
                     Some(listener_id),
                     &[("action", action.into()),
                       ("with", speaker_id.to_string())]);
+                self.remember_pair(speaker_id, listener_id,
+                    "invite_declined", "topic.memory", action,
+                    -25.0, -10.0, 45.0);
             }
         }
+        if accepted {
+            if let Some(action) = invite_action {
+                self.remember_pair(speaker_id, listener_id,
+                    "invite_accepted", "topic.memory", action,
+                    40.0, 40.0, 50.0);
+            }
+        }
+        // T-CORE-30: the conversation itself enters both
+        // pawns' social history (low salience, coalesced per
+        // day/topic, so history exists without flooding).
+        let chat_valence = if topic == "topic.tension" { -20.0 }
+            else if topic == "topic.friendship" { 30.0 }
+            else { 10.0 };
+        self.remember_pair(speaker_id, listener_id, "chat",
+            topic, topic, chat_valence, chat_valence, 15.0);
     }
 
     fn pick_social_topic(&mut self, pi: usize,
@@ -8323,6 +8946,14 @@ impl Sim {
             }
             if r.debt != 0.0 { cands.push(("topic.commitment", 2)); }
         }
+        // T-CORE-30: remembered relationship events become a
+        // topic, weighted by salience (params-tunable base).
+        if let Some(m) = self.best_social_memory(pi, listener) {
+            let w = (self.params.social.memory_topic_weight
+                as f32 * (0.5 + m.salience / 100.0))
+                .round().max(1.0) as u64;
+            cands.push(("topic.memory", w));
+        }
         // avoid repeating the last topic when alternatives exist
         let last = self.pawns[pi].last_topic.clone();
         let pool: Vec<(&str, u64)> = cands.iter().copied()
@@ -8347,6 +8978,11 @@ impl Sim {
             .unwrap_or_default();
         let goal = self.pawns[pi].direction.as_ref()
             .map(|d| self.locale.tr(&d.goal_key)).unwrap_or_default();
+        if topic == "topic.memory" {
+            if let Some(m) = self.best_social_memory(pi, listener) {
+                return self.memory_line(pi, listener, &m);
+            }
+        }
         let variants: &[&str] = match (topic, zh) {
             ("topic.food_shortage", true) => &[
                 "食物不夠了，得多採些漿果。",
@@ -8446,6 +9082,13 @@ impl Sim {
                 "夜裡很安靜。", "該休息了。", "星星真亮。"],
             ("topic.night", false) => &[
                 "Quiet night.", "Time to rest soon.", "Bright stars."],
+            ("topic.memory", true) => &[
+                "想起以前的事了。", "有些事我一直記著。",
+                "我們經歷過不少事呢。"],
+            ("topic.memory", false) => &[
+                "Thinking about what we have been through.",
+                "Some things stay with me.",
+                "We have history, you and I."],
             ("topic.work", true) => &[
                 "手邊的工作還不少。", "一步一步來。", "今天也要把事情做完。"],
             ("topic.work", false) => &[
@@ -8548,6 +9191,23 @@ impl Sim {
             }
             for b in p.next_attack_tick.to_le_bytes() { mix(b); }
             for b in p.ammo.to_le_bytes() { mix(b); }
+            if let Some(pid) = p.partner_id {
+                for b in pid.to_le_bytes() { mix(b); }
+            }
+            for b in p.bond_kind.bytes() { mix(b); }
+            for b in p.bond_since.to_le_bytes() { mix(b); }
+            for g in &p.grudges { for b in g.to_le_bytes() { mix(b); } }
+            // T-CORE-30: social memories are authoritative state
+            for m in &p.social_memories {
+                for b in m.tick.to_le_bytes() { mix(b); }
+                for b in m.other_id.unwrap_or(u32::MAX)
+                    .to_le_bytes() { mix(b); }
+                for b in m.kind.bytes() { mix(b); }
+                for b in m.detail.bytes() { mix(b); }
+                for b in ((m.valence * 10.0) as i64)
+                    .to_le_bytes() { mix(b); }
+                for b in m.mentions.to_le_bytes() { mix(b); }
+            }
         }
         for b in self.weather.kind.bytes() { mix(b); }
         for b in ((self.weather.precipitation * 1000.0) as i64)
@@ -8613,6 +9273,7 @@ impl Sim {
             if let Some(pv) = &inc.preview {
                 for b in pv.name.bytes() { mix(b); }
                 for b in pv.background.bytes() { mix(b); }
+                for b in pv.source.bytes() { mix(b); }
                 for (k, v) in &pv.skills {
                     for b in k.bytes() { mix(b); }
                     mix(v.level); mix(v.passion);
@@ -9281,6 +9942,11 @@ impl Sim {
         self.emit("pawn_rescued", Some(rescuer_id),
             &[("patient", patient_id.to_string()),
               ("x", bx.to_string()), ("y", by.to_string())]);
+        self.remember_social(patient_id, Some(rescuer_id),
+            "rescued", "topic.memory", "", 75.0, 85.0, "direct");
+        self.remember_social(rescuer_id, Some(patient_id),
+            "rescue_given", "topic.memory", "", 45.0, 70.0,
+            "direct");
     }
     /// Irrigation dispatch: dry crops get clean water carried
     /// from stock (reserve kept for drinking), one trip wets a
@@ -9419,6 +10085,11 @@ impl Sim {
         self.emit("condition_treated", Some(doctor_id),
             &[("patient", patient_id.to_string()),
               ("quality", format!("{quality:.2}"))]);
+        self.remember_social(patient_id, Some(doctor_id),
+            "treated", "topic.memory", "", 55.0, 60.0, "direct");
+        self.remember_social(doctor_id, Some(patient_id),
+            "treatment_given", "topic.memory", "", 30.0, 45.0,
+            "direct");
         if recovered {
             self.emit("condition_recovered", Some(patient_id), &[]);
         }
@@ -10857,6 +11528,12 @@ impl Sim {
             &[("faction", d.faction.clone()),
               ("demand", d.kind.clone()),
               ("id", d.id.to_string())]);
+        for pid in &d.members {
+            self.remember_social(*pid, None, "faction_demand",
+                "topic.memory", &d.kind,
+                if outcome == "fulfilled" { 55.0 } else { -55.0 },
+                65.0, "direct");
+        }
     }
     fn tick_faction_demands(&mut self) {
         for idx in 0..self.faction_demands.len() {
@@ -11274,6 +11951,7 @@ impl Sim {
             "char_index": p.char_index, "char_id": p.char_id,
             "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
             "background": p.attr.as_ref().map(|a| a.background.clone()),
+            "origin_source": p.attr.as_ref().map(|a| a.origin_source.clone()),
             "traits": p.attr.as_ref().map(|a| a.traits.clone()),
             "personality": p.attr.as_ref().map(|a| a.personality.summary()),
             "direction": p.direction.as_ref().map(|d| serde_json::json!({
@@ -11319,12 +11997,34 @@ impl Sim {
             "mood_sources": p.mood_sources.iter().map(|(k, v)|
                 serde_json::json!({"key": k, "value": v}))
                 .collect::<Vec<_>>(),
+            // T-WEB-93: relationship toward every other pawn
+            // (six asymmetric dims, ADR-09) for the inspector.
+            "relationships": self.pawns.iter()
+                .filter(|q| q.id != p.id)
+                .map(|q| { let r = self.rel(p.id, q.id);
+                    serde_json::json!({"id": q.id, "name": q.name,
+                        "alive": q.alive, "away": q.away,
+                        "is_focus": p.social_focus == Some(q.id),
+                        "affection": r.affection, "trust": r.trust,
+                        "respect": r.respect, "fear": r.fear,
+                        "debt": r.debt, "intimacy": r.intimacy,
+                        "bond": if p.partner_id == Some(q.id) {
+                            p.bond_kind.clone() } else { String::new() },
+                        "grudge": p.grudges.contains(&q.id)}) })
+                .collect::<Vec<_>>(),
+            "partner_id": p.partner_id,
+            "bond_kind": p.bond_kind,
+            "bond_since": p.bond_since,
+            "grudges": p.grudges,
             "social_focus": p.social_focus.map(|fid|
                 serde_json::json!({"id": fid,
                     "name": self.pawns.iter()
                         .find(|q| q.id == fid)
                         .map(|q| q.name.clone()),
                     "since": p.focus_since})),
+            // T-CORE-30: remembered social history (strongest
+            // first) so clients/AI can show and reference it.
+            "social_memories": self.social_memories_snapshot(p, 12),
             "skills": p.attr.as_ref().map(|a| a.skills.iter()
                 .map(|(k, v)| (k.clone(), serde_json::json!({
                     "level": v.level, "passion": v.passion,
@@ -11738,6 +12438,7 @@ impl Sim {
                 "health": self.pawn_health(p),
                 "species": p.attr.as_ref().map(|a| format!("{:?}", a.species)),
                 "background": p.attr.as_ref().map(|a| a.background.clone()),
+            "origin_source": p.attr.as_ref().map(|a| a.origin_source.clone()),
                 "needs": {"hunger": p.hunger, "sleep": p.sleep,
                     "belonging": p.belonging,
                     "entertainment": p.entertainment,
@@ -11771,6 +12472,9 @@ impl Sim {
             "known_stock": p.known_stock,
             "knowledge_topics": p.knowledge.iter()
                 .map(|k| self.locale.tr(k)).collect::<Vec<_>>(),
+            // T-CORE-30: this pawn's own remembered social
+            // history -- L3 may reference it, never invent it.
+            "social_memories": self.social_memories_snapshot(p, 8),
             "nearby_settlers": nearby,
             "my_commitments": commitments,
             "player_commander": {"affection": p.player_affection,
@@ -11922,6 +12626,105 @@ mod tests {
         assert!(text.contains(&sim.pawns[1].name), "{text}");
         assert!(text.contains("砍樹"), "{text}");
         assert!(!text.contains("承諾 0"), "{text}");
+    }
+
+    #[test]
+    fn social_memories_recorded_become_topics_and_gossip() {
+        // T-CORE-30 (Hu: 社交歷程跟影響關係的事件都要被記住，
+        // 成為話題): breach is remembered by both parties with
+        // opposite valence, surfaces in snapshot + observation,
+        // becomes a conversation topic with a concrete line,
+        // spreads as gossip to a third party, survives save/load,
+        // and old saves without the field load empty.
+        let mut sim = Sim::new_with_size(3, 100, 100);
+        sim.auto_l2 = false;
+        sim.locale = Locale::new("zh-Hant");
+        sim.spawn_item("clean_water", 30, 50, 50);
+        sim.spawn_item("food", 30, 50, 50);
+        sim.propose_commitment(0, 1, "core:chop", 50).unwrap();
+        sim.run(100);
+        assert_eq!(sim.commitments[0].status,
+                   CommitmentStatus::Breached);
+        let m0 = sim.pawns[0].social_memories.iter()
+            .find(|m| m.kind == "commitment_breached").unwrap();
+        assert_eq!(m0.other_id, Some(1));
+        assert!(m0.valence < 0.0 && m0.salience >= 70.0);
+        let m1 = sim.pawns[1].social_memories.iter()
+            .find(|m| m.kind == "commitment_breached").unwrap();
+        assert_eq!(m1.other_id, Some(0));
+        assert!(m1.valence < m0.valence,
+            "promisee remembers it worse");
+        assert!(sim.pawns[1].social_memories.iter()
+            .any(|m| m.kind == "commitment_proposed"));
+        let snap = sim.snapshot();
+        assert!(snap["pawns"][1]["social_memories"].as_array()
+            .unwrap().iter().any(|m|
+                m["kind"] == "commitment_breached"
+                && m["other_name"] == sim.pawns[0].name));
+        assert!(sim.observation(1)["social_memories"].as_array()
+            .unwrap().iter().any(|m|
+                m["kind"] == "commitment_breached"));
+        // becomes a topic: pawn 1 brings it up with pawn 0
+        for q in &mut sim.pawns {
+            q.hunger = 90.0; q.sleep = 90.0; q.mood = 80.0;
+            q.belonging = 80.0; q.entertainment = 80.0;
+            q.hygiene = 80.0; q.safety = 80.0;
+        }
+        sim.pawns[1].x = 50; sim.pawns[1].y = 50;
+        sim.pawns[0].x = 51; sim.pawns[0].y = 50;
+        sim.pawns[2].x = 90; sim.pawns[2].y = 90;
+        sim.params.social.memory_topic_weight = 1000;
+        sim.socialize_completed(1);
+        assert_eq!(sim.pawns[1].last_topic, "topic.memory");
+        let line = &sim.pawns[1].last_speech.as_ref().unwrap().text;
+        assert!(line.contains("記得") || line.contains("沒做到"),
+            "memory line is concrete: {line}");
+        assert!(sim.pawns[1].social_memories.iter()
+            .find(|m| m.kind == "commitment_breached")
+            .unwrap().mentions >= 1);
+        // chat history itself is recorded for both
+        assert!(sim.pawns[0].social_memories.iter()
+            .any(|m| m.kind == "chat" && m.other_id == Some(1)));
+        // gossip: pawn 1 tells pawn 2 about pawn 0
+        sim.tick += sim.params.social
+            .memory_mention_cooldown_ticks + 1;
+        sim.pawns[1].last_topic.clear();
+        sim.pawns[0].x = 90; sim.pawns[0].y = 90;
+        sim.pawns[2].x = 51; sim.pawns[2].y = 50;
+        sim.socialize_completed(1);
+        assert_eq!(sim.pawns[1].last_topic, "topic.memory");
+        let g = sim.pawns[2].social_memories.iter()
+            .find(|m| m.kind == "gossip").unwrap();
+        assert_eq!(g.other_id, Some(0));
+        assert_eq!(g.source, "heard");
+        assert!(g.salience < 80.0, "gossip is weaker than direct");
+        // capacity: salient memories outlive small talk
+        sim.params.social.memory_capacity = 3;
+        for i in 0..10 {
+            sim.remember_social(2, Some(1), "chat", "topic.work",
+                &format!("topic.work{i}"), 5.0, 10.0, "direct");
+        }
+        assert!(sim.pawns[2].social_memories.len() <= 3);
+        assert!(sim.pawns[2].social_memories.iter()
+            .any(|m| m.kind == "gossip"),
+            "salient gossip survives eviction");
+        // save/load roundtrip + old save without the field
+        let saved = sim.save_json();
+        let mut loaded = Sim::new_with_size(9, 100, 100);
+        loaded.load_json(&saved).unwrap();
+        assert!(loaded.pawns[1].social_memories.iter()
+            .any(|m| m.kind == "commitment_breached"));
+        assert_eq!(loaded.state_hash(), sim.state_hash());
+        let mut v: serde_json::Value =
+            serde_json::from_str(&saved).unwrap();
+        for pawn in v["pawns"].as_array_mut().unwrap() {
+            pawn.as_object_mut().unwrap()
+                .remove("social_memories");
+        }
+        let mut old = Sim::new_with_size(9, 100, 100);
+        old.load_json(&v.to_string()).unwrap();
+        assert!(old.pawns.iter()
+            .all(|q| q.social_memories.is_empty()));
     }
 
     #[test]
@@ -12309,6 +13112,80 @@ mod tests {
             action_id: "core:treat".into(),
             params: serde_json::json!({}),
             source: "player".into() }).is_err());
+    }
+
+    #[test]
+    fn bonds_cohabit_marriage_grudge_duel() {
+        // T-CORE-29 (Hu): pawns propose cohabiting/marriage,
+        // grudges form from deep negative relations and can be
+        // settled by a duel beside the target.
+        let mut sim = Sim::new_with_size(42, 100, 100);
+        sim.auto_l2 = false;
+        let (x, y) = (sim.pawns[0].x, sim.pawns[0].y);
+        sim.pawns[1].x = x + 1; sim.pawns[1].y = y;
+        for q in sim.pawns.iter_mut().skip(2) { q.alive = false; }
+        let (a, b) = (sim.pawns[0].id, sim.pawns[1].id);
+        // below threshold: no proposal
+        sim.tick = 1000; sim.tick_bonds();
+        assert!(sim.pawns[0].partner_id.is_none());
+        // mutual high affection/intimacy/trust -> cohabit accepted
+        for (u, v) in [(a, b), (b, a)] {
+            let r = sim.rel_mut(u, v);
+            r.affection = 80.0; r.intimacy = 70.0; r.trust = 60.0;
+        }
+        sim.pawns[0].bed = Some((x, y));
+        sim.tick = 1100; sim.tick_bonds();
+        assert_eq!(sim.pawns[0].partner_id, Some(b));
+        assert_eq!(sim.pawns[1].partner_id, Some(a));
+        assert_eq!(sim.pawns[0].bond_kind, "cohabiting");
+        assert_eq!(sim.pawns[1].bed, Some((x, y)), "shared bed");
+        assert!(sim.has_event("bond_cohabit_accepted", None));
+        // snapshot carries bond + relationship label
+        let snap = sim.snapshot();
+        let p0 = snap["pawns"].as_array().unwrap().iter()
+            .find(|p| p["id"] == a).unwrap();
+        assert_eq!(p0["bond_kind"], "cohabiting");
+        assert_eq!(p0["partner_id"], b);
+        // marriage after time together (cooldown also elapsed)
+        sim.tick = 1100 + sim.params.social.marriage_after_ticks
+            + sim.params.social.bond_proposal_cooldown_ticks;
+        sim.tick -= sim.tick % 100;
+        sim.tick_bonds();
+        assert_eq!(sim.pawns[0].bond_kind, "married");
+        assert!(sim.has_event("bond_married", None));
+        // save/load keeps the bond
+        let saved = sim.save_json();
+        let mut sim2 = Sim::new_with_size(7, 100, 100);
+        sim2.load_json(&saved).unwrap();
+        assert_eq!(sim2.pawns[0].bond_kind, "married");
+        assert_eq!(sim2.state_hash(), sim.state_hash());
+        // grudge + duel in a fresh sim
+        let mut sim3 = Sim::new_with_size(42, 100, 100);
+        sim3.auto_l2 = false;
+        let (x, y) = (sim3.pawns[0].x, sim3.pawns[0].y);
+        sim3.pawns[1].x = x + 1; sim3.pawns[1].y = y;
+        for q in sim3.pawns.iter_mut().skip(2) { q.alive = false; }
+        let (a, b) = (sim3.pawns[0].id, sim3.pawns[1].id);
+        sim3.rel_mut(a, b).affection = -60.0;
+        sim3.tick = 1000; sim3.tick_bonds();
+        assert!(sim3.has_event("grudge_formed", None));
+        assert!(sim3.has_event("duel_finished", None),
+            "adjacent grudge settles by duel");
+        assert!(sim3.pawns[0].grudges.is_empty(), "grudge settled");
+        let loser_hurt = sim3.pawns[..2].iter()
+            .any(|p| p.conditions.iter()
+                .any(|c| c.source == "duel" && c.severity <= 0.3));
+        assert!(loser_hurt, "loser takes capped injury");
+        // far away: grudge forms but no duel (presence required)
+        let mut sim4 = Sim::new_with_size(42, 100, 100);
+        sim4.auto_l2 = false;
+        sim4.pawns[1].x = 5; sim4.pawns[1].y = 5;
+        for q in sim4.pawns.iter_mut().skip(2) { q.alive = false; }
+        let (a, b) = (sim4.pawns[0].id, sim4.pawns[1].id);
+        sim4.rel_mut(a, b).affection = -60.0;
+        sim4.tick = 1000; sim4.tick_bonds();
+        assert!(sim4.pawns[0].grudges.contains(&b));
+        assert!(!sim4.has_event("duel_finished", None));
     }
 
     #[test]
@@ -15322,6 +16199,16 @@ mod tests {
         assert!(sim.rel(0, 1).affection > 0.0
             && sim.rel(1, 0).affection > 0.0,
             "relationship moves both ways");
+        // T-WEB-93: snapshot carries per-other relationship dims
+        let snap = sim.snapshot();
+        let rels = snap["pawns"][0]["relationships"].as_array().unwrap();
+        assert_eq!(rels.len(), sim.pawns.len() - 1);
+        let r1 = rels.iter().find(|r| r["id"] == 1).unwrap();
+        assert!(r1["affection"].as_f64().unwrap() > 0.0);
+        assert_eq!(r1["is_focus"], true);
+        for k in ["trust", "respect", "fear", "debt", "intimacy"] {
+            assert!(r1[k].is_number(), "missing dim {k}");
+        }
         assert!(sim.commitments.iter().any(|c|
             c.promiser == 1 && c.promisee == 0
             && c.action_id == "core:fetch_water"),
@@ -18293,6 +19180,109 @@ mod tests {
             assert_eq!(attr.skills[skill].passion,
                        pv1.skills[skill].passion);
         }
+        // T-CORE-31: story beats + gear are generated,
+        // deterministic, and accept equips exactly the preview
+        for beat in [&pv1.origin, &pv1.reason, &pv1.journey,
+                     &pv1.goal] {
+            assert!(!beat.is_empty(), "story beat generated");
+        }
+        assert!((1..=25).contains(&pv1.story_days));
+        assert_eq!(pv1.origin, pv2.origin);
+        assert_eq!(pv1.reason, pv2.reason);
+        assert_eq!(pv1.gear, pv2.gear);
+        assert!(pv1.clothing.is_some(),
+            "refugee arrives clothed, never naked");
+        assert!(pv1.gear.get("preserved_food").copied()
+            .unwrap_or(0) >= 1, "pack has food: {:?}", pv1.gear);
+        assert!(pv1.gear.get("clean_water").copied()
+            .unwrap_or(0) >= 1, "pack has water");
+        if pv1.weapon.as_deref() == Some("bow") {
+            assert!(pv1.ammo > 0, "bow comes with arrows");
+        }
+        assert_eq!(p.clothing, pv1.clothing);
+        assert_eq!(p.weapon, pv1.weapon);
+        assert_eq!(p.ammo, pv1.ammo);
+        for (item, n) in &pv1.gear {
+            let landed: i64 = sim.items.iter()
+                .filter(|s| &s.item == item
+                    && s.x == p.x && s.y == p.y)
+                .map(|s| s.count).sum();
+            assert!(landed >= *n,
+                "pack {item}x{n} landed at pawn, got {landed}");
+        }
+        // snapshot preview carries story + gear for the card
+        assert_eq!(pv["origin"], pv1.origin.as_str());
+        assert!(pv["gear"].is_object());
+        assert_eq!(pv["clothing"],
+            pv1.clothing.as_deref().unwrap());
+    }
+
+    #[test]
+    fn refugee_source_native_or_cryopod_coherent() {
+        // T-CORE-32 (Hu: indigenous or cryopod): source
+        // decides background pool, skill bias, story pools
+        // and pack bonus; chance param can force either.
+        for (chance, want) in [(0.0f32, "native"),
+                               (1.0f32, "cryopod")] {
+            let mut sim = Sim::new_with_size(77, 100, 100);
+            sim.params.events.refugee_cryopod_chance = chance;
+            let id = sim.spawn_refugee();
+            let pv = sim.incidents.iter()
+                .find(|i| i.id == id).unwrap()
+                .preview.clone().unwrap();
+            assert_eq!(pv.source, want);
+            if want == "native" {
+                assert!(["farmer", "scavenger", "drifter"]
+                    .contains(&pv.background.as_str()),
+                    "native background {}", pv.background);
+                assert!(pv.skills["research"].level <= 2);
+                assert!(pv.skills["engineering"].level <= 2);
+                assert!(pv.skills["gathering"].passion >= 1);
+                assert!(!["cryopod_vault", "ruined_city",
+                    "old_station"].contains(&pv.origin.as_str()),
+                    "native origin {}", pv.origin);
+                assert_ne!(pv.reason, "cryopod_thaw");
+                assert!((5..=25).contains(&pv.story_days));
+                assert_eq!(pv.gear.get("herb"), Some(&2));
+            } else {
+                assert!(["old_world_engineer", "ai_keeper",
+                    "soldier"].contains(&pv.background.as_str()),
+                    "cryopod background {}", pv.background);
+                assert!(pv.skills["gathering"].level <= 2);
+                assert!(pv.skills["farming"].level <= 2);
+                assert!(pv.skills["research"].passion >= 1);
+                assert!(["cryopod_vault", "ruined_city",
+                    "old_station"].contains(&pv.origin.as_str()),
+                    "cryopod origin {}", pv.origin);
+                assert!(["cryopod_thaw", "power_failure"]
+                    .contains(&pv.reason.as_str()));
+                assert!((1..=5).contains(&pv.story_days),
+                    "thawed days ago: {}", pv.story_days);
+                assert_eq!(pv.gear.get("advanced_medicine"),
+                    Some(&1));
+            }
+            // accept keeps the source on the pawn + snapshot
+            sim.apply_incident_cmd(&serde_json::json!(
+                {"op": "accept_refugee", "id": id})).unwrap();
+            let pawn = sim.pawns.last().unwrap();
+            assert_eq!(pawn.attr.as_ref().unwrap()
+                .origin_source, want);
+            let snap = sim.snapshot();
+            let sp = snap["pawns"].as_array().unwrap().iter()
+                .find(|x| x["id"] == pawn.id).unwrap();
+            assert_eq!(sp["origin_source"], want);
+        }
+        // default chance: both sources appear over many spawns
+        let mut sim = Sim::new_with_size(9, 100, 100);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let id = sim.spawn_refugee();
+            seen.insert(sim.incidents.iter()
+                .find(|i| i.id == id).unwrap()
+                .preview.as_ref().unwrap().source.clone());
+        }
+        assert!(seen.contains("native")
+            && seen.contains("cryopod"), "both sources: {seen:?}");
     }
 
     #[test]
@@ -19217,6 +20207,9 @@ impl Sim {
             deadline_tick: self.tick + within_ticks, status: CommitmentStatus::Pending,
         });
         self.emit("commitment_proposed", Some(promiser), &[("promisee", promisee.to_string()), ("action", action_id.into()), ("deadline", (self.tick + within_ticks).to_string())]);
+        self.remember_pair(promiser, promisee,
+            "commitment_proposed", "topic.memory", action_id,
+            20.0, 25.0, 55.0);
         Ok(id)
     }
 
@@ -19239,7 +20232,10 @@ impl Sim {
                 r.affection = (r.affection + 5.0).min(100.0);
                 r.debt = (r.debt - 5.0).max(-100.0);
             }
-            self.emit("commitment_fulfilled", Some(pawn_id), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action)]);
+            self.emit("commitment_fulfilled", Some(pawn_id), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action.clone())]);
+            self.remember_pair(pawn_id, promisee,
+                "commitment_fulfilled", "topic.memory", &action,
+                45.0, 60.0, 70.0);
         }
         // commander promises: fulfilment builds trust with the player
         let mut done = vec![];
@@ -19260,7 +20256,10 @@ impl Sim {
             }
             self.emit("player_commitment_fulfilled", Some(pawn_id),
                       &[("commitment", cid.to_string()),
-                        ("action", action)]);
+                        ("action", action.clone())]);
+            self.remember_social(pawn_id, None,
+                "commander_promise_fulfilled", "topic.memory",
+                &action, 50.0, 65.0, "direct");
         }
     }
 
@@ -19279,7 +20278,10 @@ impl Sim {
                 r.trust = (r.trust - 15.0).max(-100.0);
                 r.affection = (r.affection - 5.0).max(-100.0);
             }
-            self.emit("commitment_breached", Some(promiser), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action)]);
+            self.emit("commitment_breached", Some(promiser), &[("commitment", cid.to_string()), ("promisee", promisee.to_string()), ("action", action.clone())]);
+            self.remember_pair(promiser, promisee,
+                "commitment_breached", "topic.memory", &action,
+                -35.0, -65.0, 80.0);
         }
         let mut breached = vec![];
         for c in &mut self.player_commitments {
@@ -19298,7 +20300,10 @@ impl Sim {
             }
             self.emit("player_commitment_breached", Some(pawn_id),
                       &[("commitment", cid.to_string()),
-                        ("action", action)]);
+                        ("action", action.clone())]);
+            self.remember_social(pawn_id, None,
+                "commander_promise_breached", "topic.memory",
+                &action, -55.0, 75.0, "direct");
         }
     }
 }
@@ -19340,6 +20345,9 @@ pub struct Attributes {
     pub species: Species,
     pub age: u16,
     pub background: String,
+    /// Refugee source kept after acceptance (T-CORE-32):
+    /// "native" | "cryopod" | "" (starting cast / old saves).
+    #[serde(default)] pub origin_source: String,
     pub skills: BTreeMap<String, Skill>,
     #[serde(default)] pub personality: Personality,
     pub traits: Vec<String>,
@@ -19387,7 +20395,8 @@ pub fn generate_attributes(rng: &mut Rng, species: Species) -> Attributes {
     Attributes {
         species,
         age: match species { Species::Human => 16 + rng.below(65) as u16, _ => rng.below(120) as u16 },
-        background: bg.into(), skills, personality, traits,
+        background: bg.into(), origin_source: String::new(),
+        skills, personality, traits,
         belonging: 70.0, entertainment: 60.0, hygiene: 80.0, safety: 70.0,
         move_speed: if species == Species::Human { 1.0 } else { 1.1 },
         carry_kg: if species == Species::Human { 35.0 } else { 60.0 },
@@ -19551,9 +20560,10 @@ impl Sim {
                 } else { default_schedule() },
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
-                last_speech: None, last_topic: String::new(), last_chat_tick: 0, player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0,
+                last_speech: None, last_topic: String::new(), last_chat_tick: 0, social_memories: vec![], player_affection: 0.0, player_trust: 0.0, social_focus: None, focus_since: 0, last_focus_switch: 0, mood_sources: vec![], sleep_thought: None, social_status: 0.0, social_influence: 0.0, jealousy: 0.0, defiance: 0.0, faction: None, mission_thought: None, charge_thought: None, drafted: false, medical_policy: default_medical_policy(), move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![], clothing: None, prosthetics: vec![], away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0, leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0, partner_id: None, bond_kind: String::new(), bond_since: 0, grudges: vec![], last_bond_proposal_tick: 0, last_duel_tick: 0,
                 attr: Some(Attributes {
                     species: d.species, age: d.age, background: self.locale.tr(&d.background_key),
+                    origin_source: String::new(),
                     skills, personality: d.personality, traits: d.traits.clone(),
                     belonging: 70.0, entertainment: 60.0, hygiene: 80.0, safety: 70.0,
                     move_speed: if d.species == Species::Human { 1.0 } else { 1.1 },
@@ -19746,7 +20756,7 @@ impl Sim {
                 _ => None,
             };
             // T-WEB-91: promisee is a pawn id, never player-visible
-            let text = if k == "promisee" {
+            let text = if matches!(k.as_str(), "promisee" | "other" | "winner" | "loser") {
                 v.parse::<u32>().ok()
                     .and_then(|id| self.pawns.iter()
                         .find(|p| p.id == id))
@@ -22802,6 +23812,10 @@ impl Sim {
                     self.pawns[pi].work_priorities =
                         default_work_priorities();
                     self.emit("prisoner_recruited", Some(pid), &[]);
+                    self.remember_social(pid,
+                        talker.map(|(tid, _)| tid),
+                        "prisoner_recruited", "topic.memory", "",
+                        60.0, 80.0, "direct");
                     Ok(serde_json::json!({"pawn_id": pid,
                         "recruited": true, "resistance": 0}))
                 } else {
@@ -22818,6 +23832,9 @@ impl Sim {
                 self.pawns[pi].prisoner = false;
                 self.pawns[pi].job = None;
                 self.emit("prisoner_released", Some(pid), &[]);
+                self.remember_social(pid, None,
+                    "prisoner_released", "topic.memory", "",
+                    40.0, 70.0, "direct");
                 Ok(serde_json::json!({"pawn_id": pid,
                     "released": true}))
             }
@@ -23799,6 +24816,11 @@ impl Sim {
         self.emit("player_dialogue", Some(pawn_id),
                   &[("kind", kind.into()),
                     ("accepted", accepted.to_string())]);
+        self.remember_social(pawn_id, None,
+            "commander_dialogue", "topic.memory", kind,
+            if accepted { 25.0 } else { -20.0 },
+            if matches!(kind, "promise" | "direction") {
+                55.0 } else { 35.0 }, "direct");
         // AI words the reply (outcome already decided by core)
         let ai_queued = if self.ai_config.enabled {
             let id = self.next_ai_request_id;
@@ -25199,8 +26221,147 @@ impl Sim {
             let mut rng = Rng::new(self.world_seed
                 ^ 0x9EF0_0000
                 ^ (id as u64).wrapping_mul(0x9E37_79B9));
-            let attr = generate_attributes(&mut rng,
+            let mut attr = generate_attributes(&mut rng,
                 Species::Human);
+            // T-CORE-32 source (Hu: indigenous or cryopod):
+            // rolled first so background / skills / story /
+            // gear all cohere. Native = land skills, weak
+            // old-world tech; cryopod = old-world skills,
+            // weak land skills, thawed only days ago.
+            let cryopod = (rng.below(1000) as f32)
+                < self.params.events.refugee_cryopod_chance
+                    .clamp(0.0, 1.0) * 1000.0;
+            let source = if cryopod { "cryopod" }
+                else { "native" }.to_string();
+            let pick = |rng: &mut Rng, xs: &[&str]| -> String {
+                xs[rng.below(xs.len() as u64) as usize].into()
+            };
+            attr.background = pick(&mut rng, if cryopod {
+                &["old_world_engineer", "ai_keeper", "soldier"]
+            } else {
+                &["farmer", "scavenger", "drifter"]
+            });
+            let (boost, cap): (&[&str], &[&str]) = if cryopod {
+                (&["research", "engineering", "medical"],
+                 &["gathering", "farming"])
+            } else {
+                (&["gathering", "farming", "cooking", "melee"],
+                 &["research", "engineering"])
+            };
+            for s in boost {
+                if let Some(sk) = attr.skills.get_mut(*s) {
+                    sk.level = (sk.level + 3).min(14);
+                    sk.passion = sk.passion.max(1);
+                }
+            }
+            for s in cap {
+                if let Some(sk) = attr.skills.get_mut(*s) {
+                    sk.level = sk.level.min(2);
+                    sk.passion = 0;
+                }
+            }
+            // T-CORE-31 story pools, narrowed by source so a
+            // cryopod survivor never flees a drought on foot
+            // for three weeks and a native never thaws out.
+            let origin = pick(&mut rng, if cryopod {
+                &["cryopod_vault", "ruined_city", "old_station"]
+            } else {
+                &["forest_settlement", "mountain_village",
+                  "river_town", "coastal_camp"]
+            });
+            let reason = pick(&mut rng, if cryopod {
+                &["cryopod_thaw", "power_failure"]
+            } else {
+                &["raid", "flood", "fire", "drought",
+                  "disease", "beast_attack"]
+            });
+            let journey = pick(&mut rng, if cryopod {
+                &["ruined_highway", "caravan_partway",
+                  "night_travel"]
+            } else {
+                &["river_road", "mountain_pass", "night_travel"]
+            });
+            let goal = pick(&mut rng, if cryopod {
+                &["find_family", "rebuild_life", "help_others",
+                  "safe_home"]
+            } else {
+                &["safe_home", "find_family", "rebuild_life",
+                  "help_others", "find_work"]
+            });
+            let story_days = if cryopod {
+                1 + rng.below(5) as u32
+            } else {
+                5 + rng.below(21) as u32
+            };
+            let mut gear: BTreeMap<String, i64> =
+                BTreeMap::new();
+            let mut add = |gear: &mut BTreeMap<String, i64>,
+                           item: &str, n: i64| {
+                if n > 0 { *gear.entry(item.into())
+                    .or_insert(0) += n; }
+            };
+            // everyone carries a little food and water
+            add(&mut gear, "preserved_food",
+                1 + rng.below(3) as i64);
+            add(&mut gear, "clean_water",
+                1 + rng.below(3) as i64);
+            let (clothing, weapon, ammo): (Option<String>,
+                Option<String>, i64) =
+                match attr.background.as_str() {
+                "old_world_engineer" => {
+                    add(&mut gear, "wrench", 1);
+                    add(&mut gear, "parts",
+                        1 + rng.below(3) as i64);
+                    (Some("clothing".into()),
+                     if rng.below(3) == 0 {
+                         Some("club".into()) } else { None }, 0)
+                }
+                "scavenger" => {
+                    add(&mut gear, "scrap_metal",
+                        2 + rng.below(4) as i64);
+                    add(&mut gear, "food",
+                        1 + rng.below(3) as i64);
+                    (Some("leather_clothing".into()),
+                     Some("club".into()), 0)
+                }
+                "soldier" => {
+                    add(&mut gear, "medicine", 1);
+                    if rng.below(2) == 0 {
+                        (Some("leather_clothing".into()),
+                         Some("bow".into()),
+                         8 + rng.below(9) as i64)
+                    } else {
+                        (Some("leather_clothing".into()),
+                         Some("club".into()), 0)
+                    }
+                }
+                "farmer" => {
+                    add(&mut gear, "potato",
+                        3 + rng.below(5) as i64);
+                    add(&mut gear, "rice",
+                        1 + rng.below(4) as i64);
+                    (Some("clothing".into()), None, 0)
+                }
+                "ai_keeper" => {
+                    add(&mut gear, "standard_battery",
+                        2 + rng.below(4) as i64);
+                    add(&mut gear, "parts", 1);
+                    (Some("clothing".into()), None, 0)
+                }
+                _ => { // drifter and any future background
+                    add(&mut gear, "food",
+                        1 + rng.below(2) as i64);
+                    (Some("clothing".into()),
+                     Some("club".into()), 0)
+                }
+            };
+            // source pack bonus: native herb bundle, cryopod
+            // advanced medicine from the pod medkit
+            if cryopod {
+                add(&mut gear, "advanced_medicine", 1);
+            } else {
+                add(&mut gear, "herb", 2);
+            }
             RefugeePreview {
                 name: name.clone(),
                 background: attr.background.clone(),
@@ -25210,6 +26371,9 @@ impl Sim {
                 traits: attr.traits.clone(),
                 personality: attr.personality.summary(),
                 personality_scores: attr.personality,
+                source, origin, reason, journey, goal,
+                story_days,
+                clothing, weapon, ammo, gear,
             }
         };
         let edge = self.edge_cell(0x9EF0_0000, id as u64, 0);
@@ -25331,6 +26495,7 @@ impl Sim {
                         species: Species::Human,
                         age: pv.age,
                         background: pv.background.clone(),
+                        origin_source: pv.source.clone(),
                         skills: pv.skills.clone(),
                         personality: pv.personality_scores,
                         traits: pv.traits.clone(),
@@ -25347,6 +26512,18 @@ impl Sim {
                 };
                 let (rx, ry) = (self.incidents[idx].x,
                                 self.incidents[idx].y);
+                // T-CORE-31: worn gear + pack from the preview
+                // (old saves without a preview: plain clothes,
+                // no pack -- never naked, never invented loot).
+                let (pv_clothing, pv_weapon, pv_ammo, pv_gear) =
+                    match &self.incidents[idx].preview {
+                    Some(pv) => (pv.clothing.clone()
+                            .or_else(|| Some("clothing".into())),
+                        pv.weapon.clone(), pv.ammo,
+                        pv.gear.clone()),
+                    None => (Some("clothing".into()), None, 0,
+                        BTreeMap::new()),
+                };
                 let seeded = seeded_work_priorities(&attr.skills);
                 self.pawns.push(Pawn {
                     id: pid, char_index: None, char_id: None, name: name.clone(), x: rx, y: ry,
@@ -25362,7 +26539,7 @@ impl Sim {
                     bed: None, outfit_policy: default_policy(),
                     diet_policy: default_policy(),
                     allowed_area: None, last_speech: None,
-                    last_topic: String::new(), last_chat_tick: 0,
+                    last_topic: String::new(), last_chat_tick: 0, social_memories: vec![],
                     player_affection: 5.0, player_trust: 5.0,
                     social_focus: None, focus_since: 0,
                     last_focus_switch: 0, mood_sources: vec![],
@@ -25372,9 +26549,14 @@ impl Sim {
                     mission_thought: None, charge_thought: None, drafted: false,
                     medical_policy: default_medical_policy(),
                     move_acc: 0.0, recent_steps: Vec::new(), conditions: vec![],
-                    clothing: None, prosthetics: vec![],
+                    clothing: pv_clothing, prosthetics: vec![],
                     away: false, expedition_id: None, expedition_exit: None, expedition_last_move_tick: 0,
-                    leader_assignment: None, weapon: None, attack_target: None, next_attack_tick: 0, ammo: 0, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0 });
+                    leader_assignment: None, weapon: pv_weapon, attack_target: None, next_attack_tick: 0, ammo: pv_ammo, death_cause: None, death_detail: None, death_tick: None, breakdown_kind: None, breakdown_until: 0, food_thought: None, prisoner: false, prisoner_resistance: 0.0, prisoner_since: 0, partner_id: None, bond_kind: String::new(), bond_since: 0, grudges: vec![], last_bond_proposal_tick: 0, last_duel_tick: 0 });
+                // pack supplies land at their feet as ground
+                // items (visible, haulable into stockpiles)
+                for (item, n) in &pv_gear {
+                    self.spawn_item(item, *n, rx, ry);
+                }
                 self.incidents[idx].status = "resolved".into();
                 self.incidents[idx].resolved_tick =
                     Some(self.tick);
@@ -26593,6 +27775,16 @@ impl Sim {
                             .find(|p| p.id == leader)
                             .map(|p| p.name.clone())
                             .unwrap_or_default())]);
+                    let witnesses: Vec<u32> = self.pawns.iter()
+                        .filter(|q| q.alive).map(|q| q.id).collect();
+                    for wid in witnesses {
+                        let v = if wid == leader { 60.0 }
+                            else { self.rel(wid, leader)
+                                .affection * 0.5 };
+                        self.remember_social(wid, Some(leader),
+                            "leader_elected", "topic.memory", "",
+                            v, 60.0, "witnessed");
+                    }
                 }
                 self.last_election_tick = self.tick;
             }
@@ -27977,7 +29169,7 @@ impl Sim {
                 bed: None, outfit_policy: default_policy(),
                 diet_policy: default_policy(), allowed_area: None,
                 last_speech: None, last_topic: String::new(),
-                last_chat_tick: 0, player_affection: 0.0,
+                last_chat_tick: 0, social_memories: vec![], player_affection: 0.0,
                 player_trust: 0.0, social_focus: None,
                 focus_since: 0, last_focus_switch: 0,
                 mood_sources: vec![], sleep_thought: None,
@@ -28004,6 +29196,7 @@ impl Sim {
                 prisoner: true,
                 prisoner_resistance: f.prisoner_resistance,
                 prisoner_since: self.tick,
+                partner_id: None, bond_kind: String::new(), bond_since: 0, grudges: vec![], last_bond_proposal_tick: 0, last_duel_tick: 0,
                 knowledge: Default::default(),
                 known_stock: Default::default(),
                 direction: None, attr: Some(attr),
@@ -31108,7 +32301,13 @@ pub struct EventParams {
     /// Ticks per tile for a refugee walking in / out.
     #[serde(default = "default_travel_interval")]
     pub refugee_move_interval_ticks: u64,
+    /// T-CORE-32: share of refugees who are cryopod
+    /// survivors (rest are indigenous). 0 = all native,
+    /// 1 = all cryopod.
+    #[serde(default = "default_cryopod_chance")]
+    pub refugee_cryopod_chance: f32,
 }
+fn default_cryopod_chance() -> f32 { 0.35 }
 fn default_story_interval() -> u64 { 7200 }
 fn default_refugee_deadline() -> u64 { 3600 }
 fn default_ambush_chance() -> f32 { 0.35 }
@@ -31120,7 +32319,8 @@ impl Default for EventParams { fn default() -> Self { EventParams {
     fire_spread_interval: 40, tank_leak_interval: 60,
     extinguish_work: 30, repair_work: 50, story_interval_ticks: 7200,
     refugee_deadline_ticks: 3600, caravan_ambush_chance: 0.35,
-    refugee_move_interval_ticks: 6 } } }
+    refugee_move_interval_ticks: 6,
+    refugee_cryopod_chance: 0.35 } } }
 /// L3 direction strength + AI chat throttling (params.json "ai").
 #[derive(Clone, Debug, Serialize, Deserialize)] #[serde(default)]
 pub struct AiParams {
@@ -31326,12 +32526,57 @@ pub struct SocialParams { pub commitment_fulfill_trust: i16,
     #[serde(default = "default_ambient_cooldown")]
     pub ambient_cooldown_ticks: u64,
     #[serde(default = "default_ambient_chance")]
-    pub ambient_chance: f32 }
+    pub ambient_chance: f32,
+    /// Bonds (T-CORE-29): cohabit/marriage/grudge/duel thresholds.
+    #[serde(default = "default_bond_check_interval")]
+    pub bond_check_interval_ticks: u64,
+    #[serde(default = "default_bond_proposal_cooldown")]
+    pub bond_proposal_cooldown_ticks: u64,
+    #[serde(default = "default_cohabit_affection")]
+    pub cohabit_affection: f32,
+    #[serde(default = "default_cohabit_intimacy")]
+    pub cohabit_intimacy: f32,
+    #[serde(default = "default_cohabit_trust")]
+    pub cohabit_trust: f32,
+    #[serde(default = "default_marriage_affection")]
+    pub marriage_affection: f32,
+    #[serde(default = "default_marriage_intimacy")]
+    pub marriage_intimacy: f32,
+    #[serde(default = "default_marriage_after")]
+    pub marriage_after_ticks: u64,
+    #[serde(default = "default_grudge_affection")]
+    pub grudge_affection: f32,
+    #[serde(default = "default_grudge_trust")]
+    pub grudge_trust: f32,
+    #[serde(default = "default_duel_cooldown")]
+    pub duel_cooldown_ticks: u64,
+    /// Social memory (T-CORE-30): per-pawn remembered
+    /// relationship events, topic weight and re-mention cooldown.
+    #[serde(default = "default_memory_capacity")]
+    pub memory_capacity: usize,
+    #[serde(default = "default_memory_topic_weight")]
+    pub memory_topic_weight: u64,
+    #[serde(default = "default_memory_mention_cooldown")]
+    pub memory_mention_cooldown_ticks: u64 }
 fn default_assign_interval() -> u64 { 600 }
 fn default_ambient_radius() -> i32 { 3 }
 fn default_ambient_room_radius() -> i32 { 8 }
 fn default_ambient_cooldown() -> u64 { 750 }
 fn default_ambient_chance() -> f32 { 0.35 }
+fn default_memory_capacity() -> usize { 40 }
+fn default_memory_topic_weight() -> u64 { 6 }
+fn default_memory_mention_cooldown() -> u64 { 1800 }
+fn default_bond_check_interval() -> u64 { 100 }
+fn default_bond_proposal_cooldown() -> u64 { 3600 }
+fn default_cohabit_affection() -> f32 { 45.0 }
+fn default_cohabit_intimacy() -> f32 { 35.0 }
+fn default_cohabit_trust() -> f32 { 25.0 }
+fn default_marriage_affection() -> f32 { 65.0 }
+fn default_marriage_intimacy() -> f32 { 55.0 }
+fn default_marriage_after() -> u64 { 10800 }
+fn default_grudge_affection() -> f32 { -35.0 }
+fn default_grudge_trust() -> f32 { -40.0 }
+fn default_duel_cooldown() -> u64 { 7200 }
 fn default_assign_duration() -> u64 { 1800 }
 fn default_leader_bonus() -> f32 { 0.08 }
 fn default_leader_radius() -> i32 { 12 }
@@ -31415,7 +32660,14 @@ impl Default for SocialParams { fn default() -> Self { SocialParams {
     leader_assignment_interval_ticks: 600,
     leader_assignment_duration_ticks: 1800, ambient_radius: 3,
     ambient_room_radius: 8, ambient_cooldown_ticks: 750,
-    ambient_chance: 0.35 } } }
+    ambient_chance: 0.35, bond_check_interval_ticks: 100,
+    bond_proposal_cooldown_ticks: 3600, cohabit_affection: 45.0,
+    cohabit_intimacy: 35.0, cohabit_trust: 25.0,
+    marriage_affection: 65.0, marriage_intimacy: 55.0,
+    marriage_after_ticks: 10800, grudge_affection: -35.0,
+    grudge_trust: -40.0, duel_cooldown_ticks: 7200,
+    memory_capacity: 40, memory_topic_weight: 6,
+    memory_mention_cooldown_ticks: 1800 } } }
 
 impl Sim {
     /// Load parameter overrides from a mod JSON (partial allowed).
