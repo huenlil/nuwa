@@ -1535,9 +1535,11 @@ pub fn paint_river_channel(terrain: &mut [Terrain],
         let d_raw = best_d2.sqrt();
         let d = d_raw - wob;
         let i = (y * w + x) as usize;
-        // deep centre stays exact (fords shoal fully);
-        // wobble only roughens shallow/bank edges
-        let (kind, r): (Terrain, i8) = if d_raw <= best_deep {
+        // T-WEB-114: wobble roughens the deep edge too
+        // (exact distance made deep water a rectangle);
+        // ford centres keep exact shoaling
+        let deep_d = if best_ford > 0.5 { d_raw } else { d };
+        let (kind, r): (Terrain, i8) = if deep_d <= best_deep {
             (Terrain::DeepWater, 3)
         } else if d <= best_deep + shallow_band {
             (Terrain::ShallowWater, 2)
@@ -2966,15 +2968,24 @@ impl Sim {
                 "confluence" | "delta" | "island")
                 || map_type == "river";
             let base_cx = camp_x as f32
-                - if wide { 16.0 } else { 13.5 };
-            let cx_at = |yf: f32| -> f32 {
-                // long-wave meander bends west only, so
-                // the east bank never floods the camp
-                // clearing (water stays >=9 cells away)
-                base_cx
-                    + 1.9 * ((yf * 0.045 + phase).sin() - 1.0)
-                    + 0.8 * ((yf * 0.11 + phase * 1.7).cos()
+                - if wide { 15.3 } else { 12.8 };
+            let meander = |yf: f32| -> f32 {
+                2.4 * ((yf * 0.09 + phase).sin() - 1.0)
+                    + 1.0 * ((yf * 0.21 + phase * 1.7).cos()
                         - 1.0)
+            };
+            let cx_at = |yf: f32| -> f32 {
+                // T-WEB-114: shorter wavelength + larger
+                // amplitude (was 140/57-cell waves: a canal
+                // over any screenful). West-only so the east
+                // bank never floods camp, anchored at camp
+                // latitude so the fetchable bank stays near
+                // the stockpile at any phase.
+                let anchor = (-((yf - camp_y as f32) / 18.0)
+                    .powi(2)).exp();
+                (base_cx + meander(yf)
+                    - meander(camp_y as f32) * anchor)
+                    .min(base_cx)
             };
             let base_deep = if map_type == "river" {
                 ep.river_deep_half_width_river_map
@@ -2987,7 +2998,7 @@ impl Sim {
                     _ => ep.river_deep_half_width,
                 }
             };
-            let deep_tol = if map_type == "river" { 0.7 }
+            let deep_tol = if map_type == "river" { 1.0 }
                 else if feature == "canyon" { 0.25 }
                 else { 0.45 };
             let join_y = camp_y as f32 - 8.0;
@@ -3004,9 +3015,9 @@ impl Sim {
             };
             let deep_at = |yf: f32| -> (f32, f32) {
                 let mut deep = base_deep
-                    * (1.0 + 0.16 * (yf * 0.055
+                    * (1.0 + 0.28 * (yf * 0.09
                             + phase * 0.6).sin()
-                        + 0.08 * (yf * 0.13
+                        + 0.14 * (yf * 0.23
                             + phase * 2.1).cos());
                 deep = deep.clamp(base_deep - deep_tol,
                                   base_deep + deep_tol);
