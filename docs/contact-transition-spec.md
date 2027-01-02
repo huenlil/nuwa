@@ -61,6 +61,7 @@ Hu 2027-01-02 21:36 拍板：**全面 dual-grid**（推翻混合建議；
 | 2027-01-02 | T-WEB-105/109 等高線部署後綠洲外緣仍方框。根因：沙漠沙地逐格不透明填色在等高線之後繪製，把過渡帶蓋回格線（core 綠洲形狀本身有機，真快照 ASCII 證明） |
 | 2027-01-02 | Hu 拍板全面 dual-grid（T-WEB-111）：全部自然接觸統一，移除河流/山體/綠洲/軟邊等高線函式 |
 | 2027-01-02 | T-WEB-113 地形渲染雙模式（Hu 22:48「做成兩套。在設定切換可以嗎」）：dual-grid（預設）／邊緣淡化 RW 式（格子地形＋鄰色 alpha 漸層、水體連續深淺場、岩壁層理＋山腳碎石淡化）設定切換，同 core 資料只換客戶端渲染、持久化、即時生效、chunk 快取兩模式分開；web 兩版＋Godot 2D＋2.5D shader 同步。預設維持 dual-grid，待 Hu 看總表決定 |
+| 2027-01-03 | T-WEB-114 雙模式真機修正（Hu 00:23 iPad Safari「邊緣淡化的問題一覽無遺」＋00:24「Dual grid 也是不少問題，那些線狀物是啥」）：邊緣淡化根因逐格實填＋矩形漸層條（角落方截、重疊堆方形亮斑、泥/草交替棋盤、岩紋固定列水平條紋）→每地形層改連續場（格心指示、雙線性 smoothstep、value-noise 扭曲、等高線 feather/body/inner），岩紋改 hash 斜紋、跨格色斑；dual-grid 水體 mask 形狀深水矩形/池塘拼圖→水體改連續深淺場（雙模式共用 stampWaterField），陸地邊界頂點絕對座標噪聲扭曲破拼圖形，流線長白刮痕→短而密淡色沿切線短劃；core 河道 meander 波長 140/57→70/30 格、振幅加大、營地緯度錨定保取水、寬度變化加大、深水邊加 wobble（ford 保持精確淺灘）。web 兩版＋Godot 2D＋2.5D shader 同步，預設仍 dual-grid |
 | 2027-01-02 | T-WEB-112 河流修正（Hu 看總表「河流還要修正」＋RW River Confluence/本地河流參照，學設計不抄素材）：水體 dual-grid 形狀表擴充窄 feather 門檻集（codes 5/6，inner 深色提前），顏色改深藍灰階；core 河道加寬（river 圖水面 8–12 格）、支流匯流/沙洲島/三角洲/源頭/冰川/峽谷做成世界格河流特徵屬性驅動本地與遠征地形生成；新增河岸地形（code 9，肥力 140%、移速 76%）與橋樑（ObjKind 42，跨深水） |
 
 ## 逐配對規格檢查表
@@ -240,14 +241,16 @@ Safari 差異靠真機確認欄把關。
 
 | 模式 | 機制 | 設定 | 預設 |
 |---|---|---|---|
-| dual-grid | 16 mask 形狀表＋優先序分層（T-WEB-111/112） | web 設定→顯示→地形渲染；Godot 設定→顯示→地形渲染 `terrain_mode` | ✓ 預設，待 Hu 決定 |
-| 邊緣淡化（RW 式） | 格子地形填色＋相鄰 alpha 漸層淡化、水體連續深淺場等高線、岩壁層理＋山腳碎石淡化 | 同上 | |
+| dual-grid | 16 mask 形狀表＋優先序分層＋邊界頂點噪聲扭曲；水體連續深淺場（T-WEB-114） | web 設定→顯示→地形渲染；Godot 設定→顯示→地形渲染 `terrain_mode` | ✓ 預設，待 Hu 決定 |
+| 邊緣淡化（RW 式） | 每地形層連續場等高線（T-WEB-114，取代逐格填色＋矩形漸層條）、水體連續深淺場、岩面 hash 斜紋 | 同上 | |
 
 同 core 地形資料、只換客戶端渲染；切換即時生效不重開圖；
 web localStorage `nuwa_terrain_mode`、Godot settings.json
 `terrain_mode` 持久化；chunk 快取兩模式各自保留。
 逐配對驗收表機制欄以 dual-grid 為準；邊緣淡化模式以
 同地圖同位置並排真截圖總表驗收
-（your_files/nuwa-terrain-modes-113.png，Chromium 非 Safari：
-河流/山地/沙漠綠洲/雪原，fps dual 55–59、edge 54–60
-software renderer）。Hu 真機確認欄仍待勾。
+（your_files/nuwa-terrain-modes-114.png，Chromium 非 Safari：
+平原/河流/沙漠綠洲/雪原同圖雙模式，fps dual 55–59、
+edge 58–59 software renderer；harness 246 ALL OK 兩版、
+cargo 183/183）。未通過：綠洲池塘形狀仍偏塊狀（生成形狀）、
+Godot 兩模式畫面未真機驗。Hu 真機確認欄仍待勾。

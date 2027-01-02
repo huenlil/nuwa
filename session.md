@@ -389,3 +389,5 @@
 - T-WEB-113 完成本地未 push（2027-01-02 22:48 Hu 雙模式）：dual-grid 預設／邊緣淡化設定切換，web+Godot 2D/2.5D 同步，harness 245x2 ALL OK，真截圖總表 nuwa-terrain-modes-113.png（Chromium 非 Safari），fps 兩模式相當。待 Hu 掃總表決定預設＋iPad 確認。
 
 - Push 完成（2027-01-02 23:22 Hu 核准續推）：web 批次含 T-WEB-113 雙模式完成版全推，遠端 HEAD 8936a06（896523f web HTML、bff9252 harness/PROGRESS/session、43df260/e772151 側視幀、2467332 妝扮包、8936a06 client/docs 113 同步），list_commits 驗證，sync record 132 entries。被否決零件（redraw/split tools、character-parts-spec、零件 PNG）排除未推。待 Hu Run Pages workflow＋hard refresh、PNG 手動上傳（設施34/背幀8/側視48/妝扮158）、iPad Safari 真機驗雙模式/河流/側視。
+- T-WEB-114 認領（2027-01-03 00:23）：Hu iPad Safari 真機截圖邊緣淡化棋盤/方框/條紋，勿 push。
+- T-WEB-114 完成本地未 push（2027-01-03）：邊緣淡化連續場、dual 水體連續場＋頂點扭曲、流線短密、core meander 加強；cargo 183/183、harness 246x2 ALL OK、Godot check exit 0、總表 nuwa-terrain-modes-114.png。待 Hu push 批准＋iPad Safari 確認。
