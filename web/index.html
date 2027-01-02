@@ -3122,12 +3122,12 @@ function paveJunction(x,y,tc){
    else{ctx.moveTo(ex,py);ctx.lineTo(ex,py+T);}
    ctx.stroke();
   }else if(tc===1){                    // dirt feathers into nature
-   const bw=T*0.3;
+   const bw=T*0.45; // T-WEB-100 wide soft feather, no frame edge
    const g=ctx.createLinearGradient(
      horiz?px:ex-(dx>0?bw:0), horiz?ey-(dy>0?bw:0):py,
      horiz?px:ex+(dx>0?0:bw), horiz?ey+(dy>0?0:bw):py);
    g.addColorStop(0,'rgba(106,86,56,0)');
-   g.addColorStop(1,'rgba(106,86,56,0.55)');
+   g.addColorStop(1,'rgba(138,111,74,0.30)'); // T-WEB-100
    ctx.fillStyle=g;
    if(horiz)ctx.fillRect(px,dy>0?ey-bw:ey,T,bw);
    else ctx.fillRect(dx>0?ex-bw:ex,py,bw,T);
@@ -3161,9 +3161,22 @@ function drawTerrainTile(x,y,tc,raw){ // layer 1 terrain over grass base
  // codes: 1 dirt, 2 floor, 3 road, 4 sand, 5 shallow water (core Terrain)
  const px=x*T,py=y*T;
  const hsh=((x*31+y*17)%97)/97; // deterministic per-cell variation
- if(tc===1){ctx.fillStyle='rgba(106,86,56,0.55)';ctx.fillRect(px,py,T,T);
-  ctx.fillStyle='rgba(84,66,42,0.5)';
-  ctx.beginPath();ctx.ellipse(px+T*(0.3+hsh*0.4),py+T*0.55,T*0.32,T*0.2,0,0,7);ctx.fill();}
+ if(tc===0){ // T-WEB-100 oasis grass fringe: desert base is
+  // sand, so tc0 must paint or the fringe is invisible and only
+  // the dirt ring shows (Hu screenshot square frame)
+  ctx.fillStyle='#66744a';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  if(x%3===0&&y%2===0){const bh=((x*23+y*29)%89)/89;
+   ctx.fillStyle=bh<0.5?'rgba(84,104,58,0.35)':'rgba(140,156,96,0.30)';
+   ctx.beginPath();ctx.ellipse(px+T*(bh*2.4-0.7),py+T*(((bh*7)%1)*1.8-0.4),
+    T*(0.8+bh*0.8),T*0.34,bh*0.6-0.3,0,7);ctx.fill();}}
+ else if(tc===1){ // T-WEB-100 dirt: seamless moist soil, no
+  // per-tile oval dot (Hu screenshot dotted square frame);
+  // sparse multi-tile blotches only, lighter against sand
+  ctx.fillStyle='rgba(138,111,74,0.62)';ctx.fillRect(px-0.6,py-0.6,T+1.2,T+1.2);
+  if(x%4===0&&y%3===0){const bh=((x*17+y*31)%89)/89;
+   if(bh<0.7){ctx.fillStyle=bh<0.35?'rgba(96,76,50,0.16)':'rgba(176,148,104,0.18)';
+    ctx.beginPath();ctx.ellipse(px+T*(bh*3.0-1.0),py+T*(((bh*7)%1)*2.2-0.6),
+     T*(0.9+bh*1.1),T*0.4,bh*0.5-0.25,0,7);ctx.fill();}}}
  else if(tc===2){ // T-WEB-69 planks: global rows, joints staggered
   // by world row so the floor reads as one surface across cells
   for(let r=0;r<4;r++){const row=y*4+r;
@@ -4608,7 +4621,7 @@ async function loopOnce(){
   // layer 1: terrain tiles (floor/road/dirt over grass base)
   if(snap.terrain)for(let y=Math.max(0,_view.y0);y<=Math.min(snap.h-1,_view.y1);y++)
     for(let x=Math.max(0,_view.x0);x<=Math.min(snap.w-1,_view.x1);x++){
-    const tc=snap.terrain[y*snap.w+x]; if(tc&&tc!==7)drawTerrainTile(x,y,tc);}
+    const tc=snap.terrain[y*snap.w+x]; if((tc||snap.map_type==='desert')&&tc!==7)drawTerrainTile(x,y,tc);} // T-WEB-100 desert grass fringe paints over sand base
   // layer 2: zones on the ground (stockpile frame), under items/pawns
   const stockSet=new Set((snap.zones||[]).filter(z=>z.kind===5).map(z=>z.x+','+z.y));
   for(const z of (snap.zones||[]))if(z.kind===5&&inView(z.x,z.y))drawStockpile(z.x,z.y,stockSet);
@@ -5033,10 +5046,10 @@ async function loopOnce(){
       for(let y=0;y<snap.h;y++)for(let x=0;x<snap.w;x++){
         const tc=(snap.terrain||[])[y*snap.w+x]||0, ok=mmObj.get(x+','+y);
         const mt=mmTree.get(x+','+y);
-        g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?'#c04a7a':ok===1&&tc===7?'#5a6d5e':ok===1&&tc===4?'#7a7a52' /* T-WEB-95/98 snow/desert minimap trees muted */:ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
+        g.fillStyle=(ok===18||ok===25)?'#7fd4ff':ok===17?(tc===4?'#8a7a52':'#c04a7a') /* T-WEB-100 desert berry minimap muted */:ok===1&&tc===7?'#5a6d5e':ok===1&&tc===4?'#7a7a52' /* T-WEB-95/98 snow/desert minimap trees muted */:ok===1?(mt&&(mt.footprint||1)>=2?'#173d1e':mt&&mt.species==='bamboo'?'#6fa34a':mt&&mt.species==='dead'?'#8a8178':mt&&mt.species==='cedar'?'#24503a':'#2c4a2c'):ok===2?'#d8cfc0':ok?'#c8b070'
           :mmZone.has(x+','+y)?'#d6b25e'
           :tc===6?'#1e4a6e':tc===5?'#4678a0':tc===2?'#9a7a52':tc===3?'#7d7668':tc===4?'#cdb680'
-          :tc===7?'#dfe8f2':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#6a5638':'#55663f';
+          :tc===7?'#dfe8f2':tc===8?'#7d6f5e' /* T-WEB-98 minimap rock not black blotches */:tc===1?'#8a6f4a':'#66744a'; // T-WEB-100 minimap oasis not dark square
         g.fillRect(x*ms,y*ms,ms+0.5,ms+0.5);}
       for(const r of (snap.resources||[])){
         if((snap.terrain||[])[Math.floor(r.y)*snap.w+Math.floor(r.x)]===8)continue; // T-WEB-95 ore is rock on minimap too
