@@ -280,10 +280,14 @@
 - **建造藍圖**：未完工前呈半透明和紙線稿，材料送達時微亮，完工瞬間執行「落定微縮放 + 塵煙擴散」動畫。
 - **水域與地形**：流動 UV 偏移或波紋下游漂移動畫，夜晚反射燈籠暖光。
 
-### 8.5 角色 16 frames 動作規格（2026-12-31）
-- 每角色 16 frames：`idle/blink/walk1/walk2/work/carry/sleep/happy/angry/sad/talk/tired/eat/attack/downed/sit`，透明底、等比不變形，web `CHARFRAMES` 同步 128 frames。
+### 8.5 角色 frames 動作規格（2026-12-31，2027-01-02 T-ART-07/09 擴充）
+- 每角色 23 frames：正面 16 `idle/blink/walk1/walk2/work/carry/sleep/happy/angry/sad/talk/tired/eat/attack/downed/sit`＋背面 `work_back`＋側視 6 `idle_side/walk_side1/walk_side2/work_side/carry_side/talk_side`，透明底、等比不變形，web `CHARFRAMES` 同步 184 frames。側視朝右繪製、朝左鏡像（髮型/裝備不對稱特徵鏡像時左右互換，為已知取捨）。
+- 方向選擇（T-ART-09）：移動/工作/社交以主導軸判定——水平主導用側視、向南正面、向北工作用 `work_back`；工作面向設施/目標、社交面向對話對象（speech listener／social focus），不再全正面對話。
 - 選擇邏輯：`eat/drink_water→eat`、`attack/shoot→attack`、`relax→sit`、倒地/死亡→`downed`（不再用 sleep）。
 - **sleep 統一姿勢**：仰躺、頭北腳南、垂直軸、閉眼、無被無枕無 Zzz；client 不旋轉，等比 fit 床/睡袋格。downed 同軸雙臂張開躺原地。
+
+- **統一頭身比（T-ART-10，Hu 2027-01-02「頭身比也很不一致」）**：2.5 頭身。畫布高 160px、頭頂 y0、下巴/頸 y64（頭高 64±4）、肩 y72、胯 y108、腳底 y160；繪製高 1.5 格、腳底對齊格底。量測法：alpha 列寬頸部收窄位置（`tools/check_assets.py` head_ratio，機器人 char4 豁免）。現行 8 角色量測下巴 y 約 char0 64／1 63／2 79（鬍鬚干擾）／3 76／4 85（機器人）／5 75／6 83／7 54（雙馬尾干擾），不一致屬實；client 以 preset 頭高對齊縮放（64/chin，夾 0.90–1.10，腳底錨定）修正，base body 素材直接依規格繪製。
+- **基礎人形＋妝扮分層（T-ART-10，Hu「除了這八個，原本應該是有基礎人形加上妝扮系統」）**：8 固定角色保留整圖幀與 preset 妝扮映射（不變臉）；難民/隨機小人用 base body（front/side/back 方向幀）＋hair＋clothing＋hat＋held weapon/tool 圖層合成，膚色/髮色/服色 tint 參數化。妝扮 defs 在 `mods/appearance/appearance.json`（data-driven、i18n 名稱），存檔保存組合、snapshot `pawn.appearance` 同步；裝備穿脫（clothing/weapon）即時反映圖層；inspector 可更換髮型/服色等。素材 `app_{layer}_{style}_{dir}_{pose}.png` 120×160 同畫布腳底對齊，web base64 打包、Godot PNG 待手動上傳（缺圖 fallback）。
 
 ### 8.6 UI 解析度規劃與 minimap（2026-12-31）
 - 設計基準 **1920×1080**，`stretch/mode="canvas_items"`、`aspect="expand"`；UI 等比縮放：720p ×0.67、1080p ×1、1440p ×1.33、4K ×2。四種解析度截圖驗證無重疊裁切。
