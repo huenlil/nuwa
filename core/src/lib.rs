@@ -1971,29 +1971,42 @@ impl Sim {
     /// rock and water are never touched.
     fn desert_oasis_soil(terrain: &mut [Terrain], w: i32, h: i32,
                          preserve: &std::collections::BTreeSet<(i32, i32)>) {
-        // Chebyshev distance to shallow water, capped at 4
-        let mut dist = vec![i32::MAX; terrain.len()];
-        let mut queue: std::collections::VecDeque<(i32, i32)> =
-            Default::default();
+        // T-WEB-100 (Hu screenshot: oasis was a brown square
+        // frame with a dot per tile): Chebyshev BFS rings are
+        // squares by construction. Use a chamfer distance
+        // transform (approx. Euclidean) plus smooth sinusoidal
+        // boundary wobble so dirt shore and grass fringe close
+        // as organic blobs around the pond, never a rectangle.
+        let mut dist = vec![f32::INFINITY; terrain.len()];
         for y in 0..h { for x in 0..w {
-            if terrain[(y * w + x) as usize] == Terrain::ShallowWater {
-                dist[(y * w + x) as usize] = 0;
-                queue.push_back((x, y));
+            if terrain[(y * w + x) as usize]
+                == Terrain::ShallowWater {
+                dist[(y * w + x) as usize] = 0.0;
             }
         }}
-        while let Some((x, y)) = queue.pop_front() {
-            let d = dist[(y * w + x) as usize];
-            if d >= 4 { continue; }
-            for dy in -1..=1 { for dx in -1..=1 {
+        let idx = |x: i32, y: i32| (y * w + x) as usize;
+        for y in 0..h { for x in 0..w {
+            let mut d = dist[idx(x, y)];
+            for (dx, dy, c) in [(-1, 0, 1.0f32), (0, -1, 1.0),
+                                (-1, -1, 1.414), (1, -1, 1.414)] {
                 let (nx, ny) = (x + dx, y + dy);
-                if nx < 0 || ny < 0 || nx >= w || ny >= h { continue; }
-                let i = (ny * w + nx) as usize;
-                if dist[i] > d + 1 {
-                    dist[i] = d + 1;
-                    queue.push_back((nx, ny));
+                if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                    d = d.min(dist[idx(nx, ny)] + c);
                 }
-            }}
-        }
+            }
+            dist[idx(x, y)] = d;
+        }}
+        for y in (0..h).rev() { for x in (0..w).rev() {
+            let mut d = dist[idx(x, y)];
+            for (dx, dy, c) in [(1, 0, 1.0f32), (0, 1, 1.0),
+                                (1, 1, 1.414), (-1, 1, 1.414)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                    d = d.min(dist[idx(nx, ny)] + c);
+                }
+            }
+            dist[idx(x, y)] = d;
+        }}
         for y in 0..h { for x in 0..w {
             let i = (y * w + x) as usize;
             if preserve.contains(&(x, y))
@@ -2002,28 +2015,30 @@ impl Sim {
                 terrain[i] = Terrain::Dirt;
                 continue;
             }
-            match dist[i] {
-                0 => {} // the oasis water itself
-                1 | 2 => {
-                    if matches!(terrain[i],
-                        Terrain::Grass | Terrain::Sand) {
-                        terrain[i] = Terrain::Dirt;
-                    }
+            // smooth wobble: boundary radius varies by
+            // direction/position, no straight runs
+            let wob = 0.55 * ((x as f32) * 0.9
+                        + (y as f32) * 0.37).sin()
+                    + 0.45 * ((y as f32) * 1.13
+                        - (x as f32) * 0.29).sin();
+            let d = dist[i] + wob * 0.55;
+            if dist[i] == 0.0 {
+                // the oasis water itself
+            } else if d <= 2.25 {
+                if matches!(terrain[i],
+                    Terrain::Grass | Terrain::Sand) {
+                    terrain[i] = Terrain::Dirt;
                 }
-                3 | 4 => {
-                    // T-WEB-97: wider green fringe so the oasis
-                    // reads as an oasis from the opening view,
-                    // not a blue dot in sand (Hu screenshot)
-                    if terrain[i] == Terrain::Sand {
-                        terrain[i] = Terrain::Grass;
-                    }
+            } else if d <= 4.05 {
+                // T-WEB-97: wider green fringe so the oasis
+                // reads as an oasis from the opening view,
+                // not a blue dot in sand (Hu screenshot)
+                if terrain[i] == Terrain::Sand {
+                    terrain[i] = Terrain::Grass;
                 }
-                _ => {
-                    if matches!(terrain[i],
-                        Terrain::Grass | Terrain::Dirt) {
-                        terrain[i] = Terrain::Sand;
-                    }
-                }
+            } else if matches!(terrain[i],
+                Terrain::Grass | Terrain::Dirt) {
+                terrain[i] = Terrain::Sand;
             }
         }}
     }
@@ -2429,10 +2444,14 @@ impl Sim {
         // trees + berry bushes on the green fringe so the
         // oasis is unmistakable at opening zoom (Hu).
         if let Some((cx, cy)) = oasis_center {
-            for (dx, dy) in [(-6,-3),(-5,-5),(-2,-6),(2,-6),
+            for (k, (dx, dy)) in [(-6,-3),(-5,-5),(-2,-6),(2,-6),
                     (5,-5),(6,-2),(6,2),(5,5),(2,6),(-2,6),
-                    (-5,5),(-6,2)] {
-                let (x, y) = (cx + dx, cy + dy);
+                    (-5,5),(-6,2)].iter().enumerate() {
+                // T-WEB-100: jitter the ring, a symmetric
+                // square of dead trees framed the oasis
+                let jx = ((seed as i32 + k as i32 * 7) % 3) - 1;
+                let jy = ((seed as i32 + k as i32 * 11) % 3) - 1;
+                let (x, y) = (cx + dx + jx, cy + dy + jy);
                 let i = (y * w + x) as usize;
                 if matches!(terrain[i],
                         Terrain::Grass | Terrain::Dirt) {
@@ -14218,12 +14237,12 @@ mod tests {
         assert!(sand_cells > 200 * 200 / 2,
             "sand covers most of the desert: {sand_cells}");
         // T-CORE-35: grass survives only as the oasis fringe
-        // (within 3 cells of shallow water), never open desert
+        // (Euclidean fringe of shallow water), never open desert
         assert!(grass_cells * 20 < 200 * 200,
             "grass is oasis fringe only: {grass_cells}");
         for y in 0..200 { for x in 0..200 {
             if desert.terrain_at(x, y) == Terrain::Grass {
-                let near_water = (-4..=4).any(|dy| (-4..=4).any(|dx|
+                let near_water = (-5..=5).any(|dy| (-5..=5).any(|dx|
                     desert.terrain_at(x + dx, y + dy)
                         == Terrain::ShallowWater));
                 assert!(near_water,
@@ -14326,7 +14345,7 @@ mod tests {
         assert!(dirt >= 12, "oasis dirt shore: {dirt}");
         for y in 0..200 { for x in 0..200 {
             if loaded.terrain_at(x, y) == Terrain::Grass {
-                let near_water = (-4..=4).any(|dy| (-4..=4).any(|dx|
+                let near_water = (-5..=5).any(|dy| (-5..=5).any(|dx|
                     loaded.terrain_at(x + dx, y + dy)
                         == Terrain::ShallowWater));
                 assert!(near_water,
