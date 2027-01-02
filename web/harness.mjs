@@ -2947,6 +2947,15 @@ const checks = [
     && html.includes('if(code===5||code===6)continue; // T-WEB-114 water field below')
     && html.includes('short dense dashes')
     && html.includes('len=0.26+hs2*0.2')],
+  ['T-WEB-115 oasis/chunk band/bag/inspector/social label',
+    html.includes('sand(4) is not water')
+    && !html.includes('c===4?0.16')
+    && html.includes('integer-snap')
+    && html.includes('19:1.6')
+    && html.includes('#inspector #acts{position:sticky')
+    && html.includes("${lb}(${Math.round(r.affection)})")
+    && html.includes("r.bond==='dating'")
+    && html.includes("(m.count||1)>1")],
   ['assets-js split: script srcs, no inline base64, frames intact',
     html.includes('<script src="assets-js/tiles-assets.js">')
     && html.includes('<script src="assets-js/animal-frames.js">')

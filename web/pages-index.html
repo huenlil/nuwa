@@ -248,7 +248,9 @@ input[type=checkbox]{width:22px;height:22px;min-height:22px;vertical-align:middl
 /* T-WEB-24 screenshot self-audit: smaller inspector (readable,
    near-opaque per Hu contrast complaint), obvious collapse,
    alert badge below lowered minimap */
-#inspector{width:min(220px,24vw);top:96px;bottom:auto;max-height:calc(100dvh - 170px);background:#F3ECE1;font-size:11.5px;line-height:1.35;padding:7px 8px}
+#inspector{width:min(220px,24vw);top:96px;bottom:76px;max-height:calc(100dvh - 182px);background:#F3ECE1;font-size:11.5px;line-height:1.35;padding:7px 8px;display:flex;flex-direction:column;overflow:hidden} /* T-WEB-115 bottom buttons clipped on iPad */
+#inspector #inspbody{overflow-y:auto;min-height:0;flex:1}
+#inspector #acts{position:sticky;bottom:0;background:#F3ECE1;padding-top:4px}
 /* T-WEB-85 inspector skills/status side-by-side 2-col (Hu) */
 .inspgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;margin-top:2px}
 .inspcell{min-width:0;white-space:nowrap}
@@ -3187,8 +3189,11 @@ function contourFieldBands(ctx2,x0,y0,x1,y1,scale,ox,oy,valAt,bands){
      &&grid[(j+1)*nx+i]>=th&&grid[(j+1)*nx+i+1]>=th;
     if(full&&run<0)run=i;
     if(!full&&run>=0){
-     ctx2.fillRect(ox+(gx0+run/SUB)*scale,oy+(gy0+j/SUB)*scale,
-      (i-run)/SUB*scale,scale/SUB);run=-1;}
+     const rx0=Math.round(ox+(gx0+run/SUB)*scale),
+      ry0=Math.round(oy+(gy0+j/SUB)*scale);
+     ctx2.fillRect(rx0,ry0,
+      Math.round(ox+(gx0+i/SUB)*scale)-rx0,
+      Math.round(oy+(gy0+(j+1)/SUB)*scale)-ry0);run=-1;} // T-WEB-115 integer-snap: fractional rows striped ponds
     if(i>=nx-1||full)continue;
     const quad=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]]
      .map(([a,b])=>[gx0+a/SUB,gy0+b/SUB,grid[b*nx+a]]);
@@ -3217,7 +3222,7 @@ function fieldNoise(px,py){ // deterministic value noise
 // T-WEB-114 dual-grid water layers use this instead of mask
 // shapes -- deep water was a rectangle, ponds puzzle-shaped)
 function stampWaterField(ctx2,x0,y0,x1,y1,scale,ox,oy){
- const depthVal=c=>c===6?1:c===5?0.62:c===9?0.30:c===4?0.16:0;
+ const depthVal=c=>c===6?1:c===5?0.62:c===9?0.30:0; // T-WEB-115 sand(4) is not water: 0.16>band th painted whole water-bearing chunks brown (vertical band, both modes)
  contourFieldBands(ctx2,x0,y0,x1,y1,scale,ox,oy,(px,py)=>{
   const wx=px+(fieldNoise(px*0.4+3.1,py*0.4+8.7)-0.5)*0.3;
   const wy=py+(fieldNoise(px*0.4+11.3,py*0.4+1.9)-0.5)*0.3;
@@ -3381,8 +3386,11 @@ function stampEdgeFade(ctx2,x0,y0,x1,y1,scale,ox,oy){
       &&grid[(j+1)*nx+i]>=th&&grid[(j+1)*nx+i+1]>=th;
      if(full&&run<0)run=i;
      if(!full&&run>=0){
-      ctx2.fillRect(ox+(gx0+run/SUB)*scale,oy+(gy0+j/SUB)*scale,
-       (i-run)/SUB*scale,scale/SUB);run=-1;}
+      const rx0=Math.round(ox+(gx0+run/SUB)*scale),
+       ry0=Math.round(oy+(gy0+j/SUB)*scale);
+      ctx2.fillRect(rx0,ry0,
+       Math.round(ox+(gx0+i/SUB)*scale)-rx0,
+       Math.round(oy+(gy0+(j+1)/SUB)*scale)-ry0);run=-1;} // T-WEB-115 snap
      if(i>=nx-1||full)continue;
      const quad=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]]
       .map(([a,b])=>[gx0+a/SUB,gy0+b/SUB,grid[b*nx+a]]);
@@ -3442,14 +3450,14 @@ function stampEdgeFade(ctx2,x0,y0,x1,y1,scale,ox,oy){
  // cross-tile tonal blotches (low-frequency variation so flat
  // fields do not read as one digital fill; positions/radii
  // continuous, never a per-tile pattern)
- for(const [col,seed] of [['rgba(255,250,230,0.05)',5],
-   ['rgba(30,34,20,0.05)',23]]){
+ for(const [col,seed] of [['rgba(255,250,230,0.035)',5],
+   ['rgba(30,34,20,0.035)',23]]){ // T-WEB-115 de-repeat sand clouds
   ctx2.fillStyle=col;ctx2.beginPath();
-  for(let gy=Math.floor(y0/2)-1;gy<=Math.ceil(y1/2)+1;gy++)
-   for(let gx=Math.floor(x0/2)-1;gx<=Math.ceil(x1/2)+1;gx++){
+  for(let gy=Math.floor(y0/3)-1;gy<=Math.ceil(y1/3)+1;gy++)
+   for(let gx=Math.floor(x0/3)-1;gx<=Math.ceil(x1/3)+1;gx++){
     const h1=lat(gx*13+seed,gy*17+seed),h2=lat(gx*19+seed,gy*7+seed);
-    const ex=ox+(gx*2+h1*2)*scale,ey=oy+(gy*2+h2*2)*scale;
-    const er=scale*(0.9+h1*1.1);
+    const ex=ox+(gx*3+h1*3)*scale,ey=oy+(gy*3+h2*3)*scale;
+    const er=scale*(0.7+h1*1.9);
     ctx2.moveTo(ex+er,ey);
     ctx2.ellipse(ex,ey,er,er*0.62,h2*3,0,7);}
   ctx2.fill();}
@@ -3787,7 +3795,7 @@ const OBJ_KIND={3:'bed',19:'sleeping_bag',9:'table',10:'chair',26:'campfire',
  24:'relay',28:'wash_basin',29:'shower',30:'toilet',31:'sandbag',32:'trap',
  33:'turret',34:'cooler',35:'passive_cooler',36:'vent',37:'drying_rack',
  38:'hydroponics',39:'tent',40:'auto_door',41:'machining_bench'};
-const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:2.0,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
+const OBJ_SCALE={3:1.85,4:1.45,6:1.3,9:1.25,10:0.95,11:1.55,12:1.0,13:1.55,14:1.35,15:1.15,16:1.45,18:1.35,19:1.6,20:1.35,22:1.25,23:1.0,24:1.8,25:0.75,26:0.9,27:1.15,28:1.05,29:1.85,30:0.95,31:1.15,32:0.85,33:1.1,34:1.1,35:1.2,36:0.85,37:1.55,38:1.5,39:2.35,40:1.9,41:1.45}; // T-ART-05 proportion audit: sprite draw size in tiles, pawn=1.5T tall; tent 2.35 (2.1x1.7 content), bed/bag ~1.9 long, shower/door ~1.65 tall, chair/toilet <0.9
 // T-WEB-112 bridge (kind 42): plank deck + side rails; axis
 // from neighbouring bridge/land connectivity (E-W vs N-S), deck
 // narrower than the tile so water shows underneath at the sides.
@@ -5032,8 +5040,10 @@ function drawSpeech(p,cx,topY){
  // T-WEB-28: try right/left/above/below candidates; if every spot
  // overlaps another bubble, skip this bubble instead of stacking
  // over the house/pawns (Hu screenshot).
- const cands=[[bx,by],[bx,by-h-6],[cx-w-T*0.3,by],[cx-w-T*0.3,by-h-6],
-  [bx,by-2*(h+6)],[cx-w/2,by-h-6],[bx,topY+10],[cx-w-T*0.3,topY+10]];
+ const cands=[[bx,by],[bx,by-h-8],[cx-w-T*0.3,by],[cx-w-T*0.3,by-h-8],
+  [bx,by-2*(h+8)],[cx-w/2,by-h-8],[cx-w/2,by-2*(h+8)],
+  [bx+w*0.4,by-h-8],[cx-w*1.4,by-h-8],
+  [bx,topY+12],[cx-w-T*0.3,topY+12]]; // T-WEB-115 wider stagger, no bubble stacking
  let placed=false;
  for(const [px,py] of cands){
   const qx=Math.max(6-ox,Math.min(px,cv.width-w-6-ox));
@@ -5091,7 +5101,7 @@ function drawRestAnim(p,px,py,face,img,ph,ar,now){
  // shoulders out of the hood opening, quilted bag shell (zipper,
  // bands, tapered foot) covers torso/legs -- no blanket, no arms.
  // Ground (neither) = plain supine, no cover.
- const bedW=T*(bag?1.18:1.15), bedH=T*(bag?1.85:1.55);
+ const bedW=T*(bag?0.95:1.05), bedH=T*(bag?1.6:1.65); // T-WEB-115 bag ~pawn length 1.5T, was oversized
  const bedY=cellY*T+T*0.97-bedH;
  const cx=cellX*T+T/2;
  const maxLen=bedH*0.91, maxWid=T*0.85;
@@ -5772,11 +5782,11 @@ async function loopOnce(){
       l3Enabled()?`<li>方向影響：${effText}${eff.target_stock!=null?'（庫存 '+eff.stock+' → 目標 '+eff.target_stock+'）':''}</li>`:'',
       l3Enabled()&&p.direction&&p.direction.rationale?`<li>AI 理由：${esc(p.direction.rationale)}</li>`:'',
     ].join('');
-    const relLabel=r=>r.bond==='married'?['配偶','var(--moss-ink)']:r.bond==='cohabiting'?['同居伴侶','var(--moss-ink)']:r.grudge?['憎恨','var(--vermillion-ink)']:r.fear>=30?['畏懼','var(--vermillion-ink)']:r.affection>=50&&r.intimacy>=30?['親密','var(--moss-ink)']:r.affection>=30?['友好','var(--moss-ink)']:r.affection<=-30?['敵意','var(--vermillion-ink)']:r.affection<=-10?['冷淡','var(--warn-ink)']:r.trust>=30?['信賴','var(--moss-ink)']:r.debt>=20?['虧欠','var(--warn-ink)']:['普通','inherit'];
-    const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}</b></div><div style="font-size:11px;opacity:.85;white-space:nowrap">好感${Math.round(r.affection)} 信任${Math.round(r.trust)} 尊重${Math.round(r.respect)} 親密${Math.round(r.intimacy)} 恐懼${Math.round(r.fear)} 恩情${Math.round(r.debt)}</div>`}).join('');
+    const relLabel=r=>r.bond==='married'?['配偶','var(--moss-ink)']:r.bond==='cohabiting'?['同居伴侶','var(--moss-ink)']:r.bond==='dating'?['交往中','var(--moss-ink)']:r.grudge?['憎恨','var(--vermillion-ink)']:r.fear>=30?['畏懼','var(--vermillion-ink)']:r.affection>=50&&r.intimacy>=30?['親密','var(--moss-ink)']:r.affection>=30?['友好','var(--moss-ink)']:r.affection<=-30?['敵意','var(--vermillion-ink)']:r.affection<=-10?['冷淡','var(--warn-ink)']:r.trust>=30?['信賴','var(--moss-ink)']:r.debt>=20?['虧欠','var(--warn-ink)']:['普通','inherit'];
+    const relRows=(p.relationships||[]).slice().sort((a,b)=>(b.affection+b.intimacy)-(a.affection+a.intimacy)).map(r=>{const[lb,cl]=relLabel(r);const nm=(r.name||'').split('（')[0];return `<div style="display:flex;justify-content:space-between;gap:6px"><span>${esc(nm)}${r.is_focus?'（社交焦點）':''}${r.away?'（遠征中）':''}${r.alive===false?'（已故）':''}</span><b style="color:${cl}">${lb}(${Math.round(r.affection)})</b></div><div title="好感${Math.round(r.affection)} 信任${Math.round(r.trust)} 尊重${Math.round(r.respect)} 親密${Math.round(r.intimacy)} 恐懼${Math.round(r.fear)} 恩情${Math.round(r.debt)}" style="font-size:11px;opacity:.8;white-space:nowrap">${[['信',r.trust],['尊',r.respect],['親',r.intimacy],['懼',r.fear],['恩',r.debt]].filter(([,v])=>Math.round(v)!==0).map(([k,v])=>k+Math.round(v)).join(' ')||'—'}</div>`}).join('');
     // T-CORE-30 inspector social memories: remembered history
-    const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事',group_chat:'群體聊天'};
-    const memRows=(p.social_memories||[]).filter(m=>m.kind!=='chat').slice(0,6).map(m=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>第 ${m.day} 天・${esc((m.other_name||'指揮官').split('（')[0])}：${MEM_ZH[m.kind]||m.kind}${m.source==='heard'?'（聽說）':''}</span><b style="color:${m.valence>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.valence>=0?'好印象':'壞印象'}</b></div>`).join('');
+    const MEM_ZH={chat:'聊過天',invite_accepted:'接受邀約',invite_declined:'婉拒邀約',commitment_proposed:'約定',commitment_fulfilled:'兌現承諾',commitment_breached:'違約',commander_promise_fulfilled:'兌現對指揮官的承諾',commander_promise_breached:'違背對指揮官的承諾',commander_dialogue:'與指揮官對話',rescued:'被救援',rescue_given:'救援了對方',treated:'被治療',treatment_given:'治療了對方',prosthetic:'裝上義肢',leader_elected:'當選組長',faction_demand:'派系要求',prisoner_recruited:'加入聚落',prisoner_released:'被釋放',dating_accepted:'開始交往',dating_declined:'婉拒交往',cohabit_accepted:'答應同居',cohabit_declined:'婉拒同居',marriage_accepted:'答應結婚',marriage_declined:'婉拒結婚',bond_broken:'分開了',bond_partner_died:'伴侶過世',grudge_formed:'結下憎恨',grudge_resolved:'放下憎恨',duel_declined:'拒絕決鬥',duel_finished:'決鬥',gossip:'聽來的事',group_chat:'群體聊天'};
+    const memRows=(p.social_memories||[]).filter(m=>m.kind!=='chat').slice(0,6).map(m=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>第 ${m.day} 天・${esc((m.other_name||'指揮官').split('（')[0])}：${MEM_ZH[m.kind]||m.kind}${(m.count||1)>1?'×'+m.count:''}${m.source==='heard'?'（聽說）':''}</span><b style="color:${m.valence>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">${m.valence>=0?'好印象':'壞印象'}</b></div>`).join('');
     // T-CORE-39 group social: faction （政黨） + work crew （工作群組）
     const groupRows=(p.groups||[]).filter(g=>g.members>=2).map(g=>`<div style="display:flex;justify-content:space-between;gap:6px;font-size:12px"><span>${g.kind==='faction'?'派系':'工作群組'}・${esc(g.label||g.id)}（${g.members} 人）</span><b style="color:${g.cohesion>=0?'var(--moss-ink)':'var(--vermillion-ink)'}">凝聚力 ${Math.round(g.cohesion)}</b></div>`).join('');
     const social=(snap.social_log||[]).filter(e=>e.pawn_id===p.id||e.listener_id===p.id||(e.participant_ids||[]).includes(p.id)).slice(0,4);
