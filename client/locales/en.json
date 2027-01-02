@@ -1742,5 +1742,15 @@
   "ui.hud.rel_normal": "Neutral",
   "ui.hud.rel_married": "Spouse",
   "ui.hud.rel_cohabiting": "Cohabiting partner",
-  "ui.hud.rel_grudge": "Resentment"
+  "ui.hud.rel_grudge": "Resentment",
+  "ui.world.days": "~%s d one way",
+  "ui.world.danger": "Danger %s",
+  "ui.world.kind.ruins": "Ruins",
+  "ui.world.kind.resource": "Resource",
+  "ui.world.kind.outpost": "Outpost",
+  "ui.world.kind.cache": "Cache",
+  "ui.world.kind.settlement": "Settlement",
+  "ui.world.kind.home": "Home",
+  "ui.world.unexplored": "Unexplored",
+  "ui.world.explored": "Explored"
 }

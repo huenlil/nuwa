@@ -5276,6 +5276,20 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			_add_grid_row(mvbox, [
 				{"text": tr_key("ui.s0220"), "min_w": 200, "expand": true, "color": Color(0.48, 0.44, 0.38)},
 			], false, 0)
+		# T-CORE-36 world map: nearest site first, home
+		# pinned on top; preselect nearest unexplored
+		maps.sort_custom(func(a, b) -> bool:
+			var ah := str(a.get("status", "")) == "home"
+			var bh := str(b.get("status", "")) == "home"
+			if ah != bh:
+				return ah
+			return float(a.get("travel_ticks", 1e9)) \
+				< float(b.get("travel_ticks", 1e9)))
+		if exp_selected_map_id == null:
+			for m in maps:
+				if str(m.get("status", "")) == "unexplored":
+					exp_selected_map_id = m.get("id")
+					break
 		var m_idx := 0
 		var map_previews: Array = []
 		for m in maps:
@@ -5292,13 +5306,21 @@ func _rebuild_systems_window(force: bool = false) -> void:
 			var is_sel := str(exp_selected_map_id) == str(mid)
 			var mkind := str(m.get("kind", m.get("type", "")))
 			var type_parts: Array[String] = []
-			if mkind not in ["", "<null>", "home", "main"]:
-				type_parts.append(mkind)
-			if m.get("distance", null) != null:
-				type_parts.append(tr_key("ui.s0222") + _fmt_num(m.get("distance")))
+			if mkind not in ["", "<null>", "main"]:
+				type_parts.append(tr_key(
+					"ui.world.kind." + mkind))
+			if m.get("travel_days", null) != null \
+					and str(m.get("status", "")) != "home":
+				type_parts.append(tr_key("ui.world.days")
+					% _fmt_num(m.get("travel_days")))
 			var info_parts: Array[String] = []
-			if m.get("seed", null) != null:
-				info_parts.append(tr_key("ui.s0223") + str(m.get("seed")))
+			var mstatus := str(m.get("status", ""))
+			if mstatus in ["unexplored", "explored"]:
+				info_parts.append(tr_key(
+					"ui.world." + mstatus))
+			if int(m.get("danger", 0)) > 0:
+				info_parts.append(tr_key("ui.world.danger")
+					% str(int(m.get("danger", 0))))
 			if str(m.get("detail", "")) not in ["", "<null>"]:
 				info_parts.append(str(m.get("detail", "")))
 			var cap_mid = mid
@@ -5307,7 +5329,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 				{"text": "｜".join(type_parts) if not type_parts.is_empty() else "—", "min_w": 125, "center": true},
 				{"text": "｜".join(info_parts) if not info_parts.is_empty() else "—", "min_w": 180, "expand": true, "ratio": 1.2},
 				{"min_w": 92, "buttons": [
-					[tr_key("ui.s0224") if is_sel else tr_key("ui.s0225"), func() -> void: exp_selected_map_id = cap_mid, is_sel],
+					[tr_key("ui.s0224") if is_sel else tr_key("ui.s0225"), func() -> void: exp_selected_map_id = cap_mid, is_sel or str(m.get("status", "")) == "home"],
 				]},
 			], false, m_idx)
 			m_idx += 1
@@ -5374,7 +5396,7 @@ func _rebuild_systems_window(force: bool = false) -> void:
 		lb.pressed.connect(func() -> void:
 			_sys_cmd({"type": "expedition", "op": "launch",
 				"map_id": exp_selected_map_id,
-				"destination": exp_selected_map_id,
+				"site_id": exp_selected_map_id,
 				"members": member_ids, "pawn_ids": member_ids}))
 		lrow.add_child(lb)
 		(launch_bar[1] as VBoxContainer).add_child(lrow)

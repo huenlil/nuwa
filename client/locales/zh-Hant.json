@@ -1742,5 +1742,15 @@
   "ui.hud.rel_normal": "普通",
   "ui.hud.rel_married": "配偶",
   "ui.hud.rel_cohabiting": "同居伴侶",
-  "ui.hud.rel_grudge": "憎恨"
+  "ui.hud.rel_grudge": "憎恨",
+  "ui.world.days": "單程約 %s 天",
+  "ui.world.danger": "危險 %s",
+  "ui.world.kind.ruins": "遺跡",
+  "ui.world.kind.resource": "資源點",
+  "ui.world.kind.outpost": "哨站",
+  "ui.world.kind.cache": "補給藏匿處",
+  "ui.world.kind.settlement": "聚落",
+  "ui.world.kind.home": "本營地",
+  "ui.world.unexplored": "未探索",
+  "ui.world.explored": "已探索"
 }
